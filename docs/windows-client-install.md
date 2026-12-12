@@ -6,6 +6,8 @@ It was written from the first real run on a Windows 10 shop computer on 2026-09-
 
 The full reference for the client folder, secrets, and backups is [backup and restore](backup-and-restore.md). Daily operation is in the [operations runbook](operations-runbook.md).
 
+For a shop with several registers, install the server PC with this checklist, then follow [Set up a shop with several registers](multi-register-setup.md).
+
 ## Before you start
 
 - Windows 10 or 11 with Docker Desktop installed and running, using the WSL 2 engine and Linux containers (the defaults).
@@ -244,6 +246,7 @@ Result of the first run: pending.
 | `./shop backup` / `./shop backups` | Takes a backup now, or lists the backups newest first. |
 | `./shop restore ARCHIVE=<file>` | Validates and restores a backup by file name or path, after asking; it refuses while update or rollback recovery is unfinished. |
 | `./shop unlock` | Shows the lock owner and clears the lock only after you type `UNLOCK SHOP LOCK`; `--yes` does not bypass the prompt. |
+| `./shop certificate` | Creates or renews the HTTPS certificate for a shop with several registers; see [that guide](multi-register-setup.md). It never replaces a key. |
 | `./shop logs` | Shows the last 200 lines of container logs (`LINES=<count>` changes the number). |
 
 If rollback fails after checking out the saved code, run these commands in order:

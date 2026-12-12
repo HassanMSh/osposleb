@@ -457,6 +457,8 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             'controller_name' => 'reports',
             'config'          => config(OSPOS::class)->settings,
         ]);
+        // The report reuses an existing temporary table, so drop it to prove the controller passes the filter on.
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
         $report_html = $this->captureReceivingAction(static fn () => $report_controller->detailed_receivings(
             '2035-01-01',
             '2036-01-01',
@@ -471,6 +473,9 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             ->getRow('total');
         $this->assertCount(3, $merchant_rows['summary']);
         $this->assertCount(3, $merchant_rows['details']);
+        $this->assertStringContainsString('merchant-report-usd', $report_html);
+        $this->assertStringNotContainsString('merchant-report-other', $report_html);
+        $this->assertStringNotContainsString('merchant-report-unassigned', $report_html);
         $this->assertStringContainsString('Report &amp; &lt;script&gt;alert(1)&lt;/script&gt;', $report_html);
         $this->assertStringContainsString('Report \\u0026 \\u003Cscript\\u003Ealert(1)\\u003C\\/script\\u003E', $report_html);
         $this->assertSame(15.0, (float) $merchant_summary['total']);
@@ -918,6 +923,44 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             } else {
                 session()->set('person_id', $previous_person);
             }
+        }
+    }
+
+    /**
+     * Copies the merchant of a returned receiving, also when that receiving has none.
+     */
+    public function testReturnOfSavedReceivingUsesItsMerchantInsteadOfTheCurrentChoice(): void
+    {
+        $this->fixture = $this->createStockFixture();
+        $merchant_id   = $this->createMerchant('Returned Merchant');
+        $picked_id     = $this->createMerchant('Picked Merchant');
+        $admin_id      = $this->getActiveAdministratorId();
+        $saved_session = $this->captureSessionValues($this->session_keys);
+        $library       = new Receiving_lib();
+        $cart          = [1 => [
+            'item_id'            => $this->fixture['item_id'],
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 1,
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => '1.00',
+            'total'              => '1.00',
+            'item_location'      => $this->fixture['location_id'],
+        ]];
+
+        try {
+            foreach ([$merchant_id, null] as $saved_merchant) {
+                $receiving_id          = (new Receiving())->save_value($cart, $saved_merchant, $admin_id, '', '', 'Cash', $this->fixture['location_id']);
+                $this->receiving_ids[] = $receiving_id;
+                $library->set_supplier_id($picked_id);
+                $library->return_entire_receiving('RECV ' . $receiving_id);
+                $this->assertSame($saved_merchant, $library->get_supplier_id());
+            }
+        } finally {
+            $this->restoreSessionValues($this->session_keys, $saved_session);
         }
     }
 

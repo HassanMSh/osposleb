@@ -539,9 +539,7 @@ class Receiving_lib
         $this->clear_comment();
 
         $receiving = $this->receiving->get_info((int) $receiving_id)->getRowArray();
-        if (isset($receiving['supplier_id'])) {
-            $this->set_supplier_id((int) $receiving['supplier_id']);
-        }
+        $this->set_supplier_id(isset($receiving['supplier_id']) ? (int) $receiving['supplier_id'] : null);
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
         $this->set_exchange_rate(isset($receiving['lbp_exchange_rate']) ? (float) $receiving['lbp_exchange_rate'] : null);
 

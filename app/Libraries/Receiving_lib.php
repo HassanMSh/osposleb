@@ -146,6 +146,38 @@ class Receiving_lib
         $this->session->remove('recv_reference');
     }
 
+    /**
+     * Returns the merchant selected for the current receiving.
+     */
+    public function get_supplier_id(): ?int
+    {
+        $supplier_id = $this->session->get('recv_supplier_id');
+
+        return is_numeric($supplier_id) && (int) $supplier_id > 0 ? (int) $supplier_id : null;
+    }
+
+    /**
+     * Stores or clears the merchant selected for the current receiving.
+     */
+    public function set_supplier_id(?int $supplier_id): void
+    {
+        if ($supplier_id === null) {
+            $this->clear_supplier_id();
+
+            return;
+        }
+
+        $this->session->set('recv_supplier_id', $supplier_id);
+    }
+
+    /**
+     * Clears the merchant selected for the current receiving.
+     */
+    public function clear_supplier_id(): void
+    {
+        $this->session->remove('recv_supplier_id');
+    }
+
     public function is_print_after_sale(): bool
     {
         return $this->session->get('recv_print_after_sale') == 'true'
@@ -507,6 +539,7 @@ class Receiving_lib
         $this->clear_comment();
 
         $receiving = $this->receiving->get_info((int) $receiving_id)->getRowArray();
+        $this->set_supplier_id(isset($receiving['supplier_id']) ? (int) $receiving['supplier_id'] : null);
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
         $this->set_exchange_rate(isset($receiving['lbp_exchange_rate']) ? (float) $receiving['lbp_exchange_rate'] : null);
 
@@ -551,6 +584,7 @@ class Receiving_lib
         $this->empty_cart();
         $this->clear_comment();
         $this->clear_reference();
+        $this->clear_supplier_id();
         $this->session->remove('recv_currency');
         $this->session->remove('recv_exchange_rate');
     }

@@ -111,7 +111,7 @@ return [
     'successful_bulk_edit'                    => 'You have successfully updated the selected item(s)',
     'successful_deleted'                      => 'You have successfully deleted',
     'successful_updating'                     => 'You have successfully updated item',
-    'supplier'                                => 'Supplier',
+    'supplier'                                => 'Merchant',
     'tax_1'                                   => 'Tax 1',
     'tax_2'                                   => 'Tax 2',
     'tax_3'                                   => '',

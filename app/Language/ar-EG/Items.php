@@ -111,7 +111,7 @@ return [
     'successful_bulk_edit'                    => 'لقد تم تحديث بيانات صنف/أصناف بنجاح',
     'successful_deleted'                      => 'لقد تم الحذف بنجاح',
     'successful_updating'                     => 'لقد تم تحديث بيانات صنف بنجاح',
-    'supplier'                                => 'المورد',
+    'supplier'                                => 'التاجر',
     'tax_1'                                   => 'الضريبة 1',
     'tax_2'                                   => 'الضريبة 2',
     'tax_3'                                   => '',

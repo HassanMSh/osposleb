@@ -19,6 +19,8 @@
  * @var int|null   $lbp_total
  * @var float|null $lbp_rate
  * @var string     $currency
+ * @var array      $supplier_options
+ * @var int|null   $supplier_id
  * @var float      $subtotal
  * @var float      $vat_total
  */
@@ -61,6 +63,12 @@ if (isset($success)) {
                 </li>
                 <li class="pull-left">
                     <?= form_dropdown('currency', ['USD' => 'USD', 'LBP' => 'LBP'], $currency, ['id' => 'receiving_currency', 'class' => 'selectpicker show-menu-arrow', 'data-style' => 'btn-default btn-sm', 'data-width' => 'fit']) ?>
+                </li>
+                <li class="pull-left">
+                    <label for="receiving_supplier_id" class="control-label"><?= lang('Receivings.merchant') ?></label>
+                </li>
+                <li class="pull-left">
+                    <?= form_dropdown('supplier_id', $supplier_options, $supplier_id ?? '', ['id' => 'receiving_supplier_id', 'class' => 'selectpicker show-menu-arrow', 'data-style' => 'btn-default btn-sm', 'data-width' => 'fit', 'data-live-search' => 'true']) ?>
                 </li>
             <?php } ?>
 
@@ -348,6 +356,7 @@ if (isset($success)) {
                 <?php if ($mode == 'requisition') { ?>
 
                     <?= form_open("{$controller_name}/requisitionComplete", ['id' => 'finish_receiving_form', 'class' => 'form-horizontal']) ?>
+                    <?= form_input(['type' => 'hidden', 'name' => 'supplier_id', 'id' => 'finish_supplier_id', 'value' => $supplier_id ?? '']) ?>
 
                     <div class="form-group form-group-sm">
                         <label id="comment_label" for="comment"><?= lang('Common.comments') ?></label>
@@ -372,6 +381,7 @@ if (isset($success)) {
                 <?php } else { ?>
 
                     <?= form_open("{$controller_name}/complete", ['id' => 'finish_receiving_form', 'class' => 'form-horizontal']) ?>
+                    <?= form_input(['type' => 'hidden', 'name' => 'supplier_id', 'id' => 'finish_supplier_id', 'value' => $supplier_id ?? '']) ?>
 
                     <div class="form-group form-group-sm">
                         <label id="comment_label" for="comment"><?= lang('Common.comments') ?></label>
@@ -479,6 +489,9 @@ if (isset($success)) {
         let deferredReceivingAction = null;
         let runningDeferredReceivingAction = false;
         let lastModeFormValues = {};
+        // True while the answer to a scan may bring the merchant of a returned receiving.
+        let acceptServerSupplier = false;
+        let lastSelectedSupplierId = <?= json_encode((string) ($supplier_id ?? '')) ?>;
         let pendingItemDialogAction = { type: 'add' };
         const itemAddFailureMessage = <?= json_encode(lang(ucfirst($controller_name) . '.unable_to_add_item')) ?>;
         const receivingReloadedMessage = <?= json_encode(lang(ucfirst($controller_name) . '.register_reloaded_scan_again')) ?>;
@@ -488,6 +501,25 @@ if (isset($success)) {
         const pendingActionWaitForItemMessage = <?= json_encode(lang(ucfirst($controller_name) . '.pending_action_wait_for_item')) ?>;
         const failedAddCancelledActionMessage = <?= json_encode(lang(ucfirst($controller_name) . '.failed_add_cancelled_action')) ?>;
         const changedLineCancelledActionMessage = <?= json_encode(lang(ucfirst($controller_name) . '.changed_line_cancelled_action')) ?>;
+
+        /**
+         * Restores the latest merchant choice after the receiving register fragment is replaced.
+         */
+        const applySelectedSupplier = function() {
+            const $picker = $('#receiving_supplier_id');
+            if ($picker.length) {
+                $picker.val(lastSelectedSupplierId);
+                if ($picker.val() === null) {
+                    $picker.val('');
+                }
+                if ($picker.hasClass('selectpicker')) {
+                    $picker.selectpicker('refresh');
+                }
+                lastSelectedSupplierId = String($picker.val() || '');
+            }
+
+            $('#finish_supplier_id').val(lastSelectedSupplierId);
+        };
 
         /**
          * Parses an amount using the configured decimal and grouping marks and Arabic digits.
@@ -792,6 +824,8 @@ if (isset($success)) {
             $('#mode_form').serializeArray().forEach(function(field) {
                 values[field.name] = field.value;
             });
+            // The merchant is kept in lastSelectedSupplierId, so a delayed action cannot restore an older one.
+            delete values.supplier_id;
 
             return values;
         };
@@ -988,6 +1022,10 @@ if (isset($success)) {
             bindReceivingHandlers();
             restoreInputState($('#register_wrapper'), cartInputState, !preserveUnsaved);
             restoreInputState($('#overall_sale'), overallSaleInputState, !preserveUnsaved);
+            if (acceptServerSupplier && $('#receiving_supplier_id').length) {
+                lastSelectedSupplierId = String($('#receiving_supplier_id').val() || '');
+            }
+            applySelectedSupplier();
             updateReceivingChangeDue();
             lastModeFormValues = readModeFormValues();
             $('#item').val(scanBuffer);
@@ -1037,11 +1075,15 @@ if (isset($success)) {
             }
 
             addItemInFlight = true;
+            acceptServerSupplier = true;
             const $form = $('#add_item_form');
             const $input = $('#item');
             $input.val(itemValue);
             $form.ajaxSubmit({
                 dataType: 'html',
+                data: {
+                    supplier_id: lastSelectedSupplierId,
+                },
                 timeout: 10000,
                 beforeSubmit: function() {
                     $input.val(scanBuffer);
@@ -1086,6 +1128,7 @@ if (isset($success)) {
             }
 
             addItemInFlight = true;
+            acceptServerSupplier = false;
             $.ajax({
                 url: '<?= esc("{$controller_name}/refreshItem") ?>',
                 method: 'POST',
@@ -1095,6 +1138,7 @@ if (isset($success)) {
                     item_id: itemId,
                     comment: $('#comment').val() || '',
                     recv_reference: $('#recv_reference').val() || '',
+                    supplier_id: lastSelectedSupplierId,
                 },
                 success: function(response) {
                     if (!renderAddItemResponse(response, true)) {
@@ -1130,11 +1174,13 @@ if (isset($success)) {
             });
 
             addItemInFlight = true;
+            acceptServerSupplier = false;
             const changeCurrency = function() {
                 const currentCurrency = values.currency || $('#receiving_currency').val() || 'USD';
                 const requestData = Object.assign({}, values, {
                     currency: currentCurrency,
                     previous_currency: previousCurrency,
+                    supplier_id: lastSelectedSupplierId,
                     amount_tendered: $('[name="amount_tendered"]').val() || '',
                     comment: $('#comment').val() || '',
                     recv_reference: $('#recv_reference').val() || '',
@@ -1245,6 +1291,23 @@ if (isset($success)) {
                 submitCurrencyChange(requestedValues, previousCurrency);
 
                 return false;
+            });
+
+            $('#receiving_supplier_id').off('change.receiving').on('change.receiving', function() {
+                lastSelectedSupplierId = String($(this).val() || '');
+                acceptServerSupplier = false;
+                $('#finish_supplier_id').val(lastSelectedSupplierId);
+                $.post('<?= esc("{$controller_name}/setSupplier") ?>', {
+                    supplier_id: lastSelectedSupplierId
+                });
+            });
+
+            $('#finish_receiving_form').off('submit.receivingMerchant').on('submit.receivingMerchant', function() {
+                const $picker = $('#receiving_supplier_id');
+                if ($picker.length) {
+                    lastSelectedSupplierId = String($picker.val() || '');
+                }
+                $('#finish_supplier_id').val(lastSelectedSupplierId);
             });
 
             $('#register_wrapper').off('submit.receiving', 'form[id^="cart_"]').on('submit.receiving', 'form[id^="cart_"]', function(event) {
@@ -1434,8 +1497,9 @@ if (isset($success)) {
         };
 
         showReceivingRecoveryNotice();
-        lastModeFormValues = readModeFormValues();
         bindReceivingHandlers();
+        applySelectedSupplier();
+        lastModeFormValues = readModeFormValues();
         $('#item').focus();
     });
 </script>

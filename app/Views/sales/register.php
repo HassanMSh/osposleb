@@ -49,7 +49,7 @@ if (isset($error)) {
 }
 
 if (! empty($warning)) {
-    echo '<div class="alert alert-dismissible alert-warning">' . esc($warning) . '</div>';
+    echo '<div class="alert alert-dismissible ' . (empty($item_expired) ? 'alert-warning' : 'alert-danger') . ($restaurant_till ? '' : ' shop-register-warning') . '">' . esc($warning) . '</div>';
 }
 
 if (isset($success)) {
@@ -130,6 +130,11 @@ if ($restaurant_till) {
                 <li class="pull-right">
                     <button id="new_item_button" class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="<?= lang('Common.new') ?>" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= 'items/view' ?>" title="<?= lang(ucfirst($controller_name) . '.new_item') ?>">
                         <span class="glyphicon glyphicon-tag">&nbsp;</span><?= lang(ucfirst($controller_name) . '.new_item') ?>
+                    </button>
+                </li>
+                <li class="pull-right">
+                    <button id="quick_categories_button" type="button" class="btn btn-default btn-sm" data-toggle="modal" data-target="#quick_categories_modal">
+                        <span class="glyphicon glyphicon-th">&nbsp;</span><?= lang('Sales.quick_categories') ?>
                     </button>
                 </li>
             </ul>
@@ -530,7 +535,7 @@ if ($restaurant_till) {
         }
 ?>
     </div>
-</div><?= $restaurant_till ? '</div>' : "\n" ?>
+</div><?= $restaurant_till ? '</div>' : "\n" ?><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'config' => $config]) ?>
 
 <script type="text/javascript">
     $(document).ready(function() {
@@ -609,7 +614,7 @@ if ($restaurant_till) {
             const $response = $(responseDocument);
             const $register = $response.find('#register_wrapper');
             const $sale = $response.find('#overall_sale');
-            const $message = $response.find('.alert-danger, .alert-warning, .alert-success').first();
+            const $message = $response.find('.alert-danger, .alert-warning, .alert-success').first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$message.clone(), $response]);' ?>
             const totalValue = $sale.attr('data-change-helper-total');
             const poundsTotalValue = $sale.attr('data-change-helper-pounds-total');
             const responseTotal = Number(totalValue);
@@ -707,7 +712,7 @@ if ($restaurant_till) {
                     }
                 }
             });
-        };
+        };<?= $restaurant_till ? '' : view('sales/quick_categories_script') ?>
 
         let f12ShortcutTriggered = false;
 

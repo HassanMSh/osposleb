@@ -100,7 +100,7 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
             <script type="text/javascript">
                 $('#attributes').load('<?= "items/attributes/{$item_info->item_id}" ?>');
             </script>
-        </div>
+        </div><?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? view('items/shop_fields', ['item_info' => $item_info, 'config' => $config]) : '' ?>
 
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.stock_type'), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
@@ -645,7 +645,7 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                                 $(':text, :password, :file, #description, #item_form').not('.quantity, #reorder_level, #tax_name_1, #receiving_quantity, ' +
                                     '#tax_percent_name_1, #category, #reference_number, #name, #cost_price, #unit_price, #taxed_cost_price, #taxed_unit_price, #definition_name, [name^="attribute_links"]').val('');
                                 // De-select any checkboxes, radios and drop-down menus
-                                $(':input', '#item_form').removeAttr('checked').removeAttr('selected');
+                                $(':input', '#item_form').removeAttr('checked').removeAttr('selected');<?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? "\n                                $('.shop-item-date').datetimepicker('reset');\n                                $('#show_in_quick_categories').prop('checked', false);" : '' ?>
                             } else {
                                 dialog_support.hide();
                             }

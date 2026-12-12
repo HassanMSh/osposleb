@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
 use App\Libraries\Email_lib;
+use App\Libraries\Item_expiry;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
@@ -551,7 +552,8 @@ class Sales extends Secure_Controller
      */
     public function postAdd(): void
     {
-        $data = [];
+        $data        = [];
+        $cart_before = $this->sale_lib->get_cart();
 
         $discount      = $this->config['default_sales_discount'];
         $discount_type = $this->config['default_sales_discount_type'];
@@ -625,6 +627,8 @@ class Sales extends Secure_Controller
                 $data['warning'] = $this->sale_lib->out_of_stock($item_id_or_number_or_item_kit_or_receipt, $item_location);
             }
         }
+
+        Item_expiry::append_cart_warning($data, $cart_before, $this->sale_lib->get_cart(), fn (int $id): object => $this->item->get_info($id), $this->config);
 
         $this->_reload($data);
     }
@@ -1314,6 +1318,7 @@ class Sales extends Secure_Controller
             }
             $data['restaurant_target_line'] = $restaurant_target_line;
         } else {
+            $data['quick_category_items'] = $this->item->get_restaurant_menu_items(true);
             $this->sale_lib->clear_restaurant_target_line();
             $data['restaurant_target_line'] = null;
         }

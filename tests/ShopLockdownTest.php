@@ -42,14 +42,16 @@ final class ShopLockdownTest extends CIUnitTestCase
         $this->assertSame([
             'customers',
             'item_kits',
-            'suppliers',
             'giftcards',
             'messages',
             'cashups',
         ], ShopLockdown::REMOVED_MODULES);
         $this->assertNotContains('office', ShopLockdown::REMOVED_MODULES);
         $this->assertSame('home', ShopLockdown::MENU_GROUPS['expenses']);
+        $this->assertSame('home', ShopLockdown::MENU_GROUPS['suppliers']);
         $this->assertSame('office', ShopLockdown::MENU_GROUPS['expenses_categories']);
+        $this->assertNotContains('suppliers', ShopLockdown::ADMINISTRATIVE_GRANTS);
+        $this->assertNotContains('suppliers', ShopLockdown::STANDARD_CASHIER_GRANTS);
     }
 
     /**
@@ -62,7 +64,6 @@ final class ShopLockdownTest extends CIUnitTestCase
         foreach (array_merge([
             'customers',
             'item_kits',
-            'suppliers',
             'giftcards',
             'messages',
             'cashups',
@@ -90,7 +91,7 @@ final class ShopLockdownTest extends CIUnitTestCase
      */
     public function testNonRemovedRoutesPassThrough(): void
     {
-        foreach (['sales', 'receivings', 'expenses', 'expenses_categories'] as $module) {
+        foreach (['sales', 'receivings', 'expenses', 'expenses_categories', 'suppliers'] as $module) {
             $request = new IncomingRequest(new App(), new URI('/' . $module . '/index'), null, new UserAgent());
 
             $this->assertNull((new ShopLockdownFilter())->before($request), $module);

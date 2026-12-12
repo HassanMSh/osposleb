@@ -1,6 +1,7 @@
 <?php
 /**
  * @var array $sale_type_options
+ * @var array $supplier_options
  * @var array $config
  */
 ?>
@@ -29,7 +30,7 @@ if (isset($error)) {
         </div>
     </div>
 
-    <?php if (!empty($mode)) { ?>
+    <?php if (! empty($mode)) { ?>
         <div class="form-group form-group-sm">
             <?php if ($mode == 'sale') { ?>
                 <?= form_label(lang('Reports.sale_type'), 'reports_sale_type_label', ['class' => 'required control-label col-xs-2']) ?>
@@ -45,10 +46,10 @@ if (isset($error)) {
                             'all'          => lang('Reports.all'),
                             'receiving'    => lang('Reports.receivings'),
                             'returns'      => lang('Reports.returns'),
-                            'requisitions' => lang('Reports.requisitions')
+                            'requisitions' => lang('Reports.requisitions'),
                         ],
                         'all',
-                        ['id' => 'input_type', 'class' => 'form-control']
+                        ['id' => 'input_type', 'class' => 'form-control'],
                     ) ?>
                 </div>
             <?php } ?>
@@ -64,7 +65,7 @@ if (isset($error)) {
         </div>
     <?php } ?>
 
-    <?php if (!empty($stock_locations) && count($stock_locations) > 2) { ?>
+    <?php if (! empty($stock_locations) && count($stock_locations) > 2) { ?>
         <div class="form-group form-group-sm">
             <?= form_label(lang('Reports.stock_location'), 'reports_stock_location_label', ['class' => 'required control-label col-xs-2']) ?>
             <div id="report_stock_location" class="col-xs-3">
@@ -73,16 +74,24 @@ if (isset($error)) {
         </div>
     <?php } ?>
 
-    <?php
-    echo form_button(
+    <?php if (($mode ?? '') === 'receiving') { ?>
+        <div class="form-group form-group-sm">
+            <?= form_label(lang('Reports.supplier'), 'reports_merchant_label', ['class' => 'required control-label col-xs-2']) ?>
+            <div id="report_supplier" class="col-xs-3">
+                <?= form_dropdown('supplier_id', $supplier_options, 'all', ['id' => 'supplier_id', 'class' => 'form-control']) ?>
+            </div>
+        </div>
+    <?php } ?>
+
+    <?= form_button(
         [
             'name'    => 'generate_report',
             'id'      => 'generate_report',
             'content' => lang('Common.submit'),
-            'class'   => 'btn btn-primary btn-sm'
-        ]
+            'class'   => 'btn btn-primary btn-sm',
+        ],
     );
-    ?>
+?>
 
 <?= form_close() ?>
 
@@ -93,7 +102,13 @@ if (isset($error)) {
         <?= view('partial/daterangepicker') ?>
 
         $("#generate_report").click(function() {
-            window.location = [window.location, start_date, end_date, $("#input_type").val() || 0, $("#location_id").val() || 'all', $("#discount_type_id").val() || 0].join("/");
+            const reportUrl = [window.location, start_date, end_date, $("#input_type").val() || 0, $("#location_id").val() || 'all'];
+            if (<?= json_encode(($mode ?? '') === 'receiving') ?>) {
+                reportUrl.push($("#supplier_id").val() || 'all');
+            } else {
+                reportUrl.push($("#discount_type_id").val() || 0);
+            }
+            window.location = reportUrl.join("/");
         });
     });
 </script>

@@ -4,6 +4,7 @@
  * @var string      $transaction_time
  * @var int         $receiving_id
  * @var string      $employee
+ * @var string|null $merchant_name
  * @var array       $cart
  * @var bool        $show_stock_locations
  * @var float       $total
@@ -62,6 +63,9 @@ echo view('partial/print_receipt', ['print_after_sale', $print_after_sale, 'sele
         <div id="sale_id"><?= lang('Receivings.id') . ": {$receiving_id}" ?></div>
         <?php if (! empty($reference)) { ?>
             <div id="reference"><?= lang('Receivings.reference') . esc(": {$reference}") ?></div>
+        <?php } ?>
+        <?php if (! empty($merchant_name)) { ?>
+            <div id="merchant"><?= lang('Receivings.merchant') ?>: <bdi><?= esc($merchant_name) ?></bdi></div>
         <?php } ?>
         <div id="employee"><?= lang('Employees.employee') . esc(": {$employee}") ?></div>
         <?php if ($currency !== null) { ?><div id="receiving_currency"><?= lang('Receivings.currency') . ': ' . esc($currency) ?></div><?php } ?>

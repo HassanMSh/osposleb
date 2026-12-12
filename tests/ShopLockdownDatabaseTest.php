@@ -338,7 +338,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $this->assertSame(0, $this->database->table('grants')
                 ->join('permissions', 'permissions.permission_id = grants.permission_id')
                 ->where('grants.person_id', $employee_data['person_id'])
-                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'suppliers', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
+                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
                 ->countAllResults());
             $this->assertSame(0, $this->database->table('grants')
                 ->where('person_id', $employee_data['person_id'])
@@ -364,6 +364,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['permission_id' => 'reports'],
             ['permission_id' => 'reports_sales', 'menu_group' => 'both'],
             ['permission_id' => 'sales', 'menu_group' => 'office'],
+            ['permission_id' => 'suppliers', 'menu_group' => 'office'],
         ];
 
         try {
@@ -381,11 +382,39 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
                 ['permission_id' => 'reports', 'menu_group' => 'home'],
                 ['permission_id' => 'reports_sales', 'menu_group' => '--'],
                 ['permission_id' => 'sales', 'menu_group' => 'home'],
+                ['permission_id' => 'suppliers', 'menu_group' => 'home'],
             ], $saved_grants);
-            $this->assertSame(['items', 'reports', 'sales'], array_column(
+            $this->assertSame(['items', 'suppliers', 'reports', 'sales'], array_column(
                 (new Module())->get_allowed_home_modules((int) $employee_data['person_id'])->getResultArray(),
                 'module_id',
             ));
+            $this->assertTrue($employee->has_module_grant('suppliers', (int) $employee_data['person_id']));
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Gives administrators Merchant access by default and lets staff receive it when granted.
+     */
+    public function testSupplierModuleGrantDefaultsToAdminAndCanBeGrantedToStaff(): void
+    {
+        $this->database->transStart();
+        $employee      = new Employee();
+        $admin_id      = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        $person_data   = $this->personData();
+        $employee_data = $this->employeeData('merchant-grant-' . bin2hex(random_bytes(4)));
+        $grants_data   = [];
+
+        try {
+            $this->assertTrue($employee->has_module_grant('suppliers', $admin_id));
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data));
+            $staff_id = (int) $employee_data['person_id'];
+            $this->assertFalse($employee->has_module_grant('suppliers', $staff_id));
+
+            $grants_data = [['permission_id' => 'suppliers', 'menu_group' => 'office']];
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $staff_id));
+            $this->assertTrue($employee->has_module_grant('suppliers', $staff_id));
         } finally {
             $this->database->transRollback();
         }

@@ -1,37 +1,43 @@
 <?php
 /**
- * @var string    $controller_name
- * @var array     $modes
- * @var array     $mode
- * @var array     $empty_tables
- * @var array     $selected_table
- * @var array     $stock_locations
- * @var array     $stock_location
- * @var array     $cart
- * @var int|null  $restaurant_target_line
- * @var bool      $items_module_allowed
- * @var bool      $change_price
- * @var float|int $item_count
- * @var float|int $total_units
- * @var float     $subtotal
- * @var array     $taxes
- * @var array     $lbp_totals
- * @var int       $lbp_total
- * @var int       $lbp_amount_due
- * @var float     $total
- * @var float     $payments_total
- * @var float     $amount_due
- * @var bool      $payments_cover_total
- * @var bool      $pos_mode
- * @var array     $payments
- * @var string    $mode_label
- * @var string    $comment
- * @var bool      $print_after_sale
- * @var string    $invoice_number
- * @var int       $cash_mode
- * @var float     $non_cash_total
- * @var float     $cash_amount_due
- * @var array     $config
+ * @var string      $controller_name
+ * @var array       $modes
+ * @var array       $mode
+ * @var array       $empty_tables
+ * @var array       $selected_table
+ * @var array       $stock_locations
+ * @var array       $stock_location
+ * @var array       $cart
+ * @var int|null    $restaurant_target_line
+ * @var bool        $items_module_allowed
+ * @var bool        $change_price
+ * @var bool        $give_discount
+ * @var float|int   $item_count
+ * @var float|int   $total_units
+ * @var float       $subtotal
+ * @var array       $taxes
+ * @var array       $lbp_totals
+ * @var int         $lbp_total
+ * @var int         $lbp_amount_due
+ * @var float       $total
+ * @var float       $payments_total
+ * @var float       $amount_due
+ * @var bool        $payments_cover_total
+ * @var bool        $pos_mode
+ * @var array       $payments
+ * @var string      $mode_label
+ * @var string|null $sale_discount_value
+ * @var int|null    $sale_discount_type
+ * @var string      $sale_discount_share_total
+ * @var string      $sale_discount_dollar_total
+ * @var int         $sale_discount_lbp_reduction
+ * @var string      $comment
+ * @var bool        $print_after_sale
+ * @var string      $invoice_number
+ * @var int         $cash_mode
+ * @var float       $non_cash_total
+ * @var float       $cash_amount_due
+ * @var array       $config
  */
 
 use App\Libraries\Till_layout;
@@ -157,9 +163,7 @@ if ($restaurant_till) {
                 <th style="width: 30%;"><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.price') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.quantity') ?></th>
-                <?php if ($restaurant_till) { ?>
-                    <th style="width: 15%;"><?= lang(ucfirst($controller_name) . '.discount') ?></th>
-                <?php } ?>
+                <th style="width: 15%;"><?= lang(ucfirst($controller_name) . '.discount') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.total') ?></th>
                 <th style="width: 5%;"><?= lang(ucfirst($controller_name) . '.update') ?></th>
             </tr>
@@ -168,7 +172,7 @@ if ($restaurant_till) {
         <tbody id="cart_contents">
             <?php if (count($cart) === 0) { ?>
                 <tr>
-                    <td colspan="<?= $restaurant_till ? 8 : 7 ?>">
+                    <td colspan="8">
                         <div class="alert alert-dismissible alert-info"><?= lang(ucfirst($controller_name) . '.no_items_in_cart') ?></div>
                     </td>
                 </tr>
@@ -251,7 +255,9 @@ if ($restaurant_till) {
                     ?>
                             </td>
                             <?php if ($restaurant_till) { ?>
-                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex]) ?>
+                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount]) ?>
+                            <?php } else { ?>
+                                <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount]) ?>
                             <?php } ?>
                             <td>
                                 <?php
@@ -274,7 +280,7 @@ if ($restaurant_till) {
                         <tr<?= (int) $item['allow_alt_description'] === 0 && (int) $item['item_type'] !== ITEM_TEMP && (string) $item['description'] === '' && ! $item['is_serialized'] ? ' class="cart-description-empty"' : '' ?>>
                             <?php if ((int) $item['item_type'] === ITEM_TEMP) { ?>
                                 <td><?= form_input(['type' => 'hidden', 'name' => 'item_id', 'value' => $item['item_id'], 'form' => "cart_{$line}"]) ?></td>
-                                <td style="align: center;" colspan="5">
+                                <td style="align: center;" colspan="<?= $restaurant_till ? 5 : 6 ?>">
                                     <?= form_input(['name' => 'item_description', 'id' => 'item_description', 'class' => 'form-control input-sm', 'value' => $item['description'], 'tabindex' => ++$tabindex, 'form' => "cart_{$line}"]) ?>
                                 </td>
                                 <td> </td>
@@ -331,6 +337,21 @@ if ($restaurant_till) {
 
 <div id="overall_sale" class="panel panel-default" data-change-helper-total="<?= esc((string) (float) $total, 'attr') ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
     <div class="panel-body">
+        <?php if (! $restaurant_till) { ?>
+            <?= view('sales/shop_sale_discount', [
+                'config'                      => $config,
+                'sale_discount_value'         => $sale_discount_value,
+                'sale_discount_type'          => $sale_discount_type,
+                'sale_discount_share_total'   => $sale_discount_share_total,
+                'sale_discount_dollar_total'  => $sale_discount_dollar_total,
+                'sale_discount_lbp_reduction' => $sale_discount_lbp_reduction,
+                'sale_discount_before_total'  => $sale_discount_before_total,
+                'lbp_total'                   => $lbp_total,
+                'give_discount'               => $give_discount,
+                'allow_edit'                  => $mode !== 'return',
+                'controller_name'             => $controller_name,
+            ]) ?>
+        <?php } ?>
         <table class="sales_table_100" id="sale_totals">
             <tr>
                 <th style="width: 55%;"><?= lang(ucfirst($controller_name) . '.quantity_of_items', [$item_count]) ?></th>
@@ -614,7 +635,8 @@ if ($restaurant_till) {
             const $response = $(responseDocument);
             const $register = $response.find('#register_wrapper');
             const $sale = $response.find('#overall_sale');
-            const $message = $response.find('.alert-danger, .alert-warning, .alert-success').first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$message.clone(), $response]);' ?>
+            const $messages = $response.find('.alert-danger, .alert-warning, .alert-success');
+            const $message = $messages.first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$messages.clone(), $response]);' ?>
             const totalValue = $sale.attr('data-change-helper-total');
             const poundsTotalValue = $sale.attr('data-change-helper-pounds-total');
             const responseTotal = Number(totalValue);
@@ -639,9 +661,7 @@ if ($restaurant_till) {
             const changeHelperCurrency = $('#change_helper_currency').val();
 
             $('#register_wrapper').prevAll('.alert').remove();
-            if ($message.length) {
-                $('#register_wrapper').before($message.clone());
-            }
+            <?= $restaurant_till ? 'if ($message.length) { $("#register_wrapper").before($message.clone()); }' : 'if ($messages.length) { $("#register_wrapper").before($messages.clone()); }' ?>
             $('#register_wrapper .selectpicker').selectpicker('destroy');
             $('#register_wrapper').replaceWith($register);
             $('#register_wrapper .selectpicker').selectpicker();
@@ -730,6 +750,10 @@ if ($restaurant_till) {
             }
 
             event.preventDefault();
+
+            if ($(document.activeElement).is('[data-whole-sale-discount-field]')) {
+                return;
+            }
 
             if (!f12ShortcutEnabled || f12ShortcutTriggered || addItemInFlight || pendingItemScans.length > 0 || registerRecoveryInProgress) {
                 return;
@@ -1110,7 +1134,11 @@ if ($restaurant_till) {
 
     // Add Keyboard Shortcuts/Hotkeys to Sale Register
     document.body.onkeyup = function(e) {
-        switch (event.altKey && event.keyCode) {
+        if ($(e.target).is('[data-whole-sale-discount-field]')) {
+            return;
+        }
+
+        switch (e.altKey && e.keyCode) {
             case 49: // Alt + 1 Items Seach
                 $("#item").focus();
                 $("#item").select();

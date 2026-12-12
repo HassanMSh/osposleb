@@ -132,4 +132,36 @@ final class ItemExpiryTest extends CIUnitTestCase
         ], ['till_layout' => 'restaurant']);
         $this->assertSame(['warning' => 'Stock warning'], $restaurant);
     }
+
+    /**
+     * Builds an expiry notice from the whole cart before setting a permission refusal message.
+     */
+    public function testCartExpiryNoticeCanAppearAlongsidePermissionError(): void
+    {
+        $data = [];
+        Item_expiry::append_cart_warning(
+            $data,
+            [],
+            [1 => [
+                'line'                => 1,
+                'item_id'             => 7,
+                'quantity'            => '1',
+                'discounted_total'    => '10.00',
+                'sale_discount_share' => '1.00',
+                'sale_discount_value' => '10.00',
+                'sale_discount_type'  => PERCENT,
+            ]],
+            static fn (int $id): array => ['name' => 'Milk', 'expiry_date' => '2000-01-01', 'reminder_date' => null],
+            ['till_layout' => 'shop', 'dateformat' => 'd/m/Y'],
+        );
+        $data['error'] = lang('Sales.return_not_allowed');
+
+        $this->assertSame(lang('Sales.return_not_allowed'), $data['error']);
+        $this->assertSame(lang('Sales.item_expired', ['Milk', '01/01/2000']), $data['warning']);
+
+        $register = file_get_contents(APPPATH . 'Views/sales/register.php');
+        $this->assertIsString($register);
+        $this->assertStringContainsString('if (isset($error))', $register);
+        $this->assertStringContainsString('if (! empty($warning))', $register);
+    }
 }

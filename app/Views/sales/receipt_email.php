@@ -101,6 +101,8 @@
             </tr>
         <?php } ?>
 
+        <?= view('sales/whole_sale_discount_row', ['label_columns' => 3, 'label_class' => 'total-line', 'value_class' => 'total-value', 'sale_discount_value' => $sale_discount_value ?? null, 'sale_discount_type' => $sale_discount_type ?? null, 'sale_discount_dollar_total' => $sale_discount_dollar_total ?? '0.00', 'sale_discount_lbp_reduction' => $sale_discount_lbp_reduction ?? 0, 'sale_discount_before_total' => $sale_discount_before_total ?? '0.00', 'sale_discount_before_lbp_total' => ($lbp_total ?? 0) + ($sale_discount_lbp_reduction ?? 0)]) ?>
+
         <?php if ($config['receipt_show_taxes']) { ?>
             <tr>
                 <td colspan="3" style="text-align: right; border-top: 2px solid #000000;"><?= lang('Sales.sub_total') ?></td>

@@ -2,10 +2,16 @@
 
 namespace Tests;
 
+use App\Database\Migrations\Migration_sale_discount;
 use App\Database\Migrations\Migration_sale_lbp_total;
+use App\Libraries\Sale_lib;
+use App\Libraries\Tax_lib;
 use App\Models\Item;
 use App\Models\Reports\Detailed_sales;
+use App\Models\Reports\Summary_items;
+use App\Models\Reports\Summary_payments;
 use App\Models\Reports\Summary_sales;
+use App\Models\Reports\Summary_taxes;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
@@ -13,6 +19,7 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20260926000000_sale_lbp_total.php';
+require_once APPPATH . 'Database/Migrations/20261212020001_sale_discount.php';
 
 /**
  * Covers the saved pound total through the migration, the sale model and the sales summary report.
@@ -34,6 +41,7 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        helper('currency');
 
         try {
             $this->database = Database::connect('tests');
@@ -46,6 +54,7 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
 
         // A failing migration must fail the test, not skip it.
         $this->migration()->up();
+        $this->saleDiscountMigration()->up();
     }
 
     /**
@@ -55,9 +64,10 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     {
         if ($this->database !== null) {
             $this->migration()->up();
+            $this->saleDiscountMigration()->up();
             $this->removeFixture();
 
-            foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
                 $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
             }
         }
@@ -91,6 +101,179 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
         $this->database->resetDataCache();
         $this->assertTrue($this->database->fieldExists('lbp_total', 'sales'));
         $this->assertTrue($this->database->fieldExists('lbp_exchange_rate', 'sales'));
+    }
+
+    /**
+     * Adds, removes, and restores the discount columns without changing existing sale and line data.
+     */
+    public function testSaleDiscountMigrationIsIdempotentAndKeepsOldSales(): void
+    {
+        $active_sales  = $this->database->table('sales')->where('sale_discount IS NOT NULL')->countAllResults();
+        $active_shares = $this->database->table('sales_items')->where('sale_discount_share !=', 0)->countAllResults();
+        if ($active_sales > 0 || $active_shares > 0) {
+            $this->markTestSkipped('Rolling back would remove saved whole-sale discounts in this database.');
+        }
+
+        $sales_before = $this->database->query('SELECT sale_id, sale_time, sale_status, sale_type, lbp_total, lbp_exchange_rate FROM ' . $this->database->prefixTable('sales') . ' ORDER BY sale_id')->getResultArray();
+        $items_before = $this->database->query('SELECT sale_id, item_id, line, quantity_purchased, discount, discount_type, item_unit_price FROM ' . $this->database->prefixTable('sales_items') . ' ORDER BY sale_id, line')->getResultArray();
+
+        try {
+            $this->saleDiscountMigration()->up();
+            $this->saleDiscountMigration()->down();
+            $this->saleDiscountMigration()->down();
+            $this->database->resetDataCache();
+            $this->assertFalse($this->database->fieldExists('sale_discount', 'sales'));
+            $this->assertFalse($this->database->fieldExists('sale_discount_type', 'sales'));
+            $this->assertFalse($this->database->fieldExists('sale_discount_share', 'sales_items'));
+            $this->saleDiscountMigration()->up();
+            $this->saleDiscountMigration()->up();
+            $this->database->resetDataCache();
+            $this->assertTrue($this->database->fieldExists('sale_discount', 'sales'));
+            $this->assertTrue($this->database->fieldExists('sale_discount_type', 'sales'));
+            $this->assertTrue($this->database->fieldExists('sale_discount_share', 'sales_items'));
+        } finally {
+            $this->saleDiscountMigration()->up();
+            $this->database->resetDataCache();
+        }
+
+        $this->assertSame($sales_before, $this->database->query('SELECT sale_id, sale_time, sale_status, sale_type, lbp_total, lbp_exchange_rate FROM ' . $this->database->prefixTable('sales') . ' ORDER BY sale_id')->getResultArray());
+        $this->assertSame($items_before, $this->database->query('SELECT sale_id, item_id, line, quantity_purchased, discount, discount_type, item_unit_price FROM ' . $this->database->prefixTable('sales_items') . ' ORDER BY sale_id, line')->getResultArray());
+    }
+
+    /**
+     * Stores a whole-sale share once, then returns the same sale and a fractional part with matching LL totals.
+     */
+    public function testSavedDiscountIsUsedForSaleReportsAndFullAndPartialReturns(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1], 81000, 90000.0, '10.00', PERCENT, ['0.10']);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_ONE);
+
+        $sale_row = $this->getSaleRow($sale_id);
+        $item_row = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+        $info     = (new Sale())->get_info($sale_id)->getRowArray();
+
+        $this->assertSame('10.00', (string) $sale_row['sale_discount']);
+        $this->assertSame((string) PERCENT, (string) $sale_row['sale_discount_type']);
+        $this->assertSame('0.10', (string) $item_row['sale_discount_share']);
+        $this->assertSame('0.90', number_format((float) $info['amount_due'], 2, '.', ''));
+
+        $summary = new Summary_sales();
+        $inputs  = $this->reportInputs(self::REPORT_DAY_ONE, self::REPORT_DAY_ONE, 'complete');
+        $row     = $summary->getData($inputs)[0];
+        $this->assertSame(0.9, (float) $row['total']);
+        $this->assertSame(0.4, (float) $row['profit']);
+
+        $item_row = (new Summary_items())->getData($inputs)[0];
+        $this->assertSame(0.9, (float) $item_row['total']);
+        $this->assertSame(0.4, (float) $item_row['profit']);
+
+        $tax_rows = (new Summary_taxes())->getData($inputs);
+        $this->assertSame(0.9, round(array_sum(array_map(static fn (array $tax_row): float => (float) $tax_row['total'], $tax_rows)), 2));
+
+        $payment_rows = (new Summary_payments())->getData($inputs);
+        $sale_row     = array_values(array_filter($payment_rows, static fn (array $payment_row): bool => $payment_row['trans_group'] === lang('Reports.trans_sales')))[0];
+        $this->assertSame(0.9, (float) $sale_row['trans_amount']);
+
+        $detailed = new Detailed_sales();
+        $detailed->create($inputs + ['definition_ids' => []]);
+        $detail_row = $detailed->getDataBySaleId($sale_id);
+        $this->assertSame(0.9, (float) $detail_row['total']);
+        $this->assertSame(0.4, (float) $detail_row['profit']);
+
+        $sale_library     = new Sale_lib();
+        $previous_bcscale = bcscale();
+        bcscale(8);
+
+        try {
+            $sale_library->set_mode('return');
+            $sale_library->return_entire_sale('POS ' . $sale_id);
+            $return_cart  = $sale_library->get_cart();
+            $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+            $return_lbp   = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000')['total'];
+
+            $this->assertSame('-0.90', number_format((float) $sale_library->get_subtotal(true), 2, '.', ''));
+            $this->assertSame(-81000, $return_lbp);
+
+            $sale_library->edit_item('1', '', '', '-0.5', '0', (string) PERCENT, '1.00');
+            $partial_cart  = $sale_library->get_cart();
+            $partial_taxes = (new Tax_lib())->get_taxes($partial_cart);
+            $partial_lbp   = get_lbp_cart_totals($partial_cart, $partial_taxes[1], '90000')['total'];
+
+            $this->assertSame('-0.05', $partial_cart[1]['sale_discount_share']);
+            $this->assertSame(-40000, $partial_lbp);
+        } finally {
+            bcscale($previous_bcscale);
+            $sale_library->clear_all();
+        }
+    }
+
+    /**
+     * A fixed per-item discount applies once per unit in the TVA report, matching the saved sale total.
+     */
+    public function testFixedPerItemDiscountMultipliesByQuantityInTaxReport(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [3], 270000, 90000.0, null, null, [], '0.10', FIXED);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_TWO);
+
+        $sale_info = (new Sale())->get_info($sale_id)->getRowArray();
+        $tax_rows  = (new Summary_taxes())->getData($this->reportInputs(self::REPORT_DAY_TWO, self::REPORT_DAY_TWO, 'complete'));
+
+        $this->assertSame(2.7, (float) $sale_info['amount_due']);
+        $this->assertSame(2.7, round(array_sum(array_map(static fn (array $row): float => (float) $row['total'], $tax_rows)), 2));
+    }
+
+    /**
+     * The TVA report adds the tax on top of a line that has both discounts: (3 x 0.90 - 0.20) + 10%.
+     */
+    public function testTaxReportTotalIncludesTaxAfterBothDiscounts(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [3], 248000, 90000.0, '18000.00', FIXED, ['0.20'], '0.10', FIXED);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_TWO);
+        $line = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+        $this->database->table('sales_items_taxes')->where('sale_id', $sale_id)->delete();
+        $this->database->table('sales_items_taxes')->insert([
+            'sale_id'         => $sale_id,
+            'item_id'         => $line['item_id'],
+            'line'            => $line['line'],
+            'name'            => 'TVA',
+            'percent'         => '10.0000',
+            'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+            'rounding_code'   => 1,
+            'item_tax_amount' => '0.2500',
+        ]);
+
+        $tax_rows = (new Summary_taxes())->getData($this->reportInputs(self::REPORT_DAY_TWO, self::REPORT_DAY_TWO, 'complete'));
+        $tax_row  = array_values(array_filter($tax_rows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
+
+        $this->assertSame([2.5, 0.25, 2.75], [(float) $tax_row['subtotal'], (float) $tax_row['tax'], (float) $tax_row['total']]);
+    }
+
+    /**
+     * A full fixed-LL return at the saved rate is the exact opposite of the completed sale.
+     */
+    public function testFullFixedLbpReturnMatchesSavedSaleTotals(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1], 80000, 90000.0, '10000.00', FIXED, ['0.11']);
+
+        $sale_info      = (new Sale())->get_info($sale_id)->getRowArray();
+        $sale_library   = new Sale_lib();
+        $previous_scale = bcscale();
+        bcscale(8);
+
+        try {
+            $sale_library->set_mode('return');
+            $sale_library->return_entire_sale('POS ' . $sale_id);
+            $return_cart  = $sale_library->get_cart();
+            $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+            $return_lbp   = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000')['total'];
+
+            $this->assertSame('0.89', number_format((float) $sale_info['amount_due'], 2, '.', ''));
+            $this->assertSame('-0.89', number_format((float) $sale_library->get_subtotal(true), 2, '.', ''));
+            $this->assertSame(-80000, $return_lbp);
+        } finally {
+            bcscale($previous_scale);
+            $sale_library->clear_all();
+        }
     }
 
     /**
@@ -214,12 +397,17 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
         return new Migration_sale_lbp_total(Database::forge('tests'));
     }
 
+    private function saleDiscountMigration(): Migration_sale_discount
+    {
+        return new Migration_sale_discount(Database::forge('tests'));
+    }
+
     /**
      * Saves a sale with one cart line per quantity and remembers it for cleanup.
      *
      * @param list<int> $quantities Quantity of each cart line; negative for a return.
      */
-    private function saveSale(int $sale_id, int $status, int $sale_type, array $quantities, ?int $lbp_total = null, ?float $lbp_rate = null): int
+    private function saveSale(int $sale_id, int $status, int $sale_type, array $quantities, ?int $lbp_total = null, ?float $lbp_rate = null, ?string $sale_discount = null, ?int $sale_discount_type = null, array $sale_discount_shares = [], string $item_discount = '0.00', int $item_discount_type = PERCENT): int
     {
         $fixture     = $this->getFixture();
         $sale_status = (string) $status;
@@ -227,17 +415,18 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
 
         foreach ($quantities as $index => $quantity) {
             $items[] = [
-                'item_id'       => $fixture['item_id'],
-                'line'          => $index + 1,
-                'description'   => 'Pound total fixture',
-                'serialnumber'  => '',
-                'quantity'      => $quantity,
-                'discount'      => '0.00',
-                'discount_type' => PERCENT,
-                'cost_price'    => '0.50',
-                'price'         => '1.00',
-                'item_location' => $fixture['location_id'],
-                'print_option'  => PRINT_YES,
+                'item_id'             => $fixture['item_id'],
+                'line'                => $index + 1,
+                'description'         => 'Pound total fixture',
+                'serialnumber'        => '',
+                'quantity'            => $quantity,
+                'discount'            => $item_discount,
+                'discount_type'       => $item_discount_type,
+                'sale_discount_share' => $sale_discount_shares[$index] ?? '0.00',
+                'cost_price'          => '0.50',
+                'price'               => '1.00',
+                'item_location'       => $fixture['location_id'],
+                'print_option'        => PRINT_YES,
             ];
         }
 
@@ -258,6 +447,8 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
             $taxes,
             $lbp_total,
             $lbp_rate,
+            $sale_discount,
+            $sale_discount_type,
         );
 
         $this->assertGreaterThan(0, $saved_id);

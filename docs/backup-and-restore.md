@@ -126,7 +126,7 @@ docker compose --env-file "$OSPOS_DATA_DIR/ospos.conf" -f docker-compose.yml -f 
 
 ### Pin or roll back the client image
 
-Set `OSPOS_IMAGE_TAG` to `develop-<sha>` in the shell or `ospos.conf` to pin a specific build when using the manual Compose commands.
+Set `OSPOS_IMAGE_TAG` to `<branch>-<sha>` in the shell or `ospos.conf` to pin a specific build when using the manual Compose commands, for example `develop-<sha>` or `mislmani-<sha>`.
 
 On Windows, set `$env:OSPOS_IMAGE_TAG = 'develop-<sha>'` in PowerShell; on Linux, run `export OSPOS_IMAGE_TAG=develop-<sha>`.
 
@@ -160,7 +160,7 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
 An older rollback record without an archive checksum is accepted after validation, and rollback saves the calculated checksum only after its archive, commit, and image checks pass.
 
@@ -168,7 +168,7 @@ Rollback records the source image ID and repository digest; after pulling an upd
 
 If rollback records neither image ID nor digest, update requires `--allow-unknown-image` and the exact typed phrase `ALLOW UNKNOWN IMAGE`; `--yes` does not bypass this check.
 
-Keep this repository checkout on the same `develop` commit as the image tag because a fresh database is seeded from the checkout's tracked `tables.sql` and `constraints.sql` files.
+Keep this repository checkout on the branch the shop follows because a fresh database is seeded from the checkout's tracked `tables.sql` and `constraints.sql` files.
 
 ### Client backups and moves
 

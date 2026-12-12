@@ -6,6 +6,8 @@ repo_root=$PWD
 repo_name=$(basename -- "$repo_root")
 project_name=${COMPOSE_PROJECT_NAME:-$repo_name}
 platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 yes_flag=0 allow_unknown_image_flag=0
+installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
+install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
 backup_destination='' backup_archive='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
@@ -34,6 +36,8 @@ Usage: ./shop <target> [KEY=value ...] [--yes] [--allow-unknown-image]
 Targets:
   check            Check Docker, tools, drive format, and the app port.
   install          Set up the client folder, start the shop, and show manual steps.
+                   Use BRANCH=<name> for a first install; OSPOS_BRANCH in ospos.conf
+                   records the branch each shop computer follows.
   update           Back up the shop, pull the app image, and update code.
                    Use --allow-unknown-image only when rollback saved no image ID or digest.
   rollback         Restore the backup and version saved by the last update.
@@ -47,6 +51,35 @@ Targets:
   unlock           Clear a lock after reviewing its owner and typing a confirmation phrase.
   schedule-backup  Schedule or remove Windows backups; Linux prints the cron line.
 HELP
+}
+# Validate a branch name before using it as a Git ref or Docker image tag.
+validate_branch_name() {
+    local setting=$1 value=$2
+    [[ $value =~ ^[a-z0-9][a-z0-9._-]{0,99}$ && $value != *..* && $value != *. && $value != *.lock ]] \
+        || fail "$setting must be a safe branch name (lowercase letters, numbers, dots, underscores, and hyphens)."
+    [[ $value != rollback && $value != update-source ]] \
+        || fail "$setting cannot be the reserved image tag $value."
+    if type -P git >/dev/null 2>&1; then
+        git check-ref-format --branch "$value" >/dev/null 2>&1 \
+            || fail "$setting is not a valid Git branch name."
+    fi
+}
+# Validate the branch selected in ospos.conf only when a command needs to use it.
+validate_wanted_branch() {
+    validate_branch_name OSPOS_BRANCH "$wanted_branch"
+}
+# Choose the app tag for the version currently installed on this shop.
+select_image_tag() {
+    image_tag=$installed_branch
+    (( rollback_active == 0 )) || image_tag=rollback
+}
+# Refuse to run shop code that does not match its installed database branch.
+refuse_branch_mismatch() {
+    (( rollback_active == 0 )) || return 0
+    validate_wanted_branch
+    if [[ $wanted_branch != "$installed_branch" ]]; then
+        refuse_without_changes "OSPOS_BRANCH changed from $installed_branch to $wanted_branch. Run ./shop update to switch, or set OSPOS_BRANCH=$installed_branch to keep this branch." './shop update'
+    fi
 }
 # Detect the supported host platform.
 detect_platform() {
@@ -94,10 +127,21 @@ read_config_value() {
         fail "The config file must contain one value for $key."
     fi
 }
-# Read the HTTP port and backup folder from the client settings.
+# Read the requested branch, installed branch, HTTP port, and backup folder.
 read_client_settings() {
     local port_number
     [[ -n $data_dir ]] || fail 'The client data directory is not set.'
+    wanted_branch=develop
+    read_config_value "$data_dir/ospos.conf" OSPOS_BRANCH optional
+    if (( config_matches == 1 )) && [[ -n $config_value ]]; then
+        wanted_branch=$config_value
+    fi
+    installed_branch=develop
+    if [[ -f $data_dir/installed-branch.conf ]]; then
+        read_config_value "$data_dir/installed-branch.conf" INSTALLED_BRANCH required
+        installed_branch=$config_value
+        validate_branch_name INSTALLED_BRANCH "$installed_branch"
+    fi
     read_config_value "$data_dir/ospos.conf" OSPOS_HTTP_PORT optional
     if (( config_matches == 1 )); then
         [[ $config_value =~ ^[0-9]{1,5}$ ]] || fail 'OSPOS_HTTP_PORT must be a number from 1 to 65535.'
@@ -119,6 +163,27 @@ read_client_settings() {
         backup_destination="$data_dir/backups"
     fi
 }
+# Save a non-develop installed branch atomically, or remove the record for develop.
+write_installed_branch() {
+    local branch=$1 temporary
+    if [[ $branch == develop ]]; then
+        [[ -e $data_dir/installed-branch.conf ]] || { installed_branch=develop; return 0; }
+        rm -f -- "$data_dir/installed-branch.conf" || fail 'Could not reset the installed branch record.'
+        installed_branch=develop
+        return 0
+    else
+        [[ $branch != "$installed_branch" ]] || return 0
+        temporary=$(mktemp "$data_dir/installed-branch.conf.XXXXXX") \
+            || fail 'Could not create a temporary installed branch record.'
+        if ! printf 'INSTALLED_BRANCH=%s\n' "$branch" > "$temporary"; then
+            rm -f -- "$temporary"
+            fail 'Could not write the installed branch record.'
+        fi
+        mv -f -- "$temporary" "$data_dir/installed-branch.conf" \
+            || fail 'Could not save the installed branch record.'
+    fi
+    installed_branch=$branch
+}
 # Load the rollback record without executing it.
 read_rollback_config() {
     local file="$data_dir/rollback.conf"
@@ -134,6 +199,9 @@ read_rollback_config() {
     rollback_from_commit=''
     rollback_from_digest=''
     rollback_from_image_id=''
+    rollback_branch=develop
+    update_branch=develop
+    rollback_from_branch=develop
     [[ -f $file ]] || return 0
     read_config_value "$file" ROLLBACK_COMMIT required
     rollback_commit=$config_value
@@ -152,11 +220,20 @@ read_rollback_config() {
     read_config_value "$file" ROLLBACK_ACTIVE required
     [[ $config_value == 0 || $config_value == 1 ]] || fail 'ROLLBACK_ACTIVE must be 0 or 1.'
     rollback_active=$config_value
+    read_config_value "$file" ROLLBACK_BRANCH optional
+    if (( config_matches == 1 )); then rollback_branch=$config_value; fi
+    validate_branch_name ROLLBACK_BRANCH "$rollback_branch"
     read_config_value "$file" UPDATE_PENDING optional
     if (( config_matches == 1 )); then
         [[ $config_value == 0 || $config_value == 1 ]] || fail 'UPDATE_PENDING must be 0 or 1.'
         update_pending=$config_value
     fi
+    read_config_value "$file" UPDATE_BRANCH optional
+    if (( config_matches == 1 )); then update_branch=$config_value; fi
+    validate_branch_name UPDATE_BRANCH "$update_branch"
+    read_config_value "$file" ROLLBACK_FROM_BRANCH optional
+    if (( config_matches == 1 )); then rollback_from_branch=$config_value; fi
+    validate_branch_name ROLLBACK_FROM_BRANCH "$rollback_from_branch"
     read_config_value "$file" ROLLBACK_FROM_COMMIT optional
     rollback_from_commit=$config_value
     [[ -z $rollback_from_commit || $rollback_from_commit =~ ^[a-fA-F0-9]{40,64}$ ]] \
@@ -175,8 +252,8 @@ read_rollback_config() {
 write_rollback_config() {
     local commit=$1 archive=$2 saved_date=$3 image=$4 active=$5 pending=$6 temporary
     temporary=$(mktemp "$data_dir/rollback.conf.XXXXXX") || fail 'Could not create a temporary rollback record.'
-    if ! printf 'ROLLBACK_COMMIT=%s\nROLLBACK_ARCHIVE=%s\nROLLBACK_ARCHIVE_SHA256=%s\nROLLBACK_DATE=%s\nROLLBACK_IMAGE=%s\nROLLBACK_ACTIVE=%s\nUPDATE_PENDING=%s\nROLLBACK_FROM_COMMIT=%s\nROLLBACK_FROM_DIGEST=%s\nROLLBACK_FROM_IMAGE_ID=%s\n' \
-        "$commit" "$archive" "$rollback_archive_sha256" "$saved_date" "$image" "$active" "$pending" \
+    if ! printf 'ROLLBACK_COMMIT=%s\nROLLBACK_ARCHIVE=%s\nROLLBACK_ARCHIVE_SHA256=%s\nROLLBACK_DATE=%s\nROLLBACK_IMAGE=%s\nROLLBACK_ACTIVE=%s\nROLLBACK_BRANCH=%s\nUPDATE_PENDING=%s\nUPDATE_BRANCH=%s\nROLLBACK_FROM_BRANCH=%s\nROLLBACK_FROM_COMMIT=%s\nROLLBACK_FROM_DIGEST=%s\nROLLBACK_FROM_IMAGE_ID=%s\n' \
+        "$commit" "$archive" "$rollback_archive_sha256" "$saved_date" "$image" "$active" "$rollback_branch" "$pending" "$update_branch" "$rollback_from_branch" \
         "$rollback_from_commit" "$rollback_from_digest" "$rollback_from_image_id" > "$temporary"; then
         rm -f -- "$temporary"
         fail 'Could not write the rollback record.'
@@ -445,19 +522,20 @@ rollback_checkout_is_saved_commit() {
 }
 # Print the safe recovery commands for the current state.
 recovery_advice() {
-    local lock_directory="${data_dir:-}/.shop-command.lock"
-    local command='' switch_to_develop=0
+    local lock_directory="${data_dir:-}/.shop-command.lock" recovery_branch
+    local command='' switch_to_saved_source=0
     (( recovery_advice_printed == 0 )) || return 0
     if [[ -d $lock_directory ]] && (( shop_lock_acquired == 0 )); then
         command='./shop unlock'
     elif [[ -e ${data_dir:-}/rollback.unfinished ]]; then
         if (( rollback_checkout_succeeded == 1 )); then
-            switch_to_develop=1
+            switch_to_saved_source=1
         elif [[ $target == status ]] && rollback_checkout_is_saved_commit; then
-            switch_to_develop=1
+            switch_to_saved_source=1
         fi
-        if (( switch_to_develop == 1 )); then
-            printf 'Recovery command: git switch develop\nRecovery command: git pull --ff-only origin develop\nRecovery command: ./shop rollback\n'
+        if (( switch_to_saved_source == 1 )); then
+            recovery_branch=$rollback_from_branch
+            printf 'Recovery command: git switch %s\nRecovery command: git pull --ff-only origin %s\nRecovery command: ./shop rollback\n' "$recovery_branch" "$recovery_branch"
             recovery_advice_printed=1
             return 0
         fi
@@ -831,7 +909,7 @@ print_cron_line() {
 }
 # Lock setup and the full install, refusing to start after an unfinished restore.
 run_install() {
-    local schedule_exists=0 check_status=0 client_entry
+    local schedule_exists=0 check_status=0 client_entry existing_client=0 checkout_branch image_reference moving_digest fixed_digest image_commit
     local client_entries=()
     acquire_shop_lock
     read_rollback_config
@@ -839,9 +917,41 @@ run_install() {
     refuse_unfinished_restore
     read_client_settings
     refuse_incomplete_update_start
+    if (( install_branch_arg_set == 1 )); then validate_branch_name BRANCH "$install_branch_arg"; fi
+    if [[ -f $data_dir/ospos.conf ]]; then
+        existing_client=1
+        validate_wanted_branch
+        if (( install_branch_arg_set == 1 )) && [[ $install_branch_arg != "$wanted_branch" ]]; then
+            refuse_without_changes "BRANCH=$install_branch_arg does not match OSPOS_BRANCH=$wanted_branch in the existing client folder. Edit OSPOS_BRANCH in $data_dir/ospos.conf, then run ./shop update." './shop update'
+        fi
+        refuse_branch_mismatch
+        install_branch_arg=$wanted_branch
+    else
+        if (( install_branch_arg_set == 0 )); then install_branch_arg=$wanted_branch; fi
+        validate_branch_name BRANCH "$install_branch_arg"
+        checkout_branch=$(git branch --show-current 2>/dev/null || true)
+        if [[ $install_branch_arg != develop && $checkout_branch != "$install_branch_arg" ]]; then
+            refuse_without_changes "First install for $install_branch_arg requires this checkout on that branch. Run git switch $install_branch_arg, then ./shop install BRANCH=$install_branch_arg." "git switch $install_branch_arg"
+        fi
+        if [[ $install_branch_arg == develop && -n $checkout_branch && $checkout_branch != develop ]]; then
+            printf 'Warning: this checkout is on %s, but the shop will use the develop image.\n' "$checkout_branch"
+        fi
+        wanted_branch=$install_branch_arg
+    fi
+    image_tag=$install_branch_arg
     run_check || check_status=$?
     (( check_status != 1 )) || fail 'One or more required checks are missing.'
-    if [[ -f $data_dir/ospos.conf ]]; then
+    if (( existing_client == 0 )) && [[ $install_branch_arg != develop ]]; then
+        image_reference="hassanshamseddine/osposlb:$install_branch_arg"
+        moving_digest=$(docker buildx imagetools inspect "$image_reference" --format '{{json .Manifest.Digest}}') \
+            || refuse_without_changes "No published app image was found for branch $install_branch_arg, or Docker Hub could not be reached." './shop check'
+        # The new database is seeded from this checkout, so the image must be its build. Merges of docs/ and chore/ branches publish nothing.
+        image_commit=$(git log --first-parent --format='%H %s' | awk '!/^[0-9a-f]+ Merge pull request #[0-9]+ from [^ \/]+\/(docs|chore)\// && !found { print $1; found = 1 }')
+        fixed_digest=$(docker buildx imagetools inspect "$image_reference-${image_commit:0:7}" --format '{{json .Manifest.Digest}}' 2>/dev/null || true)
+        [[ -n $fixed_digest && $fixed_digest == "$moving_digest" ]] \
+            || refuse_without_changes "The published image for $install_branch_arg does not match this checkout. If git pull reports no new code, the image is still being built; try again in a few minutes." "git pull --ff-only origin $install_branch_arg"
+    fi
+    if (( existing_client == 1 )); then
         printf 'Client folder already exists; skipping setup.\n'
     else
         shopt -s dotglob nullglob
@@ -852,19 +962,27 @@ run_install() {
             fail "Client folder exists without ospos.conf; check that it is empty and delete it: $data_dir"
         done
         run_launcher setup-client --data-directory "$data_dir" --locked-directory
+        write_installed_branch "$install_branch_arg"
+        if [[ $install_branch_arg != develop ]]; then
+            {
+                printf '\n# Branch this shop computer follows. Edit this line, then run ./shop update.\n'
+                printf 'OSPOS_BRANCH=%s\n' "$install_branch_arg"
+            } >> "$data_dir/ospos.conf" || fail 'Could not save OSPOS_BRANCH in the client settings.'
+        fi
     fi
     read_client_settings
     if (( check_status == 3 )); then
         fail "HTTP port $http_port is in use. Set OSPOS_HTTP_PORT to a free port in $data_dir/ospos.conf, then run ./shop install again."
     fi
-    if docker image inspect hassanshamseddine/osposlb:develop >/dev/null 2>&1 \
+    select_image_tag
+    if docker image inspect "hassanshamseddine/osposlb:$image_tag" >/dev/null 2>&1 \
         && docker image inspect mariadb:10.5 >/dev/null 2>&1; then
         printf 'The shop and database images are already present; skipping their first pull.\n'
     else
         run_compose pull
     fi
     read_rollback_config
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    select_image_tag
     run_compose up -d --pull never
     wait_for_app
     if [[ $platform == windows ]]; then
@@ -985,26 +1103,32 @@ save_rollback_point() {
 }
 # Capture the app image that is running before an update pulls a new image.
 capture_update_source_image() {
-    local container image_reference
+    local container image_reference selected_image_tag=$image_tag
     container=$(project_ospos_container)
     if [[ -n $container ]]; then
         update_source_image_id=$(docker inspect --format '{{.Image}}' "$container") \
             || fail 'Could not read the running app image ID before the pull.'
     else
-        image_reference=hassanshamseddine/osposlb:develop
-        (( rollback_active == 0 )) || image_reference=hassanshamseddine/osposlb:rollback
+        select_image_tag
+        image_reference="hassanshamseddine/osposlb:$image_tag"
         update_source_image_id=$(docker image inspect --format '{{.Id}}' "$image_reference") \
             || fail 'The current app image is missing and no app container is running.'
+        image_tag=$selected_image_tag
     fi
     [[ $update_source_image_id =~ ^sha256:[a-fA-F0-9]{64}$ ]] \
         || fail 'Docker returned an invalid running app image ID.'
 }
-# Compare the local develop image digest with the remote image digest.
+# Compare the local selected image digest with the remote image digest.
 check_image_update() {
-    local local_references local_reference local_matches_remote=0
-    local_references=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' hassanshamseddine/osposlb:develop 2>/dev/null || true)
-    remote_image_digest=$(docker buildx imagetools inspect hassanshamseddine/osposlb:develop --format '{{json .Manifest.Digest}}') \
-        || fail 'Could not read the remote develop image digest.'
+    local local_references local_reference local_matches_remote=0 image_reference
+    image_reference="hassanshamseddine/osposlb:$wanted_branch"
+    local_references=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_reference" 2>/dev/null || true)
+    if ! remote_image_digest=$(docker buildx imagetools inspect "$image_reference" --format '{{json .Manifest.Digest}}'); then
+        if [[ $wanted_branch == develop && $installed_branch == develop ]]; then
+            fail 'Could not read the remote develop image digest.'
+        fi
+        refuse_without_changes "No published app image was found for branch $wanted_branch, or Docker Hub could not be reached." './shop status'
+    fi
     remote_image_digest=${remote_image_digest//\"/}
     [[ $remote_image_digest =~ ^sha256:[a-fA-F0-9]{64}$ ]] || fail 'Docker returned an invalid remote image digest.'
     while IFS= read -r local_reference; do
@@ -1024,10 +1148,19 @@ check_image_update() {
 # Refuse partial-restore state, then download the app image, back up the shop, and switch code safely.
 run_update() {
     local branch new_code image_changed=0 commit archive image_id pulled_image_id keep_rollback=0 marker_exists=0
-    local unknown_rollback_source=0
+    local unknown_rollback_source=0 switching=0 source_commit remote_ref local_ref candidate fixed_digest source_contains=0
+    local fixed_reference found_matching_image=0 fetch_refspec target_branch
     read_rollback_config
     refuse_unfinished_restore
     require_archive_tools
+    validate_wanted_branch
+    # Keep one target for the whole run, even if ospos.conf is edited meanwhile.
+    target_branch=$wanted_branch
+    if (( update_pending == 1 )) && [[ $update_branch != "$target_branch" ]]; then
+        refuse_without_changes "An update to $update_branch is pending, but OSPOS_BRANCH is now $target_branch. The database may already have been changed by $update_branch; run ./shop rollback before changing the setting." './shop rollback'
+    fi
+    [[ $target_branch == "$installed_branch" ]] || switching=1
+    image_tag=$target_branch
     check_clean_worktree 'Update'
     refuse_unfinished_rollback
     if (( update_pending == 1 )); then
@@ -1036,11 +1169,43 @@ run_update() {
     fi
     [[ ! -e $data_dir/update.in-progress ]] || marker_exists=1
     branch=$(git branch --show-current)
-    if [[ $branch != develop && $rollback_active != 1 && $update_pending != 1 ]]; then
-        fail "Update requires the develop branch; current branch is ${branch:-detached HEAD}."
+    if (( rollback_active == 0 && update_pending == 0 )); then
+        if (( switching == 0 )) && [[ $branch != "$installed_branch" ]]; then
+            fail "Update requires the $installed_branch branch; current branch is ${branch:-detached HEAD}."
+        elif (( switching == 1 )) && [[ $branch != "$installed_branch" && $branch != "$target_branch" ]]; then
+            fail "Branch switch requires the $installed_branch or $target_branch branch; current branch is ${branch:-detached HEAD}."
+        fi
     fi
-    git fetch origin develop
-    new_code=$(git log --oneline HEAD..origin/develop)
+    remote_ref="refs/remotes/origin/$target_branch"
+    if (( switching == 1 )) || [[ $target_branch != develop ]]; then
+        fetch_refspec="+refs/heads/$target_branch:$remote_ref"
+        if ! git fetch origin "$fetch_refspec"; then
+            refuse_without_changes "Could not fetch branch $target_branch from origin." './shop update'
+        fi
+    elif ! git fetch origin "$target_branch"; then
+        refuse_without_changes "Could not fetch branch $target_branch from origin." './shop update'
+    fi
+    git rev-parse --verify "$remote_ref^{commit}" >/dev/null 2>&1 \
+        || refuse_without_changes "Branch $target_branch was not found on origin." './shop update'
+    if (( update_pending == 1 || rollback_active == 1 )); then
+        source_commit=$rollback_commit
+    elif (( switching == 1 )) && [[ $branch == "$target_branch" ]]; then
+        source_commit=$(git rev-parse --verify "refs/heads/$installed_branch^{commit}" 2>/dev/null) \
+            || refuse_without_changes "The local $installed_branch branch is missing, so the shop's running version cannot be identified safely." './shop status'
+    else
+        source_commit=$(git rev-parse HEAD) || fail 'Could not identify the commit currently used by the shop.'
+    fi
+    [[ $source_commit =~ ^[a-fA-F0-9]{40,64}$ ]] || fail 'Could not identify the commit currently used by the shop.'
+    if (( switching == 1 )); then
+        if ! git merge-base --is-ancestor "$source_commit" "$remote_ref"; then
+            refuse_without_changes "Branch $target_branch does not contain this shop's version yet, so its database may be newer than that code. Wait for the branch merge before switching." './shop update'
+        fi
+        local_ref="refs/heads/$target_branch"
+        if git show-ref --verify --quiet "$local_ref" && ! git merge-base --is-ancestor "$local_ref" "$remote_ref"; then
+            refuse_without_changes "The local $target_branch branch is ahead of origin/$target_branch, so a fast-forward update would fail." './shop update'
+        fi
+    fi
+    new_code=$(git log --oneline "$source_commit..$remote_ref")
     if [[ -n $new_code ]]; then
         printf 'New code:\n%s\n' "$new_code"
     else
@@ -1048,6 +1213,27 @@ run_update() {
     fi
     if check_image_update; then
         image_changed=1
+    fi
+    if (( switching == 1 )); then
+        while IFS= read -r candidate; do
+            if ! git merge-base --is-ancestor "$source_commit" "$candidate"; then
+                break
+            fi
+            source_contains=1
+            fixed_reference="hassanshamseddine/osposlb:$target_branch-${candidate:0:7}"
+            fixed_digest=$(docker buildx imagetools inspect "$fixed_reference" --format '{{json .Manifest.Digest}}' 2>/dev/null || true)
+            fixed_digest=${fixed_digest//\"/}
+            if [[ $fixed_digest == "$remote_image_digest" ]]; then
+                found_matching_image=1
+                break
+            fi
+        done < <(git rev-list --first-parent "$remote_ref")
+        if (( source_contains == 0 )); then
+            refuse_without_changes "Branch $target_branch does not contain this shop's version yet, so its database may be newer than that code. Wait for the branch merge before switching." './shop update'
+        fi
+        if (( found_matching_image == 0 )); then
+            refuse_without_changes "The published image for $target_branch does not contain this shop's version yet. Try again in a few minutes." './shop update'
+        fi
     fi
     if (( rollback_active == 1 )); then
         if [[ -n $rollback_from_digest ]]; then
@@ -1068,7 +1254,7 @@ run_update() {
     if [[ -n $new_code && $image_changed == 0 ]]; then
         printf 'Warning: the image may not be published yet because the build takes a few minutes.\n'
     fi
-    if [[ -z $new_code && $image_changed == 0 && $rollback_active != 1 && $update_pending != 1 && $marker_exists == 0 ]]; then
+    if [[ -z $new_code && $image_changed == 0 && $switching == 0 && $rollback_active != 1 && $update_pending != 1 && $marker_exists == 0 ]]; then
         printf 'Already up to date.\n'
         return 0
     fi
@@ -1080,7 +1266,7 @@ run_update() {
     prepare_update_marker
     run_compose pull ospos
     if (( rollback_active == 1 )) && [[ -n $rollback_from_image_id ]]; then
-        pulled_image_id=$(docker image inspect --format '{{.Id}}' hassanshamseddine/osposlb:develop) || fail 'Could not read the downloaded app image ID.'
+        pulled_image_id=$(docker image inspect --format '{{.Id}}' "hassanshamseddine/osposlb:$target_branch") || fail 'Could not read the downloaded app image ID.'
         if [[ $pulled_image_id == "$rollback_from_image_id" ]]; then
             rm -f -- "$data_dir/update.in-progress" || fail 'The downloaded app image matches the image that was rolled back, and its update marker could not be cleared.'
             refuse_without_changes "The downloaded app image ID matches the image that was rolled back ($rollback_from_image_id). Update is blocked until the published app image changes." './shop start'
@@ -1090,33 +1276,45 @@ run_update() {
     archive=$backup_archive
     if (( keep_rollback == 1 )); then
         printf 'Earlier rollback point is kept.\n'
+        update_branch=$target_branch
         write_rollback_config "$rollback_commit" "$rollback_archive" "$rollback_date" "$rollback_image" "$rollback_active" 1
     else
-        commit=$(git rev-parse HEAD)
+        rollback_branch=$installed_branch
+        update_branch=$target_branch
+        commit=$source_commit
         save_rollback_point "$commit" "$archive" "$update_source_image_id"
     fi
     update_pending=1
-    if [[ -z $branch ]]; then
-        git switch develop
+    if [[ $branch != "$target_branch" ]]; then
+        if ! git show-ref --verify --quiet "refs/heads/$target_branch"; then
+            git switch --no-track -c "$target_branch" "$remote_ref"
+        else
+            # Move a stale local branch first, so the checkout never lands on an old ./shop that cannot switch branches.
+            if (( switching == 1 )); then git branch --no-track -f "$target_branch" "$remote_ref"; fi
+            git switch "$target_branch"
+        fi
     fi
-    git pull --ff-only origin develop
-    image_tag=develop
+    git pull --ff-only origin "$target_branch"
+    image_tag=$target_branch
     update_checkout_ready=1
     run_compose up -d --pull never
     update_checkout_ready=0
     read_client_settings
     wait_for_app
+    write_installed_branch "$target_branch"
     rm -f -- "$data_dir/update.in-progress" || fail 'The app is running, but the update marker could not be cleared.'
     rollback_from_commit=''
     rollback_from_digest=''
     rollback_from_image_id=''
+    rollback_from_branch=develop
+    update_branch=develop
     write_rollback_config "$rollback_commit" "$rollback_archive" "$rollback_date" "$rollback_image" 0 0
     rollback_active=0
     update_pending=0
     printf 'Updated to commit: '
     git log -1 --oneline
-    image_id=$(docker image inspect --format '{{.Id}}' hassanshamseddine/osposlb:develop)
-    printf 'Develop image ID: %s\n' "$image_id"
+    image_id=$(docker image inspect --format '{{.Id}}' "hassanshamseddine/osposlb:$target_branch")
+    if [[ $target_branch == develop ]]; then printf 'Develop image ID: %s\n' "$image_id"; else printf '%s image ID: %s\n' "$target_branch" "$image_id"; fi
 }
 # Mark rollback before changing state, restore with the current checkout, and clear the marker only after the app answers.
 run_rollback() {
@@ -1133,7 +1331,11 @@ run_rollback() {
     printf 'This will stop the app, restore the saved database and uploads, and check out the saved commit.\n'
     printf 'Every sale and change made after %s will be lost.\n' "$rollback_date"
     confirm_action 'This rollback will replace the current shop data and code.'
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    if [[ ! -e $data_dir/rollback.unfinished || -z $rollback_from_commit ]]; then
+        if (( update_pending == 1 )); then rollback_from_branch=$update_branch; else rollback_from_branch=$installed_branch; fi
+    fi
+    select_image_tag
+    if (( rollback_active == 0 )); then image_tag=$rollback_from_branch; fi
     if [[ ! -e $data_dir/rollback.unfinished || -z $rollback_from_commit ]]; then
         source_commit=$(git rev-parse HEAD) || fail 'Could not read the current commit before rollback.'
         source_container=$(project_ospos_container)
@@ -1174,6 +1376,7 @@ run_rollback() {
     run_marked_restore "$archive_copy" 1
     git checkout --detach "$rollback_commit"
     rollback_checkout_succeeded=1
+    write_installed_branch "$rollback_branch"
     write_rollback_config "$rollback_commit" "$rollback_archive" "$rollback_date" "$rollback_image" 1 0
     rollback_active=1
     update_pending=0
@@ -1183,22 +1386,35 @@ run_rollback() {
     run_compose up -d --pull never
     wait_for_app
     rm -f -- "$data_dir/rollback.unfinished"
-    printf 'Rollback is active. Run ./shop update to return to the latest version.\n'
+    if [[ $wanted_branch == "$rollback_branch" ]]; then
+        printf 'Rollback is active. Run ./shop update to return to the latest version.\n'
+        return 0
+    fi
+    printf 'Rollback is active. The shop is back on %s while OSPOS_BRANCH says %s.\nTo stay on %s, set OSPOS_BRANCH=%s in ospos.conf.\n' \
+        "$rollback_branch" "$wanted_branch" "$rollback_branch" "$rollback_branch"
+    # A subshell keeps a bad setting from failing a finished rollback; never print it inside a command.
+    if (validate_wanted_branch) >/dev/null 2>&1; then
+        # The saved version may hold an older ./shop that cannot switch branches.
+        printf 'To try %s again after a new image is published, run these first:\ngit switch %s\ngit pull --ff-only origin %s\n./shop update\n' \
+            "$wanted_branch" "$wanted_branch" "$wanted_branch"
+    fi
 }
 # Start the app only when no update, rollback, or restore needs recovery, then check the page.
 run_start() {
     read_rollback_config
     refuse_unfinished_restore
     refuse_unfinished_rollback
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    refuse_incomplete_update_start
     read_client_settings
+    refuse_branch_mismatch
+    select_image_tag
     run_compose up -d --pull never
     wait_for_app
 }
 # Stop the Compose services without deleting their data volumes.
 run_stop() {
     read_rollback_config
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    select_image_tag
     printf 'This will stop the shop containers and keep the database and uploads volumes.\n'
     run_compose down
 }
@@ -1206,11 +1422,18 @@ run_stop() {
 run_status() {
     local container image_id image_created commit branch task_result task_command task_status=0
     read_rollback_config
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    select_image_tag
     run_compose ps
     commit=$(git log -1 --oneline)
     branch=$(git branch --show-current)
     printf 'Git: %s (%s)\n' "$commit" "${branch:-detached HEAD}"
+    if [[ $installed_branch != develop || $wanted_branch != develop ]]; then
+        if [[ $installed_branch == "$wanted_branch" ]]; then
+            printf 'Following branch: %s\n' "$installed_branch"
+        else
+            printf 'Following branch: %s\nWanted branch: %s\n' "$installed_branch" "$wanted_branch"
+        fi
+    fi
     container=$(project_ospos_container)
     if [[ -n $container ]]; then
         image_id=$(docker inspect --format '{{.Image}}' "$container")
@@ -1351,6 +1574,7 @@ run_restore() {
         fi
         refuse_without_changes 'Restore is refused while an update is unfinished.' "$recovery_command"
     fi
+    refuse_branch_mismatch
     require_archive_tools
     [[ -n $archive_value ]] || fail 'restore needs ARCHIVE=<file>.'
     if [[ $archive_value == */* || $archive_value == *\\* ]]; then
@@ -1363,7 +1587,7 @@ run_restore() {
     printf 'This will replace the shop database and uploads with the contents of %s.\n' "$archive_path"
     confirm_action 'This restore will replace current shop data.'
     restore_started=$SECONDS
-    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+    select_image_tag
     run_compose stop ospos
     run_compose up -d --pull never mysql
     if run_marked_restore "$archive_path"; then
@@ -1415,6 +1639,10 @@ parse_arguments() {
                         [[ $value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || fail 'TIME must use HH:MM.'
                         time_value=$value ;;
                     REMOVE) [[ $target == schedule-backup && $value == 1 ]] || fail 'REMOVE=1 is only valid for schedule-backup.'; remove_flag=1 ;;
+                    BRANCH)
+                        [[ $target == install ]] || fail 'BRANCH is only valid for install.'
+                        install_branch_arg=$value
+                        install_branch_arg_set=1 ;;
                     ARCHIVE) [[ $target == restore ]] || fail 'ARCHIVE is only valid for restore.'; archive_value=$value ;;
                     LINES) [[ $target == logs && $value =~ ^[1-9][0-9]*$ ]] || fail 'LINES is only valid for logs and must be positive.'; lines_value=$value ;;
                     *) fail "Unknown setting: $key" ;;
@@ -1457,7 +1685,7 @@ main() {
                 stop) run_stop ;;
                 logs)
                     read_rollback_config
-                    if (( rollback_active == 1 )); then image_tag=rollback; else image_tag=develop; fi
+                    select_image_tag
                     run_compose logs --tail "$lines_value"
                     ;;
                 backup) run_backup ;;

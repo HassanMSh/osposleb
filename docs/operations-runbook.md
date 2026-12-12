@@ -167,15 +167,28 @@ After the restore, open Settings and check that item pictures show.
 
 ## Update and rollback
 
+`OSPOS_BRANCH` in `ospos.conf` is the branch this computer wants to follow. If the line is missing or empty, it follows `develop`. `installed-branch.conf` records the branch the shop is running. `./shop status` shows both when they differ.
+
+To make a first switch to `mislmani` from an older checkout, get the updated shop command from that branch, then edit the setting and update:
+
+```bash
+git switch mislmani
+git pull --ff-only origin mislmani
+# Set OSPOS_BRANCH=mislmani in ospos.conf
+./shop update
+```
+
+To switch back to `develop`, wait until `mislmani` has been merged into `develop` and its image has been published. Set `OSPOS_BRANCH=develop` in `ospos.conf`, then run `./shop update`. The update backs up first and keeps the shop's sales and settings.
+
+The shop uses the moving `<branch>` image tag. Published builds also have fixed `<branch>-<short sha>` tags. A switch is refused until the new branch and its moving image include the shop's current version.
+
 Before `./shop update`, stop sales at the register; it downloads only the app image while the old app is still running, then takes the backup used for rollback.
 
 Update never downloads or changes the database image.
 
 After the backup, update switches the checkout and starts the new app image.
 
-The update checks Docker Hub with `docker buildx imagetools inspect` to see whether the `develop` image changed.
-
-The shop image uses the moving `develop` tag; `./shop` sets `OSPOS_IMAGE_TAG` itself.
+The update checks Docker Hub with `docker buildx imagetools inspect` to see whether the selected branch image changed. `./shop` sets `OSPOS_IMAGE_TAG` itself.
 
 The container applies pending database migrations when it starts.
 
@@ -207,7 +220,7 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
 A second completed rollback is refused until a new update saves a fresh point.
 

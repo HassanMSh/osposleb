@@ -3,8 +3,10 @@
  * @var array       $config
  * @var string|null $sale_discount_value
  * @var int|null    $sale_discount_type
- * @var string      $sale_discount_share_total
+ * @var string      $sale_discount_dollar_total
  * @var int         $sale_discount_lbp_reduction
+ * @var string      $sale_discount_before_total
+ * @var int         $lbp_total
  * @var bool        $give_discount
  * @var bool        $allow_edit
  * @var string      $controller_name
@@ -20,9 +22,16 @@ if ($discount_is_active) {
 <?php if ($discount_is_active) { ?>
     <table class="sales_table_100" id="whole_sale_discount_summary">
         <tr>
+            <th style="width: 55%;"><?= lang('Sales.total_before_sale_discount') ?></th>
+            <th style="width: 45%; text-align: right;">
+                <span dir="ltr"><?= to_currency($sale_discount_before_total) ?></span>
+                <small dir="ltr"><?= esc(format_lbp($lbp_total + $sale_discount_lbp_reduction)) ?></small>
+            </th>
+        </tr>
+        <tr>
             <th style="width: 55%;"><?= lang('Sales.sale_discount') ?> (<?= esc($discount_label) ?>)</th>
             <th style="width: 45%; text-align: right;">
-                <span dir="ltr"><?= to_currency(bcmul($sale_discount_share_total, '-1', 2)) ?></span>
+                <span dir="ltr"><?= to_currency(bcmul($sale_discount_dollar_total, '-1', 2)) ?></span>
                 <small class="text-muted" dir="ltr"><?= esc(format_lbp(-$sale_discount_lbp_reduction)) ?></small>
             </th>
         </tr>

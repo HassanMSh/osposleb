@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
+use App\Libraries\Tax_lib;
 use app\Libraries\Token_lib;
 use App\Models\Customer;
 use App\Models\Employee;
@@ -175,6 +176,27 @@ final class TillPermissionControllerTest extends CIUnitTestCase
             'shop',
         );
         $sale_library->expects($this->once())->method('set_sale_discount')->with('10.00', PERCENT);
+        $sale_library->expects($this->once())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    public function testFixedLbpDiscountCanUseExcludedTvaInTheFinalTotal(): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'line' => 1, 'quantity' => '1', 'price' => '10.00', 'discounted_total' => '10.00']];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => '950000', 'sale_discount_type' => (string) FIXED],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+        );
+        $tax_lib = $this->createMock(Tax_lib::class);
+        $tax_lib->method('get_taxes')->willReturn([
+            [['tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'sale_tax_amount' => '1.10']],
+            [['line' => 1, 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'item_tax_amount' => '1.10', 'name' => 'VAT', 'percent' => '11']],
+        ]);
+        $this->setControllerProperty($controller, 'tax_lib', $tax_lib);
+        $sale_library->expects($this->once())->method('set_sale_discount')->with('950000.00', FIXED);
         $sale_library->expects($this->once())->method('empty_payments');
 
         $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
@@ -540,12 +562,15 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $grants[$permission_id] ?? false);
         $item = $this->createMock(Item::class);
         $item->method('get_info')->willReturn((object) ['name' => 'Test item', 'expiry_date' => null, 'reminder_date' => null]);
+        $tax_lib = $this->createMock(Tax_lib::class);
+        $tax_lib->method('get_taxes')->willReturn([[], []]);
 
         $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'session', session());
         $this->setControllerProperty($controller, 'sale_lib', $sale_library);
         $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'item', $item);
+        $this->setControllerProperty($controller, 'tax_lib', $tax_lib);
         $this->setControllerProperty($controller, 'config', array_merge(config(OSPOS::class)->settings, [
             'till_layout'         => $layout,
             'dateformat'          => 'Y-m-d',

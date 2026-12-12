@@ -208,6 +208,49 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * A fixed per-item discount applies once per unit in the TVA report, matching the saved sale total.
+     */
+    public function testFixedPerItemDiscountMultipliesByQuantityInTaxReport(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [3], 270000, 90000.0, null, null, [], '0.10', FIXED);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_TWO);
+
+        $sale_info = (new Sale())->get_info($sale_id)->getRowArray();
+        $tax_rows  = (new Summary_taxes())->getData($this->reportInputs(self::REPORT_DAY_TWO, self::REPORT_DAY_TWO, 'complete'));
+
+        $this->assertSame(2.7, (float) $sale_info['amount_due']);
+        $this->assertSame(2.7, round(array_sum(array_map(static fn (array $row): float => (float) $row['total'], $tax_rows)), 2));
+    }
+
+    /**
+     * A full fixed-LL return at the saved rate is the exact opposite of the completed sale.
+     */
+    public function testFullFixedLbpReturnMatchesSavedSaleTotals(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1], 80000, 90000.0, '10000.00', FIXED, ['0.11']);
+
+        $sale_info      = (new Sale())->get_info($sale_id)->getRowArray();
+        $sale_library   = new Sale_lib();
+        $previous_scale = bcscale();
+        bcscale(8);
+
+        try {
+            $sale_library->set_mode('return');
+            $sale_library->return_entire_sale('POS ' . $sale_id);
+            $return_cart  = $sale_library->get_cart();
+            $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+            $return_lbp   = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000')['total'];
+
+            $this->assertSame('0.89', number_format((float) $sale_info['amount_due'], 2, '.', ''));
+            $this->assertSame('-0.89', number_format((float) $sale_library->get_subtotal(true), 2, '.', ''));
+            $this->assertSame(-80000, $return_lbp);
+        } finally {
+            bcscale($previous_scale);
+            $sale_library->clear_all();
+        }
+    }
+
+    /**
      * Saves the pound total and rate of a completed sale and clears them when the row is saved as suspended.
      */
     public function testSaveWritesAndClearsPoundValues(): void
@@ -338,7 +381,7 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
      *
      * @param list<int> $quantities Quantity of each cart line; negative for a return.
      */
-    private function saveSale(int $sale_id, int $status, int $sale_type, array $quantities, ?int $lbp_total = null, ?float $lbp_rate = null, ?string $sale_discount = null, ?int $sale_discount_type = null, array $sale_discount_shares = []): int
+    private function saveSale(int $sale_id, int $status, int $sale_type, array $quantities, ?int $lbp_total = null, ?float $lbp_rate = null, ?string $sale_discount = null, ?int $sale_discount_type = null, array $sale_discount_shares = [], string $item_discount = '0.00', int $item_discount_type = PERCENT): int
     {
         $fixture     = $this->getFixture();
         $sale_status = (string) $status;
@@ -351,8 +394,8 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
                 'description'         => 'Pound total fixture',
                 'serialnumber'        => '',
                 'quantity'            => $quantity,
-                'discount'            => '0.00',
-                'discount_type'       => PERCENT,
+                'discount'            => $item_discount,
+                'discount_type'       => $item_discount_type,
                 'sale_discount_share' => $sale_discount_shares[$index] ?? '0.00',
                 'cost_price'          => '0.50',
                 'price'               => '1.00',

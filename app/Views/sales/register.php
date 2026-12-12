@@ -29,6 +29,7 @@
  * @var string|null $sale_discount_value
  * @var int|null    $sale_discount_type
  * @var string      $sale_discount_share_total
+ * @var string      $sale_discount_dollar_total
  * @var int         $sale_discount_lbp_reduction
  * @var string      $comment
  * @var bool        $print_after_sale
@@ -342,7 +343,10 @@ if ($restaurant_till) {
                 'sale_discount_value'         => $sale_discount_value,
                 'sale_discount_type'          => $sale_discount_type,
                 'sale_discount_share_total'   => $sale_discount_share_total,
+                'sale_discount_dollar_total'  => $sale_discount_dollar_total,
                 'sale_discount_lbp_reduction' => $sale_discount_lbp_reduction,
+                'sale_discount_before_total'  => $sale_discount_before_total,
+                'lbp_total'                   => $lbp_total,
                 'give_discount'               => $give_discount,
                 'allow_edit'                  => $mode !== 'return',
                 'controller_name'             => $controller_name,

@@ -450,15 +450,10 @@ class Sales extends Secure_Controller
                 return;
             }
 
-            $items_total = '0.00';
-
-            foreach ($cart as $item) {
-                $line_total = (string) ($item['discounted_total'] ?? '0.00');
-                if (bccomp($line_total, '0', 8) > 0) {
-                    $items_total = bcadd($items_total, $line_total, 8);
-                }
-            }
-            if (bccomp(bcdiv($value, (string) $rate, 8), $items_total, 8) > 0) {
+            $tax_details = $this->tax_lib->get_taxes($cart);
+            $lbp_totals  = get_lbp_cart_totals($cart, $tax_details[1], $rate);
+            $items_total = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp'));
+            if (bccomp($value, (string) max(0, $items_total), 0) > 0) {
                 $this->reloadWithSaleDiscountError('sale_discount_lbp_invalid');
 
                 return;
@@ -1120,6 +1115,7 @@ class Sales extends Secure_Controller
         $data['sale_discount_type']          = $sale_discount_data['type'];
         $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
         $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0]);
         $data['payments']                    = $this->sale_lib->get_payments();
 
         // Completed sales keep the pound total the till showed and the rate used for it.
@@ -1145,6 +1141,7 @@ class Sales extends Secure_Controller
         } else {
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -1461,11 +1458,12 @@ class Sales extends Secure_Controller
         $data['lbp_rate']                    = $lbp_values['rate'];
         $data['lbp_totals']                  = $lbp_values['lbp_totals'];
         $data['lbp_total']                   = $lbp_values['total'];
-        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details((string) $lbp_values['rate']);
         $data['sale_discount_value']         = $sale_discount_data['value'];
         $data['sale_discount_type']          = $sale_discount_data['type'];
         $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
         $data['sale_discount_lbp_reduction'] = (int) ($lbp_values['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0], $sale_id);
         $data['taxes']                       = $this->sale->get_sales_taxes($sale_id);
         $data['discount']                    = $this->sale_lib->get_discount();
         $sale_timestamp                      = strtotime($sale_info['sale_time']);
@@ -1495,6 +1493,7 @@ class Sales extends Secure_Controller
             $data['total']      = $totals['total'];
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -1597,6 +1596,7 @@ class Sales extends Secure_Controller
         $data['sale_discount_type']          = $sale_discount_data['type'];
         $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
         $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0]);
         $data['payments']                    = $this->sale_lib->get_payments();
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
@@ -1631,6 +1631,7 @@ class Sales extends Secure_Controller
             $data['total']      = $totals['total'];
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -1953,6 +1954,50 @@ class Sales extends Secure_Controller
     private function hasSalesPermission(string $permission_id): bool
     {
         return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Returns the signed whole-sale reduction including the excluded TVA it removes.
+     * The baseline tax rows are resolved by Tax_lib so saved receipts keep their saved rates.
+     */
+    private function saleDiscountDollarReduction(array $cart, array $taxes, int $sale_id = -1): string
+    {
+        $baseline_cart = $cart;
+        $share_total   = '0.00';
+
+        foreach ($baseline_cart as &$item) {
+            $share_total                 = bcadd($share_total, (string) ($item['sale_discount_share'] ?? '0.00'), 8);
+            $item['sale_discount_share'] = '0.00';
+        }
+        unset($item);
+
+        if (bccomp($share_total, '0', 8) === 0) {
+            return '0.00';
+        }
+
+        $baseline_taxes = $this->tax_lib->get_taxes($baseline_cart, $sale_id)[0];
+        $before_tax     = '0.00';
+        $after_tax      = '0.00';
+
+        foreach ($baseline_taxes as $tax) {
+            if (($tax['tax_type'] ?? null) === Tax_lib::TAX_TYPE_EXCLUDED) {
+                $before_tax = bcadd($before_tax, (string) $tax['sale_tax_amount'], 8);
+            }
+        }
+
+        foreach ($taxes as $tax) {
+            if (($tax['tax_type'] ?? null) === Tax_lib::TAX_TYPE_EXCLUDED) {
+                $after_tax = bcadd($after_tax, (string) $tax['sale_tax_amount'], 8);
+            }
+        }
+
+        $reduction = bcadd($share_total, bcsub($before_tax, $after_tax, 8), 8);
+        $decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        $increment = $decimals === 0 ? '0.5' : '0.' . str_repeat('0', $decimals) . '5';
+
+        return bccomp($reduction, '0', 8) < 0
+            ? bcsub($reduction, $increment, $decimals)
+            : bcadd($reduction, $increment, $decimals);
     }
 
     /**

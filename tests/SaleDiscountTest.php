@@ -5,6 +5,7 @@ namespace Tests;
 use App\Libraries\Sale_lib;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\OSPOS;
+use ReflectionMethod;
 
 /**
  * Covers whole-sale share allocation through the cart API without requiring seeded item fixtures.
@@ -67,6 +68,45 @@ final class SaleDiscountTest extends CIUnitTestCase
         $this->assertSame('0.67', $cart[1]['sale_discount_share']);
         $this->assertSame('0.33', $cart[2]['sale_discount_share']);
         $this->assertSame('1.00', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    public function testRoundDecimalStringRoundsTheThirdDecimalPlace(): void
+    {
+        $round = new ReflectionMethod(Sale_lib::class, 'round_decimal_string');
+
+        $this->assertSame('1.24', $round->invoke($this->sale_lib, '1.235', 2));
+        $this->assertSame('1.23', $round->invoke($this->sale_lib, '1.234', 2));
+    }
+
+    public function testPartialFixedLbpReturnUsesOriginalQuantityForItsDiscount(): void
+    {
+        $this->sale_lib->set_mode('return');
+        $this->sale_lib->set_return_sale_discount('10000.00', FIXED, '0.11', '90000.0000');
+        $this->sale_lib->set_cart([
+            1 => array_replace($this->line(1, '-5.00', '-0.06', true), [
+                'quantity'                        => '-0.5',
+                'sale_discount_original_quantity' => '1',
+                'sale_discount_original_share'    => '0.11',
+            ]),
+        ]);
+
+        $this->assertSame('5000.00', $this->sale_lib->get_sale_discount_details()['value']);
+    }
+
+    public function testFixedLbpDiscountDetailsKeepTheSavedRateOnReprint(): void
+    {
+        $this->sale_lib->set_mode('return');
+        $this->sale_lib->set_return_sale_discount('50000.00', FIXED, '0.45', '89500.0000');
+        $this->sale_lib->set_cart([
+            1 => array_replace($this->line(1, '-10.00', '-0.45', true), [
+                'quantity'                        => '-1',
+                'sale_discount_original_quantity' => '1',
+                'sale_discount_original_share'    => '0.45',
+            ]),
+        ]);
+
+        $this->assertSame('50279.00', $this->sale_lib->get_sale_discount_details()['value']);
+        $this->assertSame('50000.00', $this->sale_lib->get_sale_discount_details('89500.0000')['value']);
     }
 
     public function testFrozenShareDoesNotMoveWhenOtherLinesAreRecalculated(): void

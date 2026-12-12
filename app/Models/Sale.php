@@ -974,10 +974,10 @@ class Sale extends Model
     public function get_sale_discount_data(int $sale_id): array
     {
         $builder = $this->db->table('sales');
-        $builder->select('sale_discount, sale_discount_type');
+        $builder->select('sale_discount, sale_discount_type, lbp_exchange_rate');
         $builder->where('sale_id', $sale_id);
 
-        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null];
+        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null, 'lbp_exchange_rate' => null];
     }
 
     /**

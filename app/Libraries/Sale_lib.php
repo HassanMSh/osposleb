@@ -230,7 +230,7 @@ class Sale_lib
     /**
      * Return receipts keep the source discount for refund math while return mode clears the live discount.
      */
-    public function set_return_sale_discount(?string $value, ?int $type, ?string $original_share_total): void
+    public function set_return_sale_discount(?string $value, ?int $type, ?string $original_share_total, ?string $saved_rate = null): void
     {
         if ($value === null || $type === null) {
             $this->clear_return_sale_discount();
@@ -241,6 +241,7 @@ class Sale_lib
         $this->session->set('sales_return_sale_discount', $value);
         $this->session->set('sales_return_sale_discount_type', $type);
         $this->session->set('sales_return_sale_discount_share_total', $original_share_total ?? '0.00');
+        $this->session->set('sales_return_sale_discount_saved_rate', $saved_rate);
     }
 
     public function get_return_sale_discount(): ?array
@@ -256,6 +257,7 @@ class Sale_lib
             'value'       => $value,
             'type'        => (int) $type,
             'share_total' => (string) ($this->session->get('sales_return_sale_discount_share_total') ?? '0.00'),
+            'saved_rate'  => $this->session->get('sales_return_sale_discount_saved_rate'),
         ];
     }
 
@@ -264,6 +266,7 @@ class Sale_lib
         $this->session->remove('sales_return_sale_discount');
         $this->session->remove('sales_return_sale_discount_type');
         $this->session->remove('sales_return_sale_discount_share_total');
+        $this->session->remove('sales_return_sale_discount_saved_rate');
     }
 
     public function get_sale_discount_share_total(): string
@@ -280,17 +283,42 @@ class Sale_lib
     /**
      * Returns the whole-sale discount details used when saving or printing this cart.
      */
-    public function get_sale_discount_details(): array
+    public function get_sale_discount_details(?string $current_rate = null): array
     {
         $return_discount = $this->get_return_sale_discount();
         if ($return_discount !== null) {
             $value = $return_discount['value'];
             if ($return_discount['type'] === FIXED && bccomp($return_discount['share_total'], '0', 2) > 0) {
-                $returned_share = $this->absolute_decimal($this->get_sale_discount_share_total(), 2);
-                $value          = $this->round_decimal_string(
-                    bcdiv(bcmul($return_discount['value'], $returned_share, 8), $return_discount['share_total'], 8),
-                    2,
+                $returned_share = '0.00';
+
+                foreach ($this->get_cart() as $item) {
+                    if (empty($item['sale_discount_frozen'])) {
+                        continue;
+                    }
+                    $original_quantity = (string) ($item['sale_discount_original_quantity'] ?? '0');
+                    $original_share    = (string) ($item['sale_discount_original_share'] ?? '0.00');
+                    $quantity          = $this->absolute_decimal((string) ($item['quantity'] ?? '0'), 8);
+                    if (bccomp($original_quantity, '0', 8) > 0 && bccomp($original_share, '0', 2) > 0) {
+                        if (bccomp($quantity, $original_quantity, 8) > 0) {
+                            $quantity = $original_quantity;
+                        }
+                        $line_share = bcmul($original_share, bcdiv($quantity, $original_quantity, 8), 8);
+                    } else {
+                        $line_share = $this->absolute_decimal((string) ($item['sale_discount_share'] ?? '0.00'), 2);
+                    }
+                    $returned_share = bcadd($returned_share, $line_share, 8);
+                }
+                $active_rate = $current_rate ?? (string) ($this->config['lbp_exchange_rate'] ?? $return_discount['saved_rate']);
+                $rate_ratio  = is_numeric($return_discount['saved_rate'] ?? null) && bccomp((string) $return_discount['saved_rate'], '0', 8) > 0
+                    ? bcdiv($active_rate, (string) $return_discount['saved_rate'], 8)
+                    : '1';
+                $value = $this->round_decimal_string(
+                    bcmul(bcdiv(bcmul($return_discount['value'], $returned_share, 8), $return_discount['share_total'], 8), $rate_ratio, 8),
+                    0,
                 );
+                if (! str_contains($value, '.')) {
+                    $value .= '.00';
+                }
             }
 
             return [
@@ -313,16 +341,19 @@ class Sale_lib
      */
     private function recalculate_sale_discount_shares(array &$cart): void
     {
-        $shop_till       = Till_layout::get_layout($this->config) !== 'restaurant';
-        $discount        = $shop_till && ! $this->is_return_mode() ? $this->get_sale_discount() : null;
-        $type            = $shop_till && ! $this->is_return_mode() ? $this->get_sale_discount_type() : null;
+        $discount = $this->get_sale_discount();
+        $type     = $this->get_sale_discount_type();
+        if ($discount !== null && (Till_layout::get_layout($this->config) === 'restaurant' || $this->is_return_mode())) {
+            $discount = null;
+            $type     = null;
+        }
         $return_discount = $this->get_return_sale_discount();
 
         $eligible = [];
         $total    = '0.00';
 
         foreach ($cart as $key => &$item) {
-            unset($item['sale_discount_value'], $item['sale_discount_type'], $item['sale_discount_return_value'], $item['sale_discount_return_type'], $item['sale_discount_return_share_total']);
+            unset($item['sale_discount_value'], $item['sale_discount_type'], $item['sale_discount_return_value'], $item['sale_discount_return_type'], $item['sale_discount_return_share_total'], $item['sale_discount_return_saved_rate']);
             if ($discount !== null && $type !== null) {
                 $item['sale_discount_value'] = $discount;
                 $item['sale_discount_type']  = $type;
@@ -330,6 +361,7 @@ class Sale_lib
                 $item['sale_discount_return_value']       = $return_discount['value'];
                 $item['sale_discount_return_type']        = $return_discount['type'];
                 $item['sale_discount_return_share_total'] = $return_discount['share_total'];
+                $item['sale_discount_return_saved_rate']  = $return_discount['saved_rate'] ?? null;
             }
 
             if (! empty($item['sale_discount_frozen'])) {
@@ -349,20 +381,54 @@ class Sale_lib
             return;
         }
 
-        $decimals = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        // Shares are persisted as dollars with two decimals, so allocate cents even
+        // when the display currency is configured with fewer decimal places.
+        $decimals = 2;
+        $tax_data = ['amounts' => [], 'rates' => []];
+        $tax_lib  = null;
+
         if ($type === PERCENT) {
-            $pool = bcdiv(bcmul($total, $discount, 8), '100', 8);
+            $pool               = bcdiv(bcmul($total, $discount, 8), '100', 8);
+            $allocation_weights = $eligible;
         } else {
             $rate = $this->config['lbp_exchange_rate'] ?? null;
             if (! is_numeric($rate) || (float) $rate <= 0) {
                 return;
             }
-            $pool = bcdiv($discount, (string) $rate, 8);
+
+            // Tax_lib remains the sole source of item, default, exemption, and
+            // destination tax rates. Its internal Sale_lib only reads session state;
+            // it does not call set_cart(), so this lookup cannot recurse.
+            $tax_lib            = new Tax_lib();
+            $tax_cart           = $cart;
+            $baseline_tax_rows  = $tax_lib->get_taxes($tax_cart);
+            $cart               = $tax_cart;
+            $tax_data           = Tax_lib::get_excluded_tax_data_by_line($baseline_tax_rows[1]);
+            $pool               = bcdiv($discount, (string) $rate, 8);
+            $allocation_weights = [];
+
+            foreach ($eligible as $key => $line_total) {
+                $line_number = (string) ($cart[$key]['line'] ?? $key);
+                $gross_total = bcadd($line_total, (string) ($tax_data['amounts'][$line_number] ?? '0'), 8);
+                if (bccomp($gross_total, '0', 8) > 0) {
+                    $allocation_weights[$key] = $this->round_decimal_string($gross_total, 2);
+                }
+            }
         }
 
-        $pool = $this->round_decimal_string($pool, $decimals);
+        $pool         = $this->round_decimal_string($pool, $decimals);
+        $weight_total = '0.00';
+
+        foreach ($allocation_weights as $weight) {
+            $weight_total = bcadd($weight_total, (string) $weight, 2);
+        }
+        if (bccomp($pool, $weight_total, 2) > 0) {
+            $pool = $weight_total;
+        }
         if (bccomp($pool, $total, 8) > 0) {
-            $pool = $this->round_decimal_string($total, $decimals);
+            if ($type === PERCENT) {
+                $pool = $this->round_decimal_string($total, $decimals);
+            }
         }
 
         $scale       = 10 ** $decimals;
@@ -370,7 +436,7 @@ class Sale_lib
         $total_units = 0;
         $weights     = [];
 
-        foreach ($eligible as $key => $line_total) {
+        foreach ($allocation_weights as $key => $line_total) {
             $weight_units  = (int) bcmul($line_total, (string) $scale, 0);
             $weights[$key] = $weight_units;
             $total_units += $weight_units;
@@ -382,14 +448,15 @@ class Sale_lib
             return;
         }
 
-        $allocated  = 0;
-        $remainders = [];
+        $allocated           = 0;
+        $remainders          = [];
+        $share_units_by_line = [];
 
         foreach ($weights as $key => $weight_units) {
-            $numerator                         = bcmul((string) $pool_units, (string) $weight_units, 0);
-            $share_units                       = (int) bcdiv($numerator, (string) $total_units, 0);
-            $remainders[$key]                  = bcmod($numerator, (string) $total_units);
-            $cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($share_units, $decimals);
+            $numerator                 = bcmul((string) $pool_units, (string) $weight_units, 0);
+            $share_units               = (int) bcdiv($numerator, (string) $total_units, 0);
+            $remainders[$key]          = bcmod($numerator, (string) $total_units);
+            $share_units_by_line[$key] = $share_units;
             $allocated += $share_units;
         }
 
@@ -405,13 +472,127 @@ class Sale_lib
             if ($remainder_units <= 0) {
                 break;
             }
-            $current_units = (int) bcmul((string) $cart[$key]['sale_discount_share'], (string) $scale, 0);
-            if ($current_units >= $weights[$key]) {
+            if ($share_units_by_line[$key] >= $weights[$key]) {
                 continue;
             }
-            $cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($current_units + 1, $decimals);
+            $share_units_by_line[$key]++;
             $remainder_units--;
         }
+
+        foreach ($share_units_by_line as $key => $units) {
+            if ($type === FIXED) {
+                $line_number = (string) ($cart[$key]['line'] ?? $key);
+                $tax_rate    = (string) ($tax_data['rates'][$line_number] ?? '0');
+                $factor      = bcadd('1', bcdiv($tax_rate, '100', 8), 8);
+                $gross_share = $this->minor_units_to_decimal($units, 2);
+                $base_share  = $this->round_decimal_string(bcdiv($gross_share, $factor, 8), 2);
+                $max_share   = $this->round_decimal_string((string) ($eligible[$key] ?? '0'), 2);
+                if (bccomp($base_share, $max_share, 2) > 0) {
+                    $base_share = $max_share;
+                }
+                $cart[$key]['sale_discount_share'] = $base_share;
+            } else {
+                $cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($units, 2);
+            }
+        }
+
+        if ($type === FIXED && $tax_lib !== null) {
+            $this->align_fixed_discount_to_cent_total($cart, $eligible, $pool, $tax_lib, $baseline_tax_rows[0]);
+        }
+    }
+
+    /**
+     * Moves a deterministic share cent when per-group TVA rounding leaves a cent off the target.
+     * TVA rows always come from Tax_lib; if no cent adjustment reaches the target, its rounded TVA wins.
+     */
+    private function align_fixed_discount_to_cent_total(array &$cart, array $eligible, string $pool, Tax_lib $tax_lib, array $baseline_taxes): void
+    {
+        $baseline_cart = $cart;
+
+        foreach (array_keys($eligible) as $key) {
+            $baseline_cart[$key]['sale_discount_share'] = '0.00';
+        }
+        $baseline_total = $this->cart_total_from_tax_rows($baseline_cart, $baseline_taxes);
+        $target_total   = $this->round_decimal_string(bcsub($baseline_total, $pool, 8), 2);
+        $line_keys      = array_keys($eligible);
+        usort($line_keys, static fn ($left, $right): int => (int) ($cart[$left]['line'] ?? $left) <=> (int) ($cart[$right]['line'] ?? $right));
+        $current_total = $baseline_total;
+
+        for ($attempt = 0; $attempt < 100; $attempt++) {
+            $tax_cart      = $cart;
+            $tax_rows      = $tax_lib->get_taxes($tax_cart);
+            $current_total = $this->cart_total_from_tax_rows($tax_cart, $tax_rows[0]);
+            if (bccomp($current_total, $target_total, 2) === 0) {
+                $cart = $tax_cart;
+
+                return;
+            }
+
+            $increase_share = bccomp($current_total, $target_total, 2) > 0;
+            $best_cart      = null;
+            $best_distance  = null;
+
+            foreach ($line_keys as $key) {
+                $share_units = (int) bcmul((string) ($cart[$key]['sale_discount_share'] ?? '0.00'), '100', 0);
+                $line_units  = (int) bcmul($this->round_decimal_string((string) ($eligible[$key] ?? '0'), 2), '100', 0);
+                $next_units  = $share_units + ($increase_share ? 1 : -1);
+                if ($next_units < 0 || $next_units > $line_units) {
+                    continue;
+                }
+
+                $trial_cart                              = $cart;
+                $trial_cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($next_units, 2);
+                $trial_taxes                             = $tax_lib->get_taxes($trial_cart);
+                $trial_total                             = $this->cart_total_from_tax_rows($trial_cart, $trial_taxes[0]);
+                $distance                                = bccomp($trial_total, $target_total, 2) >= 0
+                    ? bcsub($trial_total, $target_total, 2)
+                    : bcsub($target_total, $trial_total, 2);
+
+                if (bccomp($distance, '0', 2) === 0) {
+                    $cart = $trial_cart;
+
+                    return;
+                }
+                if (bccomp($distance, $increase_share ? bcsub($current_total, $target_total, 2) : bcsub($target_total, $current_total, 2), 2) < 0
+                    && ($best_distance === null || bccomp($distance, $best_distance, 2) < 0)) {
+                    $best_distance = $distance;
+                    $best_cart     = $trial_cart;
+                }
+            }
+
+            if ($best_cart === null) {
+                return;
+            }
+
+            $cart = $best_cart;
+        }
+    }
+
+    /**
+     * Totals the line bases, shares, and excluded Tax_lib groups at currency precision.
+     */
+    private function cart_total_from_tax_rows(array $cart, array $taxes): string
+    {
+        $total = '0.00';
+
+        foreach ($cart as $item) {
+            $base = $this->get_item_total(
+                (string) $item['quantity'],
+                (string) $item['price'],
+                (string) $item['discount'],
+                (int) $item['discount_type'],
+                true,
+            );
+            $total = bcadd($total, bcsub($base, (string) ($item['sale_discount_share'] ?? '0.00'), 8), 8);
+        }
+
+        foreach ($taxes as $tax) {
+            if (($tax['tax_type'] ?? null) === Tax_lib::TAX_TYPE_EXCLUDED) {
+                $total = bcadd($total, (string) $tax['sale_tax_amount'], 8);
+            }
+        }
+
+        return $this->round_decimal_string($total, 2);
     }
 
     private function minor_units_to_decimal(int $units, int $decimals): string
@@ -1712,6 +1893,7 @@ class Sale_lib
             $discount_data['sale_discount'] ?? null,
             isset($discount_data['sale_discount_type']) ? (int) $discount_data['sale_discount_type'] : null,
             $original_share_total,
+            isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null,
         );
 
         foreach ($rows as $row) {
@@ -1770,7 +1952,7 @@ class Sale_lib
         }
 
         if ($is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
-            $this->set_return_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type'], $this->absolute_decimal($saved_share_total, 2));
+            $this->set_return_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type'], $this->absolute_decimal($saved_share_total, 2), isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null);
         }
 
         foreach ($rows as $row) {

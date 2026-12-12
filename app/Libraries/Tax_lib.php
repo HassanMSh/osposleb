@@ -35,6 +35,39 @@ class Tax_lib
     private Tax_jurisdiction $tax_jurisdiction;
     private array $config;
 
+    /**
+     * Collects the excluded tax amounts and rates already resolved by this library.
+     * Currency display and discount allocation consume the same rows as the sale tax
+     * calculation, so they cannot drift from item, default, exemption, or saved rates.
+     *
+     * @return array{amounts: array<string, string>, rates: array<string, string>}
+     */
+    public static function get_excluded_tax_data_by_line(array $item_taxes): array
+    {
+        $amounts = [];
+        $rates   = [];
+        $seen    = [];
+
+        foreach ($item_taxes as $tax) {
+            if (($tax['tax_type'] ?? null) !== self::TAX_TYPE_EXCLUDED) {
+                continue;
+            }
+
+            $line           = (string) ($tax['line'] ?? '');
+            $amounts[$line] = bcadd($amounts[$line] ?? '0', (string) ($tax['item_tax_amount'] ?? '0'), 8);
+            $rate_key       = $line . ':' . (string) ($tax['name'] ?? '') . ':' . (string) ($tax['percent'] ?? '0') . ':' . (string) ($tax['cascade_sequence'] ?? '0') . ':' . (string) ($tax['jurisdiction_id'] ?? '') . ':' . (string) ($tax['tax_category_id'] ?? '');
+
+            if (isset($seen[$rate_key])) {
+                continue;
+            }
+
+            $seen[$rate_key] = true;
+            $rates[$line]    = bcadd($rates[$line] ?? '0', (string) ($tax['percent'] ?? '0'), 8);
+        }
+
+        return ['amounts' => $amounts, 'rates' => $rates];
+    }
+
     public function __construct()
     {
         $this->sale_lib = new Sale_lib();

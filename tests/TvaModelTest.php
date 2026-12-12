@@ -343,6 +343,40 @@ final class TvaModelTest extends CIUnitTestCase
     }
 
     /**
+     * A typed LL amount comes off the VAT-included total and Tax_lib recalculates TVA on the reduced base.
+     */
+    public function testFixedLbpDiscountReducesFinalAmountIncludingExcludedTva(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '11', 'tax_included' => false],
+            [1 => ['taxable' => 1]],
+        );
+        $cart                           = [$this->makeCartLine(1, 10.00)];
+        $cart[0]['sale_discount_share'] = '0.45';
+        $cart[0]['sale_discount_value'] = '50000.00';
+        $cart[0]['sale_discount_type']  = FIXED;
+
+        $details = $taxLib->get_taxes($cart);
+        $total   = bcadd(bcsub('10.00', '0.45', 2), (string) $this->firstTax($details)['sale_tax_amount'], 2);
+        $lbp     = get_lbp_cart_totals($cart, $details[1], '100000');
+
+        $this->assertSame(1.05, (float) $this->firstTax($details)['sale_tax_amount']);
+        $this->assertSame('10.60', $total);
+        $this->assertSame(1_060_000, $lbp['total']);
+        $this->assertSame(50_000, $lbp['sale_discount_reduction_lbp']);
+
+        $fully_discounted                           = [$this->makeCartLine(1, 10.00)];
+        $fully_discounted[0]['sale_discount_share'] = '10.00';
+        $fully_discounted[0]['sale_discount_value'] = '1110000.00';
+        $fully_discounted[0]['sale_discount_type']  = FIXED;
+        $full_details                               = $taxLib->get_taxes($fully_discounted);
+        $full_lbp                                   = get_lbp_cart_totals($fully_discounted, $full_details[1], '100000');
+
+        $this->assertSame(0.0, (float) array_sum(array_column($full_details[0], 'sale_tax_amount')));
+        $this->assertSame(0, $full_lbp['total']);
+    }
+
+    /**
      * The migration contains the one-query untaxed-item preservation update.
      */
     public function testMigrationPreservesCurrentlyUntaxedItems(): void

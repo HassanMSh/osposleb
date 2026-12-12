@@ -108,6 +108,108 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
+     * Percentage reductions use the rounded line pounds shown on the till, not raw dollars times the rate.
+     */
+    public function testPercentDiscountUsesShownLinePounds(): void
+    {
+        $cart = [
+            1 => [
+                'line'                => 1,
+                'price'               => '0.28',
+                'quantity'            => '100',
+                'discounted_total'    => '28.00',
+                'sale_discount_value' => '20.1',
+                'sale_discount_type'  => PERCENT,
+            ],
+        ];
+
+        $totals = get_lbp_cart_totals($cart, [], '89500');
+
+        $this->assertSame(2_500_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(503_000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(1_997_000, $totals['total']);
+    }
+
+    /**
+     * A full fixed-LL return scales the saved LL discount to today's rate while preserving its dollar value.
+     */
+    public function testFixedLbpReturnScalesDiscountToCurrentRate(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'price'                            => '-10.00',
+                'quantity'                         => '-1',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.45',
+                'sale_discount_frozen'             => true,
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.45',
+                'sale_discount_return_saved_rate'  => '100000.0000',
+            ],
+        ];
+        $item_taxes = [[
+            'line'            => 1,
+            'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+            'item_tax_amount' => '-1.05',
+            'name'            => 'VAT',
+            'percent'         => '11',
+        ]];
+
+        $totals = get_lbp_cart_totals($cart, $item_taxes, '110000');
+
+        $this->assertSame(-1_221_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(-55_000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(-1_166_000, $totals['total']);
+    }
+
+    public function testFixedLbpReturnUsesWholePoundsWhenRateScalingIsNotAThousand(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-1',
+                'price'                            => '-10.00',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.45',
+                'sale_discount_frozen'             => true,
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.45',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+            ],
+        ];
+
+        $reduction = get_sale_discount_lbp_reduction($cart, [], '90000', [], -1_000_000)['reduction'];
+
+        $this->assertSame(-50_279, $reduction);
+    }
+
+    public function testFractionalFixedLbpReturnProratesByOriginalQuantity(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-0.5',
+                'discounted_total'                 => '-5.00',
+                'sale_discount_share'              => '-0.06',
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.11',
+                'sale_discount_return_value'       => '10000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.11',
+                'sale_discount_return_saved_rate'  => '90000.0000',
+            ],
+        ];
+
+        $reduction = get_sale_discount_lbp_reduction($cart, [], '90000', [], -100_000)['reduction'];
+
+        $this->assertSame(-5_000, $reduction);
+    }
+
+    /**
      * Keeps stored dollars on unchanged input and converts new pound entries to cents.
      */
     public function testPostedPoundsPreserveStoredPricesAndConvertNewValues(): void

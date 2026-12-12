@@ -686,6 +686,9 @@ class Employee extends Person
             ->where('permissions.module_id', $permission_id)
             ->groupEnd()
             ->groupEnd();
+        if ($permission_id === 'sales') {
+            $builder->whereNotIn('grants.permission_id', ['sales_return_items', 'sales_give_discount']);
+        }
         $builder->where('grants.person_id', $person_id);
         $result_count = $builder->get()->getNumRows();
 
@@ -704,6 +707,9 @@ class Employee extends Person
         $builder = $this->db->table('permissions');
         $builder->like('permission_id', $permission_id . '_', 'after');
         $builder->where('module_id', $permission_id);
+        if ($permission_id === 'sales') {
+            $builder->whereNotIn('permission_id', ['sales_return_items', 'sales_give_discount']);
+        }
 
         return $builder->get()->getNumRows() == 0;    // TODO: ===
     }

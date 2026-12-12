@@ -1,0 +1,487 @@
+<?php
+
+namespace Tests;
+
+use App\Controllers\Sales as SalesController;
+use App\Libraries\Sale_lib;
+use app\Libraries\Token_lib;
+use App\Models\Customer;
+use App\Models\Employee;
+use App\Models\Item;
+use App\Models\Item_kit;
+use App\Models\Sale;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\UserAgent;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
+use Config\OSPOS;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
+use ReflectionException;
+use RuntimeException;
+
+/**
+ * Covers server-side till permission refusals before the cart or payments change.
+ *
+ * @internal
+ */
+final class TillPermissionControllerTest extends CIUnitTestCase
+{
+    /**
+     * Clears permission-related session values used by the controller fixtures.
+     */
+    protected function tearDown(): void
+    {
+        foreach (['person_id', 'sale_id', 'sales_cart', 'sales_mode', 'sale_type', 'sales_payments', 'sales_location', 'dinner_table'] as $key) {
+            session()->remove($key);
+        }
+
+        parent::tearDown();
+    }
+
+    /**
+     * Refuses attempts to enter return mode without changing register state in either layout.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testReturnModeRequestIsRefusedWithoutChangingRegisterState(string $layout): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']];
+        $payments                                       = ['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '2', 'cash_adjustment' => 0]];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['mode' => 'return'],
+            $cart,
+            ['sales_return_items' => false],
+            $layout,
+        );
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->expects($this->never())->method('set_mode');
+        $sale_library->expects($this->never())->method('set_sale_type');
+        $sale_library->expects($this->never())->method('clear_restaurant_target_line');
+        $sale_library->expects($this->never())->method('empty_payments');
+        session()->set('sales_mode', 'sale');
+        session()->set('sale_type', SALE_TYPE_QUOTE);
+        session()->set('dinner_table', 4);
+        session()->set('sales_location', 3);
+        session()->set('sales_payments', $payments);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postChangeMode');
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertSame('sale', session()->get('sales_mode'));
+        $this->assertSame(SALE_TYPE_QUOTE, session()->get('sale_type'));
+        $this->assertSame(4, session()->get('dinner_table'));
+        $this->assertSame(3, session()->get('sales_location'));
+        $this->assertSame($payments, session()->get('sales_payments'));
+    }
+
+    /**
+     * Accepts the same return-mode request when the employee has return permission.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testReturnModeRequestSucceedsWithPermission(string $layout): void
+    {
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['mode' => 'return'],
+            [],
+            ['sales_return_items' => true],
+            $layout,
+        );
+        $sale_library->method('get_mode')->willReturnCallback(static fn (): string => session()->get('sales_mode'));
+        $sale_library->method('set_mode')->willReturnCallback(static function (string $mode): void {
+            session()->set('sales_mode', $mode);
+        });
+        $sale_library->method('set_sale_type')->willReturnCallback(static function (int $sale_type): void {
+            session()->set('sale_type', $sale_type);
+        });
+        $sale_library->method('empty_payments')->willReturnCallback(static function (): void {
+            session()->remove('sales_payments');
+        });
+        session()->set('sales_mode', 'sale');
+        session()->set('sale_type', SALE_TYPE_POS);
+        session()->set('sales_payments', ['Cash' => ['payment_amount' => '1']]);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postChangeMode');
+
+        $this->assertSame('return', session()->get('sales_mode'));
+        $this->assertSame(SALE_TYPE_RETURN, session()->get('sale_type'));
+        $this->assertNull(session()->get('sales_payments'));
+    }
+
+    /**
+     * Refuses receipt and item additions while a stored return mode lacks permission.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testAddInReturnModeDoesNotReturnReceiptOrChangeCart(string $layout): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['item' => 'POS 12'],
+            $cart,
+            ['sales_return_items' => false],
+            $layout,
+            'return',
+        );
+        $sale_library->expects($this->never())->method('add_item');
+
+        $sale = $this->createMock(Sale::class);
+        $sale->expects($this->never())->method('is_valid_receipt');
+        $this->setControllerProperty($controller, 'sale', $sale);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postAdd');
+
+        $this->assertSame($cart, $sale_library->get_cart());
+    }
+
+    /**
+     * Refuses payment and completion requests for returns or carts with negative lines.
+     */
+    #[DataProvider('paymentRefusalProvider')]
+    public function testReturnPaymentAndCompletionRequestsAreRefused(
+        string $layout,
+        string $action,
+        string $mode,
+        string $quantity,
+        string $discounted_total,
+    ): void {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => $quantity, 'discounted_total' => $discounted_total]];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['amount_tendered' => '20'],
+            $cart,
+            ['sales_return_items' => false],
+            $layout,
+            $mode,
+        );
+        $payments = ['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '1', 'cash_adjustment' => 0]];
+        session()->set('sales_payments', $payments);
+        $sale_library->expects($this->never())->method('add_payment');
+        $sale_library->expects($this->never())->method('get_sale_id');
+
+        $this->invokeUntilReload($controller, $reload_exception, $action);
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertSame($payments, session()->get('sales_payments'));
+    }
+
+    /**
+     * Exercises every payment endpoint against return mode and each negative line field.
+     */
+    public static function paymentRefusalProvider(): array
+    {
+        $cases = [];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['postAddPayment', 'postAddPaymentAndComplete', 'postComplete'] as $action) {
+                $cases[$layout . ' ' . $action . ' return mode']       = [$layout, $action, 'return', '1', '10'];
+                $cases[$layout . ' ' . $action . ' negative quantity'] = [$layout, $action, 'sale', '-1', '-10'];
+                $cases[$layout . ' ' . $action . ' negative total']    = [$layout, $action, 'sale', '1', '-10'];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Refuses to unsuspend return sales or negative lines and clears the working cart.
+     */
+    #[DataProvider('unsuspendRefusalProvider')]
+    public function testUnsuspendRefusalLeavesWorkingCartEmpty(string $layout, int $sale_type, array $suspended_cart): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart_state       = [];
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->expects($this->exactly(2))->method('clear_all')->willReturnCallback(static function () use (&$cart_state): void {
+            $cart_state = [];
+        });
+        $sale_library->expects($this->once())->method('copy_entire_sale')->with(12)->willReturnCallback(static function () use (&$cart_state, $suspended_cart): void {
+            $cart_state = $suspended_cart;
+        });
+        $sale_library->method('get_cart')->willReturnCallback(static function () use (&$cart_state): array {
+            return $cart_state;
+        });
+        $sale_library->method('get_sale_type')->willReturn($sale_type);
+        $sale_library->expects($this->once())->method('set_mode')->with('sale');
+        $sale_library->expects($this->once())->method('set_sale_type')->with(SALE_TYPE_POS);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+
+        $controller = $this->makeBareController(['suspended_sale_id' => '12'], $sale_library, ['sales_return_items' => false], $layout);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postUnsuspend');
+
+        $this->assertSame([], $cart_state);
+    }
+
+    /**
+     * Covers both suspended-return type and negative-line refusal paths in both layouts.
+     */
+    public static function unsuspendRefusalProvider(): array
+    {
+        return [
+            'shop return type'       => ['shop', SALE_TYPE_RETURN, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']]],
+            'shop negative line'     => ['shop', SALE_TYPE_POS, [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-10']]],
+            'restaurant return type' => ['restaurant', SALE_TYPE_RETURN, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']]],
+            'restaurant negative'    => ['restaurant', SALE_TYPE_POS, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '-10']]],
+        ];
+    }
+
+    /**
+     * Does not ask the sale model whether a receipt is valid when return access is missing.
+     */
+    public function testItemSearchDoesNotSuggestReceiptWithoutReturnPermission(): void
+    {
+        $sale_library = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_mode'])
+            ->getMock();
+        $sale_library->method('get_mode')->willReturn('return');
+        $controller = $this->makeBareController(['term' => 'POS 12'], $sale_library, ['sales_return_items' => false], 'shop', 'get');
+
+        $sale = $this->createMock(Sale::class);
+        $sale->expects($this->never())->method('is_valid_receipt');
+        $this->setControllerProperty($controller, 'sale', $sale);
+
+        $item = $this->createMock(Item::class);
+        $item->method('get_search_suggestions')->willReturn([]);
+        $this->setControllerProperty($controller, 'item', $item);
+
+        $item_kit = $this->createMock(Item_kit::class);
+        $item_kit->method('get_search_suggestions')->willReturn([]);
+        $this->setControllerProperty($controller, 'item_kit', $item_kit);
+
+        ob_start();
+        $controller->getItemSearch();
+        $response = ob_get_clean();
+
+        $this->assertSame('[]', $response);
+    }
+
+    /**
+     * Keeps the employee's existing customer discount off the cart without discount permission.
+     */
+    public function testCustomerDiscountIsNotAppliedWhenSelectingCustomerWithoutGrant(): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['set_customer', 'apply_customer_discount', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->expects($this->once())->method('set_customer')->with(44);
+        $sale_library->expects($this->never())->method('apply_customer_discount');
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $controller = $this->makeBareController(['customer' => '44'], $sale_library, ['sales_give_discount' => false], 'shop');
+
+        $customer = $this->createMock(Customer::class);
+        $customer->method('exists')->with(44)->willReturn(true);
+        $customer->method('get_info')->with(44)->willReturn((object) ['discount' => '15', 'discount_type' => PERCENT]);
+        $this->setControllerProperty($controller, 'customer', $customer);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSelectCustomer');
+    }
+
+    /**
+     * Keeps the configured default discount while refusing a crafted customer's larger discount.
+     */
+    public function testAddingItemWithoutDiscountGrantUsesConfiguredDefault(): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'get_customer', 'get_sale_location', 'add_item', 'out_of_stock', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn([]);
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->method('get_customer')->willReturn(44);
+        $sale_library->method('get_sale_location')->willReturn(1);
+        $sale_library->expects($this->once())->method('out_of_stock')->with(7, 1)->willReturn('');
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $posted_discount = null;
+        $sale_library->expects($this->once())->method('add_item')->willReturnCallback(
+            static function (string &$item_id, int $item_location, string $quantity, string &$discount) use (&$posted_discount): bool {
+                $posted_discount = $discount;
+
+                return true;
+            },
+        );
+
+        $controller = $this->makeBareController(['item' => '7'], $sale_library, ['sales_give_discount' => false], 'shop');
+        $config     = array_merge(config(OSPOS::class)->settings, [
+            'default_sales_discount'      => '2',
+            'default_sales_discount_type' => PERCENT,
+            'barcode_formats'             => null,
+            'till_layout'                 => 'shop',
+            'till_kitchen_stock_category' => 'Kitchen stock',
+        ]);
+        $this->setControllerProperty($controller, 'config', $config);
+
+        $customer = $this->createMock(Customer::class);
+        $customer->method('get_info')->with(44)->willReturn((object) ['discount' => '25', 'discount_type' => PERCENT]);
+        $this->setControllerProperty($controller, 'customer', $customer);
+        $item = $this->createMock(Item::class);
+        $item->method('get_info_by_id_or_number')->with('7', false)->willReturn(false);
+        $this->setControllerProperty($controller, 'item', $item);
+        $item_kit = $this->createMock(Item_kit::class);
+        $item_kit->method('is_valid_item_kit')->with('7')->willReturn(false);
+        $this->setControllerProperty($controller, 'item_kit', $item_kit);
+        $this->setControllerProperty($controller, 'token_lib', new Token_lib());
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postAdd');
+
+        $this->assertSame('2', $posted_discount);
+    }
+
+    /**
+     * Keeps the register mode conversion method private so routing cannot call it.
+     */
+    public function testRegisterModeConversionIsNotPublic(): void
+    {
+        $method = (new ReflectionClass(SalesController::class))->getMethod('change_register_mode');
+
+        $this->assertFalse($method->isPublic());
+        $this->assertTrue($method->isPrivate());
+    }
+
+    /**
+     * Moves an expired unauthorized return session to sale mode before loading the register.
+     */
+    public function testReloadNormalizesUnauthorizedReturnModeAndOmitsItFromPicker(): void
+    {
+        $reload_exception = new RuntimeException('stopped after mode preparation');
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods([
+                'get_mode', 'set_mode', 'set_sale_type', 'empty_payments', 'reset_cash_rounding', 'get_cart',
+                'get_register_mode_options', 'get_customer', 'clear_restaurant_target_line', 'get_dinner_table', 'get_empty_tables',
+            ])
+            ->getMock();
+        $sale_library->method('get_mode')->willReturnCallback(static fn (): string => session()->get('sales_mode'));
+        $sale_library->method('set_mode')->willReturnCallback(static function (string $mode): void {
+            session()->set('sales_mode', $mode);
+        });
+        $sale_library->method('set_sale_type')->willReturnCallback(static function (int $sale_type): void {
+            session()->set('sale_type', $sale_type);
+        });
+        $sale_library->expects($this->once())->method('empty_payments')->willReturnCallback(static function (): void {
+            session()->remove('sales_payments');
+        });
+        $sale_library->method('reset_cash_rounding')->willReturn(0);
+        $sale_library->method('get_cart')->willReturn([]);
+        $sale_library->method('get_register_mode_options')->willReturn(['sale' => 'Sale', 'sale_quote' => 'Quote', 'return' => 'Return']);
+        $sale_library->method('get_customer')->willReturn(NEW_ENTRY);
+        $sale_library->method('get_dinner_table')->willReturn(null);
+        $sale_library->method('get_empty_tables')->willThrowException($reload_exception);
+
+        $controller = $this->makeBareController([], $sale_library, ['sales_return_items' => false], 'shop');
+        $item       = $this->createMock(Item::class);
+        $item->method('get_restaurant_menu_items')->willReturn([]);
+        $this->setControllerProperty($controller, 'item', $item);
+        session()->set('sales_mode', 'return');
+        session()->set('sale_type', SALE_TYPE_RETURN);
+        session()->set('sales_payments', ['Cash' => ['payment_amount' => '1']]);
+
+        $reload = (new ReflectionClass(SalesController::class))->getMethod('_reload');
+        $reload->setAccessible(true);
+
+        try {
+            $reload->invoke($controller);
+            $this->fail('Reload did not reach the register preparation stop.');
+        } catch (ReflectionException $exception) {
+            throw $exception;
+        } catch (RuntimeException $exception) {
+            $this->assertSame($reload_exception, $exception);
+        }
+
+        $this->assertSame('sale', session()->get('sales_mode'));
+        $this->assertSame(SALE_TYPE_POS, session()->get('sale_type'));
+        $this->assertNull(session()->get('sales_payments'));
+        $source = file_get_contents(APPPATH . 'Controllers/Sales.php');
+        $this->assertIsString($source);
+        $this->assertStringContainsString("unset(\$data['modes']['return'])", $source);
+    }
+
+    /**
+     * Supplies shop and restaurant layouts for shared register checks.
+     */
+    public static function layoutProvider(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
+    }
+
+    /**
+     * Builds a controller and sale library whose reload stops before rendering.
+     *
+     * @return array{0: SalesController, 1: Sale_lib, 2: RuntimeException}
+     */
+    private function makeController(array $post, array $cart, array $grants, string $layout, string $mode = 'sale'): array
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_mode')->willReturn($mode);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $sale_library->expects($this->never())->method('add_payment');
+        $sale_library->expects($this->never())->method('get_sale_id');
+
+        return [$this->makeBareController($post, $sale_library, $grants, $layout), $sale_library, $reload_exception];
+    }
+
+    /**
+     * Builds a controller with request, permission, and model fixtures.
+     */
+    private function makeBareController(array $post, Sale_lib $sale_library, array $grants, string $layout, string $method = 'post'): SalesController
+    {
+        $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
+        $request    = new IncomingRequest(new App(), new URI('/sales/test'), null, new UserAgent());
+        $request->setGlobal($method, $post);
+        $request->setGlobal('request', $post);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $grants[$permission_id] ?? false);
+        $item = $this->createMock(Item::class);
+        $item->method('get_info')->willReturn((object) ['name' => 'Test item', 'expiry_date' => null, 'reminder_date' => null]);
+
+        $this->setControllerProperty($controller, 'request', $request);
+        $this->setControllerProperty($controller, 'session', session());
+        $this->setControllerProperty($controller, 'sale_lib', $sale_library);
+        $this->setControllerProperty($controller, 'employee', $employee);
+        $this->setControllerProperty($controller, 'item', $item);
+        $this->setControllerProperty($controller, 'config', array_merge(config(OSPOS::class)->settings, [
+            'till_layout'         => $layout,
+            'dateformat'          => 'Y-m-d',
+            'dinner_table_enable' => false,
+        ]));
+        session()->set('person_id', 1000);
+
+        return $controller;
+    }
+
+    /**
+     * Calls a controller action and confirms the refusal reaches its register reload.
+     */
+    private function invokeUntilReload(SalesController $controller, RuntimeException $reload_exception, string $action): void
+    {
+        try {
+            $controller->{$action}();
+        } catch (RuntimeException $exception) {
+            $this->assertSame($reload_exception, $exception);
+
+            return;
+        }
+
+        $this->fail('The permission refusal did not reload the register.');
+    }
+
+    /**
+     * Injects one controller property for a test fixture.
+     */
+    private function setControllerProperty(SalesController $controller, string $name, mixed $value): void
+    {
+        $property = (new ReflectionClass(SalesController::class))->getProperty($name);
+        $property->setAccessible(true);
+        $property->setValue($controller, $value);
+    }
+}

@@ -11,6 +11,7 @@
  * @var int|null  $restaurant_target_line
  * @var bool      $items_module_allowed
  * @var bool      $change_price
+ * @var bool      $give_discount
  * @var float|int $item_count
  * @var float|int $total_units
  * @var float     $subtotal
@@ -251,7 +252,7 @@ if ($restaurant_till) {
                     ?>
                             </td>
                             <?php if ($restaurant_till) { ?>
-                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex]) ?>
+                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount]) ?>
                             <?php } ?>
                             <td>
                                 <?php
@@ -614,7 +615,8 @@ if ($restaurant_till) {
             const $response = $(responseDocument);
             const $register = $response.find('#register_wrapper');
             const $sale = $response.find('#overall_sale');
-            const $message = $response.find('.alert-danger, .alert-warning, .alert-success').first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$message.clone(), $response]);' ?>
+            const $messages = $response.find('.alert-danger, .alert-warning, .alert-success');
+            const $message = $messages.first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$messages.clone(), $response]);' ?>
             const totalValue = $sale.attr('data-change-helper-total');
             const poundsTotalValue = $sale.attr('data-change-helper-pounds-total');
             const responseTotal = Number(totalValue);
@@ -639,9 +641,7 @@ if ($restaurant_till) {
             const changeHelperCurrency = $('#change_helper_currency').val();
 
             $('#register_wrapper').prevAll('.alert').remove();
-            if ($message.length) {
-                $('#register_wrapper').before($message.clone());
-            }
+            <?= $restaurant_till ? 'if ($message.length) { $("#register_wrapper").before($message.clone()); }' : 'if ($messages.length) { $("#register_wrapper").before($messages.clone()); }' ?>
             $('#register_wrapper .selectpicker').selectpicker('destroy');
             $('#register_wrapper').replaceWith($register);
             $('#register_wrapper .selectpicker').selectpicker();

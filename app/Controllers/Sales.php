@@ -174,7 +174,7 @@ class Sales extends Secure_Controller
             ? $this->request->getGet('term')
             : null;
 
-        if ($this->sale_lib->get_mode() == 'return' && $this->sale->is_valid_receipt($receipt)) {
+        if ($this->sale_lib->get_mode() == 'return' && $this->hasSalesPermission('sales_return_items') && $this->sale->is_valid_receipt($receipt)) {
             // If a valid receipt or invoice was found the search term will be replaced with a receipt number (POS #)
             $suggestions[] = $receipt;
         }
@@ -212,7 +212,7 @@ class Sales extends Secure_Controller
             $discount_type = $this->customer->get_info($customer_id)->discount_type;
 
             // Apply customer default discount to items that have 0 discount
-            if ($discount != '') {
+            if ($discount != '' && $this->hasSalesPermission('sales_give_discount')) {
                 $this->sale_lib->apply_customer_discount($discount, $discount_type);
             }
         }
@@ -231,6 +231,12 @@ class Sales extends Secure_Controller
 
         if (! in_array($mode, ['sale', 'sale_quote', 'return'], true)) {
             throw PageNotFoundException::forPageNotFound();
+        }
+
+        if ($mode === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
         }
 
         if ($mode !== $this->sale_lib->get_mode()) {
@@ -301,7 +307,7 @@ class Sales extends Secure_Controller
      * the held-sales list. If one is encountered, receipt mode is the
      * supported fallback because invoice mode is no longer in the picker.
      */
-    public function change_register_mode(int $sale_type): void
+    private function change_register_mode(int $sale_type): void
     {
         $mode = match ($sale_type) {
             SALE_TYPE_QUOTE   => 'sale_quote',
@@ -395,6 +401,12 @@ class Sales extends Secure_Controller
      */
     public function postAddPayment(): void
     {
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
         $data = $this->recordPayment();
 
         $this->_reload($data);
@@ -409,6 +421,12 @@ class Sales extends Secure_Controller
      */
     public function postAddPaymentAndComplete(): void
     {
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
         if ($this->cartHasZeroQuantity()) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
@@ -555,6 +573,12 @@ class Sales extends Secure_Controller
         $data        = [];
         $cart_before = $this->sale_lib->get_cart();
 
+        if ($this->sale_lib->get_mode() === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
+            $this->reloadWithPermissionError('return_not_allowed', $cart_before);
+
+            return;
+        }
+
         $discount      = $this->config['default_sales_discount'];
         $discount_type = $this->config['default_sales_discount_type'];
 
@@ -564,7 +588,7 @@ class Sales extends Secure_Controller
             // Load the customer discount if any
             $customer_discount      = $this->customer->get_info($customer_id)->discount;
             $customer_discount_type = $this->customer->get_info($customer_id)->discount_type;
-            if ($customer_discount != '') {
+            if ($customer_discount != '' && $this->hasSalesPermission('sales_give_discount')) {
                 $discount      = $customer_discount;
                 $discount_type = $customer_discount_type;
             }
@@ -642,7 +666,7 @@ class Sales extends Secure_Controller
      * Rejects missing or non-string price and quantity values before validation.
      * Rejects a quantity of zero, so a cart line cannot be sold for nothing. Negative
      * quantities stay allowed because returns use them.
-     * Normalizes absent or blank discount fields and resolves invalid location
+     * Keeps an absent discount field, treats a sent blank as zero, and resolves invalid location
      * fields from the cart line or sale location for stock checks.
      *
      * @noinspection PhpUnused
@@ -678,36 +702,43 @@ class Sales extends Secure_Controller
         ];
 
         if ($this->validate($rules)) {
-            $description    = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $serialnumber   = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp      = parse_decimals($this->request->getPost('price'));
-            $quantity       = parse_decimals($this->request->getPost('quantity'));
-            $discount_type  = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $discount_input = $this->request->getPost('discount');
-            if ($discount_input === null || $discount_input === '' || (is_string($discount_input) && trim($discount_input) === '')) {
-                $discount_input = '0';
-            }
-
+            $description       = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $serialnumber      = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $price_lbp         = parse_decimals($this->request->getPost('price'));
+            $quantity          = parse_decimals($this->request->getPost('quantity'));
             $cart              = $this->sale_lib->get_cart();
             $line_item         = $cart[$line] ?? [];
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
             $restaurant_till   = Till_layout::get_layout($this->config) === 'restaurant';
+            $posted_fields     = $this->request->getPost();
+            $discount_posted   = is_array($posted_fields) && array_key_exists('discount', $posted_fields);
+            $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $discount_input    = $this->request->getPost('discount');
 
-            if ($restaurant_till && (int) $discount_type === FIXED) {
-                $discount_lbp       = parse_decimals($discount_input);
-                $shown_discount_lbp = round_lbp_to_thousand((float) ($line_item['discount'] ?? 0) * (float) $lbp_rate);
-                $discount           = lbp_to_dollar_string(
-                    (string) $discount_lbp,
-                    $lbp_rate,
-                    $line_item['discount'] ?? null,
-                    false,
-                    $currency_decimals,
-                    $shown_discount_lbp,
-                );
+            if (! $discount_posted) {
+                $discount      = (string) ($line_item['discount'] ?? '0');
+                $discount_type = $line_item['discount_type'] ?? null;
             } else {
-                $discount = $discount_type
-                    ? parse_quantity($discount_input)
-                    : parse_decimals($discount_input);
+                if ($discount_input === null || $discount_input === '' || (is_string($discount_input) && trim($discount_input) === '')) {
+                    $discount_input = '0';
+                }
+
+                if ($restaurant_till && (int) $discount_type === FIXED) {
+                    $discount_lbp       = parse_decimals($discount_input);
+                    $shown_discount_lbp = round_lbp_to_thousand((float) ($line_item['discount'] ?? 0) * (float) $lbp_rate);
+                    $discount           = lbp_to_dollar_string(
+                        (string) $discount_lbp,
+                        $lbp_rate,
+                        $line_item['discount'] ?? null,
+                        false,
+                        $currency_decimals,
+                        $shown_discount_lbp,
+                    );
+                } else {
+                    $discount = $discount_type
+                        ? parse_quantity($discount_input)
+                        : parse_decimals($discount_input);
+                }
             }
 
             if ($restaurant_till && (int) $discount_type === PERCENT && (float) $discount > 100) {
@@ -760,6 +791,66 @@ class Sales extends Secure_Controller
             if (is_quantity_zero($quantity)) {
                 $data['error'] = lang('Sales.quantity_zero');
                 $this->_reload($data);
+
+                return;
+            }
+
+            $result_discount_type = $discount_type !== null
+                ? (int) $discount_type
+                : (int) ($line_item['discount_type'] ?? PERCENT);
+            $person_id        = $this->session->get('person_id');
+            $may_change_price = $this->employee->has_grant('items', $person_id)
+                && $this->employee->has_grant('sales_change_price', $person_id);
+            if (! $may_change_price && bccomp($price, (string) ($line_item['price'] ?? '0'), 8) !== 0) {
+                $this->reloadWithPermissionError('price_change_not_allowed');
+
+                return;
+            }
+
+            $has_return_permission = $this->hasSalesPermission('sales_return_items');
+            if (! $has_return_permission && (
+                (float) $price < 0
+                || ($discounted_total !== null && (float) $discounted_total < 0)
+            )) {
+                $this->reloadWithPermissionError('return_not_allowed');
+
+                return;
+            }
+
+            if (! $this->hasSalesPermission('sales_give_discount')) {
+                $current_discount      = (string) ($line_item['discount'] ?? '0');
+                $current_discount_type = (int) ($line_item['discount_type'] ?? PERCENT);
+                $same_discount         = bccomp((string) $discount, $current_discount, 8) === 0;
+                $both_discounts_zero   = bccomp((string) $discount, '0', 8) === 0 && bccomp($current_discount, '0', 8) === 0;
+
+                if (! $same_discount || (! $both_discounts_zero && $result_discount_type !== $current_discount_type)) {
+                    $this->reloadWithPermissionError('discount_not_allowed');
+
+                    return;
+                }
+            }
+
+            $result_quantity = $quantity;
+            if ($discounted_total != null && $discounted_total != ($line_item['discounted_total'] ?? null)) {
+                if ((float) $price === 0.0) {
+                    $data['error'] = lang('Sales.error_editing_item');
+                    $this->_reload($data);
+
+                    return;
+                }
+                $result_quantity = $this->sale_lib->get_quantity_sold($discounted_total, $price);
+            }
+
+            $result_total            = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type);
+            $result_discounted_total = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type, true);
+
+            if (! $has_return_permission && (
+                (float) $result_quantity < 0
+                || (float) $price < 0
+                || (float) $result_total < 0
+                || (float) $result_discounted_total < 0
+            )) {
+                $this->reloadWithPermissionError('return_not_allowed');
 
                 return;
             }
@@ -819,6 +910,12 @@ class Sales extends Secure_Controller
      */
     public function postComplete(): void    // TODO: this function is huge.  Probably should be refactored.
     {
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
         if ($this->cartHasZeroQuantity()) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
@@ -1300,6 +1397,13 @@ class Sales extends Secure_Controller
         }
         $cash_rounding = $this->sale_lib->reset_cash_rounding();
 
+        $has_return_permission = $this->hasSalesPermission('sales_return_items');
+        if (! $has_return_permission && $this->sale_lib->get_mode() === 'return') {
+            $this->sale_lib->set_mode('sale');
+            $this->sale_lib->set_sale_type(SALE_TYPE_POS);
+            $this->sale_lib->empty_payments();
+        }
+
         // cash_rounding indicates only that the site is configured for cash rounding
         $data['cash_rounding'] = $cash_rounding;
 
@@ -1324,7 +1428,10 @@ class Sales extends Secure_Controller
         }
         $customer_info = $this->_load_customer_data($this->sale_lib->get_customer(), $data, true);
 
-        $data['modes']                  = $this->sale_lib->get_register_mode_options();
+        $data['modes'] = $this->sale_lib->get_register_mode_options();
+        if (! $has_return_permission) {
+            unset($data['modes']['return']);
+        }
         $data['mode']                   = $this->sale_lib->get_mode();
         $data['selected_table']         = $this->sale_lib->get_dinner_table();
         $data['empty_tables']           = $this->sale_lib->get_empty_tables($data['selected_table']);
@@ -1380,6 +1487,7 @@ class Sales extends Secure_Controller
 
         $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
         $data['change_price']         = $this->employee->has_grant('sales_change_price', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['give_discount']        = $this->hasSalesPermission('sales_give_discount');
 
         $temp_invoice_number = $this->sale_lib->get_invoice_number();
         $invoice_format      = $this->config['sales_invoice_format'];
@@ -1660,6 +1768,58 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Returns whether this sale is in return mode or contains a negative line.
+     */
+    private function cartIsReturn(): bool
+    {
+        if ($this->sale_lib->get_mode() === 'return') {
+            return true;
+        }
+
+        return $this->cartHasNegativeLines($this->sale_lib->get_cart());
+    }
+
+    /**
+     * Returns whether any cart line has a negative quantity or discounted total.
+     */
+    private function cartHasNegativeLines(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            if ((float) ($line['quantity'] ?? 0) < 0 || (float) ($line['discounted_total'] ?? 0) < 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks a till-specific sales permission for the logged-in employee.
+     */
+    private function hasSalesPermission(string $permission_id): bool
+    {
+        return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Shows a permission error and any shop item date notices for the supplied cart.
+     */
+    private function reloadWithPermissionError(string $message, ?array $cart = null): void
+    {
+        $data = [];
+        Item_expiry::append_cart_warning(
+            $data,
+            [],
+            $cart ?? $this->sale_lib->get_cart(),
+            fn (int $id): object => $this->item->get_info($id),
+            $this->config,
+        );
+        $data['error'] = lang('Sales.' . $message);
+
+        $this->_reload($data);
+    }
+
+    /**
      * Returns the posted invoice number as typed, trimmed, or null when it is blank.
      *
      * The value is stored raw, not HTML-encoded, because every view escapes it on output.
@@ -1789,6 +1949,19 @@ class Sales extends Secure_Controller
 
         if ($sale_id > 0) {
             $this->sale_lib->copy_entire_sale($sale_id);
+        }
+
+        $cart = $this->sale_lib->get_cart();
+        if (! $this->hasSalesPermission('sales_return_items') && (
+            $this->sale_lib->get_sale_type() === SALE_TYPE_RETURN
+            || $this->cartHasNegativeLines($cart)
+        )) {
+            $this->sale_lib->clear_all();
+            $this->sale_lib->set_mode('sale');
+            $this->sale_lib->set_sale_type(SALE_TYPE_POS);
+            $this->reloadWithPermissionError('return_not_allowed', $cart);
+
+            return;
         }
 
         // Set current register mode to reflect that of unsuspended order type

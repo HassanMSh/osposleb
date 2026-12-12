@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
+use App\Models\Employee;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -53,6 +54,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         session()->remove('cash_mode');
         session()->remove('cash_rounding');
         session()->remove('payment_type');
+        session()->remove('person_id');
+        session()->remove('sales_mode');
+        session()->remove('sale_type');
 
         parent::tearDown();
     }
@@ -178,6 +182,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection = new ReflectionClass(SalesController::class);
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         try {
             $controller->postAddPaymentAndComplete();
@@ -208,6 +215,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection = new ReflectionClass(SalesController::class);
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         try {
             $controller->postComplete();
@@ -291,6 +301,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
         $reflection->getProperty('tax_lib')->setValue($controller, $taxLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         return [$controller, $saleLibrary];
     }

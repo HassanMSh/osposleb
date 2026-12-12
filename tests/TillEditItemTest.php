@@ -5,6 +5,8 @@ namespace Tests;
 use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
+use App\Models\Employee;
+use App\Models\Item;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -23,6 +25,8 @@ use RuntimeException;
  */
 final class TillEditItemTest extends CIUnitTestCase
 {
+    private int $previous_bcscale;
+
     /**
      * Loads locale helpers and injects the settings used by the edit path.
      */
@@ -31,10 +35,13 @@ final class TillEditItemTest extends CIUnitTestCase
         parent::setUp();
 
         helper(['currency', 'locale']);
+        $this->previous_bcscale = bcscale();
+        bcscale(2);
 
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
             'currency_decimals'   => '2',
+            'currency_symbol'     => '$',
             'lbp_exchange_rate'   => '90000',
             'number_locale'       => 'en_US',
             'quantity_decimals'   => '0',
@@ -50,6 +57,11 @@ final class TillEditItemTest extends CIUnitTestCase
     {
         session()->remove('sales_cart');
         session()->remove('sales_location');
+        session()->remove('sales_payments');
+        session()->remove('sales_mode');
+        session()->remove('sale_type');
+        session()->remove('person_id');
+        bcscale($this->previous_bcscale);
 
         parent::tearDown();
     }
@@ -282,11 +294,342 @@ final class TillEditItemTest extends CIUnitTestCase
             'discount'     => '',
             'description'  => '',
             'serialnumber' => '',
+        ], cartLineOverrides: [
+            'discount'         => '5',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '9.5',
         ]);
 
         $this->invokeEditItem($controller, $reloadException);
 
         $this->assertSame('0', $saleLibrary->get_cart()[1]['discount']);
+    }
+
+    /**
+     * Keeps the existing discount and type when the shop row omits those fields.
+     */
+    public function testEditingCartLineWithoutDiscountFieldPreservesExistingDiscount(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '2',
+            'description'  => '',
+            'serialnumber' => '',
+        ], cartLineOverrides: [
+            'price'            => '10',
+            'discount'         => '10',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '9',
+            'total'            => '10',
+        ]);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $cart = $saleLibrary->get_cart();
+        $this->assertSame('10', $cart[1]['discount']);
+        $this->assertSame((string) PERCENT, $cart[1]['discount_type']);
+        $this->assertSame('18.00', $cart[1]['discounted_total']);
+    }
+
+    /**
+     * Allows quantity changes on discounted lines without price or discount grants in either layout.
+     */
+    #[DataProvider('discountedQuantityLayoutProvider')]
+    public function testQuantityChangePreservesDiscountWithoutPriceOrDiscountGrants(
+        string $layout,
+        string $discount,
+        int $discount_type,
+        ?string $posted_discount,
+    ): void {
+        $post = [
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '2',
+            'description'  => '',
+            'serialnumber' => '',
+        ];
+        if ($posted_discount !== null) {
+            $post['discount']      = $posted_discount;
+            $post['discount_type'] = (string) $discount_type;
+        }
+
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            $post,
+            employeeGrants: ['items' => false, 'sales_change_price' => false, 'sales_give_discount' => false],
+            layout: $layout,
+            cartLineOverrides: [
+                'price'            => '10',
+                'discount'         => $discount,
+                'discount_type'    => $discount_type,
+                'discounted_total' => $discount_type === PERCENT ? '9' : '9',
+                'total'            => '10',
+            ],
+        );
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $cart = $saleLibrary->get_cart();
+        $this->assertSame('2', $cart[1]['quantity']);
+        $this->assertSame($discount, $cart[1]['discount']);
+        $this->assertSame((string) $discount_type, $cart[1]['discount_type']);
+        $this->assertSame('18.00', $cart[1]['discounted_total']);
+    }
+
+    /**
+     * Provides percent and fixed discount quantity edits in both till layouts.
+     */
+    public static function discountedQuantityLayoutProvider(): array
+    {
+        return [
+            'shop percent'       => ['shop', '10', PERCENT, null],
+            'shop fixed'         => ['shop', '1', FIXED, null],
+            'restaurant percent' => ['restaurant', '10', PERCENT, '10'],
+            'restaurant fixed'   => ['restaurant', '1', FIXED, '90000'],
+        ];
+    }
+
+    /**
+     * Refuses a crafted price edit when the employee lacks the register price grants.
+     */
+    public function testPriceChangeWithoutPriceGrantLeavesCartUnchanged(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '990000',
+            'quantity'     => '1',
+            'description'  => '',
+            'serialnumber' => '',
+        ], expectOutOfStock: false, employeeGrants: ['items' => true, 'sales_change_price' => false]);
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Accepts the unchanged stored price when the displayed pounds are rounded at a non-round rate.
+     */
+    public function testUnchangedNonRoundPricePassesWithoutPriceGrant(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'      => '1',
+            'item_id'       => '7',
+            'price'         => '90000',
+            'quantity'      => '2',
+            'discount'      => '5',
+            'discount_type' => (string) PERCENT,
+            'description'   => '',
+            'serialnumber'  => '',
+        ], exchangeRate: '89500', employeeGrants: ['items' => false, 'sales_change_price' => false, 'sales_give_discount' => false], cartLineOverrides: [
+            'price'            => '1.00',
+            'discount'         => '5',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '0.95',
+            'total'            => '1',
+        ]);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('1.00', $saleLibrary->get_cart()[1]['price']);
+        $this->assertSame('2', $saleLibrary->get_cart()[1]['quantity']);
+    }
+
+    /**
+     * Refuses a discount change while preserving the cart line.
+     */
+    public function testDiscountChangeWithoutDiscountGrantLeavesCartUnchanged(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'      => '1',
+            'item_id'       => '7',
+            'price'         => '900000',
+            'quantity'      => '1',
+            'discount'      => '5',
+            'discount_type' => (string) PERCENT,
+            'description'   => '',
+            'serialnumber'  => '',
+        ], expectOutOfStock: false, employeeGrants: ['items' => true, 'sales_change_price' => true, 'sales_give_discount' => false], cartLineOverrides: [
+            'price'            => '10',
+            'discount'         => '0',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '10',
+            'total'            => '10',
+        ]);
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Refuses a negative quantity edit without return permission in both till layouts.
+     */
+    #[DataProvider('tillLayoutProvider')]
+    public function testNegativeQuantityEditWithoutReturnPermissionIsRefused(string $layout): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '-1',
+            'description'  => '',
+            'serialnumber' => '',
+        ], expectOutOfStock: false, employeeGrants: [
+            'items'               => false,
+            'sales_change_price'  => false,
+            'sales_give_discount' => true,
+            'sales_return_items'  => false,
+        ], layout: $layout, cartLineOverrides: ['price' => '10']);
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Refuses a negative price, entered negative total, or overlarge discount without return permission.
+     */
+    #[DataProvider('invalidReturnEditProvider')]
+    public function testNegativePriceAndTotalsAreRefusedWithoutReturnPermission(string $layout, string $kind): void
+    {
+        $post = [
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '1',
+            'description'  => '',
+            'serialnumber' => '',
+        ];
+        $cart_overrides = [
+            'price'            => '10',
+            'discount'         => '0',
+            'discount_type'    => FIXED,
+            'total'            => '10',
+            'discounted_total' => '10',
+        ];
+        $grants = [
+            'items'               => true,
+            'sales_change_price'  => true,
+            'sales_give_discount' => true,
+            'sales_return_items'  => false,
+        ];
+
+        if ($kind === 'negative price') {
+            $post['price'] = '-900000';
+        } elseif ($kind === 'negative total') {
+            $post['discounted_total']    = '-90000';
+            $cart_overrides['item_type'] = ITEM_AMOUNT_ENTRY;
+        } else {
+            $post['discount']      = $layout === 'restaurant' ? '990000' : '11';
+            $post['discount_type'] = (string) FIXED;
+        }
+
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            $post,
+            expectOutOfStock: false,
+            employeeGrants: $grants,
+            layout: $layout,
+            cartLineOverrides: $cart_overrides,
+        );
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Provides the three negative line outcomes for both tills.
+     */
+    public static function invalidReturnEditProvider(): array
+    {
+        $cases = [];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['negative price', 'negative total', 'overlarge discount'] as $kind) {
+                $cases[$layout . ' ' . $kind] = [$layout, $kind];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Allows a line-total edit on an amount-entry item without the price permission.
+     */
+    public function testAmountEntryLineTotalCanChangeWithoutPricePermission(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'         => '1',
+            'item_id'          => '7',
+            'price'            => '900000',
+            'quantity'         => '1',
+            'discounted_total' => '1800000',
+            'description'      => '',
+            'serialnumber'     => '',
+        ], employeeGrants: [
+            'items'               => false,
+            'sales_change_price'  => false,
+            'sales_give_discount' => false,
+            'sales_return_items'  => true,
+        ], cartLineOverrides: [
+            'item_type'        => ITEM_AMOUNT_ENTRY,
+            'price'            => '10',
+            'total'            => '10',
+            'discounted_total' => '10',
+        ]);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('2', $saleLibrary->get_cart()[1]['quantity']);
+        $this->assertSame('20.00', $saleLibrary->get_cart()[1]['discounted_total']);
+    }
+
+    /**
+     * Renders a read-only restaurant discount with the unchanged hidden values and no edit controls.
+     */
+    #[DataProvider('restaurantDiscountProvider')]
+    public function testRestaurantDiscountIsReadOnlyWithoutDiscountGrant(int $discount_type, string $discount): void
+    {
+        helper('form');
+        $html = view('sales/restaurant_discount_cell', [
+            'config'        => ['lbp_exchange_rate' => '90000'],
+            'item'          => ['discount' => $discount, 'discount_type' => $discount_type],
+            'line'          => 3,
+            'tabindex'      => 1,
+            'give_discount' => false,
+        ]);
+
+        $this->assertStringContainsString('name="discount"', $html);
+        $this->assertStringContainsString('name="discount_type"', $html);
+        $this->assertStringNotContainsString('restaurant-line-step', $html);
+        $this->assertStringNotContainsString('form-control', $html);
+    }
+
+    /**
+     * Supplies both discount types for the read-only restaurant cell.
+     */
+    public static function restaurantDiscountProvider(): array
+    {
+        return [
+            'percent' => [PERCENT, '10'],
+            'fixed'   => [FIXED, '1'],
+        ];
+    }
+
+    /**
+     * Supplies each till layout for shared permission rules.
+     */
+    public static function tillLayoutProvider(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
     }
 
     /**
@@ -353,8 +696,8 @@ final class TillEditItemTest extends CIUnitTestCase
         $this->assertSame('2', $cart[1]['quantity']);
         $this->assertSame(12.0, (float) $cart[1]['price']);
         $this->assertSame('0', $cart[1]['discount']);
-        $this->assertSame('24', $cart[1]['total']);
-        $this->assertSame('24', $cart[1]['discounted_total']);
+        $this->assertSame('24.00', $cart[1]['total']);
+        $this->assertSame('24.00', $cart[1]['discounted_total']);
     }
 
     /**
@@ -507,7 +850,8 @@ final class TillEditItemTest extends CIUnitTestCase
     /**
      * Still stores a negative quantity, because returns use negative lines.
      */
-    public function testEditingCartLineToNegativeQuantityStillWorks(): void
+    #[DataProvider('tillLayoutProvider')]
+    public function testEditingCartLineToNegativeQuantityStillWorks(string $layout): void
     {
         [$controller, $saleLibrary, $reloadException] = $this->makeController([
             'location'     => '1',
@@ -516,7 +860,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'quantity'     => '-1',
             'description'  => '',
             'serialnumber' => '',
-        ]);
+        ], layout: $layout);
 
         $this->invokeEditItem($controller, $reloadException);
 
@@ -566,18 +910,31 @@ final class TillEditItemTest extends CIUnitTestCase
     /**
      * Builds a controller with a cart line and stops when the register reload starts.
      *
-     * @param array       $post             Posted register fields.
-     * @param int|null    $cartLineLocation Location stored on the cart line.
-     * @param int         $saleLocation     Location used when the line has none.
-     * @param bool        $expectOutOfStock Whether a valid edit must reach the stock check.
-     * @param string|null $exchangeRate     Exchange rate used by the edit controller.
-     * @param array       $itemTaxes        Per-line taxes returned by the tax-library mock.
-     * @param bool        $mockEditItem     Whether to intercept the cart edit call.
+     * @param array       $post              Posted register fields.
+     * @param int|null    $cartLineLocation  Location stored on the cart line.
+     * @param int         $saleLocation      Location used when the line has none.
+     * @param bool        $expectOutOfStock  Whether a valid edit must reach the stock check.
+     * @param string|null $exchangeRate      Exchange rate used by the edit controller.
+     * @param array       $itemTaxes         Per-line taxes returned by the tax-library mock.
+     * @param bool        $mockEditItem      Whether to intercept the cart edit call.
+     * @param array       $employeeGrants    Permission results for the logged-in employee.
+     * @param string      $layout            Till layout used for discount conversion.
+     * @param array       $cartLineOverrides Values replacing the default cart line.
      *
      * @return array{0: SalesController, 1: Sale_lib, 2: RuntimeException}
      */
-    private function makeController(array $post, ?int $cartLineLocation = 1, int $saleLocation = 1, bool $expectOutOfStock = true, ?string $exchangeRate = '90000', array $itemTaxes = [], bool $mockEditItem = false): array
-    {
+    private function makeController(
+        array $post,
+        ?int $cartLineLocation = 1,
+        int $saleLocation = 1,
+        bool $expectOutOfStock = true,
+        ?string $exchangeRate = '90000',
+        array $itemTaxes = [],
+        bool $mockEditItem = false,
+        array $employeeGrants = [],
+        string $layout = 'shop',
+        array $cartLineOverrides = [],
+    ): array {
         $reloadException = new RuntimeException('register reload reached');
         $mocked_methods  = ['out_of_stock', 'reset_cash_rounding'];
 
@@ -613,11 +970,20 @@ final class TillEditItemTest extends CIUnitTestCase
             'total'            => '10',
             'discounted_total' => '10',
         ];
+        $cartLine = array_merge($cartLine, $cartLineOverrides);
         if ($cartLineLocation !== null) {
             $cartLine['item_location'] = $cartLineLocation;
         }
 
         $saleLibrary->set_cart([1 => $cartLine]);
+
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(
+            static fn (string $permission_id): bool => $employeeGrants[$permission_id] ?? true,
+        );
+
+        $item = $this->createMock(Item::class);
+        $item->method('get_info')->willReturn((object) ['name' => 'Test item', 'expiry_date' => null, 'reminder_date' => null]);
 
         $taxLibrary = $this->createMock(Tax_lib::class);
         $taxLibrary->method('get_taxes')->willReturn([[], $itemTaxes]);
@@ -637,6 +1003,7 @@ final class TillEditItemTest extends CIUnitTestCase
         $sessionProperty = $reflection->getProperty('session');
         $sessionProperty->setAccessible(true);
         $sessionProperty->setValue($controller, session());
+        session()->set('person_id', 99);
 
         $saleLibraryProperty = $reflection->getProperty('sale_lib');
         $saleLibraryProperty->setAccessible(true);
@@ -648,13 +1015,22 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $configProperty = $reflection->getProperty('config');
         $configProperty->setAccessible(true);
-        $config = config(OSPOS::class)->settings;
+        $config                = config(OSPOS::class)->settings;
+        $config['till_layout'] = $layout;
         if ($exchangeRate === null) {
             unset($config['lbp_exchange_rate']);
         } else {
             $config['lbp_exchange_rate'] = $exchangeRate;
         }
         $configProperty->setValue($controller, $config);
+
+        $employeeProperty = $reflection->getProperty('employee');
+        $employeeProperty->setAccessible(true);
+        $employeeProperty->setValue($controller, $employee);
+
+        $itemProperty = $reflection->getProperty('item');
+        $itemProperty->setAccessible(true);
+        $itemProperty->setValue($controller, $item);
 
         return [$controller, $saleLibrary, $reloadException];
     }
@@ -667,7 +1043,7 @@ final class TillEditItemTest extends CIUnitTestCase
         try {
             $controller->postEditItem('1');
         } catch (RuntimeException $exception) {
-            $this->assertSame($reloadException, $exception);
+            $this->assertSame($reloadException, $exception, $exception::class . ': ' . $exception->getMessage());
 
             return;
         }

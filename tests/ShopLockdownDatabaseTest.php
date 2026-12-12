@@ -184,7 +184,9 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $property   = (new ReflectionClass($controller))->getProperty('sale_lib');
             $property->setAccessible(true);
             $property->setValue($controller, $sale_library);
-            $controller->change_register_mode($sale_library->get_sale_type());
+            $change_mode = (new ReflectionClass(SalesController::class))->getMethod('change_register_mode');
+            $change_mode->setAccessible(true);
+            $change_mode->invoke($controller, $sale_library->get_sale_type());
 
             $this->assertSame($quote_id, $sale_library->get_sale_id());
             $this->assertSame(SALE_TYPE_QUOTE, $sale_library->get_sale_type());

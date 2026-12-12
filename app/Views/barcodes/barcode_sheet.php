@@ -29,16 +29,34 @@ $barcode_lib = new Barcode_lib();
         <tr>
             <?php
             $count = 0;
-            foreach ($items as $item) {
-                if ($count % $barcode_config['barcode_num_in_row'] == 0 && $count != 0) {
-                    echo '</tr><tr>';
-                }
-                echo '<td>' . $barcode_lib->display_barcode($item, $barcode_config) . '</td>';
-                $count++;
-            }
-            ?>
+
+foreach ($items as $item) {
+    if ($count % $barcode_config['barcode_num_in_row'] == 0 && $count != 0) {
+        echo '</tr><tr>';
+    }
+    echo '<td>' . $barcode_lib->display_barcode($item, $barcode_config) . '</td>';
+    $count++;
+}
+?>
         </tr>
     </table>
+
+<script>
+    if (window.posApp && typeof window.posApp.print === 'function') {
+        window.addEventListener('load', function() {
+            Promise.resolve(document.fonts ? document.fonts.ready : undefined)
+                .then(function() {
+                    return window.posApp.print('label');
+                })
+                .then(function() {
+                    window.close();
+                })
+                .catch(function(error) {
+                    console.error('Barcode label printing failed.', error);
+                });
+        }, { once: true });
+    }
+</script>
 </body>
 
 </html>

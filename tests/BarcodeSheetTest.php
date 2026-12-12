@@ -113,6 +113,21 @@ final class BarcodeSheetTest extends CIUnitTestCase
     }
 
     /**
+     * Sends barcode sheets to the desktop label printer after fonts load and closes only on success.
+     */
+    public function testBarcodeSheetPrintsLabelsOnlyThroughTheDesktopBridge(): void
+    {
+        $viewSource = file_get_contents(APPPATH . 'Views/barcodes/barcode_sheet.php');
+
+        $this->assertIsString($viewSource);
+        $this->assertStringContainsString("window.posApp.print('label')", $viewSource);
+        $this->assertStringContainsString('document.fonts.ready', $viewSource);
+        $this->assertStringContainsString('window.close();', $viewSource);
+        $this->assertStringContainsString("if (window.posApp && typeof window.posApp.print === 'function')", $viewSource);
+        $this->assertStringContainsString('catch(function(error)', $viewSource);
+    }
+
+    /**
      * Provides the minimum barcode settings needed by display_barcode().
      *
      * @param string $barcode_content Whether rows print the item number or the internal item ID.

@@ -159,6 +159,8 @@ The app runs in Chrome, so Windows and Chrome handle the hardware. Docker is not
 
 ### Chrome shortcuts for printing
 
+For the Windows desktop app, see [Windows desktop app setup](desktop-app.md). Keep these Chrome shortcuts for shops that do not install the app.
+
 `./shop install` does not create these shortcuts. Create them by hand.
 
 Receipts must print with no Chrome print window, but barcode labels need the window so the label printer can be picked. Chrome's `--kiosk-printing` option skips the window for everything that Chrome prints, so the shop uses two desktop shortcuts. Each one has its own `--user-data-dir`, which makes it a separate Chrome with its own settings and login (issue #93).

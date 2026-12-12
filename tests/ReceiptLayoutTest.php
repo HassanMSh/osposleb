@@ -497,6 +497,59 @@ final class ReceiptLayoutTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps browser printing unchanged and routes desktop receipt pages by print kind.
+     */
+    public function testDesktopReceiptPrintUsesReceiptKindAndBrowserPrintFallback(): void
+    {
+        $config = [
+            'print_silently'         => false,
+            'print_top_margin'       => 0,
+            'print_left_margin'      => 0,
+            'print_bottom_margin'    => 0,
+            'print_right_margin'     => 0,
+            'print_header'           => false,
+            'print_footer'           => false,
+            'print_delay_autoreturn' => 1,
+        ];
+
+        $receipt = view('partial/print_receipt', [
+            'selected_printer' => 'receipt_printer',
+            'print_after_sale' => true,
+            'config'           => $config,
+        ]);
+        $invoice = view('partial/print_receipt', [
+            'selected_printer' => 'invoice_printer',
+            'print_after_sale' => false,
+            'config'           => $config,
+        ]);
+        $takings = view('partial/print_receipt', [
+            'selected_printer' => 'takings_printer',
+            'print_after_sale' => false,
+            'config'           => $config,
+        ]);
+
+        $this->assertStringContainsString("window.posApp.print('receipt')", $receipt);
+        $this->assertStringContainsString('window.print();', $receipt);
+        $this->assertStringContainsString('printdocThenReturn(', $receipt);
+        $this->assertStringContainsString('window.setTimeout(', $receipt);
+        $this->assertStringContainsString("window.posApp.print('other')", $invoice);
+        $this->assertStringContainsString("window.posApp.print('other')", $takings);
+    }
+
+    /**
+     * Reuses the shared print-and-return helper for the today-sales receipt.
+     */
+    public function testTodaySalesReceiptUsesSharedPrintAndReturnLogic(): void
+    {
+        $viewSource = file_get_contents(APPPATH . 'Views/reports/today_sales_receipt.php');
+
+        $this->assertIsString($viewSource);
+        $this->assertStringContainsString("'selected_printer' => 'receipt_printer'", $viewSource);
+        $this->assertStringContainsString('printdocThenReturn(', $viewSource);
+        $this->assertStringContainsString("site_url('reports')", $viewSource);
+    }
+
+    /**
      * Returns the single table row that holds the given text.
      *
      * @param string $html   Rendered receipt markup.

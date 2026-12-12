@@ -223,6 +223,32 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * The TVA report adds the tax on top of a line that has both discounts: (3 x 0.90 - 0.20) + 10%.
+     */
+    public function testTaxReportTotalIncludesTaxAfterBothDiscounts(): void
+    {
+        $sale_id = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [3], 248000, 90000.0, '18000.00', FIXED, ['0.20'], '0.10', FIXED);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_TWO);
+        $line = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+        $this->database->table('sales_items_taxes')->where('sale_id', $sale_id)->delete();
+        $this->database->table('sales_items_taxes')->insert([
+            'sale_id'         => $sale_id,
+            'item_id'         => $line['item_id'],
+            'line'            => $line['line'],
+            'name'            => 'TVA',
+            'percent'         => '10.0000',
+            'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+            'rounding_code'   => 1,
+            'item_tax_amount' => '0.2500',
+        ]);
+
+        $tax_rows = (new Summary_taxes())->getData($this->reportInputs(self::REPORT_DAY_TWO, self::REPORT_DAY_TWO, 'complete'));
+        $tax_row  = array_values(array_filter($tax_rows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
+
+        $this->assertSame([2.5, 0.25, 2.75], [(float) $tax_row['subtotal'], (float) $tax_row['tax'], (float) $tax_row['total']]);
+    }
+
+    /**
      * A full fixed-LL return at the saved rate is the exact opposite of the completed sale.
      */
     public function testFullFixedLbpReturnMatchesSavedSaleTotals(): void

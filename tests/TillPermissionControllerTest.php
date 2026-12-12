@@ -16,11 +16,13 @@ use CodeIgniter\HTTP\URI;
 use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
+use Config\Database;
 use Config\OSPOS;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use ReflectionException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Covers server-side till permission refusals before the cart or payments change.
@@ -32,6 +34,19 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     /**
      * Clears permission-related session values used by the controller fixtures.
      */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        try {
+            $database = Database::connect('tests');
+            $database->initialize();
+            $database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+    }
+
     protected function tearDown(): void
     {
         foreach (['person_id', 'sale_id', 'sales_cart', 'sales_mode', 'sale_type', 'sales_payments', 'sales_location', 'dinner_table'] as $key) {

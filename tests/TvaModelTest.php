@@ -164,6 +164,14 @@ final class TvaModelTest extends CIUnitTestCase
      */
     public function testWholeSaleShareLowersExcludedAndIncludedTaxBases(): void
     {
+        try {
+            $database = Database::connect('tests');
+            $database->initialize();
+            $database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
         $excluded = $this->makeTaxLibrary(
             ['default_tax_1_rate' => '11', 'tax_included' => false],
             [1 => ['taxable' => 1]],
@@ -212,6 +220,14 @@ final class TvaModelTest extends CIUnitTestCase
      */
     public function testDestinationTaxUsesTheDiscountedLineBase(): void
     {
+        try {
+            $database = Database::connect('tests');
+            $database->initialize();
+            $database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
         $taxLib = $this->makeTaxLibrary(
             ['default_tax_1_rate' => '11', 'use_destination_based_tax' => true, 'default_tax_code' => 1],
             [1 => ['taxable' => 1]],

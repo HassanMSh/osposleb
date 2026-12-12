@@ -4,8 +4,10 @@ namespace Tests;
 
 use App\Libraries\Sale_lib;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\Database;
 use Config\OSPOS;
 use ReflectionMethod;
+use Throwable;
 
 /**
  * Covers whole-sale share allocation through the cart API without requiring seeded item fixtures.
@@ -21,6 +23,14 @@ final class SaleDiscountTest extends CIUnitTestCase
     {
         parent::setUp();
 
+        try {
+            $database = Database::connect('tests');
+            $database->initialize();
+            $database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
         $this->saved_settings          = config(OSPOS::class)->settings;
         config(OSPOS::class)->settings = array_replace($this->saved_settings, [
             'till_layout'       => 'shop',
@@ -33,8 +43,10 @@ final class SaleDiscountTest extends CIUnitTestCase
 
     protected function tearDown(): void
     {
-        $this->sale_lib->empty_cart();
-        config(OSPOS::class)->settings = $this->saved_settings;
+        if (isset($this->sale_lib)) {
+            $this->sale_lib->empty_cart();
+            config(OSPOS::class)->settings = $this->saved_settings;
+        }
         parent::tearDown();
     }
 
@@ -195,7 +207,7 @@ final class SaleDiscountTest extends CIUnitTestCase
     {
         return [
             'line'                            => $number,
-            'item_id'                         => $number,
+            'item_id'                         => 990000 + $number,
             'quantity'                        => '1',
             'price'                           => $discounted_total,
             'discount'                        => '0.00',

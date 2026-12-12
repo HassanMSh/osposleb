@@ -45,9 +45,9 @@ class Summary_taxes extends Summary_report
         $decimals  = totals_decimals();
         $db_prefix = $this->db->getPrefix();
 
-        $sale_base = '(CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
+        $sale_base = '((CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
             . ' THEN ' . $db_prefix . 'sales_items.quantity_purchased * ' . $db_prefix . 'sales_items.item_unit_price - ROUND(' . $db_prefix . 'sales_items.quantity_purchased * ' . $db_prefix . 'sales_items.item_unit_price * ' . $db_prefix . "sales_items.discount / 100, {$decimals})"
-            . ' ELSE ' . $db_prefix . 'sales_items.quantity_purchased * (' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount) END) - ' . $db_prefix . 'sales_items.sale_discount_share';
+            . ' ELSE ' . $db_prefix . 'sales_items.quantity_purchased * (' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount) END) - ' . $db_prefix . 'sales_items.sale_discount_share)';
 
         if ($this->config['tax_included']) {
             $sale_total    = $sale_base;

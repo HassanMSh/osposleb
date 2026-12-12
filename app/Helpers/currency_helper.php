@@ -193,8 +193,7 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
         return ['reduction' => 0, 'dollars' => 0.0];
     }
 
-    $reduction_lbp     = '0';
-    $round_to_thousand = true;
+    $reduction_lbp = '0';
     if ($sale_discount_type === FIXED) {
         if ($return_cart) {
             $returned_share = '0.00';
@@ -229,7 +228,6 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
             if ($baseline_total < 0) {
                 $reduction_lbp = bcmul($reduction_lbp, '-1', 8);
             }
-            $round_to_thousand = false;
         } else {
             $reduction_lbp = $discount;
             if ($baseline_total >= 0 && bccomp($reduction_lbp, (string) $baseline_total, 8) > 0) {
@@ -243,9 +241,7 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
         }
     }
 
-    $reduction = $round_to_thousand
-        ? round_lbp_decimal_to_thousand($reduction_lbp)
-        : round_lbp_decimal_to_whole_pound($reduction_lbp);
+    $reduction = round_lbp_decimal_to_thousand($reduction_lbp);
 
     return [
         'reduction' => $reduction,
@@ -269,23 +265,6 @@ function round_lbp_decimal_to_thousand(int|string $pound_amount): int
     $thousand = bcmul(bcdiv(bcadd($whole, '500', 0), '1000', 0), '1000', 0);
 
     return (int) ($negative ? bcmul($thousand, '-1', 0) : $thousand);
-}
-
-/**
- * Rounds a scaled return discount to a whole pound without changing its dollar value by a thousand-pound step.
- */
-function round_lbp_decimal_to_whole_pound(int|string $pound_amount): int
-{
-    $amount = (string) $pound_amount;
-    if (! is_numeric($amount)) {
-        return 0;
-    }
-
-    $negative = bccomp($amount, '0', 8) < 0;
-    $absolute = $negative ? bcmul($amount, '-1', 8) : $amount;
-    $whole    = bcadd($absolute, '0.5', 0);
-
-    return (int) ($negative ? bcmul($whole, '-1', 0) : $whole);
 }
 
 /**

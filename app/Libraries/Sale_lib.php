@@ -174,13 +174,17 @@ class Sale_lib
             return;
         }
 
-        foreach ($cart_data as &$item) {
-            $item['sale_discount_share'] = (string) ($item['sale_discount_share'] ?? '0.00');
-        }
-        unset($item);
+        // add_item() and edit_item() still hold a reference to the line they changed. Copy every
+        // line, or the trial carts used to share the discount would change the real cart too.
+        $cart = [];
 
-        $this->recalculate_sale_discount_shares($cart_data);
-        $this->session->set('sales_cart', $cart_data);
+        foreach ($cart_data as $line => $item) {
+            $item['sale_discount_share'] = (string) ($item['sale_discount_share'] ?? '0.00');
+            $cart[$line]                 = $item;
+        }
+
+        $this->recalculate_sale_discount_shares($cart);
+        $this->session->set('sales_cart', $cart);
     }
 
     /**
@@ -312,9 +316,8 @@ class Sale_lib
                 $rate_ratio  = is_numeric($return_discount['saved_rate'] ?? null) && bccomp((string) $return_discount['saved_rate'], '0', 8) > 0
                     ? bcdiv($active_rate, (string) $return_discount['saved_rate'], 8)
                     : '1';
-                $value = $this->round_decimal_string(
+                $value = (string) round_lbp_decimal_to_thousand(
                     bcmul(bcdiv(bcmul($return_discount['value'], $returned_share, 8), $return_discount['share_total'], 8), $rate_ratio, 8),
-                    0,
                 );
                 if (! str_contains($value, '.')) {
                     $value .= '.00';
@@ -497,7 +500,7 @@ class Sale_lib
         }
 
         if ($type === FIXED && $tax_lib !== null) {
-            $this->align_fixed_discount_to_cent_total($cart, $eligible, $pool, $tax_lib, $baseline_tax_rows[0]);
+            $this->align_fixed_discount_to_cent_total($cart, $eligible, $pool, $tax_lib, $baseline_tax_rows[0], $tax_data['rates']);
         }
     }
 
@@ -505,7 +508,7 @@ class Sale_lib
      * Moves a deterministic share cent when per-group TVA rounding leaves a cent off the target.
      * TVA rows always come from Tax_lib; if no cent adjustment reaches the target, its rounded TVA wins.
      */
-    private function align_fixed_discount_to_cent_total(array &$cart, array $eligible, string $pool, Tax_lib $tax_lib, array $baseline_taxes): void
+    private function align_fixed_discount_to_cent_total(array &$cart, array $eligible, string $pool, Tax_lib $tax_lib, array $baseline_taxes, array $tax_rates): void
     {
         $baseline_cart = $cart;
 
@@ -531,14 +534,21 @@ class Sale_lib
             $increase_share = bccomp($current_total, $target_total, 2) > 0;
             $best_cart      = null;
             $best_distance  = null;
+            $tried_rates    = [];
 
             foreach ($line_keys as $key) {
+                // A cent has the same effect on every line with the same TVA rate, so one line per rate is enough.
+                $tax_rate = (string) ($tax_rates[(string) ($cart[$key]['line'] ?? $key)] ?? '0');
+                if (isset($tried_rates[$tax_rate])) {
+                    continue;
+                }
                 $share_units = (int) bcmul((string) ($cart[$key]['sale_discount_share'] ?? '0.00'), '100', 0);
                 $line_units  = (int) bcmul($this->round_decimal_string((string) ($eligible[$key] ?? '0'), 2), '100', 0);
                 $next_units  = $share_units + ($increase_share ? 1 : -1);
                 if ($next_units < 0 || $next_units > $line_units) {
                     continue;
                 }
+                $tried_rates[$tax_rate] = true;
 
                 $trial_cart                              = $cart;
                 $trial_cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($next_units, 2);

@@ -70,6 +70,24 @@ final class SaleDiscountTest extends CIUnitTestCase
         $this->assertSame('1.00', $this->sale_lib->get_sale_discount_share_total());
     }
 
+    /**
+     * Adding or editing an item passes the cart with a reference to the changed line.
+     */
+    public function testFixedLbpSharesStayProportionalWhenOneLineIsAReference(): void
+    {
+        $this->sale_lib->set_sale_discount('50000', FIXED);
+        $cart = [
+            1 => $this->line(1, '8.00'),
+            2 => $this->line(2, '15.00'),
+            3 => $this->line(3, '14.70'),
+        ];
+        $changed_line = &$cart[2];
+        $this->sale_lib->set_cart($cart);
+
+        $this->assertSame(['0.12', '0.22', '0.22'], array_column($this->sale_lib->get_cart(), 'sale_discount_share'));
+        $this->assertSame('15.00', $changed_line['discounted_total']);
+    }
+
     public function testRoundDecimalStringRoundsTheThirdDecimalPlace(): void
     {
         $round = new ReflectionMethod(Sale_lib::class, 'round_decimal_string');
@@ -105,7 +123,7 @@ final class SaleDiscountTest extends CIUnitTestCase
             ]),
         ]);
 
-        $this->assertSame('50279.00', $this->sale_lib->get_sale_discount_details()['value']);
+        $this->assertSame('50000.00', $this->sale_lib->get_sale_discount_details()['value']);
         $this->assertSame('50000.00', $this->sale_lib->get_sale_discount_details('89500.0000')['value']);
     }
 

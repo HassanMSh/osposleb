@@ -164,7 +164,7 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertSame(-1_166_000, $totals['total']);
     }
 
-    public function testFixedLbpReturnUsesWholePoundsWhenRateScalingIsNotAThousand(): void
+    public function testFixedLbpReturnRoundsToThousandPoundsWhenTheRateChanged(): void
     {
         $cart = [
             1 => [
@@ -183,7 +183,7 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $reduction = get_sale_discount_lbp_reduction($cart, [], '90000', [], -1_000_000)['reduction'];
 
-        $this->assertSame(-50_279, $reduction);
+        $this->assertSame(-50_000, $reduction);
     }
 
     public function testFractionalFixedLbpReturnProratesByOriginalQuantity(): void

@@ -99,10 +99,11 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
 
         try {
             return view($view_name, [
-                'config'   => ['till_layout' => 'restaurant', 'lbp_exchange_rate' => 89_500],
-                'item'     => $item,
-                'line'     => 1,
-                'tabindex' => 1,
+                'config'        => ['till_layout' => 'restaurant', 'lbp_exchange_rate' => 89_500],
+                'item'          => $item,
+                'line'          => 1,
+                'tabindex'      => 1,
+                'give_discount' => true,
             ]);
         } finally {
             if ($previous_settings === false) {

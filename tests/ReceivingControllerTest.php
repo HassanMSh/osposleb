@@ -103,6 +103,50 @@ final class ReceivingControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Stores USD prices and fixed discounts without converting them through Lebanese pounds.
+     */
+    public function testUsdReceivingLineEditKeepsTypedDollarValues(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'      => 'USD',
+                'price'         => '12.34',
+                'discount'      => '1.23',
+                'discount_type' => (string) FIXED,
+            ]),
+            readsBeforeReload: 2,
+            currency: 'USD',
+        );
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame(12.34, (float) $edit_arguments[6]);
+        $this->assertSame(1.23, (float) $edit_arguments[4]);
+    }
+
+    /**
+     * Refuses a delayed line form that was rendered in a different currency.
+     */
+    public function testReceivingLineEditRefusesAStaleCurrencyForm(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost(['currency' => 'USD']),
+            readsBeforeReload: 0,
+        );
+        $receiving_lib->expects($this->never())->method('edit_item');
+
+        $this->runEditUntilReload($controller, $reload_exception);
+    }
+
+    /**
      * Refuses negative LL prices before editing the receiving line.
      */
     public function testReceivingLineEditRefusesNegativePrice(): void
@@ -228,7 +272,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
      *
      * @return array{0: Receivings, 1: \PHPUnit\Framework\MockObject\MockObject&Receiving_lib, 2: RuntimeException}
      */
-    private function makeEditController(array $post, int $readsBeforeReload = 1): array
+    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP'): array
     {
         $reload_exception = new RuntimeException('receiving reload reached');
         $cart             = [1 => [
@@ -243,7 +287,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $cart_reads    = 0;
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'edit_item'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_currency', 'get_exchange_rate', 'edit_item'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturnCallback(static function () use (&$cart_reads, $readsBeforeReload, $cart, $reload_exception): array {
             if ($cart_reads++ >= $readsBeforeReload) {
@@ -254,6 +298,8 @@ final class ReceivingControllerTest extends CIUnitTestCase
         });
         $receiving_lib->method('get_stock_source')->willReturn(1);
         $receiving_lib->method('get_stock_destination')->willReturn('1');
+        $receiving_lib->method('get_currency')->willReturn($currency);
+        $receiving_lib->method('get_exchange_rate')->willReturn('89500');
         $stock_location = $this->getMockBuilder(Stock_location::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['get_allowed_locations', 'is_allowed_location'])
@@ -279,6 +325,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
     {
         return array_replace([
             'price'              => '425000',
+            'currency'           => 'LBP',
             'quantity'           => '5',
             'receiving_quantity' => '1',
             'discount'           => '0',

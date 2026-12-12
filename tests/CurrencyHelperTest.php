@@ -149,6 +149,39 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
+     * Calculates LL totals in the selected receiving currency and preserves legacy calculations without it.
+     */
+    public function testReceivingCurrencyTotalsUseTypedLbpAndDollarLines(): void
+    {
+        $free_units = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '1.11', 'quantity' => 12, 'free_quantity' => 2, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 0, 'net' => '10.00', 'vat' => '0.00', 'total' => '10.00',
+            ],
+        ], 90_000, 'LBP');
+        $taxed_lbp = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '0.56', 'quantity' => 12, 'free_quantity' => 0, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 11, 'net' => '6.72', 'vat' => '0.74', 'total' => '7.46',
+            ],
+        ], 90_000, 'LBP');
+        $dollar = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '10.00', 'quantity' => 12, 'free_quantity' => 2, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 11, 'net' => '100.00', 'vat' => '11.00', 'total' => '111.00',
+            ],
+        ], 90_000, 'USD');
+
+        $this->assertSame(1_000_000, $free_units['total']);
+        $this->assertSame(600_000, $taxed_lbp['subtotal']);
+        $this->assertSame(66_000, $taxed_lbp['vat']);
+        $this->assertSame(666_000, $taxed_lbp['total']);
+        $this->assertSame(9_990_000, $dollar['total']);
+        $this->assertSame(9_000_000, $dollar['subtotal']);
+        $this->assertSame(990_000, $dollar['vat']);
+    }
+
+    /**
      * Keeps a 10,000 LL fixed discount at $0.11 after thousand-pound display rounding.
      */
     public function testPostedPoundsPreserveAStoredPriceThatWouldDriftAtRate89500(): void

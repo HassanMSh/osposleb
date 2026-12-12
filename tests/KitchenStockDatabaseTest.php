@@ -804,7 +804,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->captureReceivingAction(static function () use ($controller): void {
             $controller->postAdd();
         });
-        $this->assertSame(-2, $receiving_lib->get_cart()[1]['quantity']);
+        $this->assertSame(-2.0, $receiving_lib->get_cart()[1]['quantity']);
         $this->captureReceivingAction(static function () use ($controller): void {
             $controller->postComplete();
         });

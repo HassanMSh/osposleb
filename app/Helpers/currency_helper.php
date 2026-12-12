@@ -162,16 +162,19 @@ function complete_lbp_total(?array $lbp_row): ?int
 /**
  * Builds rounded Lebanese pound unit prices, line totals, and a receiving total.
  *
- * @param array            $cart Cart lines keyed by line id.
- * @param float|int|string $rate Lebanese pounds per dollar.
+ * @param array            $cart     Cart lines keyed by line id.
+ * @param float|int|string $rate     Lebanese pounds per dollar.
+ * @param string|null      $currency Selected currency; null keeps the former saved-receiving calculation.
  *
- * @return array{lines: array, total: int} Rounded pound values for the receiving.
+ * @return array{lines: array, subtotal: int, vat: int, total: int} Rounded pound values for the receiving.
  */
-function get_receiving_lbp_totals(array $cart, float|int|string $rate): array
+function get_receiving_lbp_totals(array $cart, float|int|string $rate, ?string $currency = null): array
 {
     $exchange_rate = is_numeric($rate) ? (float) $rate : 0.0;
     $lines         = [];
     $total         = 0;
+    $subtotal      = 0;
+    $vat_total     = 0;
 
     foreach ($cart as $line => $item) {
         $price              = is_numeric($item['price'] ?? null) ? (float) $item['price'] : 0.0;
@@ -180,19 +183,45 @@ function get_receiving_lbp_totals(array $cart, float|int|string $rate): array
         $quantity           = (float) ($item['quantity'] ?? 0) * ($receiving_quantity != 0 ? $receiving_quantity : 1.0);
         $customer_unit_usd  = $quantity == 0.0 ? $price : $line_total / $quantity;
         $price_lbp          = round_lbp_to_thousand($price * $exchange_rate);
-        $customer_unit_lbp  = round_lbp_to_thousand($customer_unit_usd * $exchange_rate);
-        $total_lbp          = $quantity == 0.0
-            ? 0
-            : (int) round($customer_unit_lbp * $quantity, 0, PHP_ROUND_HALF_UP);
+        if ($currency === null) {
+            $customer_unit_lbp = round_lbp_to_thousand($customer_unit_usd * $exchange_rate);
+            $total_lbp         = $quantity == 0.0
+                ? 0
+                : (int) round($customer_unit_lbp * $quantity, 0, PHP_ROUND_HALF_UP);
+            $net_lbp      = $total_lbp;
+            $vat_lbp      = 0;
+            $discount_lbp = round_lbp_to_thousand((float) ($item['discount'] ?? 0) * $exchange_rate);
+        } elseif ($currency === 'LBP') {
+            $free_units    = (float) ($item['free_quantity'] ?? 0);
+            $paid_quantity = (float) ($item['quantity'] ?? 0) - $free_units;
+            $paid_units    = $paid_quantity * $receiving_quantity;
+            $gross_lbp     = $price_lbp * $paid_units;
+            $discount_lbp  = ($item['discount_type'] ?? FIXED) == PERCENT
+                ? (int) round($gross_lbp * (float) ($item['discount'] ?? 0) / 100, 0, PHP_ROUND_HALF_UP)
+                : round_lbp_to_thousand((float) ($item['discount'] ?? 0) * $exchange_rate);
+            $net_lbp   = (int) round($gross_lbp - $discount_lbp, 0, PHP_ROUND_HALF_UP);
+            $vat_lbp   = round_lbp_to_whole_pound($net_lbp * (float) ($item['vat_rate'] ?? 0) / 100);
+            $total_lbp = round_lbp_to_whole_pound($net_lbp + $vat_lbp);
+        } else {
+            $net_lbp      = round_lbp_to_thousand((float) ($item['net'] ?? $line_total) * $exchange_rate);
+            $total_lbp    = round_lbp_to_thousand($line_total * $exchange_rate);
+            $vat_lbp      = $total_lbp - $net_lbp;
+            $discount_lbp = round_lbp_to_thousand((float) ($item['discount'] ?? 0) * $exchange_rate);
+        }
 
         $lines[$line] = [
-            'price_lbp' => $price_lbp,
-            'total_lbp' => $total_lbp,
+            'price_lbp'    => $price_lbp,
+            'discount_lbp' => $discount_lbp,
+            'subtotal_lbp' => $net_lbp,
+            'vat_lbp'      => $vat_lbp,
+            'total_lbp'    => $total_lbp,
         ];
+        $subtotal += $net_lbp;
+        $vat_total += $vat_lbp;
         $total += $total_lbp;
     }
 
-    return ['lines' => $lines, 'total' => $total];
+    return ['lines' => $lines, 'subtotal' => $subtotal, 'vat' => $vat_total, 'total' => $total];
 }
 
 /**

@@ -140,4 +140,9 @@ return [
     'tax_reason_exempt'                       => 'Exempt',
     'tax_reason_zero_rated'                   => 'Zero-rated',
     'tax_mode_invalid'                        => 'Invalid TVA treatment.',
+    'creation_date'                           => 'Creation date (production date)',
+    'expiry_date'                             => 'Expiry date',
+    'reminder_date'                           => 'Remind before date',
+    'show_in_quick_categories'                => 'Show in quick categories',
+    'item_date_invalid'                       => 'Enter a valid date for {0}.',
 ];

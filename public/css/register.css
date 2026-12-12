@@ -51,6 +51,81 @@
     text-align: center;
 }
 
+.shop-register-warning {
+    white-space: pre-line;
+}
+
+/* Arabic labels are longer, so leave room for Categories and New Item on one row. */
+html[dir="rtl"] #add_item_form:has(#quick_categories_button) #item {
+    max-width: 300px;
+}
+
+.quick-category-modal .modal-body {
+    max-height: calc(100vh - 170px);
+    overflow-y: auto;
+}
+
+.quick-category-notice:empty {
+    display: none;
+}
+
+.quick-category-notice .alert {
+    margin: 12px 15px 0;
+    white-space: pre-line;
+}
+
+.quick-category-section + .quick-category-section {
+    margin-top: 20px;
+}
+
+.quick-category-section h4 {
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--ospos-border, #dddddd);
+    color: var(--ospos-text, #333333);
+}
+
+.quick-category-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+}
+
+.quick-category-item {
+    min-height: 78px;
+    padding: 10px;
+    white-space: normal;
+}
+
+.quick-category-item .restaurant-menu-item-name {
+    font-size: 16px;
+    line-height: 1.25;
+}
+
+.quick-category-item .restaurant-menu-item-price {
+    display: block;
+    margin-top: 5px;
+    font-size: 15px;
+}
+
+.quick-category-empty {
+    margin: 0;
+    color: var(--ospos-muted, #666666);
+}
+
+@media (max-width: 767px) {
+    .quick-category-modal .modal-dialog {
+        margin: 6px;
+    }
+
+    .quick-category-modal .modal-body {
+        max-height: calc(100vh - 130px);
+    }
+
+    .quick-category-grid {
+        grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+    }
+}
+
 /* Keep the cart controls level when a price has extra lines below it. */
 #register #cart_contents tr > td {
     vertical-align: top;

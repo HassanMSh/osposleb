@@ -140,4 +140,9 @@ return [
     'upc_database'                            => 'UPC قاعدة بيانات',
     'update'                                  => 'تحديث بيانات صنف',
     'use_inventory_menu'                      => 'استخدام تحديث المخزن',
+    'creation_date'                           => 'تاريخ الإنتاج',
+    'expiry_date'                             => 'تاريخ الصلاحية',
+    'reminder_date'                           => 'تاريخ التذكير قبل انتهاء الصلاحية',
+    'show_in_quick_categories'                => 'إظهار في التصنيفات السريعة',
+    'item_date_invalid'                       => 'أدخل تاريخًا صحيحًا في حقل {0}.',
 ];

@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
 use App\Libraries\Item_lib;
+use App\Libraries\Till_layout;
 use App\Models\Attribute;
 use App\Models\Inventory;
 use App\Models\Item;
@@ -17,6 +18,7 @@ use CodeIgniter\HTTP\DownloadResponse;
 use CodeIgniter\Images\Handlers\BaseHandler;
 use Config\OSPOS;
 use Config\Services;
+use DateTimeImmutable;
 use ReflectionException;
 
 require_once 'Secure_Controller.php';
@@ -629,6 +631,29 @@ class Items extends Secure_Controller
             return;
         }
 
+        $shop_item_fields = [];
+        if (Till_layout::get_layout($this->config) !== 'restaurant') {
+            foreach (['creation_date', 'expiry_date', 'reminder_date'] as $date_field) {
+                $raw_date = $this->request->getPost($date_field);
+                $raw_date = $raw_date === null ? '' : $raw_date;
+                $date     = self::parse_item_date($raw_date, (string) ($this->config['dateformat'] ?? 'Y-m-d'));
+
+                if ($date === false) {
+                    echo json_encode([
+                        'success' => false,
+                        'message' => lang('Items.item_date_invalid', [lang('Items.' . $date_field)]),
+                        'id'      => $item_id,
+                    ]);
+
+                    return;
+                }
+
+                $shop_item_fields[$date_field] = $date;
+            }
+
+            $shop_item_fields['show_in_quick_categories'] = $this->request->getPost('show_in_quick_categories') !== null;
+        }
+
         $stored_item       = $item_id === NEW_ENTRY ? null : $this->item->get_info($item_id);
         $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
         $cost_price        = lbp_to_dollar_string((string) $cost_lbp, $lbp_rate, $stored_item->cost_price ?? null, true, $currency_decimals);
@@ -728,6 +753,8 @@ class Items extends Secure_Controller
             'taxable'               => $use_destination_based_tax || $tax_mode !== 'none',
             'tax_exemption_reason'  => $tax_exemption_reason,
         ];
+
+        $item_data = array_merge($item_data, $shop_item_fields);
 
         if ($item_data['item_type'] === ITEM_TEMP) {
             $item_data['stock_type']         = HAS_NO_STOCK;
@@ -879,6 +906,31 @@ class Items extends Secure_Controller
         }
 
         return null;
+    }
+
+    /**
+     * Strictly parses an optional item date in the configured display format.
+     *
+     * @return false|string|null False for invalid input, null for an empty value, or a stored Y-m-d date.
+     */
+    private static function parse_item_date(mixed $value, string $format): false|string|null
+    {
+        if (! is_string($value)) {
+            return false;
+        }
+
+        if ($value === '') {
+            return null;
+        }
+
+        $date   = DateTimeImmutable::createFromFormat('!' . $format, $value);
+        $errors = DateTimeImmutable::getLastErrors();
+
+        if ($date === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) || $date->format($format) !== $value) {
+            return false;
+        }
+
+        return $date->format('Y-m-d');
     }
 
     /**

@@ -130,6 +130,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $this->setProperty($controller, 'config', [
             'category_dropdown'         => '0',
             'currency_symbol'           => '$',
+            'dateformat'                => 'Y-m-d',
             'default_tax_1_name'        => 'TVA',
             'default_tax_1_rate'        => $globalRate,
             'default_tax_2_name'        => '',
@@ -137,6 +138,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'derive_sale_quantity'      => '0',
             'include_hsn'               => '0',
             'multi_pack_enabled'        => '0',
+            'timeformat'                => 'H:i:s',
             'use_destination_based_tax' => '0',
         ]);
 
@@ -184,15 +186,18 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $settings = [
             'currency_decimals'    => '2',
             'currency_symbol'      => '$',
+            'dateformat'           => 'Y-m-d',
             'category_dropdown'    => '0',
             'default_tax_1_name'   => 'TVA',
             'default_tax_2_name'   => '',
             'derive_sale_quantity' => '0',
+            'language_code'        => 'en',
             'multi_pack_enabled'   => '0',
             'number_locale'        => 'en_US',
             'quantity_decimals'    => '0',
             'tax_decimals'         => '2',
             'tax_included'         => '1',
+            'timeformat'           => 'H:i:s',
             'thousands_separator'  => '1',
         ];
         $ospos->settings = $settings;

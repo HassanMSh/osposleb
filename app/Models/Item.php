@@ -44,6 +44,10 @@ class Item extends Model
         'pack_name',
         'low_sell_item_id',
         'hsn_code',
+        'creation_date',
+        'expiry_date',
+        'reminder_date',
+        'show_in_quick_categories',
     ];
 
     /**
@@ -315,12 +319,17 @@ class Item extends Model
     /**
      * Returns active restaurant menu items, excluding kits, temporary items, and the configured kitchen stock category.
      */
-    public function get_restaurant_menu_items(): array
+    public function get_restaurant_menu_items(bool $quick_only = false): array
     {
         $builder = $this->db->table('items');
         $builder->select('item_id, name, category, unit_price');
         $builder->where('deleted', 0);
         $builder->whereNotIn('item_type', [ITEM_KIT, ITEM_TEMP]);
+
+        if ($quick_only) {
+            $builder->where('show_in_quick_categories', 1);
+        }
+
         $builder->orderBy('category', 'ASC');
         $builder->orderBy('name', 'ASC');
 

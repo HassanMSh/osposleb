@@ -312,6 +312,15 @@ class Receiving extends Model
             $where = 'receivings_items.receiving_id = ' . $this->db->escape($inputs['receiving_id']);
         }
 
+        $supplier_id       = null;
+        $supplier_id_input = $inputs['supplier_id'] ?? 'all';
+        if ((is_string($supplier_id_input) || is_int($supplier_id_input))
+            && preg_match('/^[0-9]+$/D', (string) $supplier_id_input)
+        ) {
+            $parsed_supplier_id = filter_var(ltrim((string) $supplier_id_input, '0'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $supplier_id        = $parsed_supplier_id === false ? null : (int) $parsed_supplier_id;
+        }
+
         $builder    = $this->db->table('receivings_items');
         $net_amount = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT
             . ' THEN `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100'
@@ -349,6 +358,9 @@ class Receiving extends Model
         $builder->join('receivings', 'receivings_items.receiving_id = receivings.receiving_id', 'inner');
         $builder->join('items', 'receivings_items.item_id = items.item_id', 'inner');
         $builder->where($where);
+        if ($supplier_id !== null) {
+            $builder->where('receivings.supplier_id', $supplier_id);
+        }
         $builder->groupBy(['receivings_items.receiving_id', 'items.item_id', 'receivings_items.line']);
         $selectQuery = $builder->getCompiledSelect();
 

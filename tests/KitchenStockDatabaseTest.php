@@ -3,11 +3,13 @@
 namespace Tests;
 
 use App\Controllers\Receivings as ReceivingsController;
+use App\Controllers\Reports as ReportsController;
 use App\Database\Migrations\Migration_receivings_lbp_total;
 use App\Database\Migrations\Migration_restore_receivings;
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
+use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Inventory;
 use App\Models\Item;
@@ -15,7 +17,9 @@ use App\Models\Item_kit;
 use App\Models\Item_quantity;
 use App\Models\Receiving;
 use App\Models\Reports\Detailed_receivings;
+use App\Models\ReportsOverview;
 use App\Models\Stock_location;
+use App\Models\Supplier;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -24,6 +28,7 @@ use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
 use Config\Database;
 use Config\OSPOS;
+use DateTimeImmutable;
 use ReflectionClass;
 use RuntimeException;
 use Throwable;
@@ -43,13 +48,14 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
     private array $receiving_ids       = [];
     private array $employee_ids        = [];
     private array $location_ids        = [];
+    private array $supplier_ids        = [];
     private bool $had_average_price    = false;
     private mixed $saved_average_price = null;
     private bool $average_price_saved  = false;
     private bool $had_lbp_rate         = false;
     private mixed $saved_lbp_rate      = null;
     private bool $lbp_rate_saved       = false;
-    private array $session_keys        = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_print_after_sale'];
+    private array $session_keys        = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_supplier_id', 'recv_print_after_sale'];
     private array $initial_session     = [];
 
     /**
@@ -119,6 +125,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->receiving_ids       = [];
         $this->employee_ids        = [];
         $this->location_ids        = [];
+        $this->supplier_ids        = [];
         $this->average_price_saved = false;
         $this->had_lbp_rate        = false;
         $this->lbp_rate_saved      = false;
@@ -228,6 +235,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
     public function testReprintedReceivingShowsItsSavedReferenceOnceEscaped(): void
     {
         $this->fixture = $this->createStockFixture();
+        $supplier_id   = $this->createMerchant('A & B <script>alert(1)</script>');
 
         $cart = [1 => [
             'item_id'            => $this->fixture['item_id'],
@@ -245,7 +253,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $admin_id     = $this->getActiveAdministratorId();
         $receiving_id = (new Receiving())->save_value(
             $cart,
-            null,
+            $supplier_id,
             $admin_id,
             'Saved reference reprint test',
             'A&B',
@@ -256,8 +264,9 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         );
         $this->assertGreaterThan(0, $receiving_id);
         $this->receiving_ids[] = $receiving_id;
+        $this->database->table('suppliers')->where('person_id', $supplier_id)->update(['deleted' => 1]);
 
-        $session_keys       = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_print_after_sale'];
+        $session_keys       = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_supplier_id', 'recv_print_after_sale'];
         $saved_session      = $this->captureSessionValues($session_keys);
         $previous_person_id = session()->get('person_id');
         session()->set('person_id', $admin_id);
@@ -276,6 +285,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $controller = (new ReflectionClass(ReceivingsController::class))->newInstanceWithoutConstructor();
         $this->setControllerProperty($controller, 'receiving_lib', new Receiving_lib());
         $this->setControllerProperty($controller, 'receiving', new Receiving());
+        $this->setControllerProperty($controller, 'supplier', new Supplier());
         $this->setControllerProperty($controller, 'stock_location', new Stock_location());
         $this->setControllerProperty($controller, 'barcode_lib', new Barcode_lib());
         $this->setControllerProperty($controller, 'employee', new Employee());
@@ -303,6 +313,8 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->assertCount(2, $reference_match);
         $this->assertSame(1, substr_count($reference_match[1], 'A&amp;B'));
         $this->assertStringNotContainsString('A&B', $reference_match[1]);
+        $this->assertStringContainsString(lang('Receivings.merchant') . ': A &amp; B &lt;script&gt;alert(1)&lt;/script&gt;', $html);
+        $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
     }
 
     /**
@@ -364,6 +376,200 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Filters receiving reports by merchant and totals USD, LBP, and returns without filtering old 0/all segments.
+     */
+    public function testDetailedReceivingReportFiltersMerchantAndCombinesCurrenciesAndReturns(): void
+    {
+        $this->fixture                                                      = $this->createStockFixture();
+        config(OSPOS::class)->settings['lbp_exchange_rate']                 = 89_500;
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = false;
+        $merchant_id                                                        = $this->createMerchant('Report & <script>alert(1)</script>');
+        $other_id                                                           = $this->createMerchant('Other Report Merchant');
+        $admin_id                                                           = $this->getActiveAdministratorId();
+        $saved_ids                                                          = [];
+
+        $save_receiving = function (?int $supplier_id, float $quantity, float $price, ?string $currency, string $reference) use ($admin_id, &$saved_ids): int {
+            $cart = [1 => [
+                'item_id'            => $this->fixture['item_id'],
+                'line'               => 1,
+                'description'        => '',
+                'serialnumber'       => '',
+                'quantity'           => $quantity,
+                'receiving_quantity' => 1,
+                'discount'           => '0.00',
+                'discount_type'      => PERCENT,
+                'price'              => number_format($price, 2, '.', ''),
+                'total'              => number_format($quantity * $price, 2, '.', ''),
+                'item_location'      => $this->fixture['location_id'],
+            ]];
+            $lbp_total    = get_receiving_lbp_totals($cart, 89_500, $currency)['total'];
+            $receiving_id = (new Receiving())->save_value(
+                $cart,
+                $supplier_id,
+                $admin_id,
+                'Merchant report test',
+                $reference,
+                'Cash',
+                $this->fixture['location_id'],
+                $lbp_total,
+                89_500.0,
+                $currency,
+            );
+            $this->assertGreaterThan(0, $receiving_id);
+            $this->receiving_ids[] = $receiving_id;
+            $saved_ids[]           = $receiving_id;
+            $this->database->table('receivings')->where('receiving_id', $receiving_id)->update(['receiving_time' => '2035-07-15 12:00:00']);
+
+            return $receiving_id;
+        };
+
+        $save_receiving($merchant_id, 1, 10, 'USD', 'merchant-report-usd');
+        $save_receiving($merchant_id, 1, 10, 'LBP', 'merchant-report-lbp');
+        $save_receiving($merchant_id, -1, 5, 'LBP', 'merchant-report-return');
+        $save_receiving($other_id, 1, 7, 'USD', 'merchant-report-other');
+        $save_receiving(null, 1, 3, 'USD', 'merchant-report-unassigned');
+        $this->database->table('suppliers')->where('person_id', $merchant_id)->update(['deleted' => 1]);
+        $report        = new Detailed_receivings();
+        $report_inputs = [
+            'start_date'     => '2035-01-01',
+            'end_date'       => '2036-01-01',
+            'receiving_type' => 'all',
+            'location_id'    => 'all',
+            'definition_ids' => [],
+            'supplier_id'    => (string) $merchant_id,
+        ];
+
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+        $report->create($report_inputs);
+        $merchant_rows     = $report->getData($report_inputs);
+        $merchant_summary  = $report->getSummaryData($report_inputs);
+        $report_controller = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
+        $this->setControllerProperty($report_controller, 'attribute', model(Attribute::class));
+        $this->setControllerProperty($report_controller, 'stock_location', new Stock_location());
+        $this->setControllerProperty($report_controller, 'supplier', new Supplier());
+        $this->setControllerProperty($report_controller, 'detailed_receivings', $report);
+        $this->setControllerProperty($report_controller, 'config', config(OSPOS::class)->settings);
+        $this->setControllerProperty($report_controller, 'response', \Config\Services::response());
+        helper('report');
+        $employee_info = (new Employee())->get_info($admin_id);
+        view('viewData', [
+            'user_info'       => $employee_info,
+            'allowed_modules' => [],
+            'controller_name' => 'reports',
+            'config'          => config(OSPOS::class)->settings,
+        ]);
+        $report_html = $this->captureReceivingAction(static fn () => $report_controller->detailed_receivings(
+            '2035-01-01',
+            '2036-01-01',
+            'all',
+            'all',
+            (string) $merchant_id,
+        ));
+        $filtered_lbp_total = (int) $this->database->table('receivings')
+            ->selectSum('lbp_total', 'total')
+            ->whereIn('receiving_id', array_slice($saved_ids, 0, 3))
+            ->get()
+            ->getRow('total');
+        $this->assertCount(3, $merchant_rows['summary']);
+        $this->assertCount(3, $merchant_rows['details']);
+        $this->assertStringContainsString('Report &amp; &lt;script&gt;alert(1)&lt;/script&gt;', $report_html);
+        $this->assertStringContainsString('Report \\u0026 \\u003Cscript\\u003Ealert(1)\\u003C\\/script\\u003E', $report_html);
+        $this->assertSame(15.0, (float) $merchant_summary['total']);
+        $this->assertSame($filtered_lbp_total, $merchant_summary['lbp_total']);
+
+        $row_data = json_decode($this->captureReceivingAction(static fn () => $report_controller->getGet_detailed_receivings_row((string) $saved_ids[0])), true);
+        $this->assertSame('Report & <script>alert(1)</script>', $row_data[$saved_ids[0]]['supplier_name']);
+
+        foreach (['0', 'all'] as $no_filter_id) {
+            $report_inputs['supplier_id'] = $no_filter_id;
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+            $report->create($report_inputs);
+            $all_summary = $report->getSummaryData($report_inputs);
+            $this->assertSame(25.0, (float) $all_summary['total']);
+        }
+
+        $legacy_id = $save_receiving($merchant_id, 1, 2, 'USD', 'merchant-report-legacy');
+        $this->database->table('receivings')->where('receiving_id', $legacy_id)->update(['lbp_total' => null, 'lbp_exchange_rate' => null]);
+        $report_inputs['supplier_id'] = (string) $merchant_id;
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+        $report->create($report_inputs);
+        $legacy_summary = $report->getSummaryData($report_inputs);
+        $this->assertSame(17.0, (float) $legacy_summary['total']);
+        $this->assertNull($legacy_summary['lbp_total']);
+    }
+
+    /**
+     * Confirms an optional merchant leaves stock, wholesale cost, and Reports overview drawer cash unchanged.
+     */
+    public function testMerchantDoesNotChangeStockCostOrDrawerCash(): void
+    {
+        $this->fixture                                                      = $this->createStockFixture();
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = false;
+        config(OSPOS::class)->settings['lbp_exchange_rate']                 = 89_500;
+        $merchant_id                                                        = $this->createMerchant('Stock and drawer merchant');
+        $admin_id                                                           = $this->getActiveAdministratorId();
+        $item_id                                                            = $this->fixture['item_id'];
+        $location_id                                                        = $this->fixture['location_id'];
+        $cart                                                               = [1 => [
+            'item_id'            => $item_id,
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 1,
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => '1.25',
+            'total'              => '1.25',
+            'item_location'      => $location_id,
+        ]];
+        $lbp_total     = get_receiving_lbp_totals($cart, 89_500, 'USD')['total'];
+        $overview      = new ReportsOverview();
+        $now           = new DateTimeImmutable('now');
+        $drawer_before = $overview->getOverview($now, true)['drawer_cash']['total'];
+        $cost_before   = $this->getItemCostPrice($item_id);
+
+        $without_merchant = (new Receiving())->save_value(
+            $cart,
+            null,
+            $admin_id,
+            'Optional merchant check',
+            'without-merchant-' . bin2hex(random_bytes(3)),
+            lang('Sales.cash'),
+            $location_id,
+            $lbp_total,
+            89_500.0,
+            'USD',
+        );
+        $this->assertGreaterThan(0, $without_merchant);
+        $this->receiving_ids[] = $without_merchant;
+        $drawer_after_without  = $overview->getOverview(new DateTimeImmutable('now'), true)['drawer_cash']['total'];
+
+        $with_merchant = (new Receiving())->save_value(
+            $cart,
+            $merchant_id,
+            $admin_id,
+            'Optional merchant check',
+            'with-merchant-' . bin2hex(random_bytes(3)),
+            lang('Sales.cash'),
+            $location_id,
+            $lbp_total,
+            89_500.0,
+            'USD',
+        );
+        $this->assertGreaterThan(0, $with_merchant);
+        $this->receiving_ids[] = $with_merchant;
+        $drawer_after_with     = $overview->getOverview(new DateTimeImmutable('now'), true)['drawer_cash']['total'];
+
+        $this->assertSame('2.000', $this->getStockQuantity($item_id, $location_id));
+        $this->assertSame($cost_before, $this->getItemCostPrice($item_id));
+        $this->assertEqualsWithDelta(-1.25, $drawer_after_without - $drawer_before, 0.01);
+        $this->assertEqualsWithDelta(-1.25, $drawer_after_with - $drawer_after_without, 0.01);
+        $this->assertNull($this->database->table('receivings')->where('receiving_id', $without_merchant)->get()->getRow('supplier_id'));
+        $this->assertSame((string) $merchant_id, (string) $this->database->table('receivings')->where('receiving_id', $with_merchant)->get()->getRow('supplier_id'));
+    }
+
+    /**
      * Refuses a receiving without a valid exchange rate before saving or changing stock.
      */
     public function testCompletingReceivingWithoutExchangeRateDoesNotSaveOrChangeStock(): void
@@ -395,7 +601,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $reference     = 'issue-192-missing-rate-' . bin2hex(random_bytes(3));
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'is_print_after_sale'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturn($cart);
         $receiving_lib->method('get_stock_source')->willReturn($this->fixture['location_id']);
@@ -404,6 +610,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $receiving_lib->method('get_mode')->willReturn('receive');
         $receiving_lib->method('get_comment')->willReturn('Missing rate test');
         $receiving_lib->method('get_reference')->willReturn($reference);
+        $receiving_lib->method('get_supplier_id')->willReturn(null);
         $receiving_lib->method('is_print_after_sale')->willReturn(false);
 
         $stock_location = $this->getMockBuilder(Stock_location::class)
@@ -428,6 +635,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'employee', new Employee());
         $this->setControllerProperty($controller, 'receiving', new Receiving());
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
+        $this->setControllerProperty($controller, 'supplier', new Supplier());
         $this->setControllerProperty($controller, 'config', $settings);
 
         $employee_info = (new Employee())->get_info($admin_id);
@@ -502,7 +710,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $reference     = 'issue-192-negative-price-' . bin2hex(random_bytes(3));
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'is_print_after_sale'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturnCallback(static function () use (&$cart): array {
             return $cart;
@@ -513,6 +721,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $receiving_lib->method('get_mode')->willReturn('receive');
         $receiving_lib->method('get_comment')->willReturn('Negative price test');
         $receiving_lib->method('get_reference')->willReturn($reference);
+        $receiving_lib->method('get_supplier_id')->willReturn(null);
         $receiving_lib->method('is_print_after_sale')->willReturn(false);
 
         $stock_location = $this->getMockBuilder(Stock_location::class)
@@ -535,6 +744,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'employee', new Employee());
         $this->setControllerProperty($controller, 'receiving', new Receiving());
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
+        $this->setControllerProperty($controller, 'supplier', new Supplier());
         $this->setControllerProperty($controller, 'config', $settings);
 
         $employee_info = (new Employee())->get_info($admin_id);
@@ -625,6 +835,218 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString(lang('Error.no_permission_module'), $html);
         $this->assertStringContainsString('receivings_<location>', $html);
         $this->assertStringNotContainsString('register_wrapper', $html);
+    }
+
+    /**
+     * Renders active merchant choices for Receivings staff without the Merchant page grant.
+     */
+    public function testReceivingPickerIsAvailableWithoutMerchantGrantAndHidesDeletedMerchants(): void
+    {
+        $this->fixture = $this->createStockFixture();
+        $cashier_id    = $this->createCashier();
+        $this->grantReceivingLocation($cashier_id, $this->fixture['location_id']);
+        $active_supplier_id  = $this->createMerchant('A & B');
+        $deleted_supplier_id = $this->createMerchant('Former Merchant', true);
+        $this->assertFalse((new Employee())->has_module_grant('suppliers', $cashier_id));
+
+        $saved_session      = $this->captureSessionValues($this->session_keys);
+        $previous_person_id = session()->get('person_id');
+        session()->set('person_id', $cashier_id);
+        $receiving_lib = new Receiving_lib();
+        $receiving_lib->set_stock_source($this->fixture['location_id']);
+        $receiving_lib->set_stock_destination((string) $this->fixture['location_id']);
+        $controller = $this->createReceivingsController($receiving_lib, $cashier_id, []);
+
+        try {
+            $html = $this->captureReceivingAction(static function () use ($controller): void {
+                $controller->getIndex();
+            });
+        } finally {
+            $this->restoreSessionValues($this->session_keys, $saved_session);
+            if ($previous_person_id === null) {
+                session()->remove('person_id');
+            } else {
+                session()->set('person_id', $previous_person_id);
+            }
+        }
+
+        $this->assertStringContainsString('id="receiving_supplier_id"', $html);
+        $this->assertStringContainsString('data-live-search="true"', $html);
+        $this->assertStringContainsString('value="' . $active_supplier_id . '">A &amp; B</option>', $html);
+        $this->assertStringNotContainsString('Former Merchant', $html);
+        $this->assertStringNotContainsString('value="' . $deleted_supplier_id . '"', $html);
+    }
+
+    /**
+     * Keeps the current merchant for missing or invalid picker requests and accepts active choices.
+     */
+    public function testReceivingPickerSetterPreservesChoiceOnMissingOrInvalidInput(): void
+    {
+        $this->fixture = $this->createStockFixture();
+        $cashier_id    = $this->createCashier();
+        $this->grantReceivingLocation($cashier_id, $this->fixture['location_id']);
+        $active_id       = $this->createMerchant('Current Merchant');
+        $next_active_id  = $this->createMerchant('Next Merchant');
+        $deleted_id      = $this->createMerchant('Deleted Merchant', true);
+        $saved_session   = $this->captureSessionValues($this->session_keys);
+        $previous_person = session()->get('person_id');
+        session()->set('person_id', $cashier_id);
+        $receiving_lib = new Receiving_lib();
+        $receiving_lib->set_stock_source($this->fixture['location_id']);
+        $receiving_lib->set_stock_destination((string) $this->fixture['location_id']);
+        $receiving_lib->set_supplier_id($active_id);
+
+        try {
+            $invalid_controller = $this->createReceivingsController($receiving_lib, $cashier_id, ['supplier_id' => (string) $deleted_id]);
+            $invalid_controller->postSetSupplier();
+            $this->assertSame($active_id, $receiving_lib->get_supplier_id());
+
+            $missing_controller = $this->createReceivingsController($receiving_lib, $cashier_id, []);
+            $missing_controller->postSetSupplier();
+            $this->assertSame($active_id, $receiving_lib->get_supplier_id());
+
+            $valid_controller = $this->createReceivingsController($receiving_lib, $cashier_id, ['supplier_id' => (string) $next_active_id]);
+            $valid_controller->postSetSupplier();
+            $this->assertSame($next_active_id, $receiving_lib->get_supplier_id());
+
+            $clear_controller = $this->createReceivingsController($receiving_lib, $cashier_id, ['supplier_id' => '']);
+            $clear_controller->postSetSupplier();
+            $this->assertNull($receiving_lib->get_supplier_id());
+        } finally {
+            $this->restoreSessionValues($this->session_keys, $saved_session);
+            if ($previous_person === null) {
+                session()->remove('person_id');
+            } else {
+                session()->set('person_id', $previous_person);
+            }
+        }
+    }
+
+    /**
+     * Shows a deleted current merchant in Edit and validates merchant changes before updating inventory dates.
+     */
+    public function testReceivingEditCanChangeOrClearMerchantAndRejectsInvalidIds(): void
+    {
+        $this->fixture = $this->createStockFixture();
+        $deleted_id    = $this->createMerchant('Deleted & Current');
+        $active_id     = $this->createMerchant('Active Merchant');
+        $other_id      = $this->createMerchant('Other Deleted Merchant');
+        $admin_id      = $this->getActiveAdministratorId();
+        $cart          = [1 => [
+            'item_id'            => $this->fixture['item_id'],
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 1,
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => '1.00',
+            'total'              => '1.00',
+            'item_location'      => $this->fixture['location_id'],
+        ]];
+        $receiving_id = (new Receiving())->save_value($cart, $deleted_id, $admin_id, 'Edit merchant test', '', 'Cash', $this->fixture['location_id']);
+        $this->assertGreaterThan(0, $receiving_id);
+        $this->receiving_ids[] = $receiving_id;
+        $this->database->table('suppliers')->where('person_id', $deleted_id)->update(['deleted' => 1]);
+        $this->database->table('suppliers')->where('person_id', $other_id)->update(['deleted' => 1]);
+
+        $settings      = config(OSPOS::class)->settings;
+        $employee      = new Employee();
+        $employee_info = $employee->get_info($admin_id);
+        view('viewData', [
+            'user_info'       => $employee_info,
+            'allowed_modules' => [],
+            'controller_name' => 'receivings',
+            'config'          => $settings,
+        ]);
+        $edit_controller = (new ReflectionClass(ReceivingsController::class))->newInstanceWithoutConstructor();
+        $this->setControllerProperty($edit_controller, 'employee', $employee);
+        $this->setControllerProperty($edit_controller, 'receiving', new Receiving());
+        $this->setControllerProperty($edit_controller, 'supplier', new Supplier());
+        $edit_html = $this->captureReceivingAction(static function () use ($edit_controller, $receiving_id): void {
+            $edit_controller->getEdit($receiving_id);
+        });
+
+        $this->assertStringContainsString('value="' . $deleted_id . '"', $edit_html);
+        $this->assertStringContainsString('Deleted &amp; Current (' . lang('Reports.deleted') . ')', $edit_html);
+        $this->assertStringContainsString('value="' . $active_id . '">Active Merchant</option>', $edit_html);
+        $row_before_invalid       = $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $inventory_before_invalid = $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getResultArray();
+        $date                     = date(($settings['dateformat'] ?? 'm/d/Y') . ' ' . ($settings['timeformat'] ?? 'H:i:s'));
+
+        $invalid_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'must not save',
+            'reference'   => 'must not save',
+            'supplier_id' => (string) $other_id,
+        ]);
+        $invalid_response = json_decode($this->captureReceivingAction(static function () use ($invalid_controller, $receiving_id): void {
+            $invalid_controller->postSave($receiving_id);
+        }), true);
+        $this->assertFalse($invalid_response['success']);
+        $this->assertSame(lang('Receivings.invalid_merchant'), $invalid_response['message']);
+        $this->assertSame($row_before_invalid, $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray());
+        $this->assertSame($inventory_before_invalid, $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getResultArray());
+
+        $unchanged_deleted_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'unchanged deleted merchant',
+            'reference'   => '',
+            'supplier_id' => (string) $deleted_id,
+        ]);
+        $unchanged_response = json_decode($this->captureReceivingAction(static function () use ($unchanged_deleted_controller, $receiving_id): void {
+            $unchanged_deleted_controller->postSave($receiving_id);
+        }), true);
+        $this->assertTrue($unchanged_response['success']);
+        $this->assertSame((string) $deleted_id, (string) $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRow('supplier_id'));
+
+        $active_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'changed merchant',
+            'reference'   => '',
+            'supplier_id' => (string) $active_id,
+        ]);
+        $this->captureReceivingAction(static function () use ($active_controller, $receiving_id): void {
+            $active_controller->postSave($receiving_id);
+        });
+        $this->assertSame((string) $active_id, (string) $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRow('supplier_id'));
+
+        $clear_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'merchant cleared',
+            'reference'   => '',
+            'supplier_id' => '',
+        ]);
+        $this->captureReceivingAction(static function () use ($clear_controller, $receiving_id): void {
+            $clear_controller->postSave($receiving_id);
+        });
+        $this->assertNull($this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRow('supplier_id'));
+
+        $restore_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'merchant restored',
+            'reference'   => '',
+            'supplier_id' => (string) $active_id,
+        ]);
+        $this->captureReceivingAction(static function () use ($restore_controller, $receiving_id): void {
+            $restore_controller->postSave($receiving_id);
+        });
+        $omitted_controller = $this->createReceivingsController(new Receiving_lib(), $admin_id, [
+            'date'        => $date,
+            'employee_id' => (string) $admin_id,
+            'comment'     => 'field omitted',
+            'reference'   => '',
+        ]);
+        $this->captureReceivingAction(static function () use ($omitted_controller, $receiving_id): void {
+            $omitted_controller->postSave($receiving_id);
+        });
+        $this->assertSame((string) $active_id, (string) $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRow('supplier_id'));
     }
 
     /**
@@ -1199,6 +1621,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'item_kit', new Item_kit());
         $this->setControllerProperty($controller, 'receiving', new Receiving());
         $this->setControllerProperty($controller, 'stock_location', new Stock_location());
+        $this->setControllerProperty($controller, 'supplier', new Supplier());
         $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'config', $settings);
 
@@ -1516,6 +1939,44 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Creates a test merchant using the same encoded company name stored by the Suppliers form.
+     */
+    private function createMerchant(string $company_name, bool $deleted = false): int
+    {
+        $person_data = [
+            'first_name'   => 'Merchant test',
+            'last_name'    => 'Merchant',
+            'phone_number' => '',
+            'email'        => '',
+            'address_1'    => '',
+            'address_2'    => '',
+            'city'         => '',
+            'state'        => '',
+            'zip'          => '',
+            'country'      => '',
+            'comments'     => '',
+        ];
+        $supplier_data = [
+            'company_name'   => htmlspecialchars($company_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            'agency_name'    => '',
+            'category'       => GOODS_SUPPLIER,
+            'account_number' => null,
+            'tax_id'         => '',
+        ];
+        if (! (new Supplier())->save_supplier($person_data, $supplier_data)) {
+            throw new RuntimeException('Unable to create the test merchant.');
+        }
+
+        $supplier_id          = (int) $person_data['person_id'];
+        $this->supplier_ids[] = $supplier_id;
+        if ($deleted) {
+            $this->database->table('suppliers')->where('person_id', $supplier_id)->update(['deleted' => 1]);
+        }
+
+        return $supplier_id;
+    }
+
+    /**
      * Removes receiving, stock item, location, employee, and temporary report rows created by these tests.
      */
     private function removeFixtures(): void
@@ -1540,6 +2001,11 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             ))->delete();
             $this->database->table('permissions')->where('location_id', $location_id)->delete();
             $this->database->table('stock_locations')->where('location_id', $location_id)->delete();
+        }
+
+        if ($this->supplier_ids !== []) {
+            $this->database->table('suppliers')->whereIn('person_id', $this->supplier_ids)->delete();
+            $this->database->table('people')->whereIn('person_id', $this->supplier_ids)->delete();
         }
 
         foreach ($this->employee_ids as $person_id) {

@@ -16,11 +16,12 @@ if (
     (($sale_discount_value ?? null) !== null && ($sale_discount_type ?? null) !== null)
     && (bccomp((string) $discount_total, '0', 2) !== 0 || $discount_lbp !== 0)
 ) {
-    $label = lang('Sales.sale_discount');
+    $label       = lang('Sales.sale_discount');
+    $label_value = '';
     if ($sale_discount_type === PERCENT && $sale_discount_value !== null) {
-        $label .= ' (' . to_decimals($sale_discount_value) . '%)';
+        $label_value = '(' . to_decimals($sale_discount_value) . '%)';
     } elseif ($sale_discount_type === FIXED && $sale_discount_value !== null) {
-        $label .= ' (' . format_lbp($sale_discount_value) . ')';
+        $label_value = '(' . format_lbp($sale_discount_value) . ')';
     }
     ?>
     <tr class="whole-sale-discount-before-row">
@@ -31,7 +32,7 @@ if (
         </td>
     </tr>
     <tr class="whole-sale-discount-row">
-        <td colspan="<?= $label_columns ?>" class="<?= esc($label_class, 'attr') ?>"><?= esc($label) ?></td>
+        <td colspan="<?= $label_columns ?>" class="<?= esc($label_class, 'attr') ?>"><?= esc($label) ?> <bdi dir="ltr"><?= esc($label_value) ?></bdi></td>
         <td class="<?= esc($value_class, 'attr') ?>">
             <span dir="ltr"><?= to_currency(bcmul((string) $discount_total, '-1', 2)) ?></span>
             <small dir="ltr"><?= esc(format_lbp(-($sale_discount_lbp_reduction ?? 0))) ?></small>

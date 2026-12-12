@@ -29,10 +29,10 @@ if ($discount_is_active) {
             </th>
         </tr>
         <tr>
-            <th style="width: 55%;"><?= lang('Sales.sale_discount') ?> (<?= esc($discount_label) ?>)</th>
+            <th style="width: 55%;"><?= lang('Sales.sale_discount') ?> <bdi dir="ltr">(<?= esc($discount_label) ?>)</bdi></th>
             <th style="width: 45%; text-align: right;">
                 <span dir="ltr"><?= to_currency(bcmul($sale_discount_dollar_total, '-1', 2)) ?></span>
-                <small class="text-muted" dir="ltr"><?= esc(format_lbp(-$sale_discount_lbp_reduction)) ?></small>
+                <small dir="ltr"><?= esc(format_lbp(-$sale_discount_lbp_reduction)) ?></small>
             </th>
         </tr>
     </table>

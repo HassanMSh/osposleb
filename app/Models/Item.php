@@ -366,6 +366,47 @@ class Item extends Model
     }
 
     /**
+     * Locks the item rows involved in a stock or cost change in primary-key order.
+     *
+     * @param array<int, int|string> $item_ids
+     *
+     * @return array<int, object>|false Rows keyed by item ID, or false when the locking read fails.
+     */
+    public function lock_items(array $item_ids): array|false
+    {
+        $item_ids = array_values(array_unique(array_map('intval', $item_ids)));
+        sort($item_ids, SORT_NUMERIC);
+
+        if ($item_ids === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($item_ids), '?'));
+        $items_table  = $this->db->prefixTable('items');
+
+        try {
+            $query = $this->db->query(
+                'SELECT * FROM `' . $items_table . '` WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
+                $item_ids,
+            );
+
+            if ($query === false) {
+                return false;
+            }
+
+            $items = [];
+
+            foreach ($query->getResult() as $item) {
+                $items[(int) $item->item_id] = $item;
+            }
+
+            return $items;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Initializes an empty object based on database definitions
      */
     private function getEmptyObject(string $table_name): object
@@ -647,24 +688,37 @@ class Item extends Model
      */
     public function delete($item_id = null, bool $purge = false): bool|int|string
     {
-        $this->db->transStart();
+        try {
+            model(Item_quantity::class)->begin_stock_transaction();
 
-        // Set to 0 quantities
-        $item_quantity = model(Item_quantity::class);
-        $item_quantity->reset_quantity($item_id);
+            $locked_items = $this->lock_items([(int) $item_id]);
+            if ($locked_items === false || ! isset($locked_items[(int) $item_id])) {
+                $this->db->transRollback();
 
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $success = $builder->update(['deleted' => 1]);
+                return false;
+            }
 
-        $inventory = model(Inventory::class);
-        $success &= $inventory->reset_quantity($item_id);
+            // Set to 0 quantities
+            $item_quantity = model(Item_quantity::class);
+            $success       = $item_quantity->reset_quantity($item_id);
 
-        $this->db->transComplete();
+            $builder = $this->db->table('items');
+            $builder->where('item_id', $item_id);
+            $success &= $builder->update(['deleted' => 1]);
 
-        $success &= $this->db->transStatus();
+            $inventory       = model(Inventory::class);
+            $inventory_reset = $inventory->reset_quantity($item_id);
+            $success         = $success && $inventory_reset !== false;
 
-        return $success;
+            $this->db->transComplete();
+
+            return (bool) $success && $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Item delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
+        }
     }
 
     /**
@@ -683,28 +737,41 @@ class Item extends Model
      */
     public function delete_list(array $item_ids): bool
     {
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
+        try {
+            // Run these queries as a transaction, we want to make sure we do all or nothing
+            model(Item_quantity::class)->begin_stock_transaction();
 
-        // Set to 0 quantities
-        $item_quantity = model(Item_quantity::class);
-        $item_quantity->reset_quantity_list($item_ids);
+            $locked_items = $this->lock_items($item_ids);
+            if ($locked_items === false || count($locked_items) !== count(array_unique(array_map('intval', $item_ids)))) {
+                $this->db->transRollback();
 
-        $builder = $this->db->table('items');
-        $builder->whereIn('item_id', $item_ids);
-        $success = $builder->update(['deleted' => 1]);
+                return false;
+            }
 
-        $inventory = model(Inventory::class);
+            // Set to 0 quantities
+            $item_quantity = model(Item_quantity::class);
+            $success       = $item_quantity->reset_quantity_list($item_ids);
 
-        foreach ($item_ids as $item_id) {
-            $success &= $inventory->reset_quantity($item_id);
+            $builder = $this->db->table('items');
+            $builder->whereIn('item_id', $item_ids);
+            $success &= $builder->update(['deleted' => 1]);
+
+            $inventory = model(Inventory::class);
+
+            foreach ($item_ids as $item_id) {
+                $inventory_reset = $inventory->reset_quantity($item_id);
+                $success         = $success && $inventory_reset !== false;
+            }
+
+            $this->db->transComplete();
+
+            return (bool) $success && $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Item delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        $this->db->transComplete();
-
-        $success &= $this->db->transStatus();
-
-        return $success;
     }
 
     public function get_search_suggestion_format(?string $seed = null): string
@@ -1174,19 +1241,38 @@ class Item extends Model
      *
      * This must run before item_quantities is updated so the old stock total is used.
      */
-    public function change_cost_price(int $item_id, float $items_received, float $new_price, ?float $old_price = null): bool
+    public function change_cost_price(int $item_id, float $items_received, float $new_price): bool
     {
-        if ($old_price === null) {
-            $item_info = $this->get_info($item_id);
-            $old_price = $item_info->cost_price;
+        $locked_items = $this->lock_items([$item_id]);
+
+        if ($locked_items === false || ! isset($locked_items[$item_id])) {
+            return false;
         }
 
-        $builder = $this->db->table('item_quantities');
-        $builder->selectSum('quantity');
-        $builder->where('item_id', $item_id);
-        $builder->join('stock_locations', 'stock_locations.location_id=item_quantities.location_id');
-        $builder->where('stock_locations.deleted', 0);
-        $old_total_quantity = (float) $builder->get()->getRow()->quantity;
+        $old_price = (float) $locked_items[$item_id]->cost_price;
+        $table     = $this->db->prefixTable('item_quantities');
+        $locations = $this->db->prefixTable('stock_locations');
+
+        try {
+            $quantities = $this->db->query(
+                'SELECT `item_quantities`.`quantity` FROM `' . $table . '` AS `item_quantities` JOIN `' . $locations . '` AS `stock_locations` ON `stock_locations`.`location_id` = `item_quantities`.`location_id` WHERE `item_quantities`.`item_id` = ? AND `stock_locations`.`deleted` = 0 ORDER BY `item_quantities`.`location_id` ASC FOR UPDATE',
+                [$item_id],
+            );
+
+            if ($quantities === false) {
+                return false;
+            }
+
+            $quantity_total = '0';
+
+            foreach ($quantities->getResult() as $row) {
+                $quantity_total = bcadd($quantity_total, (string) $row->quantity, 8);
+            }
+
+            $old_total_quantity = (float) $quantity_total;
+        } catch (Throwable) {
+            return false;
+        }
 
         $total_quantity = $old_total_quantity + $items_received;
         if ($total_quantity <= 0) {

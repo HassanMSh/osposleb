@@ -157,6 +157,31 @@
         margin-top: 3px;
     }
 
+    /* Below the tiles and not inside one, because all tiles share the height of the tallest */
+    .reports-overview-accounts {
+        background: var(--ospos-surface-raised, #f5f5f5);
+        border: 1px solid var(--ospos-border, #ddd);
+        border-radius: 4px;
+        margin-top: 10px;
+        padding: 10px;
+    }
+
+    .reports-overview-account {
+        display: flex;
+        gap: 10px;
+        justify-content: space-between;
+        margin-top: 3px;
+    }
+
+    .reports-overview-account-name {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .reports-overview-account-amount {
+        white-space: nowrap;
+    }
+
     .reports-overview-chart {
         border: 1px solid var(--ospos-border, #ddd);
         border-radius: 4px;
@@ -253,6 +278,12 @@
                 </div>
             <?php } ?>
         </div>
+        <?php if ($can_view_receivings) { ?>
+            <div class="reports-overview-accounts" id="reports-overview-accounts" hidden>
+                <strong><?= esc(lang('Reports.overview_cash_per_account')) ?></strong>
+                <div id="reports-overview-cash-accounts"></div>
+            </div>
+        <?php } ?>
     </div>
 
     <div class="col-md-7 reports-overview-chart-column">
@@ -371,6 +402,20 @@
                             var amount = data.drawer_cash[part[0]];
                             $('#reports-overview-cash-' + part[1]).text(amount);
                         });
+
+                        var accountList = $('#reports-overview-cash-accounts').empty();
+                        $.each(data.drawer_cash.accounts || [], function(index, account) {
+                            var displayName = account.name || '';
+                            if (account.username) {
+                                displayName += ' (' + account.username + ')';
+                            }
+
+                            var row = $('<div>').addClass('reports-overview-account');
+                            row.append($('<span>').addClass('reports-overview-account-name').append($('<bdi>').attr('dir', 'auto').text(displayName)));
+                            row.append($('<bdi>').attr('dir', 'ltr').addClass('reports-overview-account-amount').text(account.total));
+                            accountList.append(row);
+                        });
+                        $('#reports-overview-accounts').prop('hidden', accountList.children().length === 0);
                     }
                 });
         }

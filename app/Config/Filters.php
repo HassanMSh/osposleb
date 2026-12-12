@@ -2,6 +2,7 @@
 
 namespace Config;
 
+use App\Filters\ActiveLoginFilter;
 use App\Filters\EnglishLoginFilter;
 use App\Filters\ShopLockdownFilter;
 use CodeIgniter\Config\Filters as BaseFilters;
@@ -37,6 +38,7 @@ class Filters extends BaseFilters
         'pagecache'     => PageCache::class,
         'performance'   => PerformanceMetrics::class,
         'englishlogin'  => EnglishLoginFilter::class,
+        'activelogin'   => ActiveLoginFilter::class,
         'shoplockdown'  => ShopLockdownFilter::class,
     ];
 
@@ -76,6 +78,7 @@ class Filters extends BaseFilters
             'honeypot',
             // 'csrf' => ['except' => 'login'],    // TODO: Temporarily disable CSRF until we get everything sorted
             'invalidchars',
+            'activelogin',
             'shoplockdown',
         ],
         'after' => [

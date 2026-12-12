@@ -348,6 +348,130 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Applies or clears the shop till's whole-sale discount.
+     */
+    public function postSetSaleDiscount(): void
+    {
+        if (! $this->hasSalesPermission('sales_give_discount')) {
+            $this->reloadWithPermissionError('discount_not_allowed');
+
+            return;
+        }
+
+        if (Till_layout::get_layout($this->config) === 'restaurant') {
+            $this->reloadWithSaleDiscountError('sale_discount_shop_only');
+
+            return;
+        }
+        if ($this->sale_lib->is_return_mode()) {
+            $this->reloadWithSaleDiscountError('sale_discount_return_mode');
+
+            return;
+        }
+
+        $cart = $this->sale_lib->get_cart();
+        if ($cart === []) {
+            $this->reloadWithSaleDiscountError('sale_discount_items_required');
+
+            return;
+        }
+
+        $raw_value = $this->request->getPost('sale_discount');
+        if (! is_string($raw_value)) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+        $raw_value = trim($raw_value);
+        if ($raw_value === '') {
+            $this->sale_lib->set_sale_discount(null, null);
+            $this->sale_lib->empty_payments();
+            $this->reloadWithSaleDiscountSuccess();
+
+            return;
+        }
+
+        $parsed_value = parse_decimals($raw_value);
+        if ($parsed_value === false || ! is_numeric($parsed_value)) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+
+        $value = (string) $parsed_value;
+        if (bccomp($value, '0', 8) < 0) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+        if (bccomp($value, '0', 8) === 0) {
+            $this->sale_lib->set_sale_discount(null, null);
+            $this->sale_lib->empty_payments();
+            $this->reloadWithSaleDiscountSuccess();
+
+            return;
+        }
+
+        $raw_type = $this->request->getPost('sale_discount_type');
+        $type     = filter_var($raw_type, FILTER_VALIDATE_INT);
+        if ($type === false || ! in_array($type, [PERCENT, FIXED], true)) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+
+        if ($type === PERCENT) {
+            if (bccomp($value, '100', 8) > 0) {
+                $this->reloadWithSaleDiscountError('sale_discount_percent_invalid');
+
+                return;
+            }
+            $currency_decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+            $rounding_increment = $currency_decimals === 0
+                ? '0.5'
+                : '0.' . str_repeat('0', $currency_decimals) . '5';
+            $stored_value = bcadd($value, $rounding_increment, $currency_decimals);
+            if (! str_contains($stored_value, '.')) {
+                $stored_value .= '.00';
+            } else {
+                $stored_value .= str_repeat('0', max(0, 2 - strlen(substr(strrchr($stored_value, '.'), 1))));
+            }
+        } else {
+            $rate = $this->config['lbp_exchange_rate'] ?? null;
+            if (! is_numeric($rate) || (float) $rate <= 0) {
+                $this->reloadWithSaleDiscountError('lbp_rate_missing', 'Common');
+
+                return;
+            }
+
+            if (bccomp($value, bcdiv($value, '1', 0), 8) !== 0 || bccomp(bcmod($value, '1000', 8), '0', 8) !== 0) {
+                $this->reloadWithSaleDiscountError('sale_discount_lbp_invalid');
+
+                return;
+            }
+
+            $items_total = '0.00';
+
+            foreach ($cart as $item) {
+                $line_total = (string) ($item['discounted_total'] ?? '0.00');
+                if (bccomp($line_total, '0', 8) > 0) {
+                    $items_total = bcadd($items_total, $line_total, 8);
+                }
+            }
+            if (bccomp(bcdiv($value, (string) $rate, 8), $items_total, 8) > 0) {
+                $this->reloadWithSaleDiscountError('sale_discount_lbp_invalid');
+
+                return;
+            }
+            $stored_value = bcadd($value, '0.00', 2);
+        }
+
+        $this->sale_lib->set_sale_discount($stored_value, $type);
+        $this->sale_lib->empty_payments();
+        $this->reloadWithSaleDiscountSuccess();
+    }
+
+    /**
      * Sets the invoice number. Used in app/Views/sales/register.php
      *
      * @noinspection PhpUnused
@@ -723,7 +847,15 @@ class Sales extends Secure_Controller
                     $discount_input = '0';
                 }
 
-                if ($restaurant_till && (int) $discount_type === FIXED) {
+                if (
+                    ! $restaurant_till
+                    && ! $this->hasSalesPermission('sales_give_discount')
+                    && (int) $discount_type === FIXED
+                    && (int) ($line_item['discount_type'] ?? PERCENT) === FIXED
+                ) {
+                    // The shop read-only control submits the displayed LL amount; keep the stored dollars untouched.
+                    $discount = (string) ($line_item['discount'] ?? '0');
+                } elseif ((int) $discount_type === FIXED) {
                     $discount_lbp       = parse_decimals($discount_input);
                     $shown_discount_lbp = round_lbp_to_thousand((float) ($line_item['discount'] ?? 0) * (float) $lbp_rate);
                     $discount           = lbp_to_dollar_string(
@@ -741,7 +873,7 @@ class Sales extends Secure_Controller
                 }
             }
 
-            if ($restaurant_till && (int) $discount_type === PERCENT && (float) $discount > 100) {
+            if ((int) $discount_type === PERCENT && (float) $discount > 100) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 
@@ -760,6 +892,13 @@ class Sales extends Secure_Controller
                 true,
                 $currency_decimals,
             );
+
+            if (! $restaurant_till && (int) ($discount_type ?? $line_item['discount_type'] ?? PERCENT) === FIXED && bccomp((string) $discount, (string) $price, 8) > 0) {
+                $data['error'] = lang('Sales.error_editing_item');
+                $this->_reload($data);
+
+                return;
+            }
 
             $posted_discounted_total = $this->request->getPost('discounted_total');
             $discounted_total        = null;
@@ -970,13 +1109,18 @@ class Sales extends Secure_Controller
             $data['customer_comments'] = $customer_info->comments;
             $data['tax_id']            = $customer_info->tax_id;
         }
-        $tax_details        = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code
-        $data['taxes']      = $tax_details[0];
-        $data['lbp_totals'] = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_total']  = $data['lbp_totals']['total'];
-        $data['lbp_rate']   = $this->config['lbp_exchange_rate'] ?? 0;
-        $data['discount']   = $this->sale_lib->get_discount();
-        $data['payments']   = $this->sale_lib->get_payments();
+        $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code
+        $data['taxes']                       = $tax_details[0];
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_total']                   = $data['lbp_totals']['total'];
+        $data['lbp_rate']                    = $this->config['lbp_exchange_rate'] ?? 0;
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['payments']                    = $this->sale_lib->get_payments();
 
         // Completed sales keep the pound total the till showed and the rate used for it.
         $saved_lbp_rate  = lbp_rate_to_save($data['lbp_rate']);
@@ -1045,7 +1189,7 @@ class Sales extends Secure_Controller
                 $invoice_view = $this->config['invoice_type'];
 
                 // Save the data to the sales table
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type']);
                 $data['sale_id']     = 'POS ' . $data['sale_id_num'];
 
                 // Resort and filter cart lines for printing
@@ -1081,7 +1225,7 @@ class Sales extends Secure_Controller
                 $data['sale_status']       = SUSPENDED;
                 $sale_type                 = SALE_TYPE_WORK_ORDER;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1110,7 +1254,7 @@ class Sales extends Secure_Controller
                 $data['sale_status']  = SUSPENDED;
                 $sale_type            = SALE_TYPE_QUOTE;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart']    = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1130,7 +1274,7 @@ class Sales extends Secure_Controller
             }
             $data['sale_type'] = $sale_type;
 
-            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate);
+            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type']);
 
             $data['sale_id'] = 'POS ' . $data['sale_id_num'];
 
@@ -1312,17 +1456,22 @@ class Sales extends Secure_Controller
         $data['payments']              = $this->sale_lib->get_payments();
         $data['selected_payment_type'] = $this->sale_lib->get_payment_type();
 
-        $tax_details                  = $this->tax_lib->get_taxes($data['cart'], $sale_id);
-        $lbp_values                   = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_rate']             = $lbp_values['rate'];
-        $data['lbp_totals']           = $lbp_values['lbp_totals'];
-        $data['lbp_total']            = $lbp_values['total'];
-        $data['taxes']                = $this->sale->get_sales_taxes($sale_id);
-        $data['discount']             = $this->sale_lib->get_discount();
-        $sale_timestamp               = strtotime($sale_info['sale_time']);
-        $data['transaction_time']     = $receipt_datetime ? to_receipt_datetime($sale_timestamp) : to_datetime($sale_timestamp);
-        $data['transaction_date']     = to_date($sale_timestamp);
-        $data['show_stock_locations'] = $this->stock_location->show_locations('sales');
+        $tax_details                         = $this->tax_lib->get_taxes($data['cart'], $sale_id);
+        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_rate']                    = $lbp_values['rate'];
+        $data['lbp_totals']                  = $lbp_values['lbp_totals'];
+        $data['lbp_total']                   = $lbp_values['total'];
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($lbp_values['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['taxes']                       = $this->sale->get_sales_taxes($sale_id);
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_timestamp                      = strtotime($sale_info['sale_time']);
+        $data['transaction_time']            = $receipt_datetime ? to_receipt_datetime($sale_timestamp) : to_datetime($sale_timestamp);
+        $data['transaction_date']            = to_date($sale_timestamp);
+        $data['show_stock_locations']        = $this->stock_location->show_locations('sales');
 
         $data['include_hsn'] = (bool) $this->config['include_hsn'];
 
@@ -1432,18 +1581,23 @@ class Sales extends Secure_Controller
         if (! $has_return_permission) {
             unset($data['modes']['return']);
         }
-        $data['mode']                   = $this->sale_lib->get_mode();
-        $data['selected_table']         = $this->sale_lib->get_dinner_table();
-        $data['empty_tables']           = $this->sale_lib->get_empty_tables($data['selected_table']);
-        $data['stock_locations']        = $this->stock_location->get_allowed_locations('sales');
-        $data['stock_location']         = $this->sale_lib->get_sale_location();
-        $data['tax_exclusive_subtotal'] = $this->sale_lib->get_subtotal(true, true);
-        $tax_details                    = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code.
-        $data['lbp_totals']             = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_total']              = $data['lbp_totals']['total'];
-        $data['taxes']                  = $tax_details[0];
-        $data['discount']               = $this->sale_lib->get_discount();
-        $data['payments']               = $this->sale_lib->get_payments();
+        $data['mode']                        = $this->sale_lib->get_mode();
+        $data['selected_table']              = $this->sale_lib->get_dinner_table();
+        $data['empty_tables']                = $this->sale_lib->get_empty_tables($data['selected_table']);
+        $data['stock_locations']             = $this->stock_location->get_allowed_locations('sales');
+        $data['stock_location']              = $this->sale_lib->get_sale_location();
+        $data['tax_exclusive_subtotal']      = $this->sale_lib->get_subtotal(true, true);
+        $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code.
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_total']                   = $data['lbp_totals']['total'];
+        $data['taxes']                       = $tax_details[0];
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['payments']                    = $this->sale_lib->get_payments();
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
         $totals = $this->sale_lib->get_totals($tax_details[0]);
@@ -1820,6 +1974,42 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Reloads with an error and any active expiry notices.
+     */
+    private function reloadWithSaleDiscountError(string $message, string $language = 'Sales'): void
+    {
+        $data          = $this->saleDiscountExpiryWarning();
+        $data['error'] = lang($language . '.' . $message);
+
+        $this->_reload($data);
+    }
+
+    /**
+     * Reloads a successful discount edit while keeping active item-date notices visible.
+     */
+    private function reloadWithSaleDiscountSuccess(): void
+    {
+        $this->_reload($this->saleDiscountExpiryWarning());
+    }
+
+    /**
+     * Returns any active shop item-date notice for the current cart.
+     */
+    private function saleDiscountExpiryWarning(): array
+    {
+        $data = [];
+        Item_expiry::append_cart_warning(
+            $data,
+            [],
+            $this->sale_lib->get_cart(),
+            fn (int $id): object => $this->item->get_info($id),
+            $this->config,
+        );
+
+        return $data;
+    }
+
+    /**
      * Returns the posted invoice number as typed, trimmed, or null when it is blank.
      *
      * The value is stored raw, not HTML-encoded, because every view escapes it on output.
@@ -1917,10 +2107,11 @@ class Sales extends Secure_Controller
         $comment     = $this->sale_lib->get_comment();
         $sale_status = SUSPENDED;
 
-        $data        = [];
-        $sales_taxes = [[], []];
+        $data               = [];
+        $sales_taxes        = [[], []];
+        $sale_discount_data = $this->sale_lib->get_sale_discount_details();
 
-        if ($this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes) == '-1') {
+        if ($this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes, null, null, $sale_discount_data['value'], $sale_discount_data['type']) == '-1') {
             $data['error'] = lang('Sales.unsuccessfully_suspended_sale');
         } else {
             $data['success'] = lang('Sales.successfully_suspended_sale');

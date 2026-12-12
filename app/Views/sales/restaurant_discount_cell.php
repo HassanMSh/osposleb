@@ -17,21 +17,12 @@ $discount_plus  = min(100, $discount + 5);
 $discount_value = $discount_type ? format_lbp_input($discount_lbp) : to_decimals($item['discount']);
 ?>
 <?php if (! $give_discount) { ?>
-    <td>
-        <span dir="ltr"><?= esc($discount_type ? format_lbp($discount_lbp) : to_decimals($discount) . '%') ?></span>
-        <?= form_input([
-            'type'  => 'hidden',
-            'name'  => 'discount',
-            'value' => $discount_value,
-            'form'  => "cart_{$line}",
-        ]) ?>
-        <?= form_input([
-            'type'  => 'hidden',
-            'name'  => 'discount_type',
-            'value' => (string) $discount_type,
-            'form'  => "cart_{$line}",
-        ]) ?>
-    </td>
+    <?= view('sales/discount_readonly_cell', [
+        'line'           => $line,
+        'discount_value' => $discount_value,
+        'discount_type'  => $discount_type,
+        'discount_label' => $discount_type ? format_lbp($discount_lbp) : to_decimals($discount) . '%',
+    ]) ?>
     <?php return; ?>
 <?php } ?>
 <td>

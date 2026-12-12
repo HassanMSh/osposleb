@@ -52,7 +52,7 @@ class Sale extends Model
         $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
         $sale_price      = 'CASE WHEN sales_items.discount_type = ' . PERCENT
             . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END';
+            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END - sales_items.sale_discount_share';
 
         $sale_total = $config['tax_included']
             ? "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}"
@@ -149,7 +149,7 @@ class Sale extends Model
 
         $sale_price = 'CASE WHEN `sales_items`.`discount_type` = ' . PERCENT
             . " THEN `sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` - ROUND(`sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` * `sales_items`.`discount` / 100, {$decimals}) "
-            . 'ELSE `sales_items`.`quantity_purchased` * (`sales_items`.`item_unit_price` - `sales_items`.`discount`) END';
+            . 'ELSE `sales_items`.`quantity_purchased` * (`sales_items`.`item_unit_price` - `sales_items`.`discount`) END - `sales_items`.`sale_discount_share`';
 
         $sale_cost = 'SUM(`sales_items`.`item_cost_price` * `sales_items`.`quantity_purchased`)';
 
@@ -536,6 +536,8 @@ class Sale extends Model
         ?array &$sales_taxes,
         ?int $lbp_total = null,
         ?float $lbp_exchange_rate = null,
+        ?string $sale_discount = null,
+        ?int $sale_discount_type = null,
     ): int {    // TODO: this method returns the sale_id but the override is expecting it to return a bool. The signature needs to be reworked.  Generally when there are more than 3 maybe 4 parameters, there's a good chance that an object needs to be passed rather than so many params.
         if (! $this->hasOnlyCashPayments($payments)) {
             return -1;
@@ -559,18 +561,20 @@ class Sale extends Model
         }
 
         $sales_data = [
-            'sale_time'         => date('Y-m-d H:i:s'),
-            'customer_id'       => $customer->exists($customer_id) ? $customer_id : null,
-            'employee_id'       => $employee_id,
-            'comment'           => $comment,
-            'sale_status'       => $sale_status,
-            'invoice_number'    => $invoice_number,
-            'quote_number'      => $quote_number,
-            'work_order_number' => $work_order_number,
-            'dinner_table_id'   => $dinner_table_id,
-            'sale_type'         => $sale_type,
-            'lbp_total'         => $lbp_total,
-            'lbp_exchange_rate' => $lbp_exchange_rate,
+            'sale_time'          => date('Y-m-d H:i:s'),
+            'customer_id'        => $customer->exists($customer_id) ? $customer_id : null,
+            'employee_id'        => $employee_id,
+            'comment'            => $comment,
+            'sale_status'        => $sale_status,
+            'invoice_number'     => $invoice_number,
+            'quote_number'       => $quote_number,
+            'work_order_number'  => $work_order_number,
+            'dinner_table_id'    => $dinner_table_id,
+            'sale_type'          => $sale_type,
+            'lbp_total'          => $lbp_total,
+            'lbp_exchange_rate'  => $lbp_exchange_rate,
+            'sale_discount'      => $sale_discount,
+            'sale_discount_type' => $sale_discount_type,
         ];
 
         // Run these queries as a transaction, we want to make sure we do all or nothing
@@ -628,18 +632,19 @@ class Sale extends Model
             }
 
             $sales_items_data = [
-                'sale_id'            => $sale_id,
-                'item_id'            => $item_data['item_id'],
-                'line'               => $item_data['line'],
-                'description'        => character_limiter($item_data['description'], 255),
-                'serialnumber'       => character_limiter($item_data['serialnumber'], 30),
-                'quantity_purchased' => $item_data['quantity'],
-                'discount'           => $item_data['discount'],
-                'discount_type'      => $item_data['discount_type'],
-                'item_cost_price'    => $item_data['cost_price'],
-                'item_unit_price'    => $item_data['price'],
-                'item_location'      => $item_data['item_location'],
-                'print_option'       => $item_data['print_option'],
+                'sale_id'             => $sale_id,
+                'item_id'             => $item_data['item_id'],
+                'line'                => $item_data['line'],
+                'description'         => character_limiter($item_data['description'], 255),
+                'serialnumber'        => character_limiter($item_data['serialnumber'], 30),
+                'quantity_purchased'  => $item_data['quantity'],
+                'discount'            => $item_data['discount'],
+                'discount_type'       => $item_data['discount_type'],
+                'sale_discount_share' => $item_data['sale_discount_share'] ?? '0.00',
+                'item_cost_price'     => $item_data['cost_price'],
+                'item_unit_price'     => $item_data['price'],
+                'item_location'       => $item_data['item_location'],
+                'print_option'        => $item_data['print_option'],
             ];
 
             $builder = $this->db->table('sales_items');
@@ -927,6 +932,7 @@ class Sale extends Model
             item_unit_price,
             discount,
             discount_type,
+            sale_discount_share,
             item_location,
             print_option,
             ' . $item->get_item_name('name') . ',
@@ -960,6 +966,18 @@ class Sale extends Model
         }
 
         return $builder->get();
+    }
+
+    /**
+     * Returns the saved whole-sale discount entry.
+     */
+    public function get_sale_discount_data(int $sale_id): array
+    {
+        $builder = $this->db->table('sales');
+        $builder->select('sale_discount, sale_discount_type');
+        $builder->where('sale_id', $sale_id);
+
+        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null];
     }
 
     /**
@@ -1105,7 +1123,7 @@ class Sale extends Model
 
         $sale_price = 'CASE WHEN sales_items.discount_type = ' . PERCENT
             . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END';
+            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END - sales_items.sale_discount_share';
 
         $sale_cost = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
 

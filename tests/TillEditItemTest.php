@@ -379,6 +379,42 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps the stored dollar discount when the shop form posts its rounded LL display value.
+     */
+    #[DataProvider('fixedDiscountPermissionProvider')]
+    public function testUnchangedShopFixedDiscountKeepsStoredDollars(bool $may_discount): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '895000',
+                'quantity'      => '2',
+                'description'   => '',
+                'serialnumber'  => '',
+                'discount'      => '99000',
+                'discount_type' => (string) FIXED,
+            ],
+            exchangeRate: '89500',
+            employeeGrants: ['items' => false, 'sales_change_price' => false, 'sales_give_discount' => $may_discount],
+            layout: 'shop',
+            cartLineOverrides: [
+                'price'            => '10',
+                'discount'         => '1.11',
+                'discount_type'    => FIXED,
+                'total'            => '20',
+                'discounted_total' => '17.78',
+            ],
+        );
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $cart = $saleLibrary->get_cart();
+        $this->assertSame('1.11', $cart[1]['discount']);
+        $this->assertSame('17.78', $cart[1]['discounted_total']);
+    }
+
+    /**
      * Provides percent and fixed discount quantity edits in both till layouts.
      */
     public static function discountedQuantityLayoutProvider(): array
@@ -389,6 +425,11 @@ final class TillEditItemTest extends CIUnitTestCase
             'restaurant percent' => ['restaurant', '10', PERCENT, '10'],
             'restaurant fixed'   => ['restaurant', '1', FIXED, '90000'],
         ];
+    }
+
+    public static function fixedDiscountPermissionProvider(): array
+    {
+        return ['with permission' => [true], 'read-only' => [false]];
     }
 
     /**
@@ -527,7 +568,7 @@ final class TillEditItemTest extends CIUnitTestCase
             $post['discounted_total']    = '-90000';
             $cart_overrides['item_type'] = ITEM_AMOUNT_ENTRY;
         } else {
-            $post['discount']      = $layout === 'restaurant' ? '990000' : '11';
+            $post['discount']      = '990000';
             $post['discount_type'] = (string) FIXED;
         }
 
@@ -642,7 +683,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'item_id'       => '7',
             'price'         => '1080000',
             'quantity'      => '2.00',
-            'discount'      => '1.50',
+            'discount'      => '135000',
             'discount_type' => (string) FIXED,
             'description'   => '',
             'serialnumber'  => '',
@@ -652,7 +693,7 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $cart = $saleLibrary->get_cart();
 
-        $this->assertSame('1.5', $cart[1]['discount']);
+        $this->assertSame('1.50', $cart[1]['discount']);
         $this->assertSame((string) FIXED, $cart[1]['discount_type']);
         $this->assertSame(21.0, (float) $cart[1]['discounted_total']);
     }

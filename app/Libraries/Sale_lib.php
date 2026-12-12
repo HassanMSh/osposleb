@@ -87,11 +87,14 @@ class Sale_lib
 
     public function get_cart(): array
     {
-        if (! $this->session->get('sales_cart')) {
-            $this->set_cart([]);
+        $cart = $this->session->get('sales_cart');
+        if (! is_array($cart)) {
+            $this->session->set('sales_cart', []);
+
+            return [];
         }
 
-        return $this->session->get('sales_cart');
+        return $cart;
     }
 
     /**
@@ -163,7 +166,277 @@ class Sale_lib
 
     public function set_cart(array $cart_data): void
     {
+        if ($cart_data === []) {
+            $this->clear_sale_discount(false);
+            $this->clear_return_sale_discount();
+            $this->session->set('sales_cart', []);
+
+            return;
+        }
+
+        foreach ($cart_data as &$item) {
+            $item['sale_discount_share'] = (string) ($item['sale_discount_share'] ?? '0.00');
+        }
+        unset($item);
+
+        $this->recalculate_sale_discount_shares($cart_data);
         $this->session->set('sales_cart', $cart_data);
+    }
+
+    /**
+     * Stores the cashier's whole-sale discount. Shares are recalculated by set_cart().
+     */
+    public function set_sale_discount(?string $value, ?int $type): void
+    {
+        if ($value === null || $type === null || bccomp($value, '0', 4) <= 0) {
+            $this->clear_sale_discount();
+
+            return;
+        }
+
+        $this->session->set('sales_sale_discount', $value);
+        $this->session->set('sales_sale_discount_type', $type);
+        $cart = $this->session->get('sales_cart');
+        if (is_array($cart) && $cart !== []) {
+            $this->set_cart($cart);
+        }
+    }
+
+    public function get_sale_discount(): ?string
+    {
+        $value = $this->session->get('sales_sale_discount');
+
+        return is_string($value) ? $value : null;
+    }
+
+    public function get_sale_discount_type(): ?int
+    {
+        $type = $this->session->get('sales_sale_discount_type');
+
+        return is_numeric($type) ? (int) $type : null;
+    }
+
+    public function clear_sale_discount(bool $recalculate = true): void
+    {
+        $this->session->remove('sales_sale_discount');
+        $this->session->remove('sales_sale_discount_type');
+
+        $cart = $this->session->get('sales_cart');
+        if ($recalculate && is_array($cart) && $cart !== []) {
+            $this->set_cart($cart);
+        }
+    }
+
+    /**
+     * Return receipts keep the source discount for refund math while return mode clears the live discount.
+     */
+    public function set_return_sale_discount(?string $value, ?int $type, ?string $original_share_total): void
+    {
+        if ($value === null || $type === null) {
+            $this->clear_return_sale_discount();
+
+            return;
+        }
+
+        $this->session->set('sales_return_sale_discount', $value);
+        $this->session->set('sales_return_sale_discount_type', $type);
+        $this->session->set('sales_return_sale_discount_share_total', $original_share_total ?? '0.00');
+    }
+
+    public function get_return_sale_discount(): ?array
+    {
+        $value = $this->session->get('sales_return_sale_discount');
+        $type  = $this->session->get('sales_return_sale_discount_type');
+
+        if (! is_string($value) || ! is_numeric($type)) {
+            return null;
+        }
+
+        return [
+            'value'       => $value,
+            'type'        => (int) $type,
+            'share_total' => (string) ($this->session->get('sales_return_sale_discount_share_total') ?? '0.00'),
+        ];
+    }
+
+    public function clear_return_sale_discount(): void
+    {
+        $this->session->remove('sales_return_sale_discount');
+        $this->session->remove('sales_return_sale_discount_type');
+        $this->session->remove('sales_return_sale_discount_share_total');
+    }
+
+    public function get_sale_discount_share_total(): string
+    {
+        $total = '0.00';
+
+        foreach ($this->get_cart() as $item) {
+            $total = bcadd($total, (string) ($item['sale_discount_share'] ?? '0.00'), 2);
+        }
+
+        return $total;
+    }
+
+    /**
+     * Returns the whole-sale discount details used when saving or printing this cart.
+     */
+    public function get_sale_discount_details(): array
+    {
+        $return_discount = $this->get_return_sale_discount();
+        if ($return_discount !== null) {
+            $value = $return_discount['value'];
+            if ($return_discount['type'] === FIXED && bccomp($return_discount['share_total'], '0', 2) > 0) {
+                $returned_share = $this->absolute_decimal($this->get_sale_discount_share_total(), 2);
+                $value          = $this->round_decimal_string(
+                    bcdiv(bcmul($return_discount['value'], $returned_share, 8), $return_discount['share_total'], 8),
+                    2,
+                );
+            }
+
+            return [
+                'value'       => $value,
+                'type'        => $return_discount['type'],
+                'share_total' => $return_discount['share_total'],
+            ];
+        }
+
+        return [
+            'value'       => $this->get_sale_discount(),
+            'type'        => $this->get_sale_discount_type(),
+            'share_total' => $this->get_sale_discount_share_total(),
+        ];
+    }
+
+    /**
+     * Shares a live shop discount using integer minor units and largest remainders.
+     * Frozen receipt lines are retained as loaded, so removing another line cannot move their share.
+     */
+    private function recalculate_sale_discount_shares(array &$cart): void
+    {
+        $shop_till       = Till_layout::get_layout($this->config) !== 'restaurant';
+        $discount        = $shop_till && ! $this->is_return_mode() ? $this->get_sale_discount() : null;
+        $type            = $shop_till && ! $this->is_return_mode() ? $this->get_sale_discount_type() : null;
+        $return_discount = $this->get_return_sale_discount();
+
+        $eligible = [];
+        $total    = '0.00';
+
+        foreach ($cart as $key => &$item) {
+            unset($item['sale_discount_value'], $item['sale_discount_type'], $item['sale_discount_return_value'], $item['sale_discount_return_type'], $item['sale_discount_return_share_total']);
+            if ($discount !== null && $type !== null) {
+                $item['sale_discount_value'] = $discount;
+                $item['sale_discount_type']  = $type;
+            } elseif ($return_discount !== null) {
+                $item['sale_discount_return_value']       = $return_discount['value'];
+                $item['sale_discount_return_type']        = $return_discount['type'];
+                $item['sale_discount_return_share_total'] = $return_discount['share_total'];
+            }
+
+            if (! empty($item['sale_discount_frozen'])) {
+                continue;
+            }
+
+            $item['sale_discount_share'] = '0.00';
+            $line_total                  = (string) ($item['discounted_total'] ?? '0.00');
+            if (bccomp($line_total, '0', 4) > 0) {
+                $eligible[$key] = $line_total;
+                $total          = bcadd($total, $line_total, 8);
+            }
+        }
+        unset($item);
+
+        if ($discount === null || $type === null || $eligible === [] || bccomp($total, '0', 4) <= 0) {
+            return;
+        }
+
+        $decimals = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        if ($type === PERCENT) {
+            $pool = bcdiv(bcmul($total, $discount, 8), '100', 8);
+        } else {
+            $rate = $this->config['lbp_exchange_rate'] ?? null;
+            if (! is_numeric($rate) || (float) $rate <= 0) {
+                return;
+            }
+            $pool = bcdiv($discount, (string) $rate, 8);
+        }
+
+        $pool = $this->round_decimal_string($pool, $decimals);
+        if (bccomp($pool, $total, 8) > 0) {
+            $pool = $this->round_decimal_string($total, $decimals);
+        }
+
+        $scale       = 10 ** $decimals;
+        $pool_units  = (int) bcmul($pool, (string) $scale, 0);
+        $total_units = 0;
+        $weights     = [];
+
+        foreach ($eligible as $key => $line_total) {
+            $weight_units  = (int) bcmul($line_total, (string) $scale, 0);
+            $weights[$key] = $weight_units;
+            $total_units += $weight_units;
+        }
+
+        $pool_units = min($pool_units, $total_units);
+
+        if ($pool_units <= 0 || $total_units <= 0) {
+            return;
+        }
+
+        $allocated  = 0;
+        $remainders = [];
+
+        foreach ($weights as $key => $weight_units) {
+            $numerator                         = bcmul((string) $pool_units, (string) $weight_units, 0);
+            $share_units                       = (int) bcdiv($numerator, (string) $total_units, 0);
+            $remainders[$key]                  = bcmod($numerator, (string) $total_units);
+            $cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($share_units, $decimals);
+            $allocated += $share_units;
+        }
+
+        $remainder_units = $pool_units - $allocated;
+        $keys            = array_keys($remainders);
+        usort($keys, static function ($left, $right) use ($remainders, $cart): int {
+            $remainder_order = bccomp($remainders[$right], $remainders[$left], 0);
+
+            return $remainder_order !== 0 ? $remainder_order : ((int) ($cart[$left]['line'] ?? $left) <=> (int) ($cart[$right]['line'] ?? $right));
+        });
+
+        foreach ($keys as $key) {
+            if ($remainder_units <= 0) {
+                break;
+            }
+            $current_units = (int) bcmul((string) $cart[$key]['sale_discount_share'], (string) $scale, 0);
+            if ($current_units >= $weights[$key]) {
+                continue;
+            }
+            $cart[$key]['sale_discount_share'] = $this->minor_units_to_decimal($current_units + 1, $decimals);
+            $remainder_units--;
+        }
+    }
+
+    private function minor_units_to_decimal(int $units, int $decimals): string
+    {
+        $amount = bcdiv((string) $units, (string) (10 ** $decimals), $decimals);
+
+        if (! str_contains($amount, '.')) {
+            return $amount . '.00';
+        }
+
+        return $amount . str_repeat('0', max(0, 2 - strlen(substr(strrchr($amount, '.'), 1))));
+    }
+
+    private function absolute_decimal(string $amount, int $scale): string
+    {
+        return bccomp($amount, '0', $scale) < 0 ? bcmul($amount, '-1', $scale) : $amount;
+    }
+
+    private function round_decimal_string(string $amount, int $decimals): string
+    {
+        if ($decimals === 0) {
+            return bcadd($amount, '0.5', 0);
+        }
+
+        return bcadd($amount, '0.' . str_repeat('0', $decimals) . '5', $decimals);
     }
 
     /**
@@ -172,6 +445,8 @@ class Sale_lib
     public function empty_cart(): void
     {
         $this->session->remove('sales_cart');
+        $this->clear_sale_discount(false);
+        $this->clear_return_sale_discount();
         $this->clear_restaurant_target_line();
     }
 
@@ -557,13 +832,20 @@ class Sale_lib
                 $item_count++;
                 $total_units += $item['quantity'];
             }
-            $discount_amount = $this->get_item_discount($item['quantity'], $item['price'], $item['discount'], $item['discount_type']);
-            $total_discount  = bcadd($total_discount, $discount_amount);
+            $discount_amount     = $this->get_item_discount($item['quantity'], $item['price'], $item['discount'], $item['discount_type']);
+            $total_discount      = bcadd($total_discount, $discount_amount);
+            $sale_discount_share = (string) ($item['sale_discount_share'] ?? '0.00');
+            if (bccomp($sale_discount_share, '0', 8) !== 0) {
+                $total_discount = bcadd($total_discount, $sale_discount_share);
+            }
 
             $extended_amount            = $this->get_extended_amount($item['quantity'], $item['price']);
             $extended_discounted_amount = $this->get_extended_amount($item['quantity'], $item['price'], $discount_amount);
-            $prediscount_subtotal       = bcadd($prediscount_subtotal, $extended_amount);
-            $total                      = bcadd($total, $extended_discounted_amount);
+            if (bccomp($sale_discount_share, '0', 8) !== 0) {
+                $extended_discounted_amount = bcsub($extended_discounted_amount, $sale_discount_share, 8);
+            }
+            $prediscount_subtotal = bcadd($prediscount_subtotal, $extended_amount);
+            $total                = bcadd($total, $extended_discounted_amount);
 
             $subtotal = bcadd($subtotal, $extended_discounted_amount);
         }
@@ -704,6 +986,9 @@ class Sale_lib
     public function set_mode(string $mode): void
     {
         $this->session->set('sales_mode', $mode);
+        if ($mode === 'return') {
+            $this->clear_sale_discount();
+        }
     }
 
     public function clear_mode(): void
@@ -797,7 +1082,7 @@ class Sale_lib
      *
      * @noinspection PhpUnused
      */
-    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null): bool
+    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null): bool
     {
         $item_info = $this->item->get_info_by_id_or_number($item_id, $include_deleted);
 
@@ -904,6 +1189,10 @@ class Sale_lib
             );
         }
 
+        if ($updatekey !== null && ((bool) ! empty($items[$updatekey]['sale_discount_frozen'])) !== $frozen_sale_discount) {
+            $updatekey = null;
+        }
+
         if ($updatekey !== null) {
             $itemalreadyinsale = true;
             $quantity          = bcadd($quantity, $items[$updatekey]['quantity']);
@@ -943,32 +1232,36 @@ class Sale_lib
         if (! $itemalreadyinsale || $item_info->is_serialized) {
             $item = [
                 $insertkey => [
-                    'item_id'               => $item_id,
-                    'item_location'         => $item_location,
-                    'stock_name'            => $this->stock_location->get_location_name($item_location),
-                    'line'                  => $insertkey,
-                    'name'                  => $item_info->name,
-                    'category'              => $item_info->category ?? '',
-                    'item_number'           => $item_info->item_number,
-                    'attribute_values'      => $attribute_links->attribute_values,
-                    'attribute_dtvalues'    => $attribute_links->attribute_dtvalues,
-                    'description'           => $description != null ? $description : $item_info->description,
-                    'serialnumber'          => $serialnumber != null ? $serialnumber : '',
-                    'allow_alt_description' => $item_info->allow_alt_description,
-                    'is_serialized'         => $item_info->is_serialized,
-                    'quantity'              => $quantity,
-                    'discount'              => $applied_discount,
-                    'discount_type'         => $discount_type,
-                    'in_stock'              => $this->item_quantity->get_item_quantity($item_id, $item_location)->quantity,
-                    'price'                 => $price,
-                    'cost_price'            => $cost_price,
-                    'total'                 => $total,
-                    'discounted_total'      => $discounted_total,
-                    'print_option'          => $print_option_selected,
-                    'stock_type'            => $stock_type,
-                    'item_type'             => $item_type,
-                    'hsn_code'              => $item_info->hsn_code,
-                    'tax_category_id'       => $item_info->tax_category_id,
+                    'item_id'                         => $item_id,
+                    'item_location'                   => $item_location,
+                    'stock_name'                      => $this->stock_location->get_location_name($item_location),
+                    'line'                            => $insertkey,
+                    'name'                            => $item_info->name,
+                    'category'                        => $item_info->category ?? '',
+                    'item_number'                     => $item_info->item_number,
+                    'attribute_values'                => $attribute_links->attribute_values,
+                    'attribute_dtvalues'              => $attribute_links->attribute_dtvalues,
+                    'description'                     => $description != null ? $description : $item_info->description,
+                    'serialnumber'                    => $serialnumber != null ? $serialnumber : '',
+                    'allow_alt_description'           => $item_info->allow_alt_description,
+                    'is_serialized'                   => $item_info->is_serialized,
+                    'quantity'                        => $quantity,
+                    'discount'                        => $applied_discount,
+                    'discount_type'                   => $discount_type,
+                    'in_stock'                        => $this->item_quantity->get_item_quantity($item_id, $item_location)->quantity,
+                    'price'                           => $price,
+                    'cost_price'                      => $cost_price,
+                    'total'                           => $total,
+                    'discounted_total'                => $discounted_total,
+                    'sale_discount_share'             => $saved_sale_discount_share ?? '0.00',
+                    'sale_discount_frozen'            => $frozen_sale_discount,
+                    'sale_discount_original_quantity' => $original_quantity ?? '0',
+                    'sale_discount_original_share'    => $original_sale_discount_share ?? '0.00',
+                    'print_option'                    => $print_option_selected,
+                    'stock_type'                      => $stock_type,
+                    'item_type'                       => $item_type,
+                    'hsn_code'                        => $item_info->hsn_code,
+                    'tax_category_id'                 => $item_info->tax_category_id,
                 ],
             ];
 
@@ -992,6 +1285,12 @@ class Sale_lib
             $line['quantity']         = $quantity;
             $line['total']            = $total;
             $line['discounted_total'] = $discounted_total;
+            if ($frozen_sale_discount) {
+                $line['sale_discount_share']             = bcadd((string) ($line['sale_discount_share'] ?? '0.00'), $saved_sale_discount_share ?? '0.00', 2);
+                $line['sale_discount_original_quantity'] = bcadd((string) ($line['sale_discount_original_quantity'] ?? '0'), $original_quantity ?? '0', 8);
+                $line['sale_discount_original_share']    = bcadd((string) ($line['sale_discount_original_share'] ?? '0.00'), $original_sale_discount_share ?? '0.00', 2);
+                $line['sale_discount_frozen']            = true;
+            }
             if ($restaurant_layout && ! $is_addon) {
                 $this->set_restaurant_target_line((int) $updatekey);
             }
@@ -1322,6 +1621,7 @@ class Sale_lib
                 // Note when entered the "discounted_total" is expected to be entered without a discount
                 $quantity = $this->get_quantity_sold($discounted_total, $price);
             }
+            $old_quantity         = (string) ($line['quantity'] ?? '0');
             $line['description']  = $description;
             $line['serialnumber'] = $serialnumber;
             $line['quantity']     = $quantity;
@@ -1334,6 +1634,18 @@ class Sale_lib
             $line['price']            = $price;
             $line['total']            = $this->get_item_total($quantity, $price, $discount, $line['discount_type']);
             $line['discounted_total'] = $this->get_item_total($quantity, $price, $discount, $line['discount_type'], true);
+
+            if (! empty($line['sale_discount_frozen'])) {
+                $original_quantity = (string) ($line['sale_discount_original_quantity'] ?? $this->absolute_decimal($old_quantity, 8));
+                $original_share    = (string) ($line['sale_discount_original_share'] ?? $this->absolute_decimal((string) ($line['sale_discount_share'] ?? '0.00'), 2));
+                if (bccomp($original_quantity, '0', 8) !== 0) {
+                    $unrounded_share             = bcdiv(bcmul($original_share, $quantity, 8), $original_quantity, 8);
+                    $rounded_share               = $this->round_decimal_string($this->absolute_decimal($unrounded_share, 8), 2);
+                    $line['sale_discount_share'] = bccomp($unrounded_share, '0', 8) < 0
+                        ? bcsub('0', $rounded_share, 2)
+                        : $rounded_share;
+                }
+            }
             $this->set_cart($items);
         }
 
@@ -1389,8 +1701,27 @@ class Sale_lib
         $this->empty_cart();
         $this->remove_customer();
 
-        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
-            $this->add_item($row->item_id, $row->item_location, -$row->quantity_purchased, $row->discount, $row->discount_type, PRICE_MODE_STANDARD, null, null, $row->item_unit_price, $row->description, $row->serialnumber, null, true);
+        $rows                 = $this->sale->get_sale_items_ordered((int) $sale_id)->getResult();
+        $discount_data        = $this->sale->get_sale_discount_data((int) $sale_id);
+        $original_share_total = '0.00';
+
+        foreach ($rows as $row) {
+            $original_share_total = bcadd($original_share_total, (string) ($row->sale_discount_share ?? '0.00'), 2);
+        }
+        $this->set_return_sale_discount(
+            $discount_data['sale_discount'] ?? null,
+            isset($discount_data['sale_discount_type']) ? (int) $discount_data['sale_discount_type'] : null,
+            $original_share_total,
+        );
+
+        foreach ($rows as $row) {
+            $item_id        = (string) $row->item_id;
+            $discount       = (string) $row->discount;
+            $quantity       = bcsub('0', (string) $row->quantity_purchased, 8);
+            $saved_share    = bcsub('0', (string) ($row->sale_discount_share ?? '0.00'), 2);
+            $original_qty   = $this->absolute_decimal((string) $row->quantity_purchased, 8);
+            $original_share = (string) ($row->sale_discount_share ?? '0.00');
+            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
@@ -1420,8 +1751,37 @@ class Sale_lib
         $this->empty_cart();
         $this->remove_customer();
 
-        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
-            $this->add_item($row->item_id, $row->item_location, $row->quantity_purchased, $row->discount, $row->discount_type, PRICE_MODE_STANDARD, null, null, $row->item_unit_price, $row->description, $row->serialnumber, $sale_id, true, $row->print_option);
+        $rows          = $this->sale->get_sale_items_ordered($sale_id)->getResult();
+        $discount_data = $this->sale->get_sale_discount_data($sale_id);
+        $sale_type     = $this->sale->get_sale_type($sale_id);
+        $sale_status   = $this->sale->get_sale_status($sale_id);
+        $is_return     = $sale_type == SALE_TYPE_RETURN;
+        $shop_till     = Till_layout::get_layout($this->config) !== 'restaurant';
+        $reopen_live   = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
+
+        if (! $is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
+            $this->set_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type']);
+        }
+
+        $saved_share_total = '0.00';
+
+        foreach ($rows as $row) {
+            $saved_share_total = bcadd($saved_share_total, (string) ($row->sale_discount_share ?? '0.00'), 2);
+        }
+
+        if ($is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
+            $this->set_return_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type'], $this->absolute_decimal($saved_share_total, 2));
+        }
+
+        foreach ($rows as $row) {
+            $item_id  = (string) $row->item_id;
+            $discount = (string) $row->discount;
+
+            if ($reopen_live) {
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option);
+            } else {
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, (string) ($row->sale_discount_share ?? '0.00'), true, $this->absolute_decimal((string) $row->quantity_purchased, 8), $this->absolute_decimal((string) ($row->sale_discount_share ?? '0.00'), 2));
+            }
         }
 
         $this->session->set('cash_mode', CASH_MODE_FALSE);
@@ -1559,15 +1919,25 @@ class Sale_lib
         return $this->calculate_subtotal($include_discount, $exclude_tax);
     }
 
-    public function get_item_total_tax_exclusive(int $item_id, string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false): string
+    public function get_item_total_tax_exclusive(int $item_id, string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false, string $sale_discount_share = '0.00'): string
     {
         $tax_info   = $this->item_taxes->get_info($item_id);
         $item_total = $this->get_item_total($quantity, $price, $discount, $discount_type, $include_discount);
+        if ($include_discount && bccomp($sale_discount_share, '0', 8) !== 0) {
+            $item_total = bcsub($item_total, $sale_discount_share, 8);
+        }
+        $tax_basis = $item_total;
 
         // Only additive tax here
         foreach ($tax_info as $tax) {
-            $tax_percentage = $tax['percent'];
-            $item_total     = bcsub($item_total, $this->get_item_tax($quantity, $price, $discount, $discount_type, $tax_percentage));
+            $tax_percentage = (string) $tax['percent'];
+            if ($this->config['tax_included']) {
+                $tax_fraction = bcdiv(bcadd('100', $tax_percentage, 8), '100', 8);
+                $tax_amount   = bcsub($tax_basis, bcdiv($tax_basis, $tax_fraction, 8), 8);
+            } else {
+                $tax_amount = bcmul($tax_basis, bcdiv($tax_percentage, '100', 8), 8);
+            }
+            $item_total = bcsub($item_total, $tax_amount, 8);
         }
 
         return $item_total;
@@ -1628,9 +1998,12 @@ class Sale_lib
         return (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
     }
 
-    public function get_item_tax(string $quantity, string $price, string $discount, int $discount_type, string $tax_percentage): string
+    public function get_item_tax(string $quantity, string $price, string $discount, int $discount_type, string $tax_percentage, string $sale_discount_share = '0.00'): string
     {
         $item_total = $this->get_item_total($quantity, $price, $discount, $discount_type, true);
+        if (bccomp($sale_discount_share, '0', 8) !== 0) {
+            $item_total = bcsub($item_total, $sale_discount_share, 8);
+        }
 
         if ($this->config['tax_included']) {
             $tax_fraction   = bcdiv(bcadd('100', $tax_percentage), '100');
@@ -1646,13 +2019,66 @@ class Sale_lib
 
     public function calculate_subtotal(bool $include_discount = false, bool $exclude_tax = false): string
     {
-        $subtotal = '0.0';
+        $subtotal                   = '0.0';
+        $cart                       = $this->get_cart();
+        $destination_included_taxes = [];
 
-        foreach ($this->get_cart() as $item) {
+        if ($exclude_tax && $include_discount && $this->config['tax_included'] && $this->config['use_destination_based_tax']) {
+            $has_sale_discount_share = false;
+
+            foreach ($cart as $item) {
+                if (bccomp((string) ($item['sale_discount_share'] ?? '0.00'), '0', 8) !== 0) {
+                    $has_sale_discount_share = true;
+                    break;
+                }
+            }
+
+            if ($has_sale_discount_share) {
+                foreach ((new Tax_lib())->get_taxes($cart)[1] as $tax) {
+                    if ($tax['tax_type'] === Tax_lib::TAX_TYPE_INCLUDED) {
+                        $destination_included_taxes[(string) $tax['line']][] = (string) $tax['item_tax_amount'];
+                    }
+                }
+            }
+        }
+
+        foreach ($cart as $line => $item) {
             if ($exclude_tax && $this->config['tax_included']) {
-                $subtotal = bcadd($subtotal, $this->get_item_total_tax_exclusive($item['item_id'], $item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $include_discount));
+                $sale_discount_share = (string) ($item['sale_discount_share'] ?? '0.00');
+                $tax_line            = (string) ($item['line'] ?? $line);
+                if (bccomp($sale_discount_share, '0', 8) !== 0 && isset($destination_included_taxes[$tax_line])) {
+                    $line_total = $this->get_item_total($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], true);
+                    $line_total = bcsub($line_total, $sale_discount_share, 8);
+
+                    foreach ($destination_included_taxes[$tax_line] as $tax_amount) {
+                        $line_total = bcsub($line_total, $tax_amount, 8);
+                    }
+                    $subtotal = bcadd($subtotal, $line_total, 8);
+
+                    continue;
+                }
+
+                $subtotal = bcadd($subtotal, $this->get_item_total_tax_exclusive(
+                    $item['item_id'],
+                    $item['quantity'],
+                    $item['price'],
+                    $item['discount'],
+                    $item['discount_type'],
+                    $include_discount,
+                    $include_discount ? (string) ($item['sale_discount_share'] ?? '0.00') : '0.00',
+                ));
             } else {
-                $subtotal = bcadd($subtotal, $this->get_item_total($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $include_discount));
+                $line_total = $this->get_item_total($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $include_discount);
+                if ($include_discount) {
+                    $sale_discount_share = (string) ($item['sale_discount_share'] ?? '0.00');
+                    if (bccomp($sale_discount_share, '0', 8) !== 0) {
+                        $line_total = bcsub($line_total, $sale_discount_share, 8);
+                        $subtotal   = bcadd($subtotal, $line_total, 8);
+
+                        continue;
+                    }
+                }
+                $subtotal = bcadd($subtotal, $line_total);
             }
         }
 

@@ -159,6 +159,68 @@ final class ShopMergeLineDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Reapplies a suspended sale or quote discount when a shop till resumes and adds another line.
+     */
+    #[DataProvider('resumableSaleTypeProvider')]
+    public function testShopResumeReappliesWholeSaleDiscountAfterAddingLine(int $sale_type): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = 'shop';
+        $item                                         = $this->createItem(10.0);
+        $lib                                          = new Sale_lib();
+        $lib->set_sale_discount('10.00', PERCENT);
+        $this->scan($lib, [$item]);
+
+        $cart    = $lib->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $status  = SUSPENDED;
+        $sale_id = model(Sale::class)->save_value(
+            NEW_ENTRY,
+            $status,
+            $cart,
+            NEW_ENTRY,
+            1,
+            'Resumable discount fixture',
+            null,
+            null,
+            null,
+            $sale_type,
+            [],
+            null,
+            $taxes,
+            null,
+            null,
+            '10.00',
+            PERCENT,
+        );
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+
+        $lib->clear_all();
+        $lib->copy_entire_sale($sale_id);
+        $item_id  = (string) $item;
+        $discount = '0';
+        $this->assertTrue($lib->add_item($item_id, $this->location_id, '1', $discount));
+
+        $cart = array_values($lib->get_cart());
+        $this->assertCount(1, $cart);
+        $this->assertSame(0, bccomp($cart[0]['quantity'], '2', 8));
+        $this->assertSame('2.00', $cart[0]['sale_discount_share']);
+        $this->assertSame('2.00', $lib->get_sale_discount_share_total());
+        $lib->clear_all();
+    }
+
+    /**
+     * Provides both suspended POS sales and quotes that can resume on the shop till.
+     */
+    public static function resumableSaleTypeProvider(): array
+    {
+        return [
+            'suspended sale' => [SALE_TYPE_POS],
+            'quote'          => [SALE_TYPE_QUOTE],
+        ];
+    }
+
+    /**
      * Supplies both till layouts.
      */
     public static function layoutProvider(): array

@@ -93,12 +93,14 @@ function lbp_rate_to_save(float|int|string|null $rate): ?float
  * @param array            $item_taxes Per-line tax rows returned by Tax_lib::get_taxes().
  * @param float|int|string $rate       Lebanese pounds per dollar.
  *
- * @return array{lines: array, total: int} Rounded line values and sale total.
+ * @return array{lines: array, total: int, sale_discount_reduction_lbp: int} Rounded line values and sale total.
  */
 function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $rate): array
 {
     $exchange_rate          = is_numeric($rate) ? (float) $rate : 0.0;
     $excluded_taxes_by_line = [];
+    $excluded_rates_by_line = [];
+    $excluded_rate_by_line  = [];
 
     foreach ($item_taxes as $tax) {
         if (($tax['tax_type'] ?? null) !== Tax_lib::TAX_TYPE_EXCLUDED) {
@@ -109,18 +111,35 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
         $excluded_taxes_by_line[$line] = ($excluded_taxes_by_line[$line] ?? 0.0) + (float) ($tax['item_tax_amount'] ?? 0);
     }
 
-    $lines = [];
-    $total = 0;
+    foreach ($item_taxes as $tax) {
+        if (($tax['tax_type'] ?? null) !== Tax_lib::TAX_TYPE_EXCLUDED) {
+            continue;
+        }
+        $line = (string) ($tax['line'] ?? '');
+        $key  = $line . ':' . (string) ($tax['name'] ?? '') . ':' . (string) ($tax['percent'] ?? '0') . ':' . (string) ($tax['cascade_sequence'] ?? '0') . ':' . (string) ($tax['jurisdiction_id'] ?? '') . ':' . (string) ($tax['tax_category_id'] ?? '');
+        if (isset($excluded_rates_by_line[$line][$key])) {
+            continue;
+        }
+        $excluded_rates_by_line[$line][$key] = true;
+        $excluded_rate_by_line[$line]        = ($excluded_rate_by_line[$line] ?? 0.0) + (float) ($tax['percent'] ?? 0);
+    }
+
+    $lines                      = [];
+    $total                      = 0;
+    $all_lines_fully_discounted = $cart !== [];
 
     foreach ($cart as $line_key => $item) {
         $quantity               = (float) ($item['quantity'] ?? 0);
         $price                  = (float) ($item['price'] ?? 0);
         $discounted_total       = (float) ($item['discounted_total'] ?? 0);
+        $sale_discount_share    = (float) ($item['sale_discount_share'] ?? 0);
         $excluded_tax_total     = $excluded_taxes_by_line[(string) ($item['line'] ?? $line_key)] ?? 0.0;
+        $excluded_tax_rate      = $excluded_rate_by_line[(string) ($item['line'] ?? $line_key)] ?? 0.0;
+        $baseline_total_usd     = $discounted_total + $excluded_tax_total + ($sale_discount_share * $excluded_tax_rate / 100);
         $customer_paid_unit_usd = $quantity == 0.0
             ? $price
-            : ($discounted_total + $excluded_tax_total) / $quantity;
-        $customer_paid_total_usd = $quantity == 0.0 ? 0.0 : $discounted_total + $excluded_tax_total;
+            : $baseline_total_usd / $quantity;
+        $customer_paid_total_usd = $quantity == 0.0 ? 0.0 : $baseline_total_usd;
         $price_unit_lbp          = round_lbp_to_thousand($price * $exchange_rate);
         $customer_unit_lbp       = round_lbp_to_thousand($customer_paid_unit_usd * $exchange_rate);
         $line_total_lbp          = $quantity == 0.0
@@ -138,9 +157,129 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
             'excluded_tax_total_usd' => $excluded_tax_total,
         ];
         $total += $line_total_lbp;
+
+        if ($quantity != 0.0 && abs($sale_discount_share - $discounted_total) > 0.00000001) {
+            $all_lines_fully_discounted = false;
+        }
     }
 
-    return ['lines' => $lines, 'total' => $total];
+    $discount_data = get_sale_discount_lbp_reduction($cart, $item_taxes, $rate);
+    $reduction     = $discount_data['reduction'];
+    if ($all_lines_fully_discounted && $cart !== []) {
+        $reduction = $total;
+    }
+
+    return [
+        'lines'                       => $lines,
+        'total'                       => $total - $reduction,
+        'sale_discount_reduction_lbp' => $reduction,
+    ];
+}
+
+/**
+ * Calculates the LL value removed by the whole-sale discount. A fixed LL amount is
+ * allocated by the saved dollar shares before excluded TVA; percent discounts apply
+ * to each line's discounted base and excluded TVA. The final reduction rounds to 1,000 LL.
+ * Return carts use their saved source discount and keep the sign of each return quantity.
+ *
+ * @return array{reduction: int, dollars: float} LL reduction and the saved dollar shares.
+ */
+function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|int|string $rate): array
+{
+    $exchange_rate = is_numeric($rate) ? (float) $rate : 0.0;
+    if ($exchange_rate <= 0 || $cart === []) {
+        return ['reduction' => 0, 'dollars' => 0.0];
+    }
+
+    $sale_discount_value = null;
+    $sale_discount_type  = null;
+    $return_share_total  = null;
+    $return_cart         = false;
+
+    foreach ($cart as $item) {
+        if (isset($item['sale_discount_return_value'], $item['sale_discount_return_type'])) {
+            $sale_discount_value = (string) $item['sale_discount_return_value'];
+            $sale_discount_type  = (int) $item['sale_discount_return_type'];
+            $return_share_total  = (string) ($item['sale_discount_return_share_total'] ?? '0.00');
+            $return_cart         = true;
+            break;
+        }
+    }
+    if ($sale_discount_value === null) {
+        // Live discounts are supplied as lightweight cart metadata by Sale_lib::set_cart().
+        foreach ($cart as $item) {
+            if (isset($item['sale_discount_value'], $item['sale_discount_type'])) {
+                $sale_discount_value = (string) $item['sale_discount_value'];
+                $sale_discount_type  = (int) $item['sale_discount_type'];
+                break;
+            }
+        }
+    }
+
+    $discount = is_string($sale_discount_value) && is_numeric($sale_discount_value) ? (float) $sale_discount_value : 0.0;
+    if ($discount <= 0 || $sale_discount_type === null) {
+        return ['reduction' => 0, 'dollars' => 0.0];
+    }
+
+    $tax_rates = [];
+    $seen      = [];
+
+    foreach ($item_taxes as $tax) {
+        if (($tax['tax_type'] ?? null) !== Tax_lib::TAX_TYPE_EXCLUDED) {
+            continue;
+        }
+        $line = (string) ($tax['line'] ?? '');
+        $key  = $line . ':' . (string) ($tax['name'] ?? '') . ':' . (string) ($tax['percent'] ?? '0') . ':' . (string) ($tax['cascade_sequence'] ?? '0') . ':' . (string) ($tax['jurisdiction_id'] ?? '') . ':' . (string) ($tax['tax_category_id'] ?? '');
+        if (isset($seen[$key])) {
+            continue;
+        }
+        $seen[$key]       = true;
+        $tax_rates[$line] = ($tax_rates[$line] ?? 0.0) + (float) ($tax['percent'] ?? 0);
+    }
+
+    $discount_total = 0.0;
+    $line_bases     = [];
+    $line_shares    = [];
+
+    foreach ($cart as $line_key => $item) {
+        if ($return_cart && empty($item['sale_discount_frozen'])) {
+            continue;
+        }
+        $line                   = (string) ($item['line'] ?? $line_key);
+        $base                   = (float) ($item['discounted_total'] ?? 0);
+        $share                  = (float) ($item['sale_discount_share'] ?? 0);
+        $tax_factor             = 1 + (($tax_rates[$line] ?? 0.0) / 100);
+        $line_bases[$line_key]  = [$base, $tax_factor];
+        $line_shares[$line_key] = $share;
+        $discount_total += $share;
+    }
+
+    $reduction_lbp = 0.0;
+    if ($sale_discount_type === FIXED) {
+        $denominator = $return_share_total !== null ? abs((float) $return_share_total) : abs($discount_total);
+        if ($denominator <= 0.0) {
+            return ['reduction' => 0, 'dollars' => 0.0];
+        }
+
+        $effective_discount = $discount;
+        if ($return_share_total === null) {
+            $effective_discount = min($discount, abs($discount_total) * $exchange_rate);
+        }
+
+        foreach ($line_bases as $key => [, $tax_factor]) {
+            $share = $line_shares[$key];
+            $reduction_lbp += $effective_discount * ($share / $denominator) * $tax_factor;
+        }
+    } else {
+        foreach ($line_bases as [$base, $tax_factor]) {
+            $reduction_lbp += $base * $exchange_rate * ($discount / 100) * $tax_factor;
+        }
+    }
+
+    return [
+        'reduction' => round_lbp_to_thousand($reduction_lbp),
+        'dollars'   => $discount_total,
+    ];
 }
 
 /**

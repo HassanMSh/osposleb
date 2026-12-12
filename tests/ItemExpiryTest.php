@@ -142,7 +142,15 @@ final class ItemExpiryTest extends CIUnitTestCase
         Item_expiry::append_cart_warning(
             $data,
             [],
-            [1 => ['line' => 1, 'item_id' => 7, 'quantity' => '1']],
+            [1 => [
+                'line'                => 1,
+                'item_id'             => 7,
+                'quantity'            => '1',
+                'discounted_total'    => '10.00',
+                'sale_discount_share' => '1.00',
+                'sale_discount_value' => '10.00',
+                'sale_discount_type'  => PERCENT,
+            ]],
             static fn (int $id): array => ['name' => 'Milk', 'expiry_date' => '2000-01-01', 'reminder_date' => null],
             ['till_layout' => 'shop', 'dateformat' => 'd/m/Y'],
         );

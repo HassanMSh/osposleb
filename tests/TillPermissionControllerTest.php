@@ -134,6 +134,101 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses malformed and out-of-scope whole-sale discounts before changing the cart or payments.
+     */
+    #[DataProvider('saleDiscountRefusalProvider')]
+    public function testSaleDiscountRefusalsLeaveCartAndPaymentsAlone(
+        array $post,
+        array $cart,
+        array $grants,
+        string $layout,
+        string $mode,
+        bool $missing_rate,
+    ): void {
+        [$controller, $sale_library, $reload_exception] = $this->makeController($post, $cart, $grants, $layout, $mode);
+        $sale_library->expects($this->never())->method('set_sale_discount');
+        $sale_library->expects($this->never())->method('empty_payments');
+        session()->set('sales_payments', ['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '2']]);
+
+        if ($missing_rate) {
+            $config = $this->getControllerProperty($controller, 'config');
+            unset($config['lbp_exchange_rate']);
+            $this->setControllerProperty($controller, 'config', $config);
+        }
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertSame(['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '2']], session()->get('sales_payments'));
+    }
+
+    /**
+     * Applies a valid percentage discount and clears existing payments.
+     */
+    public function testSaleDiscountSuccessStoresDiscountAndClearsPayments(): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10.00']];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => '10', 'sale_discount_type' => (string) PERCENT],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+        );
+        $sale_library->expects($this->once())->method('set_sale_discount')->with('10.00', PERCENT);
+        $sale_library->expects($this->once())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    /**
+     * Clears a whole-sale discount when the cashier submits a blank or zero value.
+     */
+    #[DataProvider('saleDiscountClearValueProvider')]
+    public function testBlankOrZeroSaleDiscountClearsExistingDiscount(string $value): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10.00']];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => $value, 'sale_discount_type' => (string) FIXED],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+        );
+        $sale_library->expects($this->once())->method('set_sale_discount')->with(null, null);
+        $sale_library->expects($this->once())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    public static function saleDiscountClearValueProvider(): array
+    {
+        return ['blank' => [''], 'zero' => ['0']];
+    }
+
+    /**
+     * Supplies crafted invalid requests for each whole-sale discount refusal.
+     */
+    public static function saleDiscountRefusalProvider(): array
+    {
+        $items         = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '1.00']];
+        $valid_percent = ['sale_discount' => '10', 'sale_discount_type' => (string) PERCENT];
+
+        return [
+            'missing permission'    => [$valid_percent, $items, ['sales_give_discount' => false], 'shop', 'sale', false],
+            'restaurant layout'     => [$valid_percent, $items, ['sales_give_discount' => true], 'restaurant', 'sale', false],
+            'return mode'           => [$valid_percent, $items, ['sales_give_discount' => true], 'shop', 'return', false],
+            'empty cart'            => [$valid_percent, [], ['sales_give_discount' => true], 'shop', 'sale', false],
+            'not numeric'           => [['sale_discount' => 'abc', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'negative value'        => [['sale_discount' => '-1', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'invalid type'          => [['sale_discount' => '10', 'sale_discount_type' => '2'], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'percent above 100'     => [['sale_discount' => '101', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'LL not multiple 1000'  => [['sale_discount' => '1001', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'fractional LL amount'  => [['sale_discount' => '1000.001', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'LL exceeds item total' => [['sale_discount' => '99000', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'LL rate missing'       => [['sale_discount' => '1000', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', true],
+        ];
+    }
+
+    /**
      * Refuses payment and completion requests for returns or carts with negative lines.
      */
     #[DataProvider('paymentRefusalProvider')]
@@ -420,10 +515,11 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $reload_exception = new RuntimeException('register reload reached');
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
+            ->onlyMethods(['get_cart', 'get_mode', 'is_return_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'set_sale_discount', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
             ->getMock();
         $sale_library->method('get_cart')->willReturn($cart);
         $sale_library->method('get_mode')->willReturn($mode);
+        $sale_library->method('is_return_mode')->willReturn($mode === 'return');
         $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
         $sale_library->expects($this->never())->method('add_payment');
         $sale_library->expects($this->never())->method('get_sale_id');
@@ -454,6 +550,8 @@ final class TillPermissionControllerTest extends CIUnitTestCase
             'till_layout'         => $layout,
             'dateformat'          => 'Y-m-d',
             'dinner_table_enable' => false,
+            'currency_decimals'   => 2,
+            'lbp_exchange_rate'   => '90000',
         ]));
         session()->set('person_id', 1000);
 
@@ -484,5 +582,16 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $property = (new ReflectionClass(SalesController::class))->getProperty($name);
         $property->setAccessible(true);
         $property->setValue($controller, $value);
+    }
+
+    /**
+     * Reads one injected property for request-specific test overrides.
+     */
+    private function getControllerProperty(SalesController $controller, string $name): mixed
+    {
+        $property = (new ReflectionClass(SalesController::class))->getProperty($name);
+        $property->setAccessible(true);
+
+        return $property->getValue($controller);
     }
 }

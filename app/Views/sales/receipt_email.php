@@ -90,6 +90,8 @@
         }
 ?>
 
+        <?= view('sales/whole_sale_discount_row', ['label_columns' => 3, 'label_class' => 'total-line', 'value_class' => 'total-value', 'sale_discount_value' => $sale_discount_value ?? null, 'sale_discount_type' => $sale_discount_type ?? null, 'sale_discount_share_total' => $sale_discount_share_total ?? '0.00']) ?>
+
         <?php if ($config['receipt_show_total_discount'] && $discount > 0) { ?>
             <tr>
                 <td colspan="3" style="text-align: right; border-top: 2px solid #000000;"><?= lang('Sales.sub_total') ?></td>

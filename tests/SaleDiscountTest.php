@@ -1,0 +1,130 @@
+<?php
+
+namespace Tests;
+
+use App\Libraries\Sale_lib;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\OSPOS;
+
+/**
+ * Covers whole-sale share allocation through the cart API without requiring seeded item fixtures.
+ *
+ * @internal
+ */
+final class SaleDiscountTest extends CIUnitTestCase
+{
+    private array $saved_settings = [];
+    private Sale_lib $sale_lib;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->saved_settings          = config(OSPOS::class)->settings;
+        config(OSPOS::class)->settings = array_replace($this->saved_settings, [
+            'till_layout'       => 'shop',
+            'currency_decimals' => 2,
+            'lbp_exchange_rate' => '90000',
+        ]);
+        $this->sale_lib = new Sale_lib();
+        $this->sale_lib->empty_cart();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->sale_lib->empty_cart();
+        config(OSPOS::class)->settings = $this->saved_settings;
+        parent::tearDown();
+    }
+
+    public function testPercentDiscountUsesLargestRemainderAndLowestLineTieBreak(): void
+    {
+        $this->sale_lib->set_sale_discount('0.33', PERCENT);
+        $this->sale_lib->set_cart([
+            3 => $this->line(3, '1.00'),
+            2 => $this->line(2, '1.00'),
+            1 => $this->line(1, '1.00'),
+        ]);
+
+        $cart = $this->sale_lib->get_cart();
+
+        $this->assertSame('0.01', $cart[1]['sale_discount_share']);
+        $this->assertSame('0.00', $cart[2]['sale_discount_share']);
+        $this->assertSame('0.00', $cart[3]['sale_discount_share']);
+        $this->assertSame('0.01', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    public function testFixedLbpPoolIsSharedAcrossDifferentLineTotals(): void
+    {
+        $this->sale_lib->set_sale_discount('90000', FIXED);
+        $this->sale_lib->set_cart([
+            1 => $this->line(1, '10.00'),
+            2 => $this->line(2, '5.00'),
+        ]);
+
+        $cart = $this->sale_lib->get_cart();
+
+        $this->assertSame('0.67', $cart[1]['sale_discount_share']);
+        $this->assertSame('0.33', $cart[2]['sale_discount_share']);
+        $this->assertSame('1.00', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    public function testFrozenShareDoesNotMoveWhenOtherLinesAreRecalculated(): void
+    {
+        $this->sale_lib->set_sale_discount('10', PERCENT);
+        $this->sale_lib->set_cart([
+            1 => $this->line(1, '10.00', '1.25', true),
+            2 => $this->line(2, '5.00'),
+        ]);
+
+        $cart = $this->sale_lib->get_cart();
+
+        $this->assertSame('1.25', $cart[1]['sale_discount_share']);
+        $this->assertSame('0.50', $cart[2]['sale_discount_share']);
+    }
+
+    public function testEmptyingCartClearsWholeSaleDiscount(): void
+    {
+        $this->sale_lib->set_sale_discount('10', PERCENT);
+        $this->sale_lib->set_cart([1 => $this->line(1, '10.00')]);
+        $this->sale_lib->empty_cart();
+
+        $this->assertNull($this->sale_lib->get_sale_discount());
+        $this->assertSame([], $this->sale_lib->get_cart());
+    }
+
+    public function testFullPercentDiscountZerosSubtotalAndFixedDiscountCapsAfterLineRemoval(): void
+    {
+        $this->sale_lib->set_sale_discount('100', PERCENT);
+        $this->sale_lib->set_cart([
+            1 => $this->line(1, '10.00'),
+            2 => $this->line(2, '5.00'),
+        ]);
+
+        $this->assertSame(0.0, (float) $this->sale_lib->get_subtotal(true));
+        $this->assertSame('15.00', $this->sale_lib->get_sale_discount_share_total());
+
+        $this->sale_lib->set_sale_discount('90000', FIXED);
+        $this->sale_lib->set_cart([1 => $this->line(1, '0.25')]);
+
+        $this->assertSame('0.25', $this->sale_lib->get_cart()[1]['sale_discount_share']);
+        $this->assertSame('0.25', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    private function line(int $number, string $discounted_total, string $share = '0.00', bool $frozen = false): array
+    {
+        return [
+            'line'                            => $number,
+            'item_id'                         => $number,
+            'quantity'                        => '1',
+            'price'                           => $discounted_total,
+            'discount'                        => '0.00',
+            'discount_type'                   => PERCENT,
+            'discounted_total'                => $discounted_total,
+            'sale_discount_share'             => $share,
+            'sale_discount_frozen'            => $frozen,
+            'sale_discount_original_quantity' => '1',
+            'sale_discount_original_share'    => $share,
+        ];
+    }
+}

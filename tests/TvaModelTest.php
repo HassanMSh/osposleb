@@ -6,9 +6,11 @@ use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Appconfig;
 use App\Models\Customer;
+use App\Models\Enums\Rounding_mode;
 use App\Models\Item;
 use App\Models\Item_taxes;
 use App\Models\Sale;
+use App\Models\Tax;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
@@ -155,6 +157,87 @@ final class TvaModelTest extends CIUnitTestCase
         $this->assertSame(111.0, (float) $tax['sale_tax_basis']);
         $this->assertSame(11.0, (float) $tax['sale_tax_amount']);
         $this->assertSame(100.0, (float) $tax['sale_tax_basis'] - (float) $tax['sale_tax_amount']);
+    }
+
+    /**
+     * Applies a whole-sale share before excluded and included TVA are calculated.
+     */
+    public function testWholeSaleShareLowersExcludedAndIncludedTaxBases(): void
+    {
+        $excluded = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '11', 'tax_included' => false],
+            [1 => ['taxable' => 1]],
+        );
+        $excluded_cart = [$this->makeCartLine(1, 100, 1, 1, 0, '10.00')];
+        $excluded_tax  = $this->firstTax($excluded->get_taxes($excluded_cart));
+
+        $this->assertSame(90.0, (float) $excluded_tax['sale_tax_basis']);
+        $this->assertSame(9.9, (float) $excluded_tax['sale_tax_amount']);
+
+        $included = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '11', 'tax_included' => true],
+            [1 => ['taxable' => 1]],
+        );
+        $included_cart = [$this->makeCartLine(1, 111, 1, 1, 0, '11.00')];
+        $included_tax  = $this->firstTax($included->get_taxes($included_cart));
+
+        $this->assertSame(100.0, (float) $included_tax['sale_tax_basis']);
+        $this->assertSame(9.91, (float) $included_tax['sale_tax_amount']);
+    }
+
+    /**
+     * Applies each proportional share to the tax base for its own taxable or exempt line.
+     */
+    public function testWholeSaleShareKeepsMixedTaxAndExemptLinesSeparate(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '11', 'tax_included' => false],
+            [1 => ['taxable' => 1], 2 => ['taxable' => 0, 'tax_exemption_reason' => 'exempt']],
+        );
+        $cart = [
+            $this->makeCartLine(1, 100, 1, 1, 0, '10.00'),
+            $this->makeCartLine(2, 50, 2, 1, 0, '5.00'),
+        ];
+
+        $details       = $taxLib->get_taxes($cart);
+        $taxes_by_line = array_column($details[1], null, 'line');
+
+        $this->assertSame(9.9, (float) $taxes_by_line[1]['item_tax_amount']);
+        $this->assertSame(0.0, (float) $taxes_by_line[2]['item_tax_amount']);
+        $this->assertSame('exempt', $taxes_by_line[2]['name']);
+    }
+
+    /**
+     * Applies a whole-sale share in the destination-based tax path too.
+     */
+    public function testDestinationTaxUsesTheDiscountedLineBase(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '11', 'use_destination_based_tax' => true, 'default_tax_code' => 1],
+            [1 => ['taxable' => 1]],
+        );
+        $tax = $this->createMock(Tax::class);
+        $tax->method('get_taxes')->willReturn([[
+            'cascade_sequence'     => 0,
+            'rate_jurisdiction_id' => null,
+            'rate_tax_category_id' => null,
+            'tax_group'            => 'VAT',
+            'tax_group_sequence'   => 1,
+            'tax_rate'             => '11',
+            'tax_rounding_code'    => Rounding_mode::HALF_UP,
+            'tax_type'             => Tax_lib::TAX_TYPE_EXCLUDED,
+        ]]);
+        $this->writePrivateProperty($taxLib, 'tax', $tax);
+
+        $item                    = $this->makeCartLine(1, 100, 1, 1, 0, '10.00');
+        $item['tax_category_id'] = 1;
+        $taxes                   = [];
+        $item_taxes              = [];
+        $taxLib->apply_destination_tax($item, '', '', 0, 'sale', -1, $taxes, $item_taxes, 1);
+
+        $this->assertSame(90.0, (float) array_values($taxes)[0]['sale_tax_basis']);
+        $this->assertSame(9.9, (float) array_values($taxes)[0]['sale_tax_amount']);
+        $this->assertSame(9.9, (float) $item_taxes[0]['item_tax_amount']);
     }
 
     /**
@@ -354,17 +437,18 @@ final class TvaModelTest extends CIUnitTestCase
     /**
      * Creates one cart line for the tax-library tests.
      */
-    private function makeCartLine(int $itemId, float $price, int $line = 1, int $quantity = 1, float $discount = 0): array
+    private function makeCartLine(int $itemId, float $price, int $line = 1, int $quantity = 1, float $discount = 0, string $saleDiscountShare = '0.00'): array
     {
         return [
-            'item_id'          => $itemId,
-            'line'             => $line,
-            'quantity'         => (string) $quantity,
-            'price'            => number_format($price, 2, '.', ''),
-            'discounted_total' => number_format($price * $quantity * (1 - $discount / 100), 2, '.', ''),
-            'discount'         => number_format($discount, 2, '.', ''),
-            'discount_type'    => PERCENT,
-            'tax_category_id'  => null,
+            'item_id'             => $itemId,
+            'line'                => $line,
+            'quantity'            => (string) $quantity,
+            'price'               => number_format($price, 2, '.', ''),
+            'discounted_total'    => number_format($price * $quantity * (1 - $discount / 100), 2, '.', ''),
+            'discount'            => number_format($discount, 2, '.', ''),
+            'discount_type'       => PERCENT,
+            'sale_discount_share' => $saleDiscountShare,
+            'tax_category_id'     => null,
         ];
     }
 

@@ -1,0 +1,55 @@
+<?php
+/**
+ * @var array       $config
+ * @var string|null $sale_discount_value
+ * @var int|null    $sale_discount_type
+ * @var string      $sale_discount_share_total
+ * @var int         $sale_discount_lbp_reduction
+ * @var bool        $give_discount
+ * @var bool        $allow_edit
+ * @var string      $controller_name
+ */
+$discount_is_active = $sale_discount_value !== null && $sale_discount_type !== null;
+$discount_label     = '';
+if ($discount_is_active) {
+    $discount_label = $sale_discount_type === PERCENT
+        ? to_decimals($sale_discount_value) . '%'
+        : format_lbp($sale_discount_value);
+}
+?>
+<?php if ($discount_is_active) { ?>
+    <table class="sales_table_100" id="whole_sale_discount_summary">
+        <tr>
+            <th style="width: 55%;"><?= lang('Sales.sale_discount') ?> (<?= esc($discount_label) ?>)</th>
+            <th style="width: 45%; text-align: right;">
+                <span dir="ltr"><?= to_currency(bcmul($sale_discount_share_total, '-1', 2)) ?></span>
+                <small class="text-muted" dir="ltr"><?= esc(format_lbp(-$sale_discount_lbp_reduction)) ?></small>
+            </th>
+        </tr>
+    </table>
+<?php } ?>
+<?php if ($give_discount && $allow_edit) { ?>
+    <?= form_open("{$controller_name}/setSaleDiscount", ['id' => 'sale_discount_form', 'class' => 'form-inline sale-discount-form']) ?>
+        <div class="form-group">
+            <?= form_label(lang('Sales.sale_discount'), 'sale_discount_input', ['class' => 'sr-only']) ?>
+            <?= form_input([
+                'name'      => 'sale_discount',
+                'id'        => 'sale_discount_input',
+                'class'     => 'form-control input-sm',
+                'type'      => 'number',
+                'min'       => '0',
+                'step'      => 'any',
+                'inputmode' => 'decimal',
+                'value'     => $discount_is_active
+                    ? ($sale_discount_type === FIXED ? format_lbp_input($sale_discount_value) : to_decimals($sale_discount_value))
+                    : '',
+                'data-whole-sale-discount-field' => '1',
+            ]) ?>
+            <?= form_dropdown('sale_discount_type', [PERCENT => '%', FIXED => 'LL'], $discount_is_active ? $sale_discount_type : PERCENT, [
+                'id'    => 'sale_discount_type',
+                'class' => 'form-control input-sm',
+            ]) ?>
+            <button type="submit" class="btn btn-default btn-sm" id="apply_sale_discount_button"><?= lang('Sales.sale_discount_apply') ?></button>
+        </div>
+    <?= form_close() ?>
+<?php } ?>

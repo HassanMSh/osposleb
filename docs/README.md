@@ -17,6 +17,7 @@ Upstream files outside this directory are left as the original developers wrote 
 - [shop-expenses.md](shop-expenses.md) — who can record expenses, how to add one, and where to read the monthly total.
 - [shop-item-dates-and-quick-categories.md](shop-item-dates-and-quick-categories.md) — how to record item dates and choose items for the shop till's Categories window.
 - `windows-client-install.md` — step-by-step checklist for a new Windows shop computer, the one-time switch to `./shop` for a shop installed by hand, and the Chrome shortcuts for silent receipt printing, with the problems found on the first run.
+- [desktop-app.md](desktop-app.md) — install and test the Windows OSPOS Till app with receipt and barcode label printers.
 
 Later phases may add hardware setup notes to this directory.
 

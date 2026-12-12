@@ -1,0 +1,116 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  DEFAULT_SETTINGS,
+  PRINT_KINDS,
+  createPrinter,
+  isHttpUrl,
+  normalizeSettings,
+  resolvePrintJob,
+  sameOrigin,
+  validateShopAddress
+} = require('./lib');
+
+test('default settings use the local shop address and no printers', () => {
+  assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
+});
+
+test('shop addresses accept HTTP and HTTPS only', () => {
+  assert.equal(validateShopAddress(' http://localhost:8080/ '), 'http://localhost:8080/');
+  assert.equal(validateShopAddress('https://shop.example/pos'), 'https://shop.example/pos');
+  assert.throws(() => validateShopAddress('file:///tmp/shop'), /HTTP or HTTPS/);
+  assert.throws(() => validateShopAddress('ftp://shop.example/'), /HTTP or HTTPS/);
+  assert.throws(() => validateShopAddress('https://cashier:secret@shop.example/'), /username or password/);
+  assert.throws(() => validateShopAddress(''), /shop address/);
+});
+
+test('receipt and label use their selected system printer names', () => {
+  const settings = { receiptPrinter: 'receipt-queue', labelPrinter: 'label-queue' };
+  const printers = [{ name: 'receipt-queue' }, { name: 'label-queue' }];
+
+  assert.deepEqual(resolvePrintJob('receipt', settings, printers), {
+    kind: 'receipt', silent: true, printerName: 'receipt-queue'
+  });
+  assert.deepEqual(resolvePrintJob('label', settings, printers), {
+    kind: 'label', silent: true, printerName: 'label-queue'
+  });
+});
+
+test('other printing always opens the system dialog without a printer target', () => {
+  assert.deepEqual(resolvePrintJob('other', {}, []), {
+    kind: 'other', silent: false, printerName: ''
+  });
+});
+
+test('a missing or removed selected printer is an error and never falls back', () => {
+  assert.throws(() => resolvePrintJob('receipt', {}, []), /No receipt printer is selected/);
+  assert.throws(
+    () => resolvePrintJob('label', { labelPrinter: 'old-label' }, [{ name: 'receipt-queue' }]),
+    /old-label.*not available/
+  );
+});
+
+test('new print kinds are added through the shared kind map', () => {
+  assert.deepEqual(Object.keys(PRINT_KINDS), ['receipt', 'label', 'other']);
+  assert.equal(PRINT_KINDS.receipt.printerSetting, 'receiptPrinter');
+  assert.equal(PRINT_KINDS.label.printerSetting, 'labelPrinter');
+  assert.throws(() => resolvePrintJob('toString', {}, []), /Unknown print kind/);
+});
+
+test('URL helpers accept only web URLs and compare origins', () => {
+  assert.equal(isHttpUrl('http://localhost/'), true);
+  assert.equal(isHttpUrl('https://example.test/shop'), true);
+  assert.equal(isHttpUrl('file:///tmp/shop'), false);
+  assert.equal(sameOrigin('http://localhost/sales', 'http://localhost/items'), true);
+  assert.equal(sameOrigin('http://localhost/', 'https://localhost/'), false);
+  assert.equal(sameOrigin('invalid', 'http://localhost/'), false);
+});
+
+function printerWith(overrides = {}) {
+  const sent = [];
+  const questions = [];
+  const print = createPrinter({
+    getSettings: () => ({ receiptPrinter: 'receipt-queue', labelPrinter: 'label-queue' }),
+    getPrinters: async () => [{ name: 'receipt-queue' }, { name: 'label-queue' }],
+    send: async (page, job) => { sent.push(job); },
+    askRetry: async (page, message) => { questions.push(message); return false; },
+    ...overrides
+  });
+  return { print, sent, questions };
+}
+
+test('two requests from one page while a job is open print once', async () => {
+  const { print, sent } = printerWith();
+  const page = {};
+  await Promise.all([print(page, 'receipt'), print(page, 'receipt')]);
+  assert.equal(sent.length, 1);
+  await print(page, 'receipt');
+  assert.equal(sent.length, 2);
+});
+
+test('receipts and labels from two pages keep their own printers', async () => {
+  const { print, sent } = printerWith();
+  await Promise.all([print({}, 'receipt'), print({}, 'label')]);
+  assert.deepEqual(sent.map((job) => job.printerName).sort(), ['label-queue', 'receipt-queue']);
+});
+
+test('a missing printer sends nothing and rejects', async () => {
+  const { print, sent, questions } = printerWith({ getPrinters: async () => [{ name: 'label-queue' }] });
+  await assert.rejects(print({}, 'receipt'), /not available/);
+  assert.equal(sent.length, 0);
+  assert.equal(questions.length, 1);
+});
+
+test('a failed job is sent again only after the person asks', async () => {
+  let attempts = 0;
+  const send = async () => { if (++attempts === 1) throw new Error('paper'); };
+  await assert.rejects(printerWith({ send }).print({}, 'receipt'), /paper/);
+  assert.equal(attempts, 1);
+
+  attempts = 0;
+  assert.equal(await printerWith({ send, askRetry: async () => true }).print({}, 'receipt'), true);
+  assert.equal(attempts, 2);
+});

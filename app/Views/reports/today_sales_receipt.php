@@ -82,10 +82,7 @@ $renderDollarRow = static function (string $label, float|int $amount): void { ?>
 
 <script>
     $(window).on('load', function() {
-        printdoc();
-        window.setTimeout(function() {
-            window.location.href = <?= json_encode(site_url('reports')) ?>;
-        }, <?= (int) $config['print_delay_autoreturn'] * 1000 ?>);
+        printdocThenReturn(<?= json_encode(site_url('reports')) ?>, <?= (int) $config['print_delay_autoreturn'] * 1000 ?>);
     });
 </script>
 

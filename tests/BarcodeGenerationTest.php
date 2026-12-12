@@ -469,6 +469,8 @@ final class BarcodeGenerationTest extends CIUnitTestCase
      */
     public function testItemFormGeneratedBarcodeCollisionNamesOwner(): void
     {
+        $this->connectDatabase();
+
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
             'barcode_generate_if_empty' => '1',

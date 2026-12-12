@@ -5,11 +5,11 @@ namespace App\Controllers;
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Receiving;
 use App\Models\Stock_location;
+use App\Models\Supplier;
 use Config\OSPOS;
 use ReflectionException;
 
@@ -18,11 +18,11 @@ class Receivings extends Secure_Controller
     private Receiving_lib $receiving_lib;
     private Token_lib $token_lib;
     private Barcode_lib $barcode_lib;
-    private Inventory $inventory;
     private Item $item;
     private Item_kit $item_kit;
     private Receiving $receiving;
     private Stock_location $stock_location;
+    private Supplier $supplier;
     private array $config;
 
     public function __construct()
@@ -33,11 +33,11 @@ class Receivings extends Secure_Controller
         $this->token_lib     = new Token_lib();
         $this->barcode_lib   = new Barcode_lib();
 
-        $this->inventory      = model(Inventory::class);
         $this->item_kit       = model(Item_kit::class);
         $this->item           = model(Item::class);
         $this->receiving      = model(Receiving::class);
         $this->stock_location = model(Stock_location::class);
+        $this->supplier       = model(Supplier::class);
         $this->config         = config(OSPOS::class)->settings;
     }
 
@@ -103,6 +103,8 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $this->persistPostedSupplierSelection();
+
         if ((! $stock_source || $stock_source == $this->receiving_lib->get_stock_source())
             && (! $stock_destination || $stock_destination == $this->receiving_lib->get_stock_destination())
         ) {
@@ -127,6 +129,8 @@ class Receivings extends Secure_Controller
         if (! $this->hasReceivingLocationAccess()) {
             return;
         }
+
+        $this->persistPostedSupplierSelection();
 
         $currency = $this->request->getPost('currency');
         if (is_string($currency) && in_array($currency, ['USD', 'LBP'], true)) {
@@ -175,6 +179,8 @@ class Receivings extends Secure_Controller
         if (! $this->hasReceivingLocationAccess()) {
             return;
         }
+
+        $this->persistPostedSupplierSelection();
 
         if (is_string($this->request->getPost('comment'))) {
             $this->receiving_lib->set_comment($this->postedText('comment'));
@@ -230,6 +236,20 @@ class Receivings extends Secure_Controller
     }
 
     /**
+     * Stores a requested merchant only when it is active or already selected in this receiving.
+     *
+     * @noinspection PhpUnused
+     */
+    public function postSetSupplier(): void
+    {
+        if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
+    }
+
+    /**
      * Checks current grants and saved receipt locations before adding items or loading a return.
      *
      * @noinspection PhpUnused
@@ -239,6 +259,8 @@ class Receivings extends Secure_Controller
         if (! $this->hasReceivingLocationAccess()) {
             return;
         }
+
+        $this->persistPostedSupplierSelection();
 
         $data = [];
 
@@ -414,7 +436,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Loads editable receiving details without a supplier picker.
+     * Loads editable receiving details with active merchants and its saved merchant if deleted.
      *
      * @noinspection PhpUnused
      *
@@ -430,8 +452,9 @@ class Receivings extends Secure_Controller
             $data['employees'][$employee->person_id] = $employee->first_name . ' ' . $employee->last_name;
         }
 
-        $receiving_info         = $this->receiving->get_info($receiving_id)->getRowArray();
-        $data['receiving_info'] = $receiving_info;
+        $receiving_info           = $this->receiving->get_info($receiving_id)->getRowArray();
+        $data['receiving_info']   = $receiving_info;
+        $data['supplier_options'] = $this->supplierOptions(isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null);
 
         echo view('receivings/form', $data);
     }
@@ -574,8 +597,11 @@ class Receivings extends Secure_Controller
             }
         }
 
+        $supplier_id           = $data['mode'] == 'requisition' ? null : $this->supplierIdForCompletion();
+        $data['merchant_name'] = $this->supplierName($supplier_id);
+
         // SAVE receiving to database
-        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], null, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate'], $data['currency'], $data['mode'] == 'requisition');
+        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], $supplier_id, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate'], $data['currency'], $data['mode'] == 'requisition');
 
         if ($data['receiving_id'] == 'RECV -1') {
             $data['error_message'] = lang('Receivings.transaction_failed');
@@ -618,7 +644,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Reprints a saved receiving with its stored reference, pound total, and exchange rate.
+     * Reprints a saved receiving with its merchant, reference, pound total, and exchange rate.
      *
      * @noinspection PhpUnused
      *
@@ -641,6 +667,7 @@ class Receivings extends Secure_Controller
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
         $data['payment_type']         = $receiving_info['payment_type'];
         $data['reference']            = $receiving_info['reference'] ?? '';
+        $data['merchant_name']        = $this->supplierName(isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null);
         $data['receiving_id']         = 'RECV ' . $receiving_id;
         $data['barcode']              = $this->barcode_lib->generate_receipt_barcode($data['receiving_id']);
         $employee_info                = $this->employee->get_info($receiving_info['employee_id']);
@@ -680,6 +707,8 @@ class Receivings extends Secure_Controller
         $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
         $data['comment']              = $this->receiving_lib->get_comment();
         $data['reference']            = $this->receiving_lib->get_reference();
+        $data['supplier_id']          = $this->receiving_lib->get_supplier_id();
+        $data['supplier_options']     = $this->supplierOptions($data['supplier_id']);
         $data['payment_options']      = $this->receiving->get_payment_options();
 
         $data['print_after_sale'] = $this->receiving_lib->is_print_after_sale();
@@ -800,20 +829,41 @@ class Receivings extends Secure_Controller
      */
     public function postSave(int $receiving_id = -1): void    // TODO: Replace -1 with a constant
     {
+        $posted_data    = $this->request->getPost();
+        $receiving_info = $this->receiving->get_info($receiving_id)->getRowArray();
+        $receiving_data = [];
+
+        if (is_array($posted_data) && array_key_exists('supplier_id', $posted_data)) {
+            $supplier_id         = $this->parseSupplierId($posted_data['supplier_id']);
+            $current_supplier_id = isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null;
+
+            if ($supplier_id === false || ($supplier_id !== null && ! $this->isSupplierSelectionAllowed($supplier_id, $current_supplier_id))) {
+                echo json_encode([
+                    'success' => false,
+                    'message' => lang('Receivings.invalid_merchant'),
+                    'id'      => $receiving_id,
+                ]);
+
+                return;
+            }
+
+            $receiving_data['supplier_id'] = $supplier_id;
+        }
+
         $newdate = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);    // TODO: newdate does not follow naming conventions
 
         $date_formatter = date_create_from_format($this->config['dateformat'] . ' ' . $this->config['timeformat'], $newdate);
         $receiving_time = $date_formatter->format('Y-m-d H:i:s');
 
-        $receiving_data = [
+        $receiving_data += [
             'receiving_time' => $receiving_time,
             'employee_id'    => $this->request->getPost('employee_id', FILTER_SANITIZE_NUMBER_INT),
             'comment'        => $this->postedText('comment'),
             'reference'      => $this->postedText('reference') !== '' ? $this->postedText('reference') : null,
         ];
 
-        $this->inventory->update('RECV ' . $receiving_id, ['trans_date' => $receiving_time]);
-        if ($this->receiving->update($receiving_id, $receiving_data)) {
+        $logged_in_employee_id = (int) $this->employee->get_logged_in_employee_info()->person_id;
+        if ($this->receiving->update_with_audit($receiving_id, $receiving_data, $logged_in_employee_id)) {
             echo json_encode([
                 'success' => true,
                 'message' => lang('Receivings.successfully_updated'),
@@ -838,6 +888,137 @@ class Receivings extends Secure_Controller
         $this->receiving_lib->clear_all();
 
         $this->_reload();    // TODO: Hungarian Notation
+    }
+
+    /**
+     * Returns active merchant options and the current deleted merchant when one is selected.
+     */
+    private function supplierOptions(?int $current_supplier_id = null): array
+    {
+        $options = ['' => esc(lang('Receivings.no_merchant'))];
+
+        foreach ($this->supplier->get_all_merchants()->getResult() as $supplier) {
+            $options[(int) $supplier->person_id] = esc($this->decodedSupplierName($supplier->company_name));
+        }
+
+        if ($current_supplier_id !== null && ! array_key_exists($current_supplier_id, $options)) {
+            $supplier = $this->supplier->get_info($current_supplier_id);
+            if ((int) ($supplier->person_id ?? 0) === $current_supplier_id && (int) ($supplier->deleted ?? 0) !== 0) {
+                $name                          = $this->decodedSupplierName($supplier->company_name);
+                $options[$current_supplier_id] = esc($name . ' (' . lang('Reports.deleted') . ')');
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Parses an optional positive merchant ID, returning false for malformed values.
+     */
+    private function parseSupplierId(mixed $value): false|int|null
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (! is_string($value) && ! is_int($value)) {
+            return false;
+        }
+
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+        if (! ctype_digit($value)) {
+            return false;
+        }
+
+        $normalized = ltrim($value, '0');
+        if ($normalized === '') {
+            return false;
+        }
+
+        $supplier_id = filter_var($normalized, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return $supplier_id === false ? false : $supplier_id;
+    }
+
+    /**
+     * Checks that a merchant is active or is the unchanged current merchant.
+     */
+    private function isSupplierSelectionAllowed(int $supplier_id, ?int $current_supplier_id): bool
+    {
+        if (! $this->supplier->exists($supplier_id)) {
+            return false;
+        }
+
+        $supplier = $this->supplier->get_info($supplier_id);
+
+        return (int) ($supplier->deleted ?? 1) === 0 || $supplier_id === $current_supplier_id;
+    }
+
+    /**
+     * Saves a posted picker choice when the request includes one.
+     */
+    private function persistPostedSupplierSelection(): void
+    {
+        $posted_data = $this->request->getPost();
+        if (! is_array($posted_data) || ! array_key_exists('supplier_id', $posted_data)) {
+            return;
+        }
+
+        $supplier_id = $this->parseSupplierId($posted_data['supplier_id']);
+        if ($supplier_id === null) {
+            $this->receiving_lib->clear_supplier_id();
+        } elseif ($supplier_id !== false && $this->isSupplierSelectionAllowed($supplier_id, $this->receiving_lib->get_supplier_id())) {
+            $this->receiving_lib->set_supplier_id($supplier_id);
+        }
+    }
+
+    /**
+     * Resolves the merchant posted by Finish or falls back to the validated session choice.
+     */
+    private function supplierIdForCompletion(): ?int
+    {
+        $posted_data = $this->request->getPost();
+        $current_id  = $this->receiving_lib->get_supplier_id();
+
+        if (is_array($posted_data) && array_key_exists('supplier_id', $posted_data)) {
+            $supplier_id = $this->parseSupplierId($posted_data['supplier_id']);
+            if ($supplier_id === null) {
+                $this->receiving_lib->clear_supplier_id();
+
+                return null;
+            }
+            if ($supplier_id !== false && $this->isSupplierSelectionAllowed($supplier_id, $current_id)) {
+                $this->receiving_lib->set_supplier_id($supplier_id);
+
+                return $supplier_id;
+            }
+        }
+
+        return $current_id !== null && $this->supplier->exists($current_id) ? $current_id : null;
+    }
+
+    /**
+     * Decodes the supplier name stored by OSPOS before the final output context escapes it.
+     */
+    private function decodedSupplierName(?string $supplier_name): string
+    {
+        return html_entity_decode((string) $supplier_name, ENT_QUOTES | ENT_HTML5);
+    }
+
+    /**
+     * Returns a decoded merchant company name, including for deleted merchants.
+     */
+    private function supplierName(?int $supplier_id): ?string
+    {
+        if ($supplier_id === null || ! $this->supplier->exists($supplier_id)) {
+            return null;
+        }
+
+        $supplier = $this->supplier->get_info($supplier_id);
+
+        return $this->decodedSupplierName($supplier->company_name ?? '');
     }
 
     /**

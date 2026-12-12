@@ -25,14 +25,14 @@ LL means Lebanese pounds.
 
 1. Open Receivings and select the receiving location.
 2. Find or scan the ingredient item. Fast scans are added in order. If you finish or change a receiving control while scans are still being added, that action runs after the scans finish and the cart updates. If an add fails or shows a warning while an action waits, check the cart and press that action again. If the cart line changes while an edit or delete waits, choose the line again from the current cart. If a reload notice appears, scan again any item it says may be missing.
-3. Choose USD or LBP and enter the quantity and price for one item unit. Quantity includes free units; enter the free count in the Free box. VAT is added on top of the typed price.
+3. Choose USD or LBP and enter the quantity and price for one item unit. Quantity includes free units; enter the free count in the Free box. VAT is added on top of the typed price. Choose a merchant if you want this delivery in that merchant's report; leaving it blank is allowed.
 4. For 5 kg of chicken costing 425,000 LL total, enter quantity 5 and a unit price of 85,000 LL per kg.
 5. At an exchange rate of 89,500 LL per dollar, that purchase stores a $4.75 total and a rounded 425,000 LL total.
-6. Complete the receiving without selecting a supplier.
+6. Complete the receiving. The merchant remains optional.
 7. OSPOS adds the received quantity to stock.
 8. If `Deliveries update the wholesale price (average)` is ticked and stock stays above 0, the average is rounded to the nearest 1,000 LL. Clear it when the cost should be edited by hand in Items.
 9. A first delivery or a delivery made while stock is at or below 0 uses the price paid for that line.
-10. If a delivery or supplier return leaves total stock at 0 or below, the old cost stays unchanged.
+10. If a delivery or merchant return leaves total stock at 0 or below, the old cost stays unchanged.
 11. `Include VAT in the wholesale price` decides whether VAT paid is included in the wholesale cost. If the average setting is off or the rounded paid unit cost matches the current cost, the cost does not change.
 12. A negative price or a quantity of 0 is refused.
 

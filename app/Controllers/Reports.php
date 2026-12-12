@@ -660,10 +660,11 @@ class Reports extends Secure_Controller
      */
     public function date_input_recv(): void
     {
-        $stock_locations         = $data = $this->stock_location->get_allowed_locations('receivings');
-        $stock_locations['all']  = lang('Reports.all');
-        $data['stock_locations'] = array_reverse($stock_locations, true);
-        $data['mode']            = 'receiving';
+        $stock_locations          = $data = $this->stock_location->get_allowed_locations('receivings');
+        $stock_locations['all']   = lang('Reports.all');
+        $data['stock_locations']  = array_reverse($stock_locations, true);
+        $data['mode']             = 'receiving';
+        $data['supplier_options'] = $this->supplierReportOptions();
 
         echo view('reports/date_input', $data);
     }
@@ -1760,7 +1761,7 @@ class Reports extends Secure_Controller
             'receiving_time' => to_datetime(strtotime($report_data['receiving_time'])),
             'quantity'       => to_quantity_decimals($report_data['items_purchased']),
             'employee_name'  => $report_data['employee_name'],
-            'supplier_name'  => $report_data['supplier_name'],
+            'supplier_name'  => html_entity_decode((string) ($report_data['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
             'currency'       => $report_data['currency'] ?? '',
             'total'          => to_currency($report_data['total']),
             'vat'            => to_currency($report_data['vat'] ?? '0'),
@@ -1786,13 +1787,14 @@ class Reports extends Secure_Controller
     /**
      * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds.
      */
-    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all'): void
+    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): void
     {
         $this->clearCache();
 
+        $supplier_id      = preg_match('/^[0-9]+$/D', $supplier_id) && (int) $supplier_id > 0 ? (string) (int) $supplier_id : 'all';
         $definition_names = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_RECEIVINGS);
 
-        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'receiving_type' => $receiving_type, 'location_id' => $location_id, 'definition_ids' => array_keys($definition_names)];
+        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'receiving_type' => $receiving_type, 'location_id' => $location_id, 'supplier_id' => $supplier_id, 'definition_ids' => array_keys($definition_names)];
 
         $this->detailed_receivings->create($inputs);
 
@@ -1813,7 +1815,7 @@ class Reports extends Secure_Controller
                 'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
                 'quantity'       => to_quantity_decimals($row['items_purchased']),
                 'employee_name'  => $row['employee_name'],
-                'supplier_name'  => $row['supplier_name'],
+                'supplier_name'  => html_entity_decode((string) ($row['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
                 'currency'       => $row['currency'] ?? '',
                 'total'          => to_currency($row['total']),
                 'vat'            => to_currency($row['vat'] ?? '0'),
@@ -1856,8 +1858,11 @@ class Reports extends Secure_Controller
         }
 
         $data = [
-            'title'                => lang('Reports.detailed_receivings_report'),
-            'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
+            'title'    => lang('Reports.detailed_receivings_report'),
+            'subtitle' => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date])
+                . ($supplier_id === 'all'
+                    ? ''
+                    : ' · ' . lang('Reports.supplier') . ': ' . html_entity_decode((string) ($this->supplier->get_info((int) $supplier_id)->company_name ?? ''), ENT_QUOTES | ENT_HTML5)),
             'headers'              => $headers,
             'editable'             => 'receivings',
             'summary_data'         => $summary_data,
@@ -1970,6 +1975,24 @@ class Reports extends Secure_Controller
         }
 
         return $subtitle;
+    }
+
+    /**
+     * Returns all merchants for the receiving report filter, marking deleted rows.
+     */
+    private function supplierReportOptions(): array
+    {
+        $options = ['all' => esc(lang('Reports.all_merchants'))];
+
+        foreach ($this->supplier->get_all_merchants(true)->getResult() as $supplier) {
+            $name = html_entity_decode((string) $supplier->company_name, ENT_QUOTES | ENT_HTML5);
+            if ((int) $supplier->deleted !== 0) {
+                $name .= ' (' . lang('Reports.deleted') . ')';
+            }
+            $options[(int) $supplier->person_id] = esc($name);
+        }
+
+        return $options;
     }
 
     private function clearCache(): void

@@ -15,7 +15,6 @@ class ShopLockdown
     public const REMOVED_MODULES = [
         'customers',
         'item_kits',
-        'suppliers',
         'giftcards',
         'messages',
         'cashups',
@@ -33,6 +32,7 @@ class ShopLockdown
         'sales'               => 'home',
         'receivings'          => 'home',
         'expenses'            => 'home',
+        'suppliers'           => 'home',
         'home'                => 'office',
         'config'              => 'office',
         'employees'           => 'office',

@@ -108,6 +108,41 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
+     * Stores, clears, and removes the merchant choice with the other receiving session state.
+     */
+    public function testMerchantSelectionUsesReceivingSessionState(): void
+    {
+        $session = session();
+        $keys    = ['recv_supplier_id', 'recv_cart', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_currency', 'recv_exchange_rate'];
+        $saved   = [];
+
+        foreach ($keys as $key) {
+            $saved[$key] = ['present' => $session->has($key), 'value' => $session->get($key)];
+        }
+
+        $library = $this->makeReceivingLibrary();
+        $this->setLibraryProperty($library, 'session', $session);
+
+        try {
+            $library->set_supplier_id(42);
+            $this->assertSame(42, $library->get_supplier_id());
+            $library->clear_supplier_id();
+            $this->assertNull($library->get_supplier_id());
+            $library->set_supplier_id(42);
+            $library->clear_all();
+            $this->assertNull($library->get_supplier_id());
+        } finally {
+            foreach ($saved as $key => $state) {
+                if ($state['present']) {
+                    $session->set($key, $state['value']);
+                } else {
+                    $session->remove($key);
+                }
+            }
+        }
+    }
+
+    /**
      * Marks the edit dialog after dialog_support.init(), which removes earlier click handlers from the buttons.
      * Marked too early, saving an edited item adds it to the receiving a second time.
      */

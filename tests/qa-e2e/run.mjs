@@ -67,6 +67,11 @@ const ctx = {
                 page.waitForLoadState("domcontentloaded").catch(() => {}),
                 page.locator("button[type=submit],input[type=submit]").first().click(),
             ]);
+            // An earlier run that did not log out leaves the account open, and the app then asks first.
+            const continueHere = page.locator("button[name=login_action][value=continue]");
+            if (await continueHere.count()) {
+                await Promise.all([page.waitForLoadState("domcontentloaded").catch(() => {}), continueHere.click()]);
+            }
         }
     },
     execSql(query) {

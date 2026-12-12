@@ -9,6 +9,7 @@ use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
 /**
@@ -128,9 +129,11 @@ final class ShopMergeLineDatabaseTest extends CIUnitTestCase
     /**
      * Reopens a saved sale with one item on two lines without merging them or charging TVA twice on each line.
      */
-    public function testSavedSaleKeepsBothLinesAndItsTax(): void
+    #[DataProvider('layoutProvider')]
+    public function testSavedSaleKeepsBothLinesAndItsTax(string $layout): void
     {
-        $item = $this->createItem(10.0);
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $item                                         = $this->createItem(10.0);
         $this->database->table('items_taxes')->insert(['item_id' => $item, 'name' => 'TVA', 'percent' => 11]);
 
         $lib = new Sale_lib();
@@ -153,6 +156,14 @@ final class ShopMergeLineDatabaseTest extends CIUnitTestCase
         $this->assertSame([8.0, 10.0], array_map('floatval', array_column($reopened, 'price')));
         $this->assertCount(2, $reopened_taxes[1]);
         $this->assertSame(1.98, array_sum(array_map('floatval', array_column($reopened_taxes[0], 'sale_tax_amount'))));
+    }
+
+    /**
+     * Supplies both till layouts.
+     */
+    public static function layoutProvider(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
     }
 
     /**

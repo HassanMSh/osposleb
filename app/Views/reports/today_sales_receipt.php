@@ -21,6 +21,23 @@
     }
 </style>
 
+<style>
+    #receipt_items .reports-overview-account-row td {
+        font-size: 90%;
+        padding-bottom: 1px;
+        padding-top: 1px;
+    }
+
+    #receipt_items .reports-overview-account-name-cell {
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
+    #receipt_items .reports-overview-account-value-cell {
+        white-space: nowrap;
+    }
+</style>
+
 <?= view('partial/print_receipt', ['print_after_sale' => false, 'selected_printer' => 'receipt_printer']) ?>
 
 <?php
@@ -75,6 +92,17 @@ $renderDollarRow = static function (string $label, float|int $amount): void { ?>
                 <?php $renderDollarRow(lang('Reports.overview_cash_paid_receivings'), $receipt_data['cash_receivings']['total']); ?>
                 <?php $renderDollarRow(lang('Reports.overview_cash_paid_expenses'), $receipt_data['cash_expenses']['total']); ?>
                 <?php $renderDollarRow(lang('Reports.overview_drawer_cash'), $receipt_data['drawer_cash']['total']); ?>
+                <?php if (! empty($receipt_data['cash_accounts'])) { ?>
+                <tr class="reports-overview-account-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.overview_cash_per_account')) ?></strong></td>
+                </tr>
+                <?php } ?>
+                <?php foreach ($receipt_data['cash_accounts'] ?? [] as $account) { ?>
+                    <tr class="reports-overview-account-row">
+                        <td class="reports-overview-account-name-cell"><bdi dir="auto"><?= esc($account['name']) ?><?= ! empty($account['username']) ? ' (' . esc($account['username']) . ')' : '' ?></bdi></td>
+                        <td class="total-value reports-overview-account-value-cell"><span dir="ltr"><?= esc($account['total']) ?></span></td>
+                    </tr>
+                <?php } ?>
             <?php } ?>
         </tbody>
     </table>

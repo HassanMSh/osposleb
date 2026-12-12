@@ -31,6 +31,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     private array $saleIds               = [];
     private array $receivingIds          = [];
     private array $expenseIds            = [];
+    private array $createdEmployeeIds    = [];
     private bool $createdExpenseCategory = false;
     private int $expenseCategoryId       = 0;
     private int $employeeId              = 0;
@@ -112,6 +113,11 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             }
 
             $this->removeSales();
+
+            if ($this->createdEmployeeIds !== []) {
+                $this->database->table('employees')->whereIn('person_id', $this->createdEmployeeIds)->delete();
+                $this->database->table('people')->whereIn('person_id', $this->createdEmployeeIds)->delete();
+            }
 
             if ($this->createdExpenseCategory) {
                 $this->database->table('expense_categories')->where('expense_category_id', $this->expenseCategoryId)->delete();
@@ -201,6 +207,110 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertArrayNotHasKey('drawer_cash', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('cash_receivings', $receiptWithoutReceivingAccess);
         $this->assertArrayNotHasKey('cash_expenses', $receiptWithoutReceivingAccess);
+    }
+
+    /**
+     * Attributes every cash source to its saved employee and keeps the account breakdown equal to the old drawer total.
+     */
+    public function testCashPerAccountUsesSavedEmployeesAndMatchesTheWholeDrawer(): void
+    {
+        $sameNameA         = $this->createEmployee('Shared', 'Cashier', 'shared-a');
+        $sameNameB         = $this->createEmployee('Shared', 'Cashier', 'shared-b');
+        $arabic            = $this->createEmployee('ليان سليم اسم طويل جدا', 'حساب المتجر', 'arabic-cashier');
+        $deleted           = $this->createEmployee('Deleted', 'Cashier', 'deleted-cashier', 1);
+        $zeroNet           = $this->createEmployee('Zero', 'Cashier', 'zero-cashier');
+        $noActivity        = $this->createEmployee('No', 'Cash', 'no-cash-record');
+        $arabicCash        = require APPPATH . 'Language/ar-LB/Sales.php';
+        $arabicExpenseCash = require APPPATH . 'Language/ar-EG/Expenses.php';
+
+        $refundedSale = $this->saveSale('2031-03-03 08:00:00', 10.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $refundedSale)->update(['employee_id' => $sameNameA]);
+        $this->database->table('sales_payments')->where('sale_id', $refundedSale)->update([
+            'employee_id' => $sameNameB,
+            'cash_refund' => 2.0,
+        ]);
+
+        $adjustedSale = $this->saveSale('2031-03-03 08:10:00', 6.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $adjustedSale)->update(['employee_id' => $sameNameB]);
+        $this->database->table('sales_payments')->where('sale_id', $adjustedSale)->update(['employee_id' => $sameNameA]);
+        $this->database->table('sales_payments')->insert([
+            'sale_id'         => $adjustedSale,
+            'payment_type'    => lang('Sales.cash_adjustment'),
+            'payment_amount'  => -1.0,
+            'cash_refund'     => 0.0,
+            'cash_adjustment' => CASH_ADJUSTMENT_TRUE,
+            'employee_id'     => $sameNameA,
+        ]);
+
+        $arabicSale = $this->saveSale('2031-03-03 08:20:00', 5.0, $arabicCash['cash'], null);
+        $this->database->table('sales')->where('sale_id', $arabicSale)->update(['employee_id' => $arabic]);
+
+        $returnSale = $this->saveSale('2031-03-03 08:30:00', 2.0, lang('Sales.cash'), null, SALE_TYPE_RETURN);
+        $this->database->table('sales')->where('sale_id', $returnSale)->update(['employee_id' => $deleted]);
+
+        $zeroSale = $this->saveSale('2031-03-03 08:40:00', 1.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $zeroSale)->update(['employee_id' => $zeroNet]);
+        $this->database->table('sales_payments')->where('sale_id', $zeroSale)->update(['cash_refund' => 1.0]);
+
+        $editedSale = $this->saveSale('2031-03-03 08:50:00', 4.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $editedSale)->update(['employee_id' => $sameNameA]);
+
+        $nonCashSale = $this->saveSale('2031-03-03 09:00:00', 100.0, lang('Sales.credit'), null);
+        $this->database->table('sales')->where('sale_id', $nonCashSale)->update(['employee_id' => $arabic]);
+
+        $heldSale = $this->saveSale('2031-03-03 09:10:00', 50.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $heldSale)->update(['employee_id' => $sameNameA, 'sale_status' => SUSPENDED]);
+        $canceledSale = $this->saveSale('2031-03-03 09:20:00', 70.0, lang('Sales.cash'), null);
+        $this->database->table('sales')->where('sale_id', $canceledSale)->update(['employee_id' => $sameNameB, 'sale_status' => CANCELED]);
+
+        $this->addReceiving('2031-03-03 09:30:00', 3.0, lang('Sales.cash'), 270000, $sameNameA, 0.30);
+        $this->addReceiving('2031-03-03 09:40:00', 1.0, $arabicCash['cash'], 90000, $sameNameB, 0.10);
+        $this->addReceiving('2031-03-03 09:50:00', 2.0, $arabicCash['cash'], -180000, $arabic, -0.20, -1.0);
+        $this->addReceiving('2031-03-03 10:00:00', 0.5, lang('Sales.cash'), 45000, $deleted, 0.05);
+
+        $this->addExpense('2031-03-03 10:10:00', 1.0, lang('Expenses.cash'), $sameNameA);
+        $this->addExpense('2031-03-03 10:20:00', 0.3, $arabicExpenseCash['cash'], $sameNameB);
+        $this->addExpense('2031-03-03 10:30:00', 0.5, lang('Expenses.cash'), $deleted);
+        $this->addExpense('2031-03-03 10:40:00', 9.0, lang('Expenses.cash'), $sameNameB, true);
+        $this->addExpense('2031-03-03 10:50:00', 2.0, lang('Expenses.due'), $arabic);
+        $this->addOrphanCashExpense('2031-03-03 11:00:00', 0.25);
+
+        $model      = new ReportsOverview();
+        $now        = $this->reportNow();
+        $beforeEdit = $model->getOverview($now, true)['drawer_cash'];
+        $beforeById = $this->accountsById($beforeEdit['accounts']);
+        $this->assertSame(12.0, $beforeById[$sameNameA]['cash_in']);
+        $this->assertSame(6.0, $beforeById[$sameNameB]['cash_in']);
+
+        $this->database->table('sales')->where('sale_id', $editedSale)->update(['employee_id' => $sameNameB]);
+        $overview = $model->getOverview($now, true);
+        $drawer   = $overview['drawer_cash'];
+        $byId     = $this->accountsById($drawer['accounts']);
+
+        $this->assertSame(21.0, $drawer['cash_in']['total']);
+        $this->assertSame(2.75, $drawer['receivings']['total']);
+        $this->assertSame(2.05, $drawer['expenses']['total']);
+        $this->assertSame(16.2, $drawer['total']);
+        $this->assertSame(8.0, $byId[$sameNameA]['cash_in']);
+        $this->assertSame(10.0, $byId[$sameNameB]['cash_in']);
+        $this->assertSame(3.3, $byId[$sameNameA]['receivings']);
+        $this->assertSame(1.1, $byId[$sameNameB]['receivings']);
+        $this->assertSame(-2.2, $byId[$arabic]['receivings']);
+        $this->assertSame(-2.0, $byId[$deleted]['cash_in']);
+        $this->assertSame(0.0, $byId[$zeroNet]['total']);
+        $this->assertSame(0.3, $byId[$sameNameB]['expenses']);
+        $this->assertArrayHasKey('unknown', $byId);
+        $this->assertSame(lang('Reports.overview_unknown_account'), $byId['unknown']['name']);
+        $this->assertSame(-0.25, $byId['unknown']['total']);
+        $this->assertArrayNotHasKey($noActivity, $byId);
+        $this->assertStringStartsWith('shared-a-', $byId[$sameNameA]['username']);
+        $this->assertStringStartsWith('shared-b-', $byId[$sameNameB]['username']);
+        $this->assertSame($drawer['total'], round(array_sum(array_column($drawer['accounts'], 'total')), 2));
+
+        $receipt = $model->getTodayReceiptData($now, true);
+        $this->assertSame($drawer['accounts'], $receipt['cash_accounts']);
+        $this->assertSame($drawer['total'], $receipt['drawer_cash']['total']);
+        $this->assertArrayNotHasKey('cash_accounts', $model->getTodayReceiptData($now, false));
     }
 
     /**
@@ -611,13 +721,20 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     /**
      * Adds a saved receiving total for the report's cash payment filter.
      */
-    private function addReceiving(string $receivingTime, float $amount, string $paymentType, int $lbpTotal): void
-    {
+    private function addReceiving(
+        string $receivingTime,
+        float $amount,
+        string $paymentType,
+        int $lbpTotal,
+        ?int $employeeId = null,
+        float $vatAmount = 0.0,
+        float $quantity = 1.0,
+    ): void {
         $fixture = $this->getFixture();
         $this->database->table('receivings')->insert([
             'receiving_time'    => $receivingTime,
             'supplier_id'       => null,
-            'employee_id'       => $this->employeeId,
+            'employee_id'       => $employeeId ?? $this->employeeId,
             'comment'           => 'Reports overview fixture',
             'payment_type'      => $paymentType,
             'reference'         => null,
@@ -632,20 +749,21 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'description'        => 'Reports overview fixture',
             'serialnumber'       => '',
             'line'               => 1,
-            'quantity_purchased' => 1,
+            'quantity_purchased' => $quantity,
             'item_cost_price'    => 0.5,
             'item_unit_price'    => $amount,
             'discount'           => 0,
             'discount_type'      => PERCENT,
             'item_location'      => $fixture['location_id'],
             'receiving_quantity' => 1,
+            'vat_amount'         => $vatAmount,
         ]);
     }
 
     /**
      * Adds a saved expense for a payment type and date.
      */
-    private function addExpense(string $date, float $amount, string $paymentType): void
+    private function addExpense(string $date, float $amount, string $paymentType, ?int $employeeId = null, bool $deleted = false): void
     {
         $this->database->table('expenses')->insert([
             'date'                => $date,
@@ -653,10 +771,73 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'payment_type'        => $paymentType,
             'expense_category_id' => $this->expenseCategoryId,
             'description'         => 'Reports overview fixture',
-            'employee_id'         => $this->employeeId,
-            'deleted'             => 0,
+            'employee_id'         => $employeeId ?? $this->employeeId,
+            'deleted'             => $deleted ? 1 : 0,
         ]);
         $this->expenseIds[] = (int) $this->database->insertID();
+    }
+
+    /**
+     * Adds a cash expense whose saved employee row is missing so the report uses Unknown account.
+     */
+    private function addOrphanCashExpense(string $date, float $amount): void
+    {
+        $this->database->query('SET FOREIGN_KEY_CHECKS = 0');
+
+        try {
+            $this->addExpense($date, $amount, lang('Expenses.cash'), 999999);
+        } finally {
+            $this->database->query('SET FOREIGN_KEY_CHECKS = 1');
+        }
+    }
+
+    /**
+     * Creates a separate test employee, optionally soft-deleted, and returns the saved person ID.
+     */
+    private function createEmployee(string $firstName, string $lastName, string $username, int $deleted = 0): int
+    {
+        $this->database->table('people')->insert([
+            'first_name'   => $firstName,
+            'last_name'    => $lastName,
+            'phone_number' => '',
+            'email'        => '',
+            'address_1'    => '',
+            'address_2'    => '',
+            'city'         => '',
+            'state'        => '',
+            'zip'          => '',
+            'country'      => '',
+            'comments'     => '',
+        ]);
+        $employeeId = (int) $this->database->insertID();
+        $this->database->table('employees')->insert([
+            'username'     => $username . '-' . bin2hex(random_bytes(3)),
+            'password'     => password_hash('reports-overview-test', PASSWORD_DEFAULT),
+            'person_id'    => $employeeId,
+            'deleted'      => $deleted,
+            'hash_version' => 2,
+        ]);
+        $this->createdEmployeeIds[] = $employeeId;
+
+        return $employeeId;
+    }
+
+    /**
+     * Indexes the per-account results by employee ID, with missing employees under `unknown`.
+     *
+     * @param list<array{id: int|null, name: string, username: string|null, total: float, cash_in: float, receivings: float, expenses: float}> $accounts Account rows.
+     *
+     * @return array<int|string, array<string, mixed>> Account rows by ID.
+     */
+    private function accountsById(array $accounts): array
+    {
+        $indexed = [];
+
+        foreach ($accounts as $account) {
+            $indexed[$account['id'] ?? 'unknown'] = $account;
+        }
+
+        return $indexed;
     }
 
     /**

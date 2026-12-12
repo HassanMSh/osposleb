@@ -74,6 +74,8 @@ return [
     'overview_compare_worse_today'            => 'Worse than yesterday by {0}',
     'overview_compare_worse_week'             => 'Worse than last week by {0}',
     'overview_drawer_cash'                    => 'Drawer cash',
+    'overview_cash_per_account'               => 'Cash per account',
+    'overview_unknown_account'                => 'Unknown account',
     'overview_dashboard_title'                => 'Sales Dashboard',
     'overview_drawer_cash_today'              => 'Drawer cash today',
     'overview_graph_axis'                     => 'Sales ({0})',

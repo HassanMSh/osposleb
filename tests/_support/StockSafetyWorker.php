@@ -1,0 +1,172 @@
+<?php
+
+use App\Models\Item;
+use App\Models\Item_quantity;
+use App\Models\Receiving;
+use App\Models\Sale;
+use Config\Database;
+use Config\OSPOS;
+
+$_SERVER['CI_ENVIRONMENT'] = 'testing';
+chdir(dirname(__DIR__, 2));
+require dirname(__DIR__, 2) . '/vendor/codeigniter4/framework/system/Test/bootstrap.php';
+
+$task = json_decode(base64_decode($argv[1] ?? '', true) ?: '', true);
+if (! is_array($task)) {
+    fwrite(STDERR, "Worker task is invalid.\n");
+
+    exit(2);
+}
+
+config(OSPOS::class)->settings['receiving_calculate_average_price'] = true;
+config(OSPOS::class)->settings['receiving_cost_includes_vat']       = false;
+config(OSPOS::class)->settings['lbp_exchange_rate']                 = (string) ($task['lbp_exchange_rate'] ?? '0');
+config(OSPOS::class)->settings['quantity_decimals']                 = (int) ($task['quantity_decimals'] ?? 3);
+
+$db = Database::connect('tests');
+$db->initialize();
+session();
+
+try {
+    $ready_lock  = (string) ($task['ready_lock'] ?? '');
+    $launch_lock = (string) ($task['launch_lock'] ?? '');
+
+    if ($ready_lock !== '' && (int) $db->query('SELECT GET_LOCK(?, 0) AS acquired', [$ready_lock])->getRow()->acquired !== 1) {
+        throw new RuntimeException('Unable to acquire the ready lock.');
+    }
+
+    echo "READY\n";
+    flush();
+
+    if ($launch_lock !== '') {
+        if ((int) $db->query('SELECT GET_LOCK(?, 30) AS acquired', [$launch_lock])->getRow()->acquired !== 1) {
+            throw new RuntimeException('Timed out waiting at the launch barrier.');
+        }
+
+        $db->query('SELECT RELEASE_LOCK(?)', [$launch_lock]);
+    }
+
+    if (($task['operation'] ?? '') === 'locked_read') {
+        $db->transBegin();
+        $item = new Item();
+        $rows = $item->lock_items([(int) $task['item_id']]);
+        if ($rows === false || ! isset($rows[(int) $task['item_id']])) {
+            throw new RuntimeException('The item row could not be locked.');
+        }
+
+        $quantity = (new Item_quantity())->get_item_quantity_for_update((int) $task['item_id'], (int) $task['location_id']);
+        if ($quantity === false) {
+            throw new RuntimeException('The quantity row could not be read.');
+        }
+
+        $db->transCommit();
+        echo 'RESULT:' . json_encode(['quantity' => (string) $quantity->quantity]) . "\n";
+        flush();
+
+        exit(0);
+    }
+
+    if (($task['operation'] ?? '') === 'delete_sale') {
+        $result = (new Sale())->delete((int) $task['sale_id'], false, true, (int) $task['employee_id']);
+        echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
+        flush();
+
+        exit($result ? 0 : 1);
+    }
+
+    if (($task['operation'] ?? '') === 'delete_receiving_list') {
+        $result = (new Receiving())->delete_list(array_map('intval', $task['receiving_ids']), (int) $task['employee_id'], true);
+        echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
+        flush();
+
+        exit($result ? 0 : 1);
+    }
+
+    if (($task['operation'] ?? '') === 'delete_receiving') {
+        $result = (new Receiving())->delete_value((int) $task['receiving_id'], (int) $task['employee_id'], true);
+        echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
+        flush();
+
+        exit($result ? 0 : 1);
+    }
+
+    $lines = [];
+
+    foreach ($task['lines'] as $line_number => $line) {
+        $lines[] = [
+            'item_id'            => (int) $line['item_id'],
+            'line'               => $line_number + 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => (float) $line['quantity'],
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => (string) ($line['price'] ?? '1.00'),
+            'cost_price'         => (string) ($line['cost_price'] ?? '1.00'),
+            'item_location'      => (int) $line['location_id'],
+            'print_option'       => 0,
+        ];
+    }
+
+    if (($task['operation'] ?? '') === 'receiving') {
+        foreach ($lines as &$line) {
+            $net                   = number_format((float) $line['quantity'] * (float) $line['price'], 2, '.', '');
+            $line['net']           = $net;
+            $line['vat']           = '0.00';
+            $line['total']         = $net;
+            $line['free_quantity'] = 0;
+            $line['vat_rate']      = 0;
+        }
+        unset($line);
+
+        $receiving_id = (new Receiving())->save_value(
+            $lines,
+            null,
+            (int) $task['employee_id'],
+            'Concurrent stock test',
+            'concurrent-stock-test-' . bin2hex(random_bytes(4)),
+            'Cash',
+            NEW_ENTRY,
+            null,
+            (float) ($task['lbp_exchange_rate'] ?? 0),
+            null,
+        );
+        echo 'RESULT:' . json_encode(['receiving_id' => $receiving_id]) . "\n";
+        flush();
+
+        exit($receiving_id > 0 ? 0 : 1);
+    }
+
+    if (($task['operation'] ?? '') === 'sale') {
+        $sale_status = COMPLETED;
+        $taxes       = [[], []];
+        $sale_id     = (new Sale())->save_value(
+            (int) ($task['sale_id'] ?? NEW_ENTRY),
+            $sale_status,
+            $lines,
+            NEW_ENTRY,
+            (int) $task['employee_id'],
+            'Concurrent stock test',
+            null,
+            null,
+            null,
+            SALE_TYPE_POS,
+            [],
+            null,
+            $taxes,
+        );
+        echo 'RESULT:' . json_encode(['sale_id' => $sale_id]) . "\n";
+        flush();
+
+        exit($sale_id > 0 ? 0 : 1);
+    }
+
+    throw new RuntimeException('Worker operation is unsupported.');
+} catch (Throwable $exception) {
+    echo 'RESULT:' . json_encode(['error' => $exception->getMessage()]) . "\n";
+    flush();
+    fwrite(STDERR, $exception->getMessage() . "\n");
+
+    exit(1);
+}

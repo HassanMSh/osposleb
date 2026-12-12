@@ -13,6 +13,8 @@ use Config\ShopLockdown;
  */
 class Employee extends Person
 {
+    public const SESSION_TOKEN_KEY = 'active_login_token';
+
     public Session $session;
     private ?string $save_failure_reason = null;
     protected $table                     = 'Employees';
@@ -612,26 +614,131 @@ class Employee extends Person
     }
 
     /**
-     * Attempts to log in employee and set session. Returns boolean based on outcome.
+     * Checks an employee's credentials without opening an authenticated session.
      */
-    public function login(string $username, string $password): bool
+    public function check_login(string $username, string $password): bool
     {
-        $builder = $this->db->table('employees');
-        $query   = $builder->getWhere(['username' => $username, 'deleted' => 0], 1);
+        $query = $this->db->table('employees')
+            ->select('password, hash_version')
+            ->getWhere(['username' => $username, 'deleted' => 0], 1);
 
-        if ($query->getNumRows() === 1) {
-            $row = $query->getRow();
+        if ($query->getNumRows() !== 1) {
+            return false;
+        }
 
-            // Compare passwords depending on the hash version
-            if ($row->hash_version === '1' && $row->password === md5($password)) {
-                $builder->where('person_id', $row->person_id);
-                $this->session->set('person_id', $row->person_id);
-                $password_hash = password_hash($password, PASSWORD_DEFAULT);
+        $row = $query->getRow();
 
-                return $builder->update(['hash_version' => 2, 'password' => $password_hash]);
+        return ($row->hash_version === '1' && $row->password === md5($password))
+            || ($row->hash_version === '2' && password_verify($password, $row->password));
+    }
+
+    /**
+     * Returns an employee ID after verifying credentials and upgrading an old password hash.
+     */
+    public function employee_id_for_login(string $username, string $password): ?int
+    {
+        $query = $this->db->table('employees')
+            ->select('person_id, password, hash_version')
+            ->getWhere(['username' => $username, 'deleted' => 0], 1);
+
+        if ($query->getNumRows() !== 1) {
+            return null;
+        }
+
+        $row = $query->getRow();
+        if ($row->hash_version === '1' && $row->password === md5($password)) {
+            $updated = $this->db->table('employees')
+                ->where('person_id', $row->person_id)
+                ->where('hash_version', 1)
+                ->update([
+                    'hash_version' => 2,
+                    'password'     => password_hash($password, PASSWORD_DEFAULT),
+                ]);
+
+            if ($updated && $this->db->affectedRows() === 1) {
+                return (int) $row->person_id;
             }
-            if ($row->hash_version === '2' && password_verify($password, $row->password)) {
-                $this->session->set('person_id', $row->person_id);
+
+            return $updated && $this->check_login($username, $password) ? (int) $row->person_id : null;
+        }
+
+        if ($row->hash_version === '2' && password_verify($password, $row->password)) {
+            return (int) $row->person_id;
+        }
+
+        return null;
+    }
+
+    /**
+     * Claims an employee login unless a recent login already owns it.
+     *
+     * @return 'invalid'|'opened'|'takeover'
+     */
+    public function open_login(int $person_id): string
+    {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $row = $this->active_login_row($person_id);
+            if ($row === null) {
+                return 'invalid';
+            }
+
+            $old_value = $row['active_login'];
+            if ($this->active_login_is_open($old_value)) {
+                return 'takeover';
+            }
+
+            $token   = bin2hex(random_bytes(32));
+            $value   = $token . '|' . time();
+            $builder = $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0);
+
+            if ($old_value === null) {
+                $builder->where('active_login', null);
+            } else {
+                $builder->where('active_login', $old_value);
+            }
+
+            $builder->update(['active_login' => $value]);
+
+            if ($this->db->affectedRows() === 1) {
+                $this->start_authenticated_session($person_id, $token);
+
+                return 'opened';
+            }
+        }
+
+        return $this->active_login_row($person_id) === null ? 'invalid' : 'takeover';
+    }
+
+    /**
+     * Replaces the current employee login after the user confirms the takeover.
+     */
+    public function take_over_login(int $person_id): bool
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $row = $this->active_login_row($person_id);
+            if ($row === null) {
+                return false;
+            }
+
+            $old_value = $row['active_login'];
+            $token     = bin2hex(random_bytes(32));
+            $value     = $token . '|' . time();
+            $builder   = $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0);
+
+            if ($old_value === null) {
+                $builder->where('active_login', null);
+            } else {
+                $builder->where('active_login', $old_value);
+            }
+
+            $builder->update(['active_login' => $value]);
+
+            if ($this->db->affectedRows() === 1) {
+                $this->start_authenticated_session($person_id, $token);
 
                 return true;
             }
@@ -641,11 +748,144 @@ class Employee extends Person
     }
 
     /**
+     * Confirms that a session still owns its login and refreshes its timestamp once a minute.
+     */
+    public function validate_active_login(int $person_id, string $token): bool
+    {
+        $row = $this->active_login_row($person_id);
+        if ($row === null) {
+            return false;
+        }
+
+        $old_value = $row['active_login'];
+        $parts     = $this->parse_active_login($old_value);
+
+        if ($parts === null || ! hash_equals($parts['token'], $token)) {
+            return false;
+        }
+
+        if (time() - $parts['last_seen'] >= 60) {
+            $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0)
+                ->where('active_login', $old_value)
+                ->update(['active_login' => $token . '|' . time()]);
+
+            if ($this->db->affectedRows() !== 1) {
+                $fresh   = $this->active_login_row($person_id);
+                $current = $fresh === null ? null : $this->parse_active_login($fresh['active_login']);
+
+                return $current !== null && hash_equals($current['token'], $token);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Clears this session's active login without changing a newer login token.
+     */
+    public function clear_active_login(): void
+    {
+        $person_id = (int) $this->session->get('person_id');
+        $token     = $this->session->get(self::SESSION_TOKEN_KEY);
+
+        if ($person_id > 0 && is_string($token) && $token !== '' && $this->db->fieldExists('active_login', 'employees')) {
+            $row   = $this->active_login_row($person_id);
+            $parts = $row === null ? null : $this->parse_active_login($row['active_login']);
+
+            if ($parts !== null && hash_equals($parts['token'], $token)) {
+                $this->db->table('employees')
+                    ->where('person_id', $person_id)
+                    ->where('active_login', $row['active_login'])
+                    ->update(['active_login' => null]);
+            }
+        }
+
+        $this->session->destroy();
+    }
+
+    /**
+     * Reads the active employee row when the login column is available.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function active_login_row(int $person_id): ?array
+    {
+        if (! $this->db->fieldExists('active_login', 'employees')) {
+            return null;
+        }
+
+        $row = $this->db->table('employees')
+            ->select('person_id, deleted, active_login')
+            ->where('person_id', $person_id)
+            ->where('deleted', 0)
+            ->get()
+            ->getRowArray();
+
+        return $row ?: null;
+    }
+
+    /**
+     * Determines whether the stored login timestamp is still inside the session lifetime.
+     */
+    private function active_login_is_open(?string $value): bool
+    {
+        $parts = $this->parse_active_login($value);
+        if ($parts === null) {
+            return false;
+        }
+
+        $lifetime = config('Session')->expiration;
+        if ($lifetime === 0) {
+            $lifetime = 7200;
+        }
+
+        return time() - $parts['last_seen'] <= $lifetime + 60;
+    }
+
+    /**
+     * Parses the token and last-seen timestamp stored in employees.active_login.
+     *
+     * @return array{token: string, last_seen: int}|null
+     */
+    private function parse_active_login(?string $value): ?array
+    {
+        if ($value === null || ! preg_match('/^([a-f0-9]{64})\|(\d+)$/', $value, $matches)) {
+            return null;
+        }
+
+        return ['token' => $matches[1], 'last_seen' => (int) $matches[2]];
+    }
+
+    /**
+     * Removes old user state and starts a fresh authenticated browser session.
+     */
+    private function start_authenticated_session(int $person_id, string $token): void
+    {
+        $keys = array_unique(array_merge(
+            array_keys($this->session->get()),
+            array_keys($this->session->getFlashdata()),
+            array_keys($this->session->getTempdata()),
+            ['__ci_vars'],
+        ));
+        if ($keys !== []) {
+            $this->session->remove($keys);
+        }
+
+        $this->session->regenerate(true);
+        $this->session->set([
+            'person_id'             => $person_id,
+            self::SESSION_TOKEN_KEY => $token,
+        ]);
+    }
+
+    /**
      * Logs out a user by destroying all session data and redirect to log in
      */
     public function logout(): void
     {
-        session()->destroy();
+        $this->clear_active_login();
     }
 
     /**

@@ -45,6 +45,7 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
 <ul id="error_message_box" class="error_message_box"></ul>
 
 <?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => 'form-horizontal']) ?>
+    <?= form_hidden('original_cost_price', (string) ($is_new_item ? 0 : $cost_price_lbp)) ?>
     <fieldset id="item_basic_info">
 
         <div class="form-group form-group-sm">
@@ -373,6 +374,7 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                     ]) ?>
                 </div>
             </div>
+            <?= form_hidden("original_quantity_{$key}", $is_new_item ? to_quantity_decimals('0') : to_quantity_decimals((string) $location_detail['quantity'])) ?>
         <?php } ?>
 
         <div class="form-group form-group-sm">
@@ -646,6 +648,8 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                                     '#tax_percent_name_1, #category, #reference_number, #name, #cost_price, #unit_price, #taxed_cost_price, #taxed_unit_price, #definition_name, [name^="attribute_links"]').val('');
                                 // De-select any checkboxes, radios and drop-down menus
                                 $(':input', '#item_form').removeAttr('checked').removeAttr('selected');<?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? "\n                                $('.shop-item-date').datetimepicker('reset');\n                                $('#show_in_quick_categories').prop('checked', false);" : '' ?>
+                                $('input[name="original_cost_price"]').val('0');
+                                $('input[name^="original_quantity_"]').val('<?= esc(to_quantity_decimals('0'), 'js') ?>');
                             } else {
                                 dialog_support.hide();
                             }

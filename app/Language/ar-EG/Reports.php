@@ -74,6 +74,8 @@ return [
     'overview_compare_worse_today'            => 'أسوأ من أمس بـ {0}',
     'overview_compare_worse_week'             => 'أسوأ من الأسبوع الماضي بـ {0}',
     'overview_drawer_cash'                    => 'نقد الدرج',
+    'overview_cash_per_account'               => 'النقد لكل حساب',
+    'overview_unknown_account'                => 'حساب غير معروف',
     'overview_dashboard_title'                => 'لوحة المبيعات',
     'overview_drawer_cash_today'              => 'نقد الدرج اليوم',
     'overview_graph_axis'                     => 'المبيعات ({0})',

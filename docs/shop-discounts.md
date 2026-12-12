@@ -4,4 +4,8 @@ Staff with the discount permission can set a discount on one item or on the whol
 
 An LL whole-sale discount is taken from the final total, including TVA, so the final LL total is exactly the total before discount minus the entered amount. TVA is recalculated after the discount. The receipt shows the total before the discount, the discount once, and the total to pay; its TVA amount reflects the discounted sale. Percent discounts keep their existing calculation. The restaurant till keeps its existing discount controls.
 
+When a receipt is returned, each item gives back its own part of the whole-sale discount. LL refunds are rounded to 1,000 LL, so returning a receipt one unit at a time can differ from the original by up to 500 LL for each return. Returning the whole receipt at the same exchange rate gives back exactly what was paid. If the exchange rate changed, the LL refund uses today's rate.
+
+The Discounts report lists per-item discounts only. Sales, profit, payment, and TVA reports are calculated after the whole-sale discount.
+
 Rolling this update back removes saved whole-sale discounts from completed sales. Restore the database backup made before the update to keep those discounts.

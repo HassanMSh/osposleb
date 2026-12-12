@@ -11,7 +11,6 @@ use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
 use App\Models\Attribute;
 use App\Models\Employee;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Item_quantity;
@@ -313,7 +312,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->assertCount(2, $reference_match);
         $this->assertSame(1, substr_count($reference_match[1], 'A&amp;B'));
         $this->assertStringNotContainsString('A&B', $reference_match[1]);
-        $this->assertStringContainsString(lang('Receivings.merchant') . ': A &amp; B &lt;script&gt;alert(1)&lt;/script&gt;', $html);
+        $this->assertStringContainsString(lang('Receivings.merchant') . ': <bdi>A &amp; B &lt;script&gt;alert(1)&lt;/script&gt;</bdi>', $html);
         $this->assertStringNotContainsString('<script>alert(1)</script>', $html);
     }
 
@@ -932,7 +931,8 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $active_id     = $this->createMerchant('Active Merchant');
         $other_id      = $this->createMerchant('Other Deleted Merchant');
         $admin_id      = $this->getActiveAdministratorId();
-        $cart          = [1 => [
+        session()->set('person_id', $admin_id);
+        $cart = [1 => [
             'item_id'            => $this->fixture['item_id'],
             'line'               => 1,
             'description'        => '',
@@ -1616,7 +1616,6 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'receiving_lib', $receiving_lib);
         $this->setControllerProperty($controller, 'token_lib', new Token_lib());
         $this->setControllerProperty($controller, 'barcode_lib', new Barcode_lib());
-        $this->setControllerProperty($controller, 'inventory', new Inventory());
         $this->setControllerProperty($controller, 'item', new Item());
         $this->setControllerProperty($controller, 'item_kit', new Item_kit());
         $this->setControllerProperty($controller, 'receiving', new Receiving());

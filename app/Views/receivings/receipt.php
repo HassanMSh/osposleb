@@ -65,7 +65,7 @@ echo view('partial/print_receipt', ['print_after_sale', $print_after_sale, 'sele
             <div id="reference"><?= lang('Receivings.reference') . esc(": {$reference}") ?></div>
         <?php } ?>
         <?php if (! empty($merchant_name)) { ?>
-            <div id="merchant"><?= lang('Receivings.merchant') . esc(": {$merchant_name}") ?></div>
+            <div id="merchant"><?= lang('Receivings.merchant') ?>: <bdi><?= esc($merchant_name) ?></bdi></div>
         <?php } ?>
         <div id="employee"><?= lang('Employees.employee') . esc(": {$employee}") ?></div>
         <?php if ($currency !== null) { ?><div id="receiving_currency"><?= lang('Receivings.currency') . ': ' . esc($currency) ?></div><?php } ?>

@@ -61,6 +61,10 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 
 Open Reports > Detailed Reports > Receivings, find the receiving, and press its edit button. Set or clear the merchant in the dropdown, then save. An active merchant can replace the current one. A deleted merchant stays on the receiving until it is changed.
 
+## Receiving audit history
+
+The app records who finished, edited, or deleted each receiving, with the receiving details and item lines saved at that point. An edit records the old and new employee, merchant, date, comment, and reference. These audit lines cannot be edited or deleted in the app. There is no screen to view them yet.
+
 ## When the merchant changes the price
 
 1. Record the delivery in Receivings with the new price. Do not edit the wholesale price by hand.

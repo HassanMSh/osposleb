@@ -5,7 +5,6 @@ namespace App\Controllers;
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Receiving;
@@ -19,7 +18,6 @@ class Receivings extends Secure_Controller
     private Receiving_lib $receiving_lib;
     private Token_lib $token_lib;
     private Barcode_lib $barcode_lib;
-    private Inventory $inventory;
     private Item $item;
     private Item_kit $item_kit;
     private Receiving $receiving;
@@ -35,7 +33,6 @@ class Receivings extends Secure_Controller
         $this->token_lib     = new Token_lib();
         $this->barcode_lib   = new Barcode_lib();
 
-        $this->inventory      = model(Inventory::class);
         $this->item_kit       = model(Item_kit::class);
         $this->item           = model(Item::class);
         $this->receiving      = model(Receiving::class);
@@ -865,8 +862,8 @@ class Receivings extends Secure_Controller
             'reference'      => $this->postedText('reference') !== '' ? $this->postedText('reference') : null,
         ];
 
-        $this->inventory->update('RECV ' . $receiving_id, ['trans_date' => $receiving_time]);
-        if ($this->receiving->update($receiving_id, $receiving_data)) {
+        $logged_in_employee_id = (int) $this->employee->get_logged_in_employee_info()->person_id;
+        if ($this->receiving->update_with_audit($receiving_id, $receiving_data, $logged_in_employee_id)) {
             echo json_encode([
                 'success' => true,
                 'message' => lang('Receivings.successfully_updated'),

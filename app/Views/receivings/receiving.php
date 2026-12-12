@@ -489,6 +489,8 @@ if (isset($success)) {
         let deferredReceivingAction = null;
         let runningDeferredReceivingAction = false;
         let lastModeFormValues = {};
+        // True while the answer to a scan may bring the merchant of a returned receiving.
+        let acceptServerSupplier = false;
         let lastSelectedSupplierId = <?= json_encode((string) ($supplier_id ?? '')) ?>;
         let pendingItemDialogAction = { type: 'add' };
         const itemAddFailureMessage = <?= json_encode(lang(ucfirst($controller_name) . '.unable_to_add_item')) ?>;
@@ -822,6 +824,8 @@ if (isset($success)) {
             $('#mode_form').serializeArray().forEach(function(field) {
                 values[field.name] = field.value;
             });
+            // The merchant is kept in lastSelectedSupplierId, so a delayed action cannot restore an older one.
+            delete values.supplier_id;
 
             return values;
         };
@@ -1018,6 +1022,9 @@ if (isset($success)) {
             bindReceivingHandlers();
             restoreInputState($('#register_wrapper'), cartInputState, !preserveUnsaved);
             restoreInputState($('#overall_sale'), overallSaleInputState, !preserveUnsaved);
+            if (acceptServerSupplier && $('#receiving_supplier_id').length) {
+                lastSelectedSupplierId = String($('#receiving_supplier_id').val() || '');
+            }
             applySelectedSupplier();
             updateReceivingChangeDue();
             lastModeFormValues = readModeFormValues();
@@ -1068,6 +1075,7 @@ if (isset($success)) {
             }
 
             addItemInFlight = true;
+            acceptServerSupplier = true;
             const $form = $('#add_item_form');
             const $input = $('#item');
             $input.val(itemValue);
@@ -1120,6 +1128,7 @@ if (isset($success)) {
             }
 
             addItemInFlight = true;
+            acceptServerSupplier = false;
             $.ajax({
                 url: '<?= esc("{$controller_name}/refreshItem") ?>',
                 method: 'POST',
@@ -1165,11 +1174,13 @@ if (isset($success)) {
             });
 
             addItemInFlight = true;
+            acceptServerSupplier = false;
             const changeCurrency = function() {
                 const currentCurrency = values.currency || $('#receiving_currency').val() || 'USD';
                 const requestData = Object.assign({}, values, {
                     currency: currentCurrency,
                     previous_currency: previousCurrency,
+                    supplier_id: lastSelectedSupplierId,
                     amount_tendered: $('[name="amount_tendered"]').val() || '',
                     comment: $('#comment').val() || '',
                     recv_reference: $('#recv_reference').val() || '',
@@ -1284,7 +1295,7 @@ if (isset($success)) {
 
             $('#receiving_supplier_id').off('change.receiving').on('change.receiving', function() {
                 lastSelectedSupplierId = String($(this).val() || '');
-                lastModeFormValues.supplier_id = lastSelectedSupplierId;
+                acceptServerSupplier = false;
                 $('#finish_supplier_id').val(lastSelectedSupplierId);
                 $.post('<?= esc("{$controller_name}/setSupplier") ?>', {
                     supplier_id: lastSelectedSupplierId

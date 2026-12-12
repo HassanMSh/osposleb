@@ -4,7 +4,7 @@ namespace Tests;
 
 use App\Controllers\Receivings;
 use App\Libraries\Receiving_lib;
-use App\Models\Inventory;
+use App\Models\Employee;
 use App\Models\Receiving;
 use App\Models\Stock_location;
 use CodeIgniter\Config\Factories;
@@ -238,15 +238,15 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $saved_data = [];
         $receiving  = $this->createMock(Receiving::class);
         $receiving->expects($this->once())
-            ->method('update')
+            ->method('update_with_audit')
             ->with(8, $this->callback(static function (array $data) use (&$saved_data): bool {
                 $saved_data = $data;
 
                 return true;
-            }))
+            }), 12)
             ->willReturn(true);
-        $inventory = $this->createMock(Inventory::class);
-        $inventory->expects($this->once())->method('update')->willReturn(true);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 12]);
 
         $controller = (new ReflectionClass(Receivings::class))->newInstanceWithoutConstructor();
         $this->setControllerProperty($controller, 'request', $this->makeRequest([
@@ -256,7 +256,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
             'employee_id' => '1',
         ]));
         $this->setControllerProperty($controller, 'receiving', $receiving);
-        $this->setControllerProperty($controller, 'inventory', $inventory);
+        $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'config', ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i']);
 
         ob_start();

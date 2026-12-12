@@ -186,6 +186,24 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertSame(-50_000, $reduction);
     }
 
+    public function testPercentReturnLeavesAnAddedLineUndiscounted(): void
+    {
+        $discount = ['sale_discount_return_value' => '10', 'sale_discount_return_type' => PERCENT, 'sale_discount_return_share_total' => '1.00'];
+        $cart     = [
+            1 => ['line' => 1, 'quantity' => '-1', 'price' => '10', 'discounted_total' => '-10', 'sale_discount_share' => '-1.00', 'sale_discount_frozen' => true] + $discount,
+            2 => ['line' => 2, 'quantity' => '-1', 'price' => '5', 'discounted_total' => '-5', 'sale_discount_share' => '0.00', 'sale_discount_frozen' => false] + $discount,
+        ];
+
+        $this->assertSame(-1_400_000, get_lbp_cart_totals($cart, [], '100000')['total']);
+    }
+
+    public function testFullPercentDiscountNeverGoesBelowZeroPounds(): void
+    {
+        $cart = [1 => ['line' => 1, 'quantity' => '0.5', 'price' => '0.01', 'discounted_total' => '0.005', 'sale_discount_share' => '0.01', 'sale_discount_value' => '100', 'sale_discount_type' => PERCENT]];
+
+        $this->assertSame(0, get_lbp_cart_totals($cart, [], '100000')['total']);
+    }
+
     public function testFractionalFixedLbpReturnProratesByOriginalQuantity(): void
     {
         $cart = [

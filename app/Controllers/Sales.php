@@ -914,8 +914,12 @@ class Sales extends Secure_Controller
 
                 $current_discounted_total = (float) ($line_item['discounted_total'] ?? 0);
                 $excluded_tax_total       = (float) ($lbp_totals['lines'][$line]['excluded_tax_total_usd'] ?? 0);
-                if ((float) $discounted_total !== $current_discounted_total && $current_discounted_total != 0.0 && $excluded_tax_total != 0.0) {
-                    $excluded_tax_rate = $excluded_tax_total / $current_discounted_total;
+                $excluded_tax_rate        = $current_discounted_total != 0.0 ? $excluded_tax_total / $current_discounted_total : 0.0;
+                if (bccomp((string) ($line_item['sale_discount_share'] ?? '0'), '0', 2) !== 0) {
+                    // The line total on screen is before the whole-sale discount, but the tax amount is after it.
+                    $excluded_tax_rate = (float) (Tax_lib::get_excluded_tax_data_by_line($tax_details[1])['rates'][(string) $line] ?? 0) / 100;
+                }
+                if ((float) $discounted_total !== $current_discounted_total && $current_discounted_total != 0.0 && $excluded_tax_rate != 0.0) {
                     if (1 + $excluded_tax_rate != 0.0) {
                         $discounted_total = number_format((float) $discounted_total / (1 + $excluded_tax_rate), $currency_decimals, '.', '');
                     }

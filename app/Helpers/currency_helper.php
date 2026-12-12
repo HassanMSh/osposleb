@@ -193,6 +193,17 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
         return ['reduction' => 0, 'dollars' => 0.0];
     }
 
+    // Only the lines that carry the discount count: the receipt's own lines in a return,
+    // and the lines with a positive total in a sale. A line added to a return has no discount.
+    $discounted_lines_total = $baseline_lines === [] ? $baseline_total : 0;
+
+    foreach ($baseline_lines as $line_key => $line) {
+        $line_total_lbp = (int) ($line['line_total_lbp'] ?? 0);
+        if ($return_cart ? ! empty($cart[$line_key]['sale_discount_frozen']) : $line_total_lbp > 0) {
+            $discounted_lines_total += $line_total_lbp;
+        }
+    }
+
     $reduction_lbp = '0';
     if ($sale_discount_type === FIXED) {
         if ($return_cart) {
@@ -225,7 +236,7 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
                 ? bcdiv($exchange_rate, $return_saved_rate, 8)
                 : '1';
             $reduction_lbp = bcmul(bcmul($discount, $rate_ratio, 8), $share_ratio, 8);
-            if ($baseline_total < 0) {
+            if ($discounted_lines_total < 0) {
                 $reduction_lbp = bcmul($reduction_lbp, '-1', 8);
             }
         } else {
@@ -235,13 +246,14 @@ function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|i
             }
         }
     } else {
-        foreach ($baseline_lines as $line_total) {
-            $shown_line_total = (string) ($line_total['line_total_lbp'] ?? 0);
-            $reduction_lbp    = bcadd($reduction_lbp, bcdiv(bcmul($shown_line_total, $discount, 8), '100', 8), 8);
-        }
+        $reduction_lbp = bcdiv(bcmul((string) $discounted_lines_total, $discount, 8), '100', 8);
     }
 
     $reduction = round_lbp_decimal_to_thousand($reduction_lbp);
+    // Rounding must not take off more than the lines are worth, and 100% must leave nothing.
+    if (abs($reduction) > abs($discounted_lines_total) || ($sale_discount_type === PERCENT && bccomp($discount, '100', 8) >= 0)) {
+        $reduction = $discounted_lines_total;
+    }
 
     return [
         'reduction' => $reduction,

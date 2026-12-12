@@ -88,12 +88,34 @@ final class SaleDiscountTest extends CIUnitTestCase
         $this->assertSame('15.00', $changed_line['discounted_total']);
     }
 
+    /**
+     * Ten items at $1.50 show 1,340,000 LL at 89,500, which is only worth $14.97.
+     */
+    public function testLbpDiscountEqualToThePoundTotalLeavesNoCents(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '89500';
+        $this->sale_lib                                     = new Sale_lib();
+        $this->sale_lib->set_sale_discount('1340000', FIXED);
+        $this->sale_lib->set_cart([1 => array_replace($this->line(1, '15.00'), ['quantity' => '10', 'price' => '1.50'])]);
+
+        $this->assertSame('15.00', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    public function testFullDiscountCoversWeighedItemsBelowACent(): void
+    {
+        $this->sale_lib->set_sale_discount('100', PERCENT);
+        $this->sale_lib->set_cart([1 => $this->line(1, '1.1089'), 2 => $this->line(2, '0.005')]);
+
+        $this->assertSame('1.11', $this->sale_lib->get_sale_discount_share_total());
+    }
+
     public function testRoundDecimalStringRoundsTheThirdDecimalPlace(): void
     {
         $round = new ReflectionMethod(Sale_lib::class, 'round_decimal_string');
 
         $this->assertSame('1.24', $round->invoke($this->sale_lib, '1.235', 2));
         $this->assertSame('1.23', $round->invoke($this->sale_lib, '1.234', 2));
+        $this->assertSame('-0.01', $round->invoke($this->sale_lib, '-0.007', 2));
     }
 
     public function testPartialFixedLbpReturnUsesOriginalQuantityForItsDiscount(): void

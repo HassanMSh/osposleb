@@ -390,6 +390,7 @@ class Sale_lib
         $tax_data = ['amounts' => [], 'rates' => []];
         $tax_lib  = null;
 
+        $takes_everything = false;
         if ($type === PERCENT) {
             $pool               = bcdiv(bcmul($total, $discount, 8), '100', 8);
             $allocation_weights = $eligible;
@@ -409,77 +410,71 @@ class Sale_lib
             $tax_data           = Tax_lib::get_excluded_tax_data_by_line($baseline_tax_rows[1]);
             $pool               = bcdiv($discount, (string) $rate, 8);
             $allocation_weights = [];
+            $baseline_lbp_total = get_lbp_cart_totals($cart, $baseline_tax_rows[1], $rate);
+            $takes_everything   = bccomp($discount, (string) ($baseline_lbp_total['total'] + $baseline_lbp_total['sale_discount_reduction_lbp']), 2) >= 0;
 
             foreach ($eligible as $key => $line_total) {
                 $line_number = (string) ($cart[$key]['line'] ?? $key);
                 $gross_total = bcadd($line_total, (string) ($tax_data['amounts'][$line_number] ?? '0'), 8);
                 if (bccomp($gross_total, '0', 8) > 0) {
-                    $allocation_weights[$key] = $this->round_decimal_string($gross_total, 2);
+                    $allocation_weights[$key] = $gross_total;
                 }
             }
         }
 
-        $pool         = $this->round_decimal_string($pool, $decimals);
-        $weight_total = '0.00';
+        $weight_total = '0';
 
         foreach ($allocation_weights as $weight) {
-            $weight_total = bcadd($weight_total, (string) $weight, 2);
+            $weight_total = bcadd($weight_total, $weight, 8);
         }
-        if (bccomp($pool, $weight_total, 2) > 0) {
+
+        // Pounds are rounded per unit, so an LL amount equal to the LL total can be worth a few
+        // cents less than the dollar total. It still has to leave nothing to pay.
+        if ($takes_everything || bccomp($pool, $weight_total, 8) > 0) {
             $pool = $weight_total;
         }
-        if (bccomp($pool, $total, 8) > 0) {
-            if ($type === PERCENT) {
-                $pool = $this->round_decimal_string($total, $decimals);
-            }
-        }
+        $pool       = $this->round_decimal_string($pool, $decimals);
+        $pool_units = (int) bcmul($pool, '100', 0);
 
-        $scale       = 10 ** $decimals;
-        $pool_units  = (int) bcmul($pool, (string) $scale, 0);
-        $total_units = 0;
-        $weights     = [];
-
-        foreach ($allocation_weights as $key => $line_total) {
-            $weight_units  = (int) bcmul($line_total, (string) $scale, 0);
-            $weights[$key] = $weight_units;
-            $total_units += $weight_units;
-        }
-
-        $pool_units = min($pool_units, $total_units);
-
-        if ($pool_units <= 0 || $total_units <= 0) {
+        if ($pool_units <= 0) {
             return;
         }
 
         $allocated           = 0;
         $remainders          = [];
         $share_units_by_line = [];
+        $line_limits         = [];
 
-        foreach ($weights as $key => $weight_units) {
-            $numerator                 = bcmul((string) $pool_units, (string) $weight_units, 0);
-            $share_units               = (int) bcdiv($numerator, (string) $total_units, 0);
-            $remainders[$key]          = bcmod($numerator, (string) $total_units);
+        foreach ($allocation_weights as $key => $weight) {
+            $numerator                 = bcmul((string) $pool_units, $weight, 8);
+            $share_units               = (int) bcdiv($numerator, $weight_total, 0);
+            $remainders[$key]          = bcsub($numerator, bcmul((string) $share_units, $weight_total, 8), 8);
             $share_units_by_line[$key] = $share_units;
+            $line_limits[$key]         = $this->ceil_to_cents($weight);
             $allocated += $share_units;
         }
 
         $remainder_units = $pool_units - $allocated;
         $keys            = array_keys($remainders);
         usort($keys, static function ($left, $right) use ($remainders, $cart): int {
-            $remainder_order = bccomp($remainders[$right], $remainders[$left], 0);
+            $remainder_order = bccomp($remainders[$right], $remainders[$left], 8);
 
             return $remainder_order !== 0 ? $remainder_order : ((int) ($cart[$left]['line'] ?? $left) <=> (int) ($cart[$right]['line'] ?? $right));
         });
 
-        foreach ($keys as $key) {
-            if ($remainder_units <= 0) {
+        while ($remainder_units > 0) {
+            $given = false;
+
+            foreach ($keys as $key) {
+                if ($remainder_units > 0 && $share_units_by_line[$key] < $line_limits[$key]) {
+                    $share_units_by_line[$key]++;
+                    $remainder_units--;
+                    $given = true;
+                }
+            }
+            if (! $given) {
                 break;
             }
-            if ($share_units_by_line[$key] >= $weights[$key]) {
-                continue;
-            }
-            $share_units_by_line[$key]++;
-            $remainder_units--;
         }
 
         foreach ($share_units_by_line as $key => $units) {
@@ -489,7 +484,7 @@ class Sale_lib
                 $factor      = bcadd('1', bcdiv($tax_rate, '100', 8), 8);
                 $gross_share = $this->minor_units_to_decimal($units, 2);
                 $base_share  = $this->round_decimal_string(bcdiv($gross_share, $factor, 8), 2);
-                $max_share   = $this->round_decimal_string((string) ($eligible[$key] ?? '0'), 2);
+                $max_share   = $this->minor_units_to_decimal($this->ceil_to_cents((string) $eligible[$key]), 2);
                 if (bccomp($base_share, $max_share, 2) > 0) {
                     $base_share = $max_share;
                 }
@@ -543,7 +538,7 @@ class Sale_lib
                     continue;
                 }
                 $share_units = (int) bcmul((string) ($cart[$key]['sale_discount_share'] ?? '0.00'), '100', 0);
-                $line_units  = (int) bcmul($this->round_decimal_string((string) ($eligible[$key] ?? '0'), 2), '100', 0);
+                $line_units  = $this->ceil_to_cents((string) $eligible[$key]);
                 $next_units  = $share_units + ($increase_share ? 1 : -1);
                 if ($next_units < 0 || $next_units > $line_units) {
                     continue;
@@ -605,6 +600,14 @@ class Sale_lib
         return $this->round_decimal_string($total, 2);
     }
 
+    /**
+     * Returns the largest share a line can take: its total in cents, rounded up for weighed items.
+     */
+    private function ceil_to_cents(string $amount): int
+    {
+        return (int) bcadd(bcmul($amount, '100', 8), '0.99999999', 0);
+    }
+
     private function minor_units_to_decimal(int $units, int $decimals): string
     {
         $amount = bcdiv((string) $units, (string) (10 ** $decimals), $decimals);
@@ -623,6 +626,10 @@ class Sale_lib
 
     private function round_decimal_string(string $amount, int $decimals): string
     {
+        if (bccomp($amount, '0', 8) < 0) {
+            return bcmul($this->round_decimal_string(bcmul($amount, '-1', 8), $decimals), '-1', $decimals);
+        }
+
         if ($decimals === 0) {
             return bcadd($amount, '0.5', 0);
         }

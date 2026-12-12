@@ -104,7 +104,7 @@ echo view('partial/print_receipt', ['print_after_sale', $print_after_sale, 'sele
                         <div dir="ltr"><?= to_currency((string) $item['total']) ?></div>
                         <small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></small>
                     <?php } ?>
-                    <?php if ($currency !== null && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><?= lang('Receivings.vat_short') ?> <span dir="ltr"><?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_totals['lines'][$line]['vat_lbp'] ?? 0)) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
+                    <?php if ($currency !== null && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><span dir="ltr"><?= lang('Receivings.vat_short') ?> <?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_totals['lines'][$line]['vat_lbp'] ?? 0)) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
                 </td>
             </tr>
             <tr>

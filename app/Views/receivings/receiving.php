@@ -259,7 +259,7 @@ if (isset($success)) {
                         <td>
                             <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_line['total_lbp'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $item['total']) ?></small>
                             <?php } else { ?><div dir="ltr"><?= to_currency((string) $item['total']) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_line['total_lbp'])) ?></small><?php } ?>
-                            <?php if ($mode != 'requisition' && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><?= lang('Receivings.vat_short') ?> <span dir="ltr"><?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_line['vat_lbp'])) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
+                            <?php if ($mode != 'requisition' && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><span dir="ltr"><?= lang('Receivings.vat_short') ?> <?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_line['vat_lbp'])) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
                         </td>
                         <td>
                             <a href="javascript:$('#<?= esc("cart_{$line}", 'js') ?>').submit();" title=<?= lang(ucfirst($controller_name) . '.update') ?>>

@@ -7,6 +7,7 @@ use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
 use ReflectionException;
+use Throwable;
 
 /**
  * Receiving class
@@ -111,100 +112,121 @@ class Receiving extends Model
             'currency'          => $currency,
         ];
 
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
+        try {
+            // Run these queries as a transaction, we want to make sure we do all or nothing
+            $item_quantity->begin_stock_transaction();
 
-        $builder = $this->db->table('receivings');
-        $builder->insert($receivings_data);
-        $receiving_id = $this->db->insertID();
+            // Lock all items before inserting receiving lines so FK locks cannot deadlock with sales.
+            $locked_items = $item->lock_items(array_column($items, 'item_id'));
+            if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                $this->db->transRollback();
 
-        $builder = $this->db->table('receivings_items');
-
-        foreach ($items as $line => $item_data) {
-            $config        = config(OSPOS::class)->settings;
-            $cur_item_info = $item->get_info($item_data['item_id']);
-            $amounts       = $receiving_lib->get_item_amounts(
-                (float) $item_data['quantity'],
-                (float) $item_data['price'],
-                (float) $item_data['discount'],
-                $item_data['discount_type'],
-                (float) $item_data['receiving_quantity'],
-                (float) ($item_data['free_quantity'] ?? 0),
-                (float) ($item_data['vat_rate'] ?? 0),
-            );
-            $net_amount = $amounts['net'];
-            $vat_amount = $amounts['vat'];
-
-            $receivings_items_data = [
-                'receiving_id'       => $receiving_id,
-                'item_id'            => $item_data['item_id'],
-                'line'               => $item_data['line'],
-                'description'        => $item_data['description'],
-                'serialnumber'       => $item_data['serialnumber'],
-                'quantity_purchased' => $item_data['quantity'],
-                'receiving_quantity' => $item_data['receiving_quantity'],
-                'discount'           => $item_data['discount'],
-                'discount_type'      => $item_data['discount_type'],
-                'item_cost_price'    => $cur_item_info->cost_price,
-                'item_unit_price'    => $item_data['price'],
-                'item_location'      => $item_data['item_location'],
-                'free_quantity'      => $is_requisition ? 0 : ($item_data['free_quantity'] ?? 0),
-                'vat_rate'           => $is_requisition ? 0 : ($item_data['vat_rate'] ?? 0),
-                'vat_amount'         => $is_requisition ? 0 : $vat_amount,
-            ];
-
-            $builder->insert($receivings_items_data);
-
-            $items_received = $item_data['receiving_quantity'] != 0 ? $item_data['quantity'] * $item_data['receiving_quantity'] : $item_data['quantity'];
-
-            // Update cost price from the amount actually paid, spread over all received units.
-            $cost_amount = $net_amount;
-            if (! empty($config['receiving_cost_includes_vat'] ?? false)) {
-                $cost_amount = bcadd($cost_amount, $vat_amount, 8);
-            }
-            $all_units = (float) $item_data['quantity'] * (float) $item_data['receiving_quantity'];
-            if ((float) $item_data['receiving_quantity'] == 0) {
-                $all_units = (float) $item_data['quantity'];
-            }
-            $paid_unit_cost = $all_units == 0 ? 0 : (float) $cost_amount / $all_units;
-            // Costs below a hundredth of a cent would be written as 1.0E-5, which BCMath refuses.
-            $paid_unit_cost         = abs($paid_unit_cost) < 0.0001 ? 0.0 : round($paid_unit_cost, 8);
-            $rounded_paid_unit_cost = round($paid_unit_cost, 2, PHP_ROUND_HALF_UP);
-            $old_cost               = round((float) $cur_item_info->cost_price, 2, PHP_ROUND_HALF_UP);
-            // A discount larger than the line must not save a negative wholesale price.
-            if (! $is_requisition && $paid_unit_cost >= 0 && $old_cost != $rounded_paid_unit_cost && ! empty($config['receiving_calculate_average_price'] ?? false)) {
-                $item->change_cost_price($item_data['item_id'], $items_received, $paid_unit_cost, $cur_item_info->cost_price);
+                return -1;
             }
 
-            // Update stock quantity
-            $item_quantity_value = $item_quantity->get_item_quantity($item_data['item_id'], $item_data['item_location']);
-            $item_quantity->save_value(
-                [
-                    'quantity'    => $item_quantity_value->quantity + $items_received,
-                    'item_id'     => $item_data['item_id'],
-                    'location_id' => $item_data['item_location'],
-                ],
-                $item_data['item_id'],
-                $item_data['item_location'],
-            );
+            $builder = $this->db->table('receivings');
+            $builder->insert($receivings_data);
+            $receiving_id = $this->db->insertID();
 
-            $recv_remarks = 'RECV ' . $receiving_id;
-            $inv_data     = [
-                'trans_date'      => date('Y-m-d H:i:s'),
-                'trans_items'     => $item_data['item_id'],
-                'trans_user'      => $employee_id,
-                'trans_location'  => $item_data['item_location'],
-                'trans_comment'   => $recv_remarks,
-                'trans_inventory' => $items_received,
-            ];
+            $builder = $this->db->table('receivings_items');
 
-            $inventory->insert($inv_data, false);
-            $attribute->copy_attribute_links($item_data['item_id'], 'receiving_id', $receiving_id);
+            foreach ($items as $line => $item_data) {
+                $current_item = $item->lock_items([(int) $item_data['item_id']]);
+                if ($current_item === false || ! isset($current_item[(int) $item_data['item_id']])) {
+                    $this->db->transRollback();
+
+                    return -1;
+                }
+
+                $config        = config(OSPOS::class)->settings;
+                $cur_item_info = $current_item[(int) $item_data['item_id']];
+                $amounts       = $receiving_lib->get_item_amounts(
+                    (float) $item_data['quantity'],
+                    (float) $item_data['price'],
+                    (float) $item_data['discount'],
+                    $item_data['discount_type'],
+                    (float) $item_data['receiving_quantity'],
+                    (float) ($item_data['free_quantity'] ?? 0),
+                    (float) ($item_data['vat_rate'] ?? 0),
+                );
+                $net_amount = $amounts['net'];
+                $vat_amount = $amounts['vat'];
+
+                $receivings_items_data = [
+                    'receiving_id'       => $receiving_id,
+                    'item_id'            => $item_data['item_id'],
+                    'line'               => $item_data['line'],
+                    'description'        => $item_data['description'],
+                    'serialnumber'       => $item_data['serialnumber'],
+                    'quantity_purchased' => $item_data['quantity'],
+                    'receiving_quantity' => $item_data['receiving_quantity'],
+                    'discount'           => $item_data['discount'],
+                    'discount_type'      => $item_data['discount_type'],
+                    'item_cost_price'    => $cur_item_info->cost_price,
+                    'item_unit_price'    => $item_data['price'],
+                    'item_location'      => $item_data['item_location'],
+                    'free_quantity'      => $is_requisition ? 0 : ($item_data['free_quantity'] ?? 0),
+                    'vat_rate'           => $is_requisition ? 0 : ($item_data['vat_rate'] ?? 0),
+                    'vat_amount'         => $is_requisition ? 0 : $vat_amount,
+                ];
+
+                $builder->insert($receivings_items_data);
+
+                $items_received = $item_data['receiving_quantity'] != 0 ? $item_data['quantity'] * $item_data['receiving_quantity'] : $item_data['quantity'];
+
+                // Update cost price from the amount actually paid, spread over all received units.
+                $cost_amount = $net_amount;
+                if (! empty($config['receiving_cost_includes_vat'] ?? false)) {
+                    $cost_amount = bcadd($cost_amount, $vat_amount, 8);
+                }
+                $all_units = (float) $item_data['quantity'] * (float) $item_data['receiving_quantity'];
+                if ((float) $item_data['receiving_quantity'] == 0) {
+                    $all_units = (float) $item_data['quantity'];
+                }
+                $paid_unit_cost = $all_units == 0 ? 0 : (float) $cost_amount / $all_units;
+                // Costs below a hundredth of a cent would be written as 1.0E-5, which BCMath refuses.
+                $paid_unit_cost         = abs($paid_unit_cost) < 0.0001 ? 0.0 : round($paid_unit_cost, 8);
+                $rounded_paid_unit_cost = round($paid_unit_cost, 2, PHP_ROUND_HALF_UP);
+                $old_cost               = round((float) $cur_item_info->cost_price, 2, PHP_ROUND_HALF_UP);
+                // A discount larger than the line must not save a negative wholesale price.
+                if (! $is_requisition && $paid_unit_cost >= 0 && $old_cost != $rounded_paid_unit_cost && ! empty($config['receiving_calculate_average_price'] ?? false)) {
+                    if (! $item->change_cost_price($item_data['item_id'], $items_received, $paid_unit_cost)) {
+                        $this->db->transRollback();
+
+                        return -1;
+                    }
+                }
+
+                // Update stock quantity
+                if (! $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], $items_received)) {
+                    $this->db->transRollback();
+
+                    return -1;
+                }
+
+                $recv_remarks = 'RECV ' . $receiving_id;
+                $inv_data     = [
+                    'trans_date'      => date('Y-m-d H:i:s'),
+                    'trans_items'     => $item_data['item_id'],
+                    'trans_user'      => $employee_id,
+                    'trans_location'  => $item_data['item_location'],
+                    'trans_comment'   => $recv_remarks,
+                    'trans_inventory' => $items_received,
+                ];
+
+                $inventory->insert($inv_data, false);
+                $attribute->copy_attribute_links($item_data['item_id'], 'receiving_id', $receiving_id);
+            }
+
+            $audited = $this->db->transStatus() && $this->write_audit('finish', $receiving_id, $employee_id, null, $this->snapshot($receiving_id));
+
+            return $this->end_transaction($audited) ? $receiving_id : -1;
+        } catch (Throwable $exception) {
+            log_message('error', 'Receiving save failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return -1;
         }
-
-        $audited = $this->db->transStatus() && $this->write_audit('finish', $receiving_id, $employee_id, null, $this->snapshot($receiving_id));
-
-        return $this->end_transaction($audited) ? $receiving_id : -1;
     }
 
     /**
@@ -212,17 +234,35 @@ class Receiving extends Model
      */
     public function delete_list(array $receiving_ids, int $employee_id, bool $update_inventory = true): bool
     {
-        $success = true;
+        try {
+            $success = true;
 
-        // Start a transaction to assure data integrity
-        $this->db->transStart();
+            sort($receiving_ids, SORT_NUMERIC);
 
-        foreach ($receiving_ids as $receiving_id) {
-            $success &= $this->delete_value($receiving_id, $employee_id, $update_inventory);
+            // Start a transaction to assure data integrity
+            model(Item_quantity::class)->begin_stock_transaction();
+
+            // One transaction deletes the whole list, so take all of its locks up front: receivings first, then items.
+            if ($receiving_ids !== []) {
+                $this->db->query('SELECT `receiving_id` FROM `' . $this->db->prefixTable('receivings') . '` WHERE `receiving_id` IN ? ORDER BY `receiving_id` ASC FOR UPDATE', [array_map('intval', $receiving_ids)]);
+                $lines = $this->db->table('receivings_items')->select('item_id')->whereIn('receiving_id', $receiving_ids)->get()->getResultArray();
+                if (model(Item::class)->lock_items(array_column($lines, 'item_id')) === false) {
+                    return $this->end_transaction(false);
+                }
+            }
+
+            foreach ($receiving_ids as $receiving_id) {
+                $success &= $this->delete_value($receiving_id, $employee_id, $update_inventory);
+            }
+
+            // Execute transaction
+            return $this->end_transaction((bool) $success);
+        } catch (Throwable $exception) {
+            log_message('error', 'Receiving list delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        // Execute transaction
-        return $this->end_transaction((bool) $success);
     }
 
     /**
@@ -230,49 +270,92 @@ class Receiving extends Model
      */
     public function delete_value(int $receiving_id, int $employee_id, bool $update_inventory = true): bool
     {
-        // Start a transaction to assure data integrity
-        $this->db->transStart();
+        try {
+            // Start a transaction to assure data integrity
+            model(Item_quantity::class)->begin_stock_transaction();
 
-        // Read everything the audit line keeps before the rows are gone
-        $snapshot = $this->snapshot($receiving_id, true);
+            // Lock the receiving before any item rows, so two PCs cannot both take its stock back.
+            $receivings_table = $this->db->prefixTable('receivings');
+            $receiving        = $this->db->query('SELECT `receiving_id` FROM `' . $receivings_table . '` WHERE `receiving_id` = ? FOR UPDATE', [$receiving_id]);
 
-        if ($update_inventory) {
-            // TODO: defect, not all item deletions will be undone? get array with all the items involved in the sale to update the inventory tracking
-            $items = $this->get_receiving_items($receiving_id)->getResultArray();
-
-            $inventory     = model('Inventory');
-            $item_quantity = model(Item_quantity::class);
-
-            foreach ($items as $item) {
-                // Create query to update inventory tracking
-                $inv_data = [
-                    'trans_date'      => date('Y-m-d H:i:s'),
-                    'trans_items'     => $item['item_id'],
-                    'trans_user'      => $employee_id,
-                    'trans_comment'   => 'Deleting receiving ' . $receiving_id,
-                    'trans_location'  => $item['item_location'],
-                    'trans_inventory' => $item['quantity_purchased'] * (-$item['receiving_quantity']),
-                ];
-                // Update inventory
-                $inventory->insert($inv_data, false);
-
-                // Update quantities
-                $item_quantity->change_quantity($item['item_id'], $item['item_location'], $item['quantity_purchased'] * (-$item['receiving_quantity']));
+            if ($receiving === false) {
+                return $this->end_transaction(false);
             }
+
+            if ($receiving->getNumRows() === 0) {
+                return $this->end_transaction(true);
+            }
+
+            $lines_table = $this->db->prefixTable('receivings_items');
+            $lines_query = $this->db->query('SELECT * FROM `' . $lines_table . '` WHERE `receiving_id` = ? ORDER BY `item_id` ASC, `item_location` ASC, `line` ASC', [$receiving_id]);
+
+            if ($lines_query === false) {
+                return $this->end_transaction(false);
+            }
+
+            $items = $lines_query->getResultArray();
+
+            if ($update_inventory) {
+                $item         = model(Item::class);
+                $locked_items = $item->lock_items(array_column($items, 'item_id'));
+
+                if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                    return $this->end_transaction(false);
+                }
+            }
+
+            // Read everything the audit line keeps before the rows are gone; the locking reads above protect it.
+            $snapshot = $this->snapshot($receiving_id);
+
+            if ($update_inventory) {
+                // TODO: defect, not all item deletions will be undone? get array with all the items involved in the sale to update the inventory tracking
+                $inventory     = model('Inventory');
+                $item_quantity = model(Item_quantity::class);
+
+                foreach ($items as $item) {
+                    if (! isset($locked_items[(int) $item['item_id']])) {
+                        continue;
+                    }
+
+                    // Create query to update inventory tracking
+                    $inv_data = [
+                        'trans_date'      => date('Y-m-d H:i:s'),
+                        'trans_items'     => $item['item_id'],
+                        'trans_user'      => $employee_id,
+                        'trans_comment'   => 'Deleting receiving ' . $receiving_id,
+                        'trans_location'  => $item['item_location'],
+                        'trans_inventory' => $item['quantity_purchased'] * (-$item['receiving_quantity']),
+                    ];
+                    // Update inventory
+                    if ($inventory->insert($inv_data, false) === false) {
+                        return $this->end_transaction(false);
+                    }
+
+                    // Update quantities
+                    if (! $item_quantity->change_quantity($item['item_id'], $item['item_location'], $item['quantity_purchased'] * (-$item['receiving_quantity']))) {
+                        return $this->end_transaction(false);
+                    }
+                }
+            }
+
+            // Delete all items
+            $builder = $this->db->table('receivings_items');
+            $builder->delete(['receiving_id' => $receiving_id]);
+
+            // Delete sale itself
+            $builder = $this->db->table('receivings');
+            $builder->delete(['receiving_id' => $receiving_id]);
+
+            $audited = $snapshot === null || $this->write_audit('delete', $receiving_id, $employee_id, $snapshot, null);
+
+            // Execute transaction
+            return $this->end_transaction($audited);
+        } catch (Throwable $exception) {
+            log_message('error', 'Receiving delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        // Delete all items
-        $builder = $this->db->table('receivings_items');
-        $builder->delete(['receiving_id' => $receiving_id]);
-
-        // Delete sale itself
-        $builder = $this->db->table('receivings');
-        $builder->delete(['receiving_id' => $receiving_id]);
-
-        $audited = $snapshot === null || $this->write_audit('delete', $receiving_id, $employee_id, $snapshot, null);
-
-        // Execute transaction
-        return $this->end_transaction($audited);
     }
 
     /**

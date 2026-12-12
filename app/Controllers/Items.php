@@ -20,6 +20,7 @@ use Config\OSPOS;
 use Config\Services;
 use DateTimeImmutable;
 use ReflectionException;
+use Throwable;
 
 require_once 'Secure_Controller.php';
 
@@ -659,9 +660,6 @@ class Items extends Secure_Controller
         $cost_price        = lbp_to_dollar_string((string) $cost_lbp, $lbp_rate, $stored_item->cost_price ?? null, true, $currency_decimals);
         $unit_price        = lbp_to_dollar_string((string) $unit_lbp, $lbp_rate, $stored_item->unit_price ?? null, true, $currency_decimals);
 
-        $upload_data    = $this->upload_image();
-        $upload_success = empty($upload_data['error']);
-
         $reorder_level             = parse_quantity($this->request->getPost('reorder_level'));
         $qty_per_pack              = parse_quantity($this->request->getPost('qty_per_pack') ?? '');
         $use_destination_based_tax = (bool) $this->config['use_destination_based_tax'];
@@ -770,10 +768,6 @@ class Items extends Secure_Controller
             $item_data['tax_category_id'] = empty($this->request->getPost('tax_category_id')) ? null : (int) ($this->request->getPost('tax_category_id'));
         }
 
-        if (! empty($upload_data['orig_name']) && $upload_data['raw_name']) {
-            $item_data['pic_filename'] = $upload_data['raw_name'] . '.' . $upload_data['file_ext'];
-        }
-
         if ($item_data['item_number'] !== null && $item_data['item_number'] !== '') {
             $existing_item = $this->item->get_item_number_owner((string) $item_data['item_number'], (string) $item_id);
 
@@ -785,85 +779,203 @@ class Items extends Secure_Controller
             }
         }
 
-        $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
+        $employee_id     = $this->employee->get_logged_in_employee_info()->person_id;
+        $stock_locations = $this->stock_location->get_undeleted_all()->getResultArray();
+        usort($stock_locations, static fn (array $left, array $right): int => (int) $left['location_id'] <=> (int) $right['location_id']);
+        $posted_values = $this->request->getPost();
+        $db            = db_connect();
 
-        if ($this->item->save_value($item_data, $item_id)) {
+        try {
+            model(Item_quantity::class)->begin_stock_transaction();
+
+            // This must be the first read in the transaction so the item lock serializes every stock/cost writer.
+            $locked_items = $item_id === NEW_ENTRY ? [] : $this->item->lock_items([$item_id]);
+            if ($locked_items === false || ($item_id !== NEW_ENTRY && ! isset($locked_items[$item_id]))) {
+                $db->transRollback();
+                echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $name, 'id' => $item_id]);
+
+                return;
+            }
+
+            $locked_item    = $item_id === NEW_ENTRY ? null : $locked_items[$item_id];
+            $quantity_plan  = [];
+            $stock_warnings = [];
+            $decimals       = quantity_decimals();
+            $same_quantity  = static fn (float|int|string $left, float|int|string $right): bool => number_format((float) $left, $decimals, '.', '') === number_format((float) $right, $decimals, '.', '');
+
+            foreach ($stock_locations as $location) {
+                $location_id = (int) $location['location_id'];
+                $current     = $item_id === NEW_ENTRY ? (object) ['quantity' => 0] : $this->item_quantity->get_item_quantity_for_update($item_id, $location_id);
+
+                if ($current === false) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $name, 'id' => $item_id]);
+
+                    return;
+                }
+
+                $quantity_post = $posted_values['quantity_' . $location_id] ?? '0';
+                $updated       = parse_quantity((string) $quantity_post);
+                if (! is_numeric($updated)) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $name, 'id' => $item_id]);
+
+                    return;
+                }
+
+                $original_key = 'original_quantity_' . $location_id;
+                $has_original = array_key_exists($original_key, $posted_values);
+                $original     = $has_original ? parse_quantity((string) $posted_values[$original_key]) : 0;
+
+                if ($has_original && ! is_numeric($original)) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => lang('Items.stock_changed_reopen_form'), 'id' => $item_id]);
+
+                    return;
+                }
+
+                $current_quantity = (float) $current->quantity;
+                if ($item_id !== NEW_ENTRY && ! $has_original && ! $same_quantity($updated, $current_quantity)) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => lang('Items.stock_changed_reopen_form'), 'id' => $item_id]);
+
+                    return;
+                }
+
+                if ($item_id !== NEW_ENTRY && ! $has_original) {
+                    $original = $current_quantity;
+                }
+
+                if ($item_data['item_type'] === ITEM_TEMP) {
+                    $updated = 0;
+                    $delta   = 0 - $current_quantity;
+                } elseif ($same_quantity($updated, $original)) {
+                    $delta = 0;
+                } else {
+                    $delta = (float) $updated - (float) $original;
+                }
+
+                $quantity_plan[$location_id] = [
+                    'current' => $current_quantity,
+                    'delta'   => $delta,
+                    'new'     => $current_quantity + $delta,
+                ];
+
+                if ($has_original && $item_data['item_type'] !== ITEM_TEMP && ! $same_quantity($updated, $original) && ! $same_quantity($current_quantity, $original)) {
+                    $delta_label      = $delta > 0 ? '+' . to_quantity_decimals((string) $delta) : to_quantity_decimals((string) $delta);
+                    $stock_warnings[] = lang('Items.stock_changed_while_form_open', [
+                        $location['location_name'],
+                        $delta_label,
+                        to_quantity_decimals((string) ($current_quantity + $delta)),
+                    ]);
+                }
+            }
+
+            $cost_original_key = 'original_cost_price';
+            $has_cost_original = array_key_exists($cost_original_key, $posted_values);
+            $cost_original     = $has_cost_original ? parse_decimals((string) $posted_values[$cost_original_key]) : null;
+            if ($item_id !== NEW_ENTRY && $has_cost_original && ! is_numeric($cost_original)) {
+                $db->transRollback();
+                echo json_encode(['success' => false, 'message' => lang('Items.stock_changed_reopen_form'), 'id' => $item_id]);
+
+                return;
+            }
+
+            $current_cost   = $locked_item->cost_price ?? null;
+            $cost_unchanged = $item_id === NEW_ENTRY
+                ? $has_cost_original && round((float) $cost_lbp) === round((float) $cost_original)
+                : ($has_cost_original && round((float) $cost_lbp) === round((float) $cost_original));
+            $item_data['cost_price'] = $cost_unchanged && $current_cost !== null
+                ? (string) $current_cost
+                : lbp_to_dollar_string((string) $cost_lbp, $lbp_rate, $current_cost ?? ($stored_item->cost_price ?? null), true, $currency_decimals, $has_cost_original ? (int) round((float) $cost_original) : null);
+
+            $upload_data    = $this->upload_image();
+            $upload_success = empty($upload_data['error']);
+            if (! empty($upload_data['orig_name']) && $upload_data['raw_name']) {
+                $item_data['pic_filename'] = $upload_data['raw_name'] . '.' . $upload_data['file_ext'];
+            }
+
+            $saved = $this->item->save_value($item_data, $item_id);
+            if (! $saved) {
+                $db->transRollback();
+                $existing_item    = null;
+                $duplicate_number = $item_data['item_number'] ?? null;
+
+                if (($duplicate_number === null || $duplicate_number === '') && ($this->config['barcode_generate_if_empty'] ?? '0') == '1' && isset($item_data['item_id']) && (int) $item_data['item_id'] > 0) {
+                    $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
+                }
+
+                if ($duplicate_number !== null && $duplicate_number !== '') {
+                    $existing_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
+                }
+
+                $message = $existing_item === null
+                    ? lang('Items.error_adding_updating') . ' ' . $item_data['name']
+                    : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
+                echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
+
+                return;
+            }
+
             $success  = true;
-            $new_item = false;
+            $new_item = $item_id === NEW_ENTRY;
+            if ($new_item) {
+                $item_id   = $item_data['item_id'];
+                $new_locks = $this->item->lock_items([$item_id]);
+                if ($new_locks === false || ! isset($new_locks[$item_id])) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $item_data['name'], 'id' => NEW_ENTRY]);
 
-            if ($item_id === NEW_ENTRY) {
-                $item_id  = $item_data['item_id'];
-                $new_item = true;
+                    return;
+                }
             }
 
             if (! $use_destination_based_tax) {
                 $success &= $this->item_taxes->save_value($items_taxes_data, $item_id);
             }
 
-            // Save item quantity
-            $stock_locations = $this->stock_location->get_undeleted_all()->getResultArray();
-
-            foreach ($stock_locations as $location) {
-                $updated_quantity = parse_quantity($this->request->getPost('quantity_' . $location['location_id']));
-
-                if ($item_data['item_type'] === ITEM_TEMP) {
-                    $updated_quantity = 0;
+            foreach ($quantity_plan as $location_id => $plan) {
+                // A new item always gets its stock row, even at zero, because the Items list needs one.
+                if (! $new_item && $same_quantity($plan['delta'], 0)) {
+                    continue;
                 }
 
-                $location_detail = [
-                    'item_id'     => $item_id,
-                    'location_id' => $location['location_id'],
-                    'quantity'    => $updated_quantity,
+                if (! $this->item_quantity->change_quantity($item_id, (int) $location_id, $plan['delta'])) {
+                    $success = false;
+
+                    break;
+                }
+
+                $inv_data = [
+                    'trans_date'      => date('Y-m-d H:i:s'),
+                    'trans_items'     => $item_id,
+                    'trans_user'      => $employee_id,
+                    'trans_location'  => $location_id,
+                    'trans_comment'   => lang('Items.manually_editing_of_quantity'),
+                    'trans_inventory' => $plan['delta'],
                 ];
 
-                $item_quantity = $this->item_quantity->get_item_quantity($item_id, $location['location_id']);
-
-                if ($item_quantity->quantity !== $updated_quantity || $new_item) {
-                    $success &= $this->item_quantity->save_value($location_detail, $item_id, $location['location_id']);
-
-                    $inv_data = [
-                        'trans_date'      => date('Y-m-d H:i:s'),
-                        'trans_items'     => $item_id,
-                        'trans_user'      => $employee_id,
-                        'trans_location'  => $location['location_id'],
-                        'trans_comment'   => lang('Items.manually_editing_of_quantity'),
-                        'trans_inventory' => $updated_quantity - $item_quantity->quantity,
-                    ];
-
-                    $success &= $this->inventory->insert($inv_data, false);
-                }
+                $success &= $this->inventory->insert($inv_data, false);
             }
+
             $this->saveItemAttributes($item_id);
 
-            if ($success && $upload_success) {
+            if ($success && $upload_success && $db->transComplete() && $db->transStatus()) {
                 $message = lang('Items.successful_' . ($new_item ? 'adding' : 'updating')) . ' ' . $item_data['name'];
+                if ($stock_warnings !== []) {
+                    $message .= ' ' . implode(' ', $stock_warnings);
+                }
 
                 echo json_encode(['success' => true, 'message' => $message, 'id' => $item_id]);
             } else {
+                $db->transRollback();
                 $message = $upload_success ? lang('Items.error_adding_updating') . ' ' . $item_data['name'] : strip_tags($upload_data['error']);
-
                 echo json_encode(['success' => false, 'message' => $message, 'id' => $item_id]);
             }
-        } else {
-            $existing_item    = null;
-            $duplicate_number = $item_data['item_number'] ?? null;
-
-            if (($duplicate_number === null || $duplicate_number === '')
-                && ($this->config['barcode_generate_if_empty'] ?? '0') == '1'
-                && isset($item_data['item_id'])
-                && (int) $item_data['item_id'] > 0) {
-                $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
-            }
-
-            if ($duplicate_number !== null && $duplicate_number !== '') {
-                $existing_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
-            }
-
-            $message = $existing_item === null
-                ? lang('Items.error_adding_updating') . ' ' . $item_data['name']
-                : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
-
-            echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
+        } catch (Throwable $exception) {
+            log_message('error', 'Item save failed: ' . $exception->getMessage());
+            $db->transRollback();
+            echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $name, 'id' => $item_id]);
         }
     }
 
@@ -1177,37 +1289,45 @@ class Items extends Secure_Controller
      */
     public function postSaveInventory($item_id = NEW_ENTRY): void
     {
-        $employee_id   = $this->employee->get_logged_in_employee_info()->person_id;
-        $cur_item_info = $this->item->get_info($item_id);
-        $location_id   = $this->request->getPost('stock_location');
-        $new_quantity  = $this->request->getPost('newquantity');
-        $inv_data      = [
-            'trans_date'      => date('Y-m-d H:i:s'),
-            'trans_items'     => $item_id,
-            'trans_user'      => $employee_id,
-            'trans_location'  => $location_id,
-            'trans_comment'   => $this->request->getPost('trans_comment'),
-            'trans_inventory' => parse_quantity($new_quantity),
-        ];
+        $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
+        $location_id = (int) $this->request->getPost('stock_location');
+        $change      = parse_quantity((string) $this->request->getPost('newquantity'));
+        $db          = db_connect();
 
-        $this->inventory->insert($inv_data, false);
+        try {
+            model(Item_quantity::class)->begin_stock_transaction();
+            $locked_items = $this->item->lock_items([(int) $item_id]);
+            if ($locked_items === false || ! isset($locked_items[(int) $item_id]) || ! is_numeric($change)) {
+                $db->transRollback();
+                echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating'), 'id' => NEW_ENTRY]);
 
-        // Update stock quantity
-        $item_quantity      = $this->item_quantity->get_item_quantity($item_id, $location_id);
-        $item_quantity_data = [
-            'item_id'     => $item_id,
-            'location_id' => $location_id,
-            'quantity'    => $item_quantity->quantity + parse_quantity($this->request->getPost('newquantity')),
-        ];
+                return;
+            }
 
-        if ($this->item_quantity->save_value($item_quantity_data, $item_id, $location_id)) {
-            $message = lang('Items.successful_updating') . " {$cur_item_info->name}";
+            $inv_data = [
+                'trans_date'      => date('Y-m-d H:i:s'),
+                'trans_items'     => $item_id,
+                'trans_user'      => $employee_id,
+                'trans_location'  => $location_id,
+                'trans_comment'   => $this->request->getPost('trans_comment'),
+                'trans_inventory' => $change,
+            ];
 
-            echo json_encode(['success' => true, 'message' => $message, 'id' => $item_id]);
-        } else {
-            $message = lang('Items.error_adding_updating') . " {$cur_item_info->name}";
+            $success = $this->inventory->insert($inv_data, false) !== false
+                && $this->item_quantity->change_quantity((int) $item_id, $location_id, $change);
 
-            echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
+            if ($success && $db->transComplete() && $db->transStatus()) {
+                $message = lang('Items.successful_updating') . ' ' . $locked_items[(int) $item_id]->name;
+                echo json_encode(['success' => true, 'message' => $message, 'id' => $item_id]);
+            } else {
+                $db->transRollback();
+                $message = lang('Items.error_adding_updating') . ' ' . $locked_items[(int) $item_id]->name;
+                echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
+            }
+        } catch (Throwable $exception) {
+            log_message('error', 'Stock adjustment failed: ' . $exception->getMessage());
+            $db->transRollback();
+            echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating'), 'id' => NEW_ENTRY]);
         }
     }
 
@@ -1345,124 +1465,153 @@ class Items extends Secure_Controller
                     }
                 }
                 $db = db_connect();
-                $db->transBegin();    // TODO: This section needs to be reworked so that the data array is being created then passed to the Item model because $db doesn't exist in the controller without being instantiated, but database operations should be restricted to the model
 
-                foreach ($csv_rows as $key => $row) {
-                    $is_failed_row      = false;
-                    $duplicate_item     = null;
-                    $row_error          = null;
-                    $validated_tax_data = null;
-                    $item_id            = (int) $row['Id'];
-                    $is_update          = ($item_id > 0);
-                    $item_data          = [
-                        'item_id'       => $item_id,
-                        'name'          => $row['Item Name'],
-                        'description'   => $row['Description'],
-                        'category'      => $row['Category'],
-                        'cost_price'    => $row['Cost Price'],
-                        'unit_price'    => $row['Unit Price'],
-                        'reorder_level' => $row['Reorder Level'],
-                        'deleted'       => false,
-                        'hsn_code'      => $row['HSN'],
-                        'pic_filename'  => $row['Image'],
-                    ];
+                try {
+                    model(Item_quantity::class)->begin_stock_transaction();    // TODO: This section needs to be reworked so that the data array is being created then passed to the Item model because $db doesn't exist in the controller without being instantiated, but database operations should be restricted to the model
 
-                    $stock_tax_data = self::getCsvStockAndTaxData(
-                        $row,
-                        (bool) ($this->config['use_destination_based_tax'] ?? false),
-                    );
+                    $csv_item_ids = array_values(array_unique(array_filter(array_map(
+                        static fn (array $csv_row): int => (int) ($csv_row['Id'] ?? 0),
+                        $csv_rows,
+                    ), static fn (int $csv_item_id): bool => $csv_item_id > 0)));
+                    $locked_csv_items = $this->item->lock_items($csv_item_ids);
 
-                    if (isset($stock_tax_data['error'])) {
-                        $row_error     = $stock_tax_data['error'];
-                        $is_failed_row = true;
-                    } else {
-                        $validated_tax_data = $stock_tax_data['taxes'] ?? null;
-                        unset($stock_tax_data['taxes']);
-                        $item_data = array_merge($item_data, $stock_tax_data);
+                    if ($locked_csv_items === false) {
+                        $db->transRollback();
+                        echo json_encode(['success' => false, 'message' => lang('Items.csv_import_failed')]);
+
+                        return;
                     }
 
-                    if (! empty($row['supplier ID'])) {
-                        $item_data['supplier_id'] = $this->supplier->exists($row['Supplier ID']) ? $row['Supplier ID'] : null;
-                    }
+                    foreach ($csv_rows as $key => $row) {
+                        $is_failed_row      = false;
+                        $duplicate_item     = null;
+                        $row_error          = null;
+                        $validated_tax_data = null;
+                        $item_id            = (int) $row['Id'];
+                        $is_update          = ($item_id > 0);
+                        $item_data          = [
+                            'item_id'       => $item_id,
+                            'name'          => $row['Item Name'],
+                            'description'   => $row['Description'],
+                            'category'      => $row['Category'],
+                            'cost_price'    => $row['Cost Price'],
+                            'unit_price'    => $row['Unit Price'],
+                            'reorder_level' => $row['Reorder Level'],
+                            'deleted'       => false,
+                            'hsn_code'      => $row['HSN'],
+                            'pic_filename'  => $row['Image'],
+                        ];
 
-                    if ($is_update) {
-                        $item_data['allow_alt_description'] = empty($row['Allow Alt Description']) ? null : $row['Allow Alt Description'];
-                        $item_data['is_serialized']         = empty($row['Item has Serial Number']) ? null : $row['Item has Serial Number'];
-                    } else {
-                        $item_data['allow_alt_description'] = empty($row['Allow Alt Description']) ? '0' : '1';
-                        $item_data['is_serialized']         = empty($row['Item has Serial Number']) ? '0' : '1';
-                    }
+                        $stock_tax_data = self::getCsvStockAndTaxData(
+                            $row,
+                            (bool) ($this->config['use_destination_based_tax'] ?? false),
+                        );
 
-                    if ($row['Barcode'] !== null && $row['Barcode'] !== '' && ! $is_update) {
-                        $item_data['item_number'] = $row['Barcode'];
-                        $duplicate_item           = $this->item->get_item_number_owner($item_data['item_number']);
-                        $is_failed_row            = $is_failed_row || $duplicate_item !== null;
-                    }
+                        if (isset($stock_tax_data['error'])) {
+                            $row_error     = $stock_tax_data['error'];
+                            $is_failed_row = true;
+                        } else {
+                            $validated_tax_data = $stock_tax_data['taxes'] ?? null;
+                            unset($stock_tax_data['taxes']);
+                            $item_data = array_merge($item_data, $stock_tax_data);
+                        }
 
-                    if (! $is_failed_row) {
-                        $row_error     = self::getCsvRowValidationError($item_data, $is_update);
-                        $is_failed_row = $row_error !== null;
-                    }
-
-                    if (! $is_failed_row) {
-                        $is_failed_row = $this->data_error_check($row, $item_data, $allowed_stock_locations, $attribute_definition_names, $attribute_data);
-                    }
-
-                    // Remove false, null, '' and empty strings but keep 0
-                    $item_data = array_filter($item_data, static fn ($value) => $value !== null && strlen($value));
-
-                    if (! $is_failed_row && $this->item->save_value($item_data, $item_id)) {
-                        $this->save_tax_data($row, $item_data, $validated_tax_data);
-                        $this->save_inventory_quantities($row, $item_data, $allowed_stock_locations, $employee_id);
-                        $is_failed_row = $this->save_attribute_data($row, $item_data, $attribute_data);    // TODO: $is_failed_row never gets used after this.
+                        if (! empty($row['supplier ID'])) {
+                            $item_data['supplier_id'] = $this->supplier->exists($row['Supplier ID']) ? $row['Supplier ID'] : null;
+                        }
 
                         if ($is_update) {
-                            $item_data = array_merge($item_data, get_object_vars($this->item->get_info_by_id_or_number($item_id)));
+                            $item_data['allow_alt_description'] = empty($row['Allow Alt Description']) ? null : $row['Allow Alt Description'];
+                            $item_data['is_serialized']         = empty($row['Item has Serial Number']) ? null : $row['Item has Serial Number'];
+                        } else {
+                            $item_data['allow_alt_description'] = empty($row['Allow Alt Description']) ? '0' : '1';
+                            $item_data['is_serialized']         = empty($row['Item has Serial Number']) ? '0' : '1';
                         }
+
+                        if ($row['Barcode'] !== null && $row['Barcode'] !== '' && ! $is_update) {
+                            $item_data['item_number'] = $row['Barcode'];
+                            $duplicate_item           = $this->item->get_item_number_owner($item_data['item_number']);
+                            $is_failed_row            = $is_failed_row || $duplicate_item !== null;
+                        }
+
+                        if (! $is_failed_row) {
+                            $row_error     = self::getCsvRowValidationError($item_data, $is_update);
+                            $is_failed_row = $row_error !== null;
+                        }
+
+                        if (! $is_failed_row) {
+                            $is_failed_row = $this->data_error_check($row, $item_data, $allowed_stock_locations, $attribute_definition_names, $attribute_data);
+                        }
+
+                        // Remove false, null, '' and empty strings but keep 0
+                        $item_data = array_filter($item_data, static fn ($value) => $value !== null && strlen($value));
+
+                        if (! $is_failed_row && $this->item->save_value($item_data, $item_id)) {
+                            $this->save_tax_data($row, $item_data, $validated_tax_data);
+                            $this->save_inventory_quantities($row, $item_data, $allowed_stock_locations, $employee_id);
+                            $is_failed_row = $this->save_attribute_data($row, $item_data, $attribute_data);    // TODO: $is_failed_row never gets used after this.
+
+                            if ($is_update) {
+                                $item_data = array_merge($item_data, get_object_vars($this->item->get_info_by_id_or_number($item_id)));
+                            }
+                        } else {
+                            $duplicate_number = $item_data['item_number'] ?? null;
+
+                            if (($duplicate_number === null || $duplicate_number === '')
+                                && ($this->config['barcode_generate_if_empty'] ?? '0') == '1'
+                                && isset($item_data['item_id'])
+                                && (int) $item_data['item_id'] > 0) {
+                                $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
+                                $duplicate_item   = $this->item->get_item_number_owner($duplicate_number, (string) $item_id);
+                            }
+
+                            $failed_row        = $key + 2;
+                            $failCodes[]       = $failed_row;
+                            $failure_details[] = $row_error !== null
+                                ? "{$failed_row}: {$row_error}"
+                                : ($duplicate_item === null
+                                    ? (string) $failed_row
+                                    : lang('Items.csv_import_barcode_duplicate', [
+                                        $failed_row,
+                                        $duplicate_number,
+                                        $duplicate_item->name,
+                                        $duplicate_item->item_id,
+                                    ]));
+                            log_message('error', "CSV Item import failed on line {$failed_row}. This item was not imported.");
+                        }
+
+                        unset($csv_rows[$key]);
+                    }
+
+                    $csv_rows = null;
+
+                    if (count($failCodes) > 0) {
+                        $message = lang('Items.csv_import_partially_failed', [count($failCodes), implode(', ', $failCodes)]);
+
+                        if ($failure_details !== []) {
+                            $message .= ' ' . implode(' ', $failure_details);
+                        }
+
+                        $db->transRollback();
+                        echo json_encode(['success' => false, 'message' => $message]);
                     } else {
-                        $duplicate_number = $item_data['item_number'] ?? null;
+                        if ($db->transStatus() && $db->transCommit()) {
+                            echo json_encode(['success' => true, 'message' => lang('Items.csv_import_success')]);
+                        } else {
+                            if ($db->transDepth > 0) {
+                                $db->transRollback();
+                            }
 
-                        if (($duplicate_number === null || $duplicate_number === '')
-                            && ($this->config['barcode_generate_if_empty'] ?? '0') == '1'
-                            && isset($item_data['item_id'])
-                            && (int) $item_data['item_id'] > 0) {
-                            $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
-                            $duplicate_item   = $this->item->get_item_number_owner($duplicate_number, (string) $item_id);
+                            echo json_encode(['success' => false, 'message' => lang('Items.csv_import_failed')]);
                         }
-
-                        $failed_row        = $key + 2;
-                        $failCodes[]       = $failed_row;
-                        $failure_details[] = $row_error !== null
-                            ? "{$failed_row}: {$row_error}"
-                            : ($duplicate_item === null
-                                ? (string) $failed_row
-                                : lang('Items.csv_import_barcode_duplicate', [
-                                    $failed_row,
-                                    $duplicate_number,
-                                    $duplicate_item->name,
-                                    $duplicate_item->item_id,
-                                ]));
-                        log_message('error', "CSV Item import failed on line {$failed_row}. This item was not imported.");
+                    }
+                } catch (Throwable $exception) {
+                    log_message('error', 'CSV import failed: ' . $exception->getMessage());
+                    if ($db->transDepth > 0) {
+                        $db->transRollback();
                     }
 
-                    unset($csv_rows[$key]);
-                }
-
-                $csv_rows = null;
-
-                if (count($failCodes) > 0) {
-                    $message = lang('Items.csv_import_partially_failed', [count($failCodes), implode(', ', $failCodes)]);
-
-                    if ($failure_details !== []) {
-                        $message .= ' ' . implode(' ', $failure_details);
-                    }
-
-                    $db->transRollback();
-                    echo json_encode(['success' => false, 'message' => $message]);
-                } else {
-                    $db->transCommit();
-
-                    echo json_encode(['success' => true, 'message' => lang('Items.csv_import_success')]);
+                    echo json_encode(['success' => false, 'message' => lang('Items.csv_import_failed')]);
                 }
             } else {
                 echo json_encode(['success' => false, 'message' => lang('Items.csv_import_nodata_wrongformat')]);

@@ -613,7 +613,10 @@ class Receivings extends Secure_Controller
 
         echo view('receivings/receipt', $data);
 
-        $this->receiving_lib->clear_all();
+        // A receiving that was not saved stays in the cart, so it can be finished again.
+        if (! isset($data['error_message'])) {
+            $this->receiving_lib->clear_all();
+        }
     }
 
     /**

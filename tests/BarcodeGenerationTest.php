@@ -517,6 +517,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assignProperty($controller, 'request', $request);
         $this->assignProperty($controller, 'employee', $employee);
         $this->assignProperty($controller, 'item', $item);
+        $this->assignProperty($controller, 'stock_location', model(Stock_location::class));
         $this->assignProperty($controller, 'config', [
             'currency_decimals'         => '2',
             'currency_symbol'           => '$',

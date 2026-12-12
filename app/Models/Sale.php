@@ -8,6 +8,7 @@ use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
 use ReflectionException;
+use Throwable;
 
 /**
  * Sale class
@@ -552,10 +553,6 @@ class Sale extends Model
 
         $item_quantity = model(Item_quantity::class);
 
-        if ($sale_id != NEW_ENTRY) {
-            $this->clear_suspended_sale_detail($sale_id);
-        }
-
         if (count($items) == 0) {    // TODO: ===
             return -1;    // TODO: Replace -1 with a constant
         }
@@ -577,132 +574,150 @@ class Sale extends Model
             'sale_discount_type' => $sale_discount_type,
         ];
 
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
+        try {
+            // Run these queries as a transaction, we want to make sure we do all or nothing
+            $item_quantity->begin_stock_transaction();
 
-        if ($sale_id == NEW_ENTRY) {
-            $builder = $this->db->table('sales');
-            $builder->insert($sales_data);
-            $sale_id = $this->db->insertID();
-        } else {
-            $builder = $this->db->table('sales');
-            $builder->where('sale_id', $sale_id);
-            $builder->update($sales_data);
-        }
-
-        $total_amount      = 0;
-        $total_amount_used = 0;
-
-        foreach ($payments as $payment_id => $payment) {
-            if (! empty(strstr($payment['payment_type'], lang('Sales.giftcard')))) {
-                // We have a gift card, and we have to deduct the used value from the total value of the card.
-                $splitpayment       = explode(':', $payment['payment_type']);    // TODO: this variable doesn't follow our naming conventions.  Probably should be refactored to split_payment.
-                $cur_giftcard_value = $giftcard->get_giftcard_value($splitpayment[1]);    // TODO: this should be refactored to $current_giftcard_value
-                $giftcard->update_giftcard_value($splitpayment[1], $cur_giftcard_value - $payment['payment_amount']);
-            } elseif (! empty(strstr($payment['payment_type'], lang('Sales.rewards')))) {
-                $cur_rewards_value = $customer->get_info($customer_id)->points;
-                $customer->update_reward_points_value($customer_id, $cur_rewards_value - $payment['payment_amount']);
-                $total_amount_used = (float) $total_amount_used + (float) ($payment['payment_amount']);
+            if ($sale_id != NEW_ENTRY) {
+                // The same order as delete(): the sale first, then its items.
+                $this->db->query('SELECT `sale_id` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ? FOR UPDATE', [$sale_id]);
             }
 
-            $sales_payments_data = [
-                'sale_id'         => $sale_id,
-                'payment_type'    => $payment['payment_type'],
-                'payment_amount'  => $payment['payment_amount'],
-                'cash_refund'     => $payment['cash_refund'],
-                'cash_adjustment' => $payment['cash_adjustment'],
-                'employee_id'     => $employee_id,
-            ];
+            // Lock every item before the sales_items foreign keys acquire shared locks.
+            $locked_items = $item->lock_items(array_column($items, 'item_id'));
+            if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                $this->db->transRollback();
 
-            $builder = $this->db->table('sales_payments');
-            $builder->insert($sales_payments_data);
-
-            $total_amount = (float) $total_amount + (float) ($payment['payment_amount']) - (float) ($payment['cash_refund']);
-        }
-
-        $this->save_customer_rewards($customer_id, $sale_id, $total_amount, $total_amount_used);
-
-        $customer = $customer->get_info($customer_id);
-
-        foreach ($items as $line => $item_data) {
-            $cur_item_info = $item->get_info($item_data['item_id']);
-
-            if ($item_data['price'] == 0.00) {
-                $item_data['discount'] = 0.00;
+                return -1;
             }
 
-            $sales_items_data = [
-                'sale_id'             => $sale_id,
-                'item_id'             => $item_data['item_id'],
-                'line'                => $item_data['line'],
-                'description'         => character_limiter($item_data['description'], 255),
-                'serialnumber'        => character_limiter($item_data['serialnumber'], 30),
-                'quantity_purchased'  => $item_data['quantity'],
-                'discount'            => $item_data['discount'],
-                'discount_type'       => $item_data['discount_type'],
-                'sale_discount_share' => $item_data['sale_discount_share'] ?? '0.00',
-                'item_cost_price'     => $item_data['cost_price'],
-                'item_unit_price'     => $item_data['price'],
-                'item_location'       => $item_data['item_location'],
-                'print_option'        => $item_data['print_option'],
-            ];
+            if ($sale_id != NEW_ENTRY) {
+                $this->clear_suspended_sale_detail($sale_id);
+            }
 
-            $builder = $this->db->table('sales_items');
-            $builder->insert($sales_items_data);
+            if ($sale_id == NEW_ENTRY) {
+                $builder = $this->db->table('sales');
+                $builder->insert($sales_data);
+                $sale_id = $this->db->insertID();
+            } else {
+                $builder = $this->db->table('sales');
+                $builder->where('sale_id', $sale_id);
+                $builder->update($sales_data);
+            }
 
-            if ($cur_item_info->stock_type == HAS_STOCK && $sale_status == COMPLETED) {    // TODO: === ?
-                // Update stock quantity if item type is a standard stock item and the sale is a standard sale
-                $item_quantity_data = $item_quantity->get_item_quantity($item_data['item_id'], $item_data['item_location']);
+            $total_amount      = 0;
+            $total_amount_used = 0;
 
-                $item_quantity->save_value(
-                    [
-                        'quantity'    => $item_quantity_data->quantity - $item_data['quantity'],
-                        'item_id'     => $item_data['item_id'],
-                        'location_id' => $item_data['item_location'],
-                    ],
-                    $item_data['item_id'],
-                    $item_data['item_location'],
-                );
-
-                // If an items was deleted but later returned it's restored with this rule
-                if ($item_data['quantity'] < 0) {
-                    $item->undelete($item_data['item_id']);
+            foreach ($payments as $payment_id => $payment) {
+                if (! empty(strstr($payment['payment_type'], lang('Sales.giftcard')))) {
+                    // We have a gift card, and we have to deduct the used value from the total value of the card.
+                    $splitpayment       = explode(':', $payment['payment_type']);    // TODO: this variable doesn't follow our naming conventions.  Probably should be refactored to split_payment.
+                    $cur_giftcard_value = $giftcard->get_giftcard_value($splitpayment[1]);    // TODO: this should be refactored to $current_giftcard_value
+                    $giftcard->update_giftcard_value($splitpayment[1], $cur_giftcard_value - $payment['payment_amount']);
+                } elseif (! empty(strstr($payment['payment_type'], lang('Sales.rewards')))) {
+                    $cur_rewards_value = $customer->get_info($customer_id)->points;
+                    $customer->update_reward_points_value($customer_id, $cur_rewards_value - $payment['payment_amount']);
+                    $total_amount_used = (float) $total_amount_used + (float) ($payment['payment_amount']);
                 }
 
-                // Inventory Count Details
-                $sale_remarks = 'POS ' . $sale_id;    // TODO: Use string interpolation here.
-                $inv_data     = [
-                    'trans_date'      => date('Y-m-d H:i:s'),
-                    'trans_items'     => $item_data['item_id'],
-                    'trans_user'      => $employee_id,
-                    'trans_location'  => $item_data['item_location'],
-                    'trans_comment'   => $sale_remarks,
-                    'trans_inventory' => -$item_data['quantity'],
+                $sales_payments_data = [
+                    'sale_id'         => $sale_id,
+                    'payment_type'    => $payment['payment_type'],
+                    'payment_amount'  => $payment['payment_amount'],
+                    'cash_refund'     => $payment['cash_refund'],
+                    'cash_adjustment' => $payment['cash_adjustment'],
+                    'employee_id'     => $employee_id,
                 ];
 
-                $inventory->insert($inv_data, false);
+                $builder = $this->db->table('sales_payments');
+                $builder->insert($sales_payments_data);
+
+                $total_amount = (float) $total_amount + (float) ($payment['payment_amount']) - (float) ($payment['cash_refund']);
             }
 
-            $attribute->copy_attribute_links($item_data['item_id'], 'sale_id', $sale_id);
-        }
+            $this->save_customer_rewards($customer_id, $sale_id, $total_amount, $total_amount_used);
 
-        if ($customer_id == NEW_ENTRY || $customer->taxable) {
-            $this->save_sales_tax($sale_id, $sales_taxes[0]);
-            $this->save_sales_items_taxes($sale_id, $sales_taxes[1]);
-        }
+            $customer = $customer->get_info($customer_id);
 
-        if ($config['dinner_table_enable']) {
-            $dinner_table = model(Dinner_table::class);
-            if ($sale_status == COMPLETED) {    // TODO: === ?
-                $dinner_table->release($dinner_table_id);
-            } else {
-                $dinner_table->occupy($dinner_table_id);
+            foreach ($items as $line => $item_data) {
+                $cur_item_info = $locked_items[(int) $item_data['item_id']];
+
+                if ($item_data['price'] == 0.00) {
+                    $item_data['discount'] = 0.00;
+                }
+
+                $sales_items_data = [
+                    'sale_id'             => $sale_id,
+                    'item_id'             => $item_data['item_id'],
+                    'line'                => $item_data['line'],
+                    'description'         => character_limiter($item_data['description'], 255),
+                    'serialnumber'        => character_limiter($item_data['serialnumber'], 30),
+                    'quantity_purchased'  => $item_data['quantity'],
+                    'discount'            => $item_data['discount'],
+                    'discount_type'       => $item_data['discount_type'],
+                    'sale_discount_share' => $item_data['sale_discount_share'] ?? '0.00',
+                    'item_cost_price'     => $item_data['cost_price'],
+                    'item_unit_price'     => $item_data['price'],
+                    'item_location'       => $item_data['item_location'],
+                    'print_option'        => $item_data['print_option'],
+                ];
+
+                $builder = $this->db->table('sales_items');
+                $builder->insert($sales_items_data);
+
+                if ($cur_item_info->stock_type == HAS_STOCK && $sale_status == COMPLETED) {    // TODO: === ?
+                    // Update stock quantity if item type is a standard stock item and the sale is a standard sale
+                    if (! $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], -$item_data['quantity'])) {
+                        $this->db->transRollback();
+
+                        return -1;
+                    }
+
+                    // If an items was deleted but later returned it's restored with this rule
+                    if ($item_data['quantity'] < 0) {
+                        $item->undelete($item_data['item_id']);
+                    }
+
+                    // Inventory Count Details
+                    $sale_remarks = 'POS ' . $sale_id;    // TODO: Use string interpolation here.
+                    $inv_data     = [
+                        'trans_date'      => date('Y-m-d H:i:s'),
+                        'trans_items'     => $item_data['item_id'],
+                        'trans_user'      => $employee_id,
+                        'trans_location'  => $item_data['item_location'],
+                        'trans_comment'   => $sale_remarks,
+                        'trans_inventory' => -$item_data['quantity'],
+                    ];
+
+                    $inventory->insert($inv_data, false);
+                }
+
+                $attribute->copy_attribute_links($item_data['item_id'], 'sale_id', $sale_id);
             }
+
+            if ($customer_id == NEW_ENTRY || $customer->taxable) {
+                $this->save_sales_tax($sale_id, $sales_taxes[0]);
+                $this->save_sales_items_taxes($sale_id, $sales_taxes[1]);
+            }
+
+            if ($config['dinner_table_enable']) {
+                $dinner_table = model(Dinner_table::class);
+                if ($sale_status == COMPLETED) {    // TODO: === ?
+                    $dinner_table->release($dinner_table_id);
+                } else {
+                    $dinner_table->occupy($dinner_table_id);
+                }
+            }
+
+            $this->db->transComplete();
+
+            return $this->db->transStatus() ? $sale_id : -1;
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale save failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return -1;
         }
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus() ? $sale_id : -1;
     }
 
     /**
@@ -809,6 +824,8 @@ class Sale extends Model
     {
         $result = true;
 
+        sort($sale_ids, SORT_NUMERIC);
+
         foreach ($sale_ids as $sale_id) {
             $result &= $this->delete($sale_id, false, $update_inventory, $employee_id);
         }
@@ -840,48 +857,86 @@ class Sale extends Model
      */
     public function delete($sale_id = null, bool $purge = false, bool $update_inventory = true, $employee_id = null): bool
     {
-        // Start a transaction to assure data integrity
-        $this->db->transStart();
-
-        $sale_status = $this->get_sale_status($sale_id);
-
-        if ($update_inventory && $sale_status == COMPLETED) {
-            // Defect, not all item deletions will be undone?
-            // Get array with all the items involved in the sale to update the inventory tracking
-            $inventory     = model('Inventory');
-            $item          = model(Item::class);
+        try {
+            // Start a transaction to assure data integrity
             $item_quantity = model(Item_quantity::class);
+            $item_quantity->begin_stock_transaction();
 
-            $items = $this->get_sale_items($sale_id)->getResultArray();
+            // Lock the sale first so a concurrent delete cannot restore its stock twice.
+            $sales_table = $this->db->prefixTable('sales');
+            $sale        = $this->db->query('SELECT `sale_status` FROM `' . $sales_table . '` WHERE `sale_id` = ? FOR UPDATE', [$sale_id]);
 
-            foreach ($items as $item_data) {
-                $cur_item_info = $item->get_info($item_data['item_id']);
+            if ($sale === false || $sale->getNumRows() === 0) {
+                $this->db->transRollback();
 
-                if ($cur_item_info->stock_type == HAS_STOCK) {
-                    // Create query to update inventory tracking
-                    $inv_data = [
-                        'trans_date'      => date('Y-m-d H:i:s'),
-                        'trans_items'     => $item_data['item_id'],
-                        'trans_user'      => $employee_id,
-                        'trans_comment'   => 'Deleting sale ' . $sale_id,
-                        'trans_location'  => $item_data['item_location'],
-                        'trans_inventory' => $item_data['quantity_purchased'],
-                    ];
-                    // Update inventory
-                    $inventory->insert($inv_data, false);
+                return false;
+            }
 
-                    // Update quantities
-                    $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], $item_data['quantity_purchased']);
+            $sale_status = (int) $sale->getRow()->sale_status;
+
+            $sales_items_table = $this->db->prefixTable('sales_items');
+            $items_result      = $this->db->query('SELECT * FROM `' . $sales_items_table . '` WHERE `sale_id` = ? ORDER BY `item_id` ASC, `item_location` ASC, `line` ASC', [$sale_id]);
+
+            if ($items_result === false) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            $items = $items_result->getResultArray();
+            $item  = model(Item::class);
+
+            if ($update_inventory && $sale_status == COMPLETED) {
+                $locked_items = $item->lock_items(array_column($items, 'item_id'));
+
+                if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                    $this->db->transRollback();
+
+                    return false;
+                }
+
+                // Defect, not all item deletions will be undone?
+                // Get array with all the items involved in the sale to update the inventory tracking
+                $inventory = model('Inventory');
+
+                foreach ($items as $item_data) {
+                    $cur_item_info = $locked_items[(int) $item_data['item_id']];
+
+                    if ($cur_item_info->stock_type == HAS_STOCK) {
+                        // Create query to update inventory tracking
+                        $inv_data = [
+                            'trans_date'      => date('Y-m-d H:i:s'),
+                            'trans_items'     => $item_data['item_id'],
+                            'trans_user'      => $employee_id,
+                            'trans_comment'   => 'Deleting sale ' . $sale_id,
+                            'trans_location'  => $item_data['item_location'],
+                            'trans_inventory' => $item_data['quantity_purchased'],
+                        ];
+                        // Update inventory
+                        $inventory->insert($inv_data, false);
+
+                        // Update quantities
+                        if (! $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], $item_data['quantity_purchased'])) {
+                            $this->db->transRollback();
+
+                            return false;
+                        }
+                    }
                 }
             }
+
+            $this->update_sale_status($sale_id, CANCELED);
+
+            // Execute transaction
+            $this->db->transComplete();
+
+            return $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        $this->update_sale_status($sale_id, CANCELED);
-
-        // Execute transaction
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
     }
 
     /**

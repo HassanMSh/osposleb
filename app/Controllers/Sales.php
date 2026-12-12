@@ -1197,7 +1197,9 @@ class Sales extends Secure_Controller
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
 
                 if ($data['sale_id_num'] == NEW_ENTRY) {
-                    $data['error_message'] = lang('Sales.transaction_failed');
+                    // The cart is still in the session, so show the register again instead of an empty page.
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
                 } else {
                     $data['barcode'] = $this->barcode_lib->generate_receipt_barcode($data['sale_id']);
                     echo view('sales/' . $invoice_view, $data);
@@ -1282,7 +1284,9 @@ class Sales extends Secure_Controller
             $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
 
             if ($data['sale_id_num'] == NEW_ENTRY) {
-                $data['error_message'] = lang('Sales.transaction_failed');
+                // The cart is still in the session, so show the register again instead of an empty page.
+                $data['error'] = lang('Sales.transaction_failed');
+                $this->_reload($data);
             } else {
                 $data['barcode']          = $this->barcode_lib->generate_receipt_barcode($data['sale_id']);
                 $data['transaction_time'] = to_receipt_datetime($transaction_timestamp);

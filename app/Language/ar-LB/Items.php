@@ -142,7 +142,7 @@ return [
     'use_inventory_menu'                      => 'استخدام تحديث المخزن',
     'creation_date'                           => 'تاريخ الإنتاج',
     'expiry_date'                             => 'تاريخ انتهاء الصلاحية',
-    'reminder_date'                           => 'تاريخ التذكير قبل الانتهاء',
+    'reminder_date'                           => 'تذكير قبل',
     'show_in_quick_categories'                => 'إظهار ضمن الفئات السريعة',
     'item_date_invalid'                       => 'يرجى إدخال تاريخ صحيح في حقل {0}.',
 ];

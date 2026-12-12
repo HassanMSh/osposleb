@@ -18,11 +18,12 @@ final class LanguageCoverageTest extends CIUnitTestCase
 {
     /**
      * Keys that stay in Latin script because they are project names, domains,
-     * or brand names rather than translatable text.
+     * brand names, or words the owner chose to keep in English, such as VAT.
      */
     private const UNTRANSLATED_BY_DESIGN = [
         'Common.php::software_short',
         'Common.php::website',
+        'Receivings.php::vat_short',
     ];
 
     private const LANGUAGE_PATH = APPPATH . 'Language';

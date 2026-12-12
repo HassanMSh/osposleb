@@ -212,6 +212,18 @@ use App\Libraries\Till_layout;
             </div>
 
             <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.receiving_cost_includes_vat'), 'receiving_cost_includes_vat', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-1">
+                    <?= form_checkbox([
+                        'name'    => 'receiving_cost_includes_vat',
+                        'id'      => 'receiving_cost_includes_vat',
+                        'value'   => 'receiving_cost_includes_vat',
+                        'checked' => $config['receiving_cost_includes_vat'] ?? false,
+                    ]) ?>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
                 <?= form_label(lang('Config.lines_per_page'), 'lines_per_page', ['class' => 'control-label col-xs-2 required']) ?>
                 <div class="col-xs-2">
                     <?= form_input([

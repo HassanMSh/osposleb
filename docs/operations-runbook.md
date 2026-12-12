@@ -72,7 +72,7 @@ Each sales tile uses the Summary Sales report, including completed returns and s
 
 Today starts at midnight, this week starts Monday at midnight, and this month starts on the first day of the month.
 
-Drawer cash today is cash sale payments minus cash paid for receivings minus cash expenses, with no opening drawer amount.
+Drawer cash today is cash sale payments minus cash paid for receivings (including VAT) minus cash expenses, with no opening drawer amount.
 
 The drawer tile lists the three parts so you can check the result.
 

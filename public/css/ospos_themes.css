@@ -1516,4 +1516,10 @@ html[data-ospos-theme="earthy"] .kitchen-ticket {
     background-color: #ffffff;
     color: #222222;
 }
+
+html[data-ospos-theme="dark"] #receipt_wrapper .text-muted,
+html[data-ospos-theme="tech"] #receipt_wrapper .text-muted,
+html[data-ospos-theme="earthy"] #receipt_wrapper .text-muted {
+    color: #444444;
+}
 }

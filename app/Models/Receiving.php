@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\Receiving_lib;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
@@ -26,6 +27,7 @@ class Receiving extends Model
         'reference',
         'lbp_total',
         'lbp_exchange_rate',
+        'currency',
     ];
 
     /**
@@ -80,16 +82,18 @@ class Receiving extends Model
     }
 
     /**
-     * Saves a receiving, its dollar prices, and the rounded pound total and rate used at entry.
+     * Saves receiving lines, free units, VAT, currency, stock changes, and the paid unit cost.
+     * The pound total and exchange rate are stored as shown when the receiving was entered.
      *
      * @throws ReflectionException
      */
-    public function save_value(array $items, ?int $supplier_id, int $employee_id, string $comment, string $reference, ?string $payment_type, int $receiving_id = NEW_ENTRY, ?int $lbp_total = null, ?float $lbp_exchange_rate = null): int    // TODO: $receiving_id gets overwritten before it's evaluated. It doesn't make sense to pass this here.
+    public function save_value(array $items, ?int $supplier_id, int $employee_id, string $comment, string $reference, ?string $payment_type, int $receiving_id = NEW_ENTRY, ?int $lbp_total = null, ?float $lbp_exchange_rate = null, ?string $currency = null, bool $is_requisition = false): int    // TODO: $receiving_id gets overwritten before it's evaluated. It doesn't make sense to pass this here.
     {
         $attribute     = model(Attribute::class);
         $inventory     = model('Inventory');
         $item          = model(Item::class);
         $item_quantity = model(Item_quantity::class);
+        $receiving_lib = new Receiving_lib();
 
         if (count($items) == 0) {
             return -1;    // TODO: Replace -1 with a constant
@@ -104,6 +108,7 @@ class Receiving extends Model
             'reference'         => $reference,
             'lbp_total'         => $lbp_total,
             'lbp_exchange_rate' => $lbp_exchange_rate,
+            'currency'          => $currency,
         ];
 
         // Run these queries as a transaction, we want to make sure we do all or nothing
@@ -118,6 +123,17 @@ class Receiving extends Model
         foreach ($items as $line => $item_data) {
             $config        = config(OSPOS::class)->settings;
             $cur_item_info = $item->get_info($item_data['item_id']);
+            $amounts       = $receiving_lib->get_item_amounts(
+                (float) $item_data['quantity'],
+                (float) $item_data['price'],
+                (float) $item_data['discount'],
+                $item_data['discount_type'],
+                (float) $item_data['receiving_quantity'],
+                (float) ($item_data['free_quantity'] ?? 0),
+                (float) ($item_data['vat_rate'] ?? 0),
+            );
+            $net_amount = $amounts['net'];
+            $vat_amount = $amounts['vat'];
 
             $receivings_items_data = [
                 'receiving_id'       => $receiving_id,
@@ -132,15 +148,32 @@ class Receiving extends Model
                 'item_cost_price'    => $cur_item_info->cost_price,
                 'item_unit_price'    => $item_data['price'],
                 'item_location'      => $item_data['item_location'],
+                'free_quantity'      => $is_requisition ? 0 : ($item_data['free_quantity'] ?? 0),
+                'vat_rate'           => $is_requisition ? 0 : ($item_data['vat_rate'] ?? 0),
+                'vat_amount'         => $is_requisition ? 0 : $vat_amount,
             ];
 
             $builder->insert($receivings_items_data);
 
             $items_received = $item_data['receiving_quantity'] != 0 ? $item_data['quantity'] * $item_data['receiving_quantity'] : $item_data['quantity'];
 
-            // Update cost price, if changed AND is set in config as wanted
-            if ($cur_item_info->cost_price != $item_data['price'] && $config['receiving_calculate_average_price']) {
-                $item->change_cost_price($item_data['item_id'], $items_received, $item_data['price'], $cur_item_info->cost_price);
+            // Update cost price from the amount actually paid, spread over all received units.
+            $cost_amount = $net_amount;
+            if (! empty($config['receiving_cost_includes_vat'] ?? false)) {
+                $cost_amount = bcadd($cost_amount, $vat_amount, 8);
+            }
+            $all_units = (float) $item_data['quantity'] * (float) $item_data['receiving_quantity'];
+            if ((float) $item_data['receiving_quantity'] == 0) {
+                $all_units = (float) $item_data['quantity'];
+            }
+            $paid_unit_cost = $all_units == 0 ? 0 : (float) $cost_amount / $all_units;
+            // Costs below a hundredth of a cent would be written as 1.0E-5, which BCMath refuses.
+            $paid_unit_cost         = abs($paid_unit_cost) < 0.0001 ? 0.0 : round($paid_unit_cost, 8);
+            $rounded_paid_unit_cost = round($paid_unit_cost, 2, PHP_ROUND_HALF_UP);
+            $old_cost               = round((float) $cur_item_info->cost_price, 2, PHP_ROUND_HALF_UP);
+            // A discount larger than the line must not save a negative wholesale price.
+            if (! $is_requisition && $paid_unit_cost >= 0 && $old_cost != $rounded_paid_unit_cost && ! empty($config['receiving_calculate_average_price'] ?? false)) {
+                $item->change_cost_price($item_data['item_id'], $items_received, $paid_unit_cost, $cur_item_info->cost_price);
             }
 
             // Update stock quantity
@@ -263,7 +296,8 @@ class Receiving extends Model
     }
 
     /**
-     * Creates the report table with item rows and each receiving's saved pound total.
+     * Creates the report table with each line's net, VAT-inclusive total, and saved receiving currency.
+     * Profit remains based on net and each receiving's pound total is kept for the footer.
      */
     public function create_temp_table(array $inputs): void
     {
@@ -278,7 +312,10 @@ class Receiving extends Model
             $where = 'receivings_items.receiving_id = ' . $this->db->escape($inputs['receiving_id']);
         }
 
-        $builder = $this->db->table('receivings_items');
+        $builder    = $this->db->table('receivings_items');
+        $net_amount = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT
+            . ' THEN `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100'
+            . ' ELSE `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `discount` END';
         $builder->select([
             'MAX(DATE(`receiving_time`)) AS receiving_date',
             'MAX(`receiving_time`) AS receiving_time',
@@ -291,18 +328,22 @@ class Receiving extends Model
             'items.item_id AS item_id',
             'MAX(`' . $db_prefix . 'receivings`.`supplier_id`) AS supplier_id',
             'MAX(`' . $db_prefix . 'receivings`.`lbp_total`) AS lbp_total',
+            'MAX(`' . $db_prefix . 'receivings`.`currency`) AS currency',
             'MAX(`quantity_purchased`) AS quantity_purchased',
             'MAX(`' . $db_prefix . 'receivings_items`.`receiving_quantity`) AS item_receiving_quantity',
             'MAX(`item_cost_price`) AS item_cost_price',
             'MAX(`item_unit_price`) AS item_unit_price',
             'MAX(`discount`) AS discount',
             'MAX(`discount_type`) AS discount_type',
+            'MAX(`free_quantity`) AS free_quantity',
+            'MAX(`vat_rate`) AS vat_rate',
             'receivings_items.line AS line',
             'MAX(`serialnumber`) AS serialnumber',
             'MAX(`' . $db_prefix . 'receivings_items`.`description`) AS description',
-            'MAX(CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT . ' THEN `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100 ELSE `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `discount` END) AS subtotal',
-            'MAX(CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT . ' THEN `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100 ELSE `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `discount` END) AS total',
-            'MAX((CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT . ' THEN `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100 ELSE `item_unit_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - discount END) - (`item_cost_price` * `quantity_purchased`)) AS profit',
+            'MAX(' . $net_amount . ') AS subtotal',
+            'MAX((' . $net_amount . ') + `vat_amount`) AS total',
+            'MAX(`vat_amount`) AS vat_amount',
+            'MAX((' . $net_amount . ') - (`item_cost_price` * `quantity_purchased`)) AS profit',
             'MAX(`item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ) AS cost',
         ]);
         $builder->join('receivings', 'receivings_items.receiving_id = receivings.receiving_id', 'inner');

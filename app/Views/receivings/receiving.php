@@ -18,6 +18,9 @@
  * @var array      $lbp_totals
  * @var int|null   $lbp_total
  * @var float|null $lbp_rate
+ * @var string     $currency
+ * @var float      $subtotal
+ * @var float      $vat_total
  */
 ?>
 
@@ -51,6 +54,15 @@ if (isset($success)) {
             <li class="pull-left">
                 <?= form_dropdown('mode', $modes, $mode, ['onchange' => "$('#mode_form').submit();", 'class' => 'selectpicker show-menu-arrow', 'data-style' => 'btn-default btn-sm', 'data-width' => 'fit']) ?>
             </li>
+
+            <?php if ($mode != 'requisition') { ?>
+                <li class="pull-left">
+                    <label for="receiving_currency" class="control-label"><?= lang('Receivings.currency') ?></label>
+                </li>
+                <li class="pull-left">
+                    <?= form_dropdown('currency', ['USD' => 'USD', 'LBP' => 'LBP'], $currency, ['id' => 'receiving_currency', 'class' => 'selectpicker show-menu-arrow', 'data-style' => 'btn-default btn-sm', 'data-width' => 'fit']) ?>
+                </li>
+            <?php } ?>
 
             <?php if ($show_stock_locations) { ?>
                 <li class="pull-left">
@@ -115,17 +127,19 @@ if (isset($success)) {
 
     <!-- Receiving Items List -->
 
+    <?php $column_count = $mode == 'requisition' ? 9 : 10; ?>
     <table class="sales_table_100" id="register">
         <thead>
             <tr>
                 <th style="width: 5%;"><?= lang('Common.delete') ?></th>
-                <th style="width: 15%;"><?= lang('Sales.item_number') ?></th>
-                <th style="width: 23%;"><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
-                <th style="width: 10%;"><?= lang('Receivings.cost_lbp') ?></th>
+                <th style="width: 11%;"><?= lang('Sales.item_number') ?></th>
+                <th style="width: 19%;"><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
+                <th style="width: 10%;"><?= lang($currency == 'LBP' ? 'Receivings.cost_lbp' : 'Receivings.cost') ?></th>
                 <th style="width: 8%;"><?= lang(ucfirst($controller_name) . '.quantity') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.ship_pack') ?></th>
                 <th style="width: 14%;"><?= lang(ucfirst($controller_name) . '.discount') ?></th>
-                <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.total') ?></th>
+                <?php if ($mode != 'requisition') { ?><th style="width: 8%;"><?= lang('Receivings.free') ?></th><?php } ?>
+                <th style="width: 14%;"><?= lang(ucfirst($controller_name) . '.total') ?></th>
                 <th style="width: 5%;"><?= lang(ucfirst($controller_name) . '.update') ?></th>
             </tr>
         </thead>
@@ -133,14 +147,14 @@ if (isset($success)) {
         <tbody id="cart_contents">
             <?php if (count($cart) == 0) { ?>
                 <tr>
-                    <td colspan="9">
+                    <td colspan="<?= $column_count ?>">
                         <div class="alert alert-dismissible alert-info"><?= lang('Sales.no_items_in_cart') ?></div>
                     </td>
                 </tr>
                 <?php
             } else {
                 foreach (array_reverse($cart, true) as $line => $item) {
-                    $lbp_line = $lbp_totals['lines'][$line] ?? ['price_lbp' => 0, 'total_lbp' => 0];
+                    $lbp_line = $lbp_totals['lines'][$line] ?? ['price_lbp' => 0, 'discount_lbp' => 0, 'subtotal_lbp' => 0, 'vat_lbp' => 0, 'total_lbp' => 0];
                     ?>
 
                     <?= form_open("{$controller_name}/editItem/{$line}", [
@@ -149,6 +163,7 @@ if (isset($success)) {
                         'data-line'    => (string) $line,
                         'data-item-id' => (string) $item['item_id'],
                     ]) ?>
+                    <?= form_input(['type' => 'hidden', 'name' => 'currency', 'value' => $currency, 'form' => "cart_{$line}"]) ?>
 
                     <tr>
                         <td><?= anchor("{$controller_name}/deleteItem/{$line}", '<span class="glyphicon glyphicon-trash"></span>') ?></td>
@@ -164,18 +179,18 @@ if (isset($success)) {
                                 <?= form_input([
                                     'name'    => 'price',
                                     'class'   => 'form-control input-sm',
-                                    'value'   => format_lbp_input($lbp_line['price_lbp']),
+                                    'value'   => $currency == 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']),
                                     'dir'     => 'ltr',
                                     'onClick' => 'this.select();',
                                     'form'    => "cart_{$line}",
                                 ]) ?>
-                                <?php if ($lbp_rate !== null) { ?><small class="text-muted" dir="ltr"><?= to_currency($item['price']) ?></small><?php } ?>
+                                <small class="text-muted" dir="ltr"><?= $currency == 'LBP' ? to_currency((string) $item['price']) : esc(format_lbp($lbp_line['price_lbp'])) ?></small>
                             </td>
                         <?php } else { ?>
                             <td>
-                                <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_line['price_lbp'])) ?></div><?php } ?>
-                                <small class="text-muted" dir="ltr"><?= to_currency($item['price']) ?></small>
-                                <?= form_input(['type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input($lbp_line['price_lbp']), 'form' => "cart_{$line}"]) ?>
+                                <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_line['price_lbp'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $item['price']) ?></small>
+                                <?php } else { ?><div dir="ltr"><?= to_currency((string) $item['price']) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_line['price_lbp'])) ?></small><?php } ?>
+                                <?= form_input(['type' => 'hidden', 'name' => 'price', 'value' => $currency == 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']), 'form' => "cart_{$line}"]) ?>
                             </td>
                         <?php } ?>
 
@@ -198,7 +213,7 @@ if (isset($success)) {
                                         'name'  => 'discount',
                                         'class' => 'form-control input-sm',
                                         'value' => $item['discount_type'] == FIXED
-                                            ? format_lbp_input(round_lbp_to_thousand((float) $item['discount'] * (float) ($lbp_rate ?? 0)))
+                                            ? ($currency == 'LBP' ? format_lbp_input(abs($lbp_line['discount_lbp'])) : to_currency_no_money((string) abs((float) $item['discount'])))
                                             : to_decimals($item['discount']),
                                         'dir'     => 'ltr',
                                         'onClick' => 'this.select();',
@@ -212,7 +227,7 @@ if (isset($success)) {
                                             'data-toggle'  => 'toggle',
                                             'data-size'    => 'small',
                                             'data-onstyle' => 'success',
-                                            'data-on'      => '<b>LL</b>',
+                                            'data-on'      => '<b>' . ($currency == 'LBP' ? 'LL' : '$') . '</b>',
                                             'data-off'     => '<b>%</b>',
                                             'data-line'    => $line,
                                             'checked'      => $item['discount_type'] == 1,
@@ -220,40 +235,47 @@ if (isset($success)) {
                                         ]) ?>
                                     </span>
                                 </div>
-                                <?php if ($item['discount_type'] == FIXED && $lbp_rate !== null) { ?><small class="text-muted" dir="ltr"><?= to_currency($item['discount']) ?></small><?php } ?>
+                                <?php if ($item['discount_type'] == FIXED) { ?><small class="text-muted" dir="ltr"><?= $currency == 'LBP' ? to_currency((string) abs((float) $item['discount'])) : esc(format_lbp(abs($lbp_line['discount_lbp']))) ?></small><?php } ?>
                             </td>
                         <?php } else { ?>
                             <td>
                                 <div dir="ltr"><?= $item['discount_type'] == FIXED
-                                    ? esc(format_lbp(round_lbp_to_thousand((float) $item['discount'] * (float) ($lbp_rate ?? 0))))
+                                    ? ($currency == 'LBP' ? esc(format_lbp(abs($lbp_line['discount_lbp']))) : esc(to_currency_no_money((string) abs((float) $item['discount']))))
                                     : esc(to_decimals($item['discount'])) ?></div>
-                                <?php if ($item['discount_type'] == FIXED && $lbp_rate !== null) { ?><small class="text-muted" dir="ltr"><?= to_currency($item['discount']) ?></small><?php } ?>
+                                <?php if ($item['discount_type'] == FIXED) { ?><small class="text-muted" dir="ltr"><?= $currency == 'LBP' ? to_currency((string) abs((float) $item['discount'])) : esc(format_lbp(abs($lbp_line['discount_lbp']))) ?></small><?php } ?>
                             </td>
                             <?= form_input([
                                 'type'  => 'hidden',
                                 'name'  => 'discount',
                                 'value' => $item['discount_type'] == FIXED
-                                    ? format_lbp_input(round_lbp_to_thousand((float) $item['discount'] * (float) ($lbp_rate ?? 0)))
+                                    ? ($currency == 'LBP' ? format_lbp_input(abs($lbp_line['discount_lbp'])) : to_currency_no_money((string) abs((float) $item['discount'])))
                                     : (string) $item['discount'],
                                 'form' => "cart_{$line}",
                             ]) ?>
                         <?php } ?>
+                        <?php if ($mode != 'requisition') { ?>
+                            <td><?= form_input(['name' => 'free_quantity', 'class' => 'form-control input-sm', 'value' => to_quantity_decimals((string) abs($item['free_quantity'] ?? 0)), 'onClick' => 'this.select();', 'form' => "cart_{$line}"]) ?></td>
+                        <?php } ?>
                         <td>
-                            <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_line['total_lbp'])) ?></div><?php } ?>
-                            <small class="text-muted" dir="ltr"><?= to_currency($item['total']) ?></small>
+                            <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_line['total_lbp'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $item['total']) ?></small>
+                            <?php } else { ?><div dir="ltr"><?= to_currency((string) $item['total']) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_line['total_lbp'])) ?></small><?php } ?>
+                            <?php if ($mode != 'requisition' && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><span dir="ltr"><?= lang('Receivings.vat_short') ?> <?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_line['vat_lbp'])) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
                         </td>
                         <td>
                             <a href="javascript:$('#<?= esc("cart_{$line}", 'js') ?>').submit();" title=<?= lang(ucfirst($controller_name) . '.update') ?>>
                                 <span class="glyphicon glyphicon-refresh"></span>
                             </a>
+                            <?php if ($items_module_allowed && $mode != 'requisition') { ?>
+                                <a class="modal-dlg receiving-item-edit" href="<?= esc(site_url('items/view/' . $item['item_id'])) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>" data-btn-submit="<?= esc(lang('Common.submit')) ?>" title="<?= esc(lang('Receivings.edit_item')) ?>" aria-label="<?= esc(lang('Receivings.edit_item')) ?>"><span class="glyphicon glyphicon-edit" aria-hidden="true"></span></a>
+                            <?php } ?>
                         </td>
                     </tr>
                     <tr>
                         <?php if ($item['allow_alt_description'] == 1) {    // TODO: ===?
                             ?>
-                            <td style="color: #2F4F4F;"><?= lang('Sales.description_abbrv') . ':' ?></td>
+                            <td><?= lang('Sales.description_abbrv') . ':' ?></td>
                         <?php } ?>
-                        <td colspan="2" style="text-align: left;">
+                        <td colspan="<?= $item['allow_alt_description'] == 1 ? $column_count - 1 : $column_count ?>" style="text-align: left;">
                             <?php
                                 if ($item['allow_alt_description'] == 1) {    // TODO: ===?
                                     echo form_input([
@@ -272,8 +294,8 @@ if (isset($success)) {
                                     }
                                 }
                     ?>
+                            <?= form_input(['type' => 'hidden', 'name' => 'serialnumber', 'value' => $item['serialnumber'], 'form' => "cart_{$line}"]) ?>
                         </td>
-                        <td colspan="7"><?= form_input(['type' => 'hidden', 'name' => 'serialnumber', 'value' => $item['serialnumber'], 'form' => "cart_{$line}"]) ?></td>
                     </tr>
 
                     <?= form_close() ?>
@@ -293,16 +315,32 @@ if (isset($success)) {
         <table class="sales_table_100" id="sale_totals">
             <tr>
                 <?php if ($mode != 'requisition') { ?>
-                    <th style="width: 55%;"><?= lang('Sales.total') ?></th>
-                    <th style="width: 45%; text-align: right;">
-                        <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_total ?? 0)) ?></div><?php } ?>
-                        <small class="text-muted" dir="ltr"><?= to_currency($total) ?></small>
+                    <th><?= lang('Receivings.subtotal') ?></th>
+                    <th style="text-align: right;">
+                        <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $subtotal) ?></small>
+                        <?php } else { ?><div dir="ltr"><?= to_currency((string) $subtotal) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></small><?php } ?>
                     </th>
                 <?php } else { ?>
                     <th style="width: 55%;"></th>
                     <th style="width: 45%; text-align: right;"></th>
                 <?php } ?>
             </tr>
+            <?php if ($mode != 'requisition') { ?>
+                <tr>
+                    <th><?= lang('Receivings.vat') ?></th>
+                    <th style="text-align: right;">
+                        <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $vat_total) ?></small>
+                        <?php } else { ?><div dir="ltr"><?= to_currency((string) $vat_total) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></small><?php } ?>
+                    </th>
+                </tr>
+                <tr>
+                    <th><?= lang('Receivings.total_to_pay') ?></th>
+                    <th style="text-align: right;">
+                        <?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['total'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $total) ?></small>
+                        <?php } else { ?><div dir="ltr"><?= to_currency((string) $total) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['total'])) ?></small><?php } ?>
+                    </th>
+                </tr>
+            <?php } ?>
         </table>
 
         <?php if (count($cart) > 0) { ?>
@@ -393,10 +431,22 @@ if (isset($success)) {
                                     <td>
                                         <?= form_input([
                                             'name'  => 'amount_tendered',
-                                            'value' => '',
+                                            'value' => $amount_tendered_input ?? '',
                                             'class' => 'form-control input-sm',
                                             'size'  => '5',
                                         ]) ?>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><?= lang('Sales.change_due') ?></td>
+                                    <td>
+                                        <span
+                                            id="receiving_change_due"
+                                            data-currency="<?= esc($currency) ?>"
+                                            data-total-usd="<?= esc((string) $total) ?>"
+                                            data-total-lbp="<?= esc((string) $lbp_totals['total']) ?>"
+                                            data-locale="<?= esc(str_replace('_', '-', $config['number_locale'] ?? 'en-US')) ?>"
+                                        ></span>
                                     </td>
                                 </tr>
                             </table>
@@ -429,6 +479,7 @@ if (isset($success)) {
         let deferredReceivingAction = null;
         let runningDeferredReceivingAction = false;
         let lastModeFormValues = {};
+        let pendingItemDialogAction = { type: 'add' };
         const itemAddFailureMessage = <?= json_encode(lang(ucfirst($controller_name) . '.unable_to_add_item')) ?>;
         const receivingReloadedMessage = <?= json_encode(lang(ucfirst($controller_name) . '.register_reloaded_scan_again')) ?>;
         const queuedScansMessageTemplate = <?= json_encode(lang(ucfirst($controller_name) . '.queued_scans_not_submitted')) ?>;
@@ -437,6 +488,66 @@ if (isset($success)) {
         const pendingActionWaitForItemMessage = <?= json_encode(lang(ucfirst($controller_name) . '.pending_action_wait_for_item')) ?>;
         const failedAddCancelledActionMessage = <?= json_encode(lang(ucfirst($controller_name) . '.failed_add_cancelled_action')) ?>;
         const changedLineCancelledActionMessage = <?= json_encode(lang(ucfirst($controller_name) . '.changed_line_cancelled_action')) ?>;
+
+        /**
+         * Parses an amount using the configured decimal and grouping marks and Arabic digits.
+         */
+        const parseReceivingAmount = function(value, locale) {
+            const digitMap = '٠١٢٣٤٥٦٧٨٩';
+            const persianDigitMap = '۰۱۲۳۴۵۶۷۸۹';
+            let decimalMark = '.';
+            let groupMarks = [',', '٬', ' ', '\u00a0', '\u202f'];
+
+            try {
+                const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+                decimalMark = parts.find(function(part) { return part.type === 'decimal'; }).value;
+                groupMarks = parts.filter(function(part) { return part.type === 'group'; }).map(function(part) { return part.value; });
+            } catch (error) {
+                // The simple separators below still parse ordinary English and Arabic input.
+            }
+
+            let normalized = String(value || '')
+                .replace(/[٠-٩]/g, function(digit) { return String(digitMap.indexOf(digit)); })
+                .replace(/[۰-۹]/g, function(digit) { return String(persianDigitMap.indexOf(digit)); })
+                .replace(/[٫]/g, '.');
+
+            if (decimalMark !== '.') {
+                normalized = normalized.split(decimalMark).join('.');
+            }
+            groupMarks.forEach(function(mark) {
+                if (mark !== decimalMark) {
+                    normalized = normalized.split(mark).join('');
+                }
+            });
+            normalized = normalized.replace(/[٬\s\u00a0\u202f]/g, '').replace(/[^0-9.+-]/g, '');
+
+            const amount = Number.parseFloat(normalized);
+
+            return Number.isFinite(amount) ? amount : null;
+        };
+
+        /**
+         * Shows the change due in the selected receiving currency.
+         */
+        const updateReceivingChangeDue = function() {
+            const $change = $('#receiving_change_due');
+            const tendered = parseReceivingAmount($('[name="amount_tendered"]').val(), $change.data('locale') || 'en-US');
+            if (!$change.length || tendered === null) {
+                $change.text('');
+
+                return;
+            }
+
+            const currency = String($change.data('currency') || 'USD');
+            const total = Number.parseFloat(currency === 'LBP' ? $change.data('total-lbp') : $change.data('total-usd')) || 0;
+            const change = tendered - total;
+            const locale = String($change.data('locale') || 'en-US');
+            const formatted = currency === 'LBP'
+                ? new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(change)) + ' LL'
+                : new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' }).format(change);
+
+            $change.text(formatted);
+        };
 
         /**
          * Returns true while an add or queued scan can still change the server cart.
@@ -804,6 +915,9 @@ if (isset($success)) {
             if (action.type === 'mode') {
                 restoreModeFormValues(action.values);
                 $('#mode_form').trigger('submit');
+            } else if (action.type === 'currency') {
+                restoreModeFormValues(action.values);
+                submitCurrencyChange(action.values, action.previousCurrency);
             } else if (action.type === 'finish') {
                 $('#finish_receiving_form').trigger('submit');
             } else if (action.type === 'cancel') {
@@ -827,6 +941,8 @@ if (isset($success)) {
                 }
             } else if (action.type === 'delete') {
                 window.location.href = action.href;
+            } else if (action.type === 'refresh') {
+                submitItemRefresh(action.itemId);
             }
 
             runningDeferredReceivingAction = false;
@@ -835,7 +951,7 @@ if (isset($success)) {
         /**
          * Checks the add response, replaces cart fragments, and keeps only still-valid operator values.
          */
-        const renderAddItemResponse = function(response) {
+        const renderAddItemResponse = function(response, preserveUnsaved = false) {
             if (typeof response !== 'string') {
                 recoverReceiving();
 
@@ -870,8 +986,10 @@ if (isset($success)) {
             $('#overall_sale').replaceWith($sale);
 
             bindReceivingHandlers();
-            restoreInputState($('#register_wrapper'), cartInputState, true);
-            restoreInputState($('#overall_sale'), overallSaleInputState, true);
+            restoreInputState($('#register_wrapper'), cartInputState, !preserveUnsaved);
+            restoreInputState($('#overall_sale'), overallSaleInputState, !preserveUnsaved);
+            updateReceivingChangeDue();
+            lastModeFormValues = readModeFormValues();
             $('#item').val(scanBuffer);
             restoreReceivingFocus(focusState);
 
@@ -880,7 +998,7 @@ if (isset($success)) {
                 $.notify({ message: failedAddCancelledActionMessage }, { type: 'warning' });
             }
 
-            return true;
+            return !addHasErrorOrWarning;
         };
 
         /**
@@ -955,6 +1073,143 @@ if (isset($success)) {
         };
 
         /**
+         * Refreshes saved item details in existing receiving lines through the scan queue.
+         */
+        const submitItemRefresh = function(itemId) {
+            if (itemId === '' || receivingRecoveryInProgress) {
+                return;
+            }
+            if (receivingHasPendingScans()) {
+                deferReceivingAction({ type: 'refresh', itemId: String(itemId) });
+
+                return;
+            }
+
+            addItemInFlight = true;
+            $.ajax({
+                url: '<?= esc("{$controller_name}/refreshItem") ?>',
+                method: 'POST',
+                dataType: 'html',
+                timeout: 10000,
+                data: {
+                    item_id: itemId,
+                    comment: $('#comment').val() || '',
+                    recv_reference: $('#recv_reference').val() || '',
+                },
+                success: function(response) {
+                    if (!renderAddItemResponse(response, true)) {
+                        $.notify({ message: failedAddCancelledActionMessage }, { type: 'warning' });
+                    }
+                },
+                error: function() {
+                    recoverReceiving();
+                },
+                complete: function() {
+                    if (receivingRecoveryInProgress) {
+                        return;
+                    }
+                    addItemInFlight = false;
+                    if (pendingItemScans.length > 0) {
+                        submitItemScan(pendingItemScans.shift(), $('#item').val());
+                    } else if (deferredReceivingAction !== null) {
+                        runDeferredReceivingAction();
+                    }
+                }
+            });
+        };
+
+        /**
+         * Saves changed lines in their current currency, then changes currency and re-renders the cart.
+         */
+        const submitCurrencyChange = function(values, previousCurrency) {
+            const changedLineIds = [];
+            $('#cart_contents form[id^="cart_"]').each(function() {
+                if (captureInputState($(this.elements), true).length > 0) {
+                    changedLineIds.push(this.getAttribute('data-line'));
+                }
+            });
+
+            addItemInFlight = true;
+            const changeCurrency = function() {
+                const currentCurrency = values.currency || $('#receiving_currency').val() || 'USD';
+                const requestData = Object.assign({}, values, {
+                    currency: currentCurrency,
+                    previous_currency: previousCurrency,
+                    amount_tendered: $('[name="amount_tendered"]').val() || '',
+                    comment: $('#comment').val() || '',
+                    recv_reference: $('#recv_reference').val() || '',
+                });
+                $.ajax({
+                    url: '<?= esc("{$controller_name}/changeCurrency") ?>',
+                    method: 'POST',
+                    dataType: 'html',
+                    timeout: 10000,
+                    data: requestData,
+                    success: function(response) {
+                        if (!renderAddItemResponse(response)) {
+                            $.notify({ message: failedAddCancelledActionMessage }, { type: 'warning' });
+                        }
+                    },
+                    error: function() {
+                        recoverReceiving();
+                    },
+                    complete: finishCurrencyChange,
+                });
+            };
+
+            const saveLine = function(index) {
+                if (index >= changedLineIds.length) {
+                    changeCurrency();
+
+                    return;
+                }
+
+                const form = document.getElementById('cart_' + changedLineIds[index]);
+                if (!form) {
+                    saveLine(index + 1);
+
+                    return;
+                }
+                const discountToggle = form.elements.namedItem('discount_toggle');
+                if (discountToggle && form.elements.namedItem('discount_type') === null) {
+                    $(form).append($('<input>').attr('type', 'hidden').attr('name', 'discount_type').val(discountToggle.checked ? 1 : 0));
+                }
+
+                $.ajax({
+                    url: form.action,
+                    method: 'POST',
+                    dataType: 'html',
+                    timeout: 10000,
+                    data: $(form).serialize(),
+                    success: function(response) {
+                        if (renderAddItemResponse(response)) {
+                            saveLine(index + 1);
+                        } else {
+                            finishCurrencyChange();
+                        }
+                    },
+                    error: function() {
+                        recoverReceiving();
+                    },
+                });
+            };
+
+            const finishCurrencyChange = function() {
+                if (receivingRecoveryInProgress) {
+                    return;
+                }
+                addItemInFlight = false;
+                if (pendingItemScans.length > 0) {
+                    submitItemScan(pendingItemScans.shift(), $('#item').val());
+                } else if (deferredReceivingAction !== null) {
+                    runDeferredReceivingAction();
+                }
+            };
+
+            saveLine(0);
+        };
+
+        /**
          * Binds Receivings controls again after the returned cart fragments replace the old ones.
          */
         const bindReceivingHandlers = function() {
@@ -964,7 +1219,11 @@ if (isset($success)) {
                 }
 
                 const requestedValues = readModeFormValues();
-                if (deferReceivingAction({ type: 'mode', values: requestedValues })) {
+                const isCurrencyChange = this.action.indexOf('/changeCurrency') !== -1;
+                const action = isCurrencyChange
+                    ? { type: 'currency', values: requestedValues, previousCurrency: lastModeFormValues.currency || 'USD' }
+                    : { type: 'mode', values: requestedValues };
+                if (deferReceivingAction(action)) {
                     event.preventDefault();
                     restoreModeFormValues(lastModeFormValues);
 
@@ -972,6 +1231,20 @@ if (isset($success)) {
                 }
 
                 return true;
+            });
+
+            $('#receiving_currency').off('change.receiving').on('change.receiving', function(event) {
+                event.preventDefault();
+                const requestedValues = readModeFormValues();
+                const previousCurrency = lastModeFormValues.currency || 'USD';
+                if (deferReceivingAction({ type: 'currency', values: requestedValues, previousCurrency: previousCurrency })) {
+                    restoreModeFormValues(lastModeFormValues);
+
+                    return false;
+                }
+                submitCurrencyChange(requestedValues, previousCurrency);
+
+                return false;
             });
 
             $('#register_wrapper').off('submit.receiving', 'form[id^="cart_"]').on('submit.receiving', 'form[id^="cart_"]', function(event) {
@@ -1111,11 +1384,13 @@ if (isset($success)) {
                 }
             });
 
-            $('[name="price"],[name="quantity"],[name="receiving_quantity"],[name="discount"],[name="description"],[name="serialnumber"]')
+            $('[name="price"],[name="quantity"],[name="receiving_quantity"],[name="discount"],[name="free_quantity"],[name="description"],[name="serialnumber"]')
                 .off('change.receiving')
                 .on('change.receiving', function() {
                     $(this).parents('tr').prevAll('form:first').submit();
                 });
+
+            $('[name="amount_tendered"]').off('input.receiving change.receiving').on('input.receiving change.receiving', updateReceivingChangeDue);
 
             $('[name="discount_toggle"]').off('change.receiving').on('change.receiving', function() {
                 const input = $('<input>').attr('type', 'hidden').attr('name', 'discount_type').val($(this).prop('checked') ? 1 : 0);
@@ -1128,11 +1403,19 @@ if (isset($success)) {
             // up again on a page load nests a second switch with the default On/Off labels (issue #212).
             $('input[type=checkbox][data-toggle="toggle"]').bootstrapToggle();
             dialog_support.init('a.modal-dlg, button.modal-dlg');
+            // Bound on the buttons themselves and after init(), which removes their click handlers and stops bubbling.
+            $('#new_item_button').on('click.receivingdialog', function() {
+                pendingItemDialogAction = { type: 'add' };
+            });
+            $('.receiving-item-edit').on('click.receivingdialog', function() {
+                pendingItemDialogAction = { type: 'refresh', itemId: this.getAttribute('data-item-id') || '' };
+            });
             $(document).off('hidden.bs.modal.receiving').on('hidden.bs.modal.receiving', function() {
                 if (deferredReceivingAction !== null) {
                     runDeferredReceivingAction();
                 }
             });
+            updateReceivingChangeDue();
         };
 
         /**
@@ -1140,7 +1423,13 @@ if (isset($success)) {
          */
         table_support.handle_submit = function(resource, response, stay_open) {
             if (response.success) {
-                submitItemScan(response.id, $('#item').val());
+                const action = pendingItemDialogAction;
+                pendingItemDialogAction = { type: 'add' };
+                if (action.type === 'refresh') {
+                    submitItemRefresh(action.itemId);
+                } else {
+                    submitItemScan(response.id, $('#item').val());
+                }
             }
         };
 

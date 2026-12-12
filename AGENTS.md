@@ -24,6 +24,7 @@ The priority is a working, maintainable solution delivered quickly. This is not 
 - Before starting work on an issue, comment on it that it is being implemented now, with the date and the branch name (`gh issue comment <number> --body "..."`). First check its comments, so two sessions do not work on the same issue.
 - When work finds a problem outside the current change, open an issue for it and name the issue number in the completion report instead of fixing it on the side.
 - Link every pull request to its issue with `Closes #<number>` in the pull request body, so the merge closes it. Use `Refs #<number>` when the pull request only covers part of the issue.
+- An issue labelled `mislmani` is implemented from `origin/mislmani` and its pull request targets `mislmani`. Use `Closes #<number>` as usual: GitHub closes the issue only when the change reaches `develop`, so it stays open until `mislmani` is merged there.
 - Do not close an issue by hand unless the project owner asks, or the work is proven done and no pull request carries it. Say why in a closing comment.
 - Opening and commenting on issues does not need approval. Closing, relabeling another person's issue, or deleting anything does.
 - If you are the implementer or the reviewer started by `codex exec`, do not touch issues. Put suggested issues in your report and let the coordinating agent open them.
@@ -102,8 +103,11 @@ gh issue comment <number> --repo HassanMSh/osposleb --body "Being implemented no
 # Search before opening an issue
 gh issue list --repo HassanMSh/osposleb --state all --search "<words>"
 
-# New worktree and branch for a task, from the latest develop
+# New worktree and branch for a normal task, from the latest develop
 git fetch origin && git worktree add -b feat/<topic> ../wt-<topic> origin/develop
+
+# For an issue labelled mislmani, branch from the latest mislmani
+git fetch origin && git worktree add -b feat/<topic> ../wt-<topic> origin/mislmani
 
 # Implementer and reviewer runs (see "Agent roles"); stdin must be closed
 codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir /home/dev-hassanshd/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
@@ -121,9 +125,13 @@ docker run --rm -v "$PWD":/app \
 # Style gate: same docker run with -e PHP_CS_FIXER_IGNORE_ENV=1 and
 #   vendor/bin/php-cs-fixer fix <files> --dry-run --config=.php-cs-fixer.no-header.php --using-cache=no
 
-# Pull request against develop, after merging develop into the branch
+# Normal pull request against develop, after merging develop into the branch
 git merge origin/develop && git push -u origin <branch>
 gh pr create --base develop --head <branch> --title "<title>" --body-file <file>
+
+# Pull request for a mislmani issue, after merging mislmani into the branch
+git merge origin/mislmani && git push -u origin <branch>
+gh pr create --base mislmani --head <branch> --title "<title>" --body-file <file>
 ```
 
 ## Implementation principles
@@ -261,10 +269,11 @@ When hardware is unavailable, implement the software-side integration and clearl
 
 ## Git
 
-- `develop` is the integration branch, the repository's default branch since 2026-09-20, and the target of every pull request. `master` is dormant and is not used as a target.
-- A pull request that conflicts with `develop` gets no checks at all, because GitHub cannot build the trial merge it runs them against. Merge `develop` into the phase branch before opening the pull request.
-- One branch per phase, branched from `develop`. Implement the phase on it, open a pull request against `develop`, and leave the review and the merge to the project owner.
-- Never merge a pull request. Never push to `develop` directly.
+- `develop` is the integration branch and the repository's default branch since 2026-09-20. `master` is dormant and is not used as a target.
+- Normal work branches from `origin/develop` and opens a pull request against `develop`.
+- Issues labelled `mislmani` branch from `origin/mislmani` and open a pull request against `mislmani`. The owner merges `develop` into `mislmani` when it needs newer work. Use a merge commit when `mislmani` is merged into `develop` once it is stable; do not squash, because the shop branch-switch guard depends on history. The issue closes only when `mislmani` reaches `develop`.
+- A pull request that conflicts with its base branch gets no checks because GitHub cannot build its trial merge. Merge the base branch into the phase branch before opening the pull request.
+- One branch per phase. Leave the review and the merge to the project owner. Never merge a pull request. Never push directly to `develop` or `mislmani`.
 - Check the working tree before editing.
 - Preserve user changes and unrelated modifications.
 - Use small, focused commits.
@@ -284,10 +293,11 @@ Suggested branch prefixes:
 
 - The development stack builds assets itself through the one-shot `assets` service.
 - The shop image is published to Docker Hub as `hassanshamseddine/osposlb`. The local Docker client is already logged in to that account.
-- Publishing is live: the `publish` job in `.github/workflows/main.yml` runs only on pushes to `develop` after all checks pass. It skips merges from `docs/` and `chore/` branches, so name a branch that way only when it does not change the shop image.
-- Every check job also skips `docs/` branches, both on the pull request and on the merge into `develop`. A `docs/` branch is never checked, so use it only for documentation changes.
+- Publishing is live: the `publish` job in `.github/workflows/main.yml` runs on pushes to `develop` or `mislmani` after all checks pass. It skips merges from `docs/` and `chore/` branches, so name a branch that way only when it does not change the shop image.
+- Every check job also skips `docs/` branches, both on the pull request and on the merge into `develop` or `mislmani`. A `docs/` branch is never checked, so use it only for documentation changes.
 - The `develop-checks` ruleset blocks every merge into `develop` until the `Checks passed` job succeeds. That job passes when the syntax, coding-standards, tests, image, and workflow-lint jobs passed or were skipped, so `docs/` pull requests still merge. Nobody can bypass it, including admins. If a check job is added or renamed, add it to that job's `needs` list.
-- The job pushes `hassanshamseddine/osposlb:develop`, which follows the newest published `develop` commit, and `hassanshamseddine/osposlb:develop-<short sha>`, which stays fixed for pinning and rollback.
+- The `develop-checks` ruleset covers `develop` only. Check by hand that `Checks passed` succeeded before merging into `mislmani`.
+- The publish job uses the pushed branch name for tags: it always pushes `<branch>-<short sha>` and moves `<branch>` only when the commit is still the newest published commit on that branch. A `mislmani` run must never create a `develop` tag.
 - Client machines pull the published image and never build it.
 - Development still builds the image locally with `docker-compose.dev.yml`.
 - Never build and push the image from a developer machine. Image publishing belongs to GitHub Actions only, so every published tag comes from a reviewed commit.

@@ -36,9 +36,9 @@ git switch develop
 git pull --ff-only origin develop
 ```
 
-Run the pull even if you cloned the repository earlier. It makes sure `./shop install` uses the current scripts and Compose files from `develop`.
+Run the pull even if you cloned the repository earlier. It makes sure `./shop install` uses the current scripts and Compose files.
 
-Keep the checkout on the `develop` branch. `./shop update` refuses to run from any other branch, and a new database is created from the SQL files in this checkout.
+By default, a shop follows `develop`; keep its checkout on that branch. `./shop update` refuses to run from a branch the shop does not follow, and a new database is created from the SQL files in this checkout. Windows branch selection has not been tested on a shop computer.
 
 ## 2. Install and start
 
@@ -53,6 +53,18 @@ The command does these steps and skips any step that is already done, so it is s
 - Downloads the app and database images the first time, starts the app, and waits until it answers.
 - Schedules the daily backup at 23:30 (`./shop install TIME=HH:MM` picks another time).
 - Prints the manual steps that are left.
+
+To install a shop that follows `mislmani`, switch the checkout first, then name that branch on the first install. The branch must have a published image:
+
+```bash
+git switch mislmani
+git pull --ff-only origin mislmani
+./shop install BRANCH=mislmani
+```
+
+The command records `OSPOS_BRANCH=mislmani` in `C:\OSPOS\Client\ospos.conf`. To move an existing `develop` shop to `mislmani` the first time, run the same `git switch` and `git pull` commands to get the new `./shop`, add `OSPOS_BRANCH=mislmani` to that file, then run `./shop update`. A changed setting does not switch the running app; start and restore are refused until the update succeeds or the setting is changed back.
+
+To move a shop from `mislmani` back to `develop`, wait until `mislmani` has been merged into `develop` and the `develop` image has been published. Change `OSPOS_BRANCH=develop`, then run `./shop update`. It takes a backup first and keeps the current sales and settings; it does not restore the backup.
 
 Then:
 
@@ -240,10 +252,9 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
-The image used after an update is the newest published `develop` image.
-Right after a merge, the image build takes a few minutes; `./shop update` warns when there is new code but no new image yet and refuses if either the digest or downloaded image ID matches the version rolled back.
+After an update, the shop uses the newest published image for its selected branch. Images have moving `<branch>` and fixed `<branch>-<short sha>` tags. Right after a merge, the image build takes a few minutes; `./shop update` warns when there is new code but no new image yet, and refuses if either the digest or downloaded image ID matches the version rolled back. A switch to another branch is refused until that branch's image contains this shop's current version.
 
 If rollback could not record either the source image ID or digest, `./shop update` requires `--allow-unknown-image` and the exact typed phrase `ALLOW UNKNOWN IMAGE`; `--yes` does not bypass this check.
 

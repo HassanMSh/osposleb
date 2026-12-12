@@ -32,6 +32,7 @@ make_case() {
     base_commit=''
     middle_commit=''
     latest_commit=''
+    mislmani_commit=''
     old_image_id="sha256:$(printf '1%.0s' {1..64})"
     new_image_id="sha256:$(printf '2%.0s' {1..64})"
     digest_old="sha256:$(printf '3%.0s' {1..64})"
@@ -108,12 +109,45 @@ write_stub_commands() {
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+image_tag_key() {
+    local tag=${1#hassanshamseddine/osposlb:}
+    tag=${tag//[^a-zA-Z0-9]/_}
+    printf '%s' "$tag"
+}
+local_image_id() {
+    local key
+    key=$(image_tag_key "$1")
+    case $1 in
+        hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
+        hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
+        hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
+        sha256:*) printf '%s\n' "$1" ;;
+        *) if [[ -f $STATE_DIR/local_image_$key ]]; then cat "$STATE_DIR/local_image_$key"; else cat "$STATE_DIR/develop_image_id"; fi ;;
+    esac
+}
+local_image_digest() {
+    local key
+    key=$(image_tag_key "$1")
+    if [[ $1 == hassanshamseddine/osposlb:develop ]]; then cat "$STATE_DIR/local_digest"
+    elif [[ -f $STATE_DIR/local_digest_$key ]]; then cat "$STATE_DIR/local_digest_$key"
+    else cat "$STATE_DIR/app_digest"
+    fi
+}
 if [[ $1 == info ]]; then
     if [[ ${2:-} == --format ]]; then printf 'linux\n'; fi
     exit 0
 fi
 if [[ $1 == buildx ]]; then
-    printf '"%s"\n' "$REMOTE_DIGEST"
+    reference=${4#hassanshamseddine/osposlb:}
+    key=${reference//[^a-zA-Z0-9]/_}
+    if [[ -f $STATE_DIR/remote_digest_$key ]]; then
+        digest=$(<"$STATE_DIR/remote_digest_$key")
+        printf '"%s"\n' "$digest"
+    elif [[ $reference == develop ]]; then
+        printf '"%s"\n' "$REMOTE_DIGEST"
+    else
+        exit 1
+    fi
     exit 0
 fi
 if [[ $1 == ps ]]; then
@@ -124,7 +158,7 @@ if [[ $1 == ps ]]; then
             [[ ${NO_MYSQL_CONTAINER:-0} == 1 ]] || printf 'mysql-container\n'
         fi
     else
-        printf 'container1\n'
+        [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf 'container1\n'
     fi
     exit 0
 fi
@@ -150,11 +184,7 @@ if [[ $1 == inspect ]]; then
             ;;
         *RepoDigests*)
             if [[ ${SOURCE_DIGEST_MISSING:-0} == 1 && ( $target == sha256:* || -z $target ) ]]; then exit 0; fi
-            if [[ $target == hassanshamseddine/osposlb:develop ]]; then
-                digest=$(<"$STATE_DIR/local_digest")
-            else
-                digest=$(<"$STATE_DIR/app_digest")
-            fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then digest=$(local_image_digest "$target"); else digest=$(<"$STATE_DIR/app_digest"); fi
             printf 'hassanshamseddine/osposlb@%s\n' "$digest"
             ;;
         *Image*)
@@ -163,13 +193,7 @@ if [[ $1 == inspect ]]; then
             ;;
         *Id*)
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == hassanshamseddine/osposlb:update-source ]]; then exit 0; fi
-            case $target in
-                hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
-                hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
-                hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
-                sha256:*) printf '%s\n' "$target" ;;
-                *) cat "$STATE_DIR/develop_image_id" ;;
-            esac
+            local_image_id "$target"
             ;;
         *Created*) printf '2026-09-24T07:17:21Z\n' ;;
         *) exit 1 ;;
@@ -186,22 +210,20 @@ if [[ $1 == image && $2 == inspect ]]; then
     case $format in
         *RepoDigests*)
             if [[ ${SOURCE_DIGEST_MISSING:-0} == 1 && ( $target == sha256:* || -z $target ) ]]; then exit 0; fi
-            if [[ $target == hassanshamseddine/osposlb:develop ]]; then digest=$(<"$STATE_DIR/local_digest"); else digest=$(<"$STATE_DIR/app_digest"); fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then digest=$(local_image_digest "$target"); else digest=$(<"$STATE_DIR/app_digest"); fi
             printf 'hassanshamseddine/osposlb@%s\n' "$digest"
             ;;
         *Id*)
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == hassanshamseddine/osposlb:update-source ]]; then exit 0; fi
-            case $target in
-                hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
-                hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
-                hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
-                sha256:*) printf '%s\n' "$target" ;;
-                *) cat "$STATE_DIR/develop_image_id" ;;
-            esac
+            local_image_id "$target"
             ;;
         *Created*) printf '2026-09-24T07:17:21Z\n' ;;
         '')
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == sha256:* ]]; then exit 1; fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then
+                key=$(image_tag_key "$target")
+                if [[ -f $STATE_DIR/local_image_$key || $target == hassanshamseddine/osposlb:develop ]]; then exit 0; fi
+            fi
             [[ $target == sha256:* ]] && exit 0
             exit 1
             ;;
@@ -211,12 +233,13 @@ if [[ $1 == image && $2 == inspect ]]; then
 fi
 if [[ $1 == tag ]]; then
     case $3 in
-        hassanshamseddine/osposlb:rollback) printf '%s\n' "$2" > "$STATE_DIR/rollback_image_id" ;;
-        hassanshamseddine/osposlb:update-source) printf '%s\n' "$2" > "$STATE_DIR/update_source_image_id" ;;
+        hassanshamseddine/osposlb:rollback) printf '%s\n' "$2" > "$STATE_DIR/rollback_image_id"; printf '%s\n' "$2" > "$STATE_DIR/local_image_rollback" ;;
+        hassanshamseddine/osposlb:update-source) printf '%s\n' "$2" > "$STATE_DIR/update_source_image_id"; printf '%s\n' "$2" > "$STATE_DIR/local_image_update_source" ;;
     esac
     exit 0
 fi
 if [[ $1 == compose ]]; then
+    printf 'COMPOSE_IMAGE_TAG=%s\n' "${OSPOS_IMAGE_TAG:-unset}" >> "$DOCKER_LOG"
     if [[ " $* " == *' exec -T mysql sh -c '* ]]; then
         [[ ${RESTORE_COUNTS_FAIL:-0} != 1 ]] || exit 1
         printf '%s\n' "${RESTORE_COUNTS:-12 34 56}"
@@ -228,29 +251,44 @@ if [[ $1 == compose ]]; then
         [[ $marker_image == "UPDATE_SOURCE_IMAGE_ID=$pinned_image" ]] || exit 97
         printf 'PULL\n' >> "$EVENTS"
         printf 'sale during image pull\n' >> "$OSPOS_DATA_DIR/db-state.txt"
-        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
+        image_tag=${OSPOS_IMAGE_TAG:-develop}
+        key=$(image_tag_key "hassanshamseddine/osposlb:$image_tag")
+        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest_$key"
+        [[ $image_tag != develop ]] || printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
         if [[ ${PULL_SAME_IMAGE:-0} == 1 ]]; then
-            cat "$STATE_DIR/update_source_image_id" > "$STATE_DIR/develop_image_id"
+            cat "$STATE_DIR/update_source_image_id" > "$STATE_DIR/local_image_$key"
         else
-            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/develop_image_id"
+            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/local_image_$key"
         fi
+        [[ $image_tag != develop ]] || cat "$STATE_DIR/local_image_$key" > "$STATE_DIR/develop_image_id"
         [[ ${PULL_FAIL:-0} != 1 ]] || exit 1
         [[ ${PULL_INTERRUPT:-0} != 1 ]] || exit 99
+    elif [[ " $* " == *' pull '* ]]; then
+        image_tag=${OSPOS_IMAGE_TAG:-develop}
+        key=$(image_tag_key "hassanshamseddine/osposlb:$image_tag")
+        printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/local_image_$key"
+        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest_$key"
+        if [[ $image_tag == develop ]]; then
+            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/develop_image_id"
+            printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
+        fi
     fi
     for arg in "$@"; do
         case $arg in
             up)
                 printf 'COMPOSE_UP\n' >> "$EVENTS"
-                if [[ ${OSPOS_IMAGE_TAG:-develop} == rollback ]]; then
+                image_tag=${OSPOS_IMAGE_TAG:-develop}
+                if [[ $image_tag == rollback ]]; then
                     cat "$STATE_DIR/rollback_image_id" > "$STATE_DIR/app_image_id"
                 else
-                    cat "$STATE_DIR/develop_image_id" > "$STATE_DIR/app_image_id"
+                    local_image_id "hassanshamseddine/osposlb:$image_tag" > "$STATE_DIR/app_image_id"
+                    local_image_digest "hassanshamseddine/osposlb:$image_tag" > "$STATE_DIR/app_digest"
                 fi
                 ;;
             stop|down) printf 'COMPOSE_%s\n' "${arg^^}" >> "$EVENTS" ;;
         esac
     done
-    if [[ ${OSPOS_IMAGE_TAG:-develop} == rollback && ${ROLLBACK_APP_UP_FAIL:-0} == 1 && " $* " == *' up '* && " $* " != *' mysql '* ]]; then
+    if { [[ ${OSPOS_IMAGE_TAG:-develop} == rollback && ${ROLLBACK_APP_UP_FAIL:-0} == 1 ]] || [[ ${OSPOS_IMAGE_TAG:-develop} != rollback && ${APP_UP_FAIL:-0} == 1 ]]; } && [[ " $* " == *' up '* && " $* " != *' mysql '* ]]; then
         exit 1
     fi
     exit 0
@@ -265,6 +303,9 @@ CURL
 #!/usr/bin/env bash
 if [[ ${1:-} == pull ]]; then printf 'GIT_PULL\n' >> "$EVENTS"; fi
 if [[ ${1:-} == pull && ${GIT_PULL_FAIL:-0} == 1 ]]; then exit 1; fi
+if [[ ${1:-} == fetch ]]; then printf 'GIT_FETCH %s\n' "$*" >> "$EVENTS"; fi
+if [[ ${1:-} == fetch && ${GIT_FETCH_FAIL:-0} == 1 ]]; then exit 1; fi
+if [[ ${1:-} == switch ]]; then printf 'GIT_SWITCH %s\n' "$*" >> "$EVENTS"; fi
 if [[ ${1:-} == checkout && ${2:-} == --detach && ${GIT_CHECKOUT_FAIL:-0} == 1 ]]; then exit 1; fi
 exec "$REAL_GIT" "$@"
 GIT
@@ -348,6 +389,92 @@ SS
     printf '%s\n' "$digest_old" > "$state_dir/app_digest"
     : > "$event_file"
     : > "$docker_log"
+}
+
+# Convert an image tag into the safe filename used by the fake Docker registry.
+test_tag_key() {
+    local tag=${1#hassanshamseddine/osposlb:}
+    tag=${tag//[^a-zA-Z0-9]/_}
+    printf '%s' "$tag"
+}
+
+# Publish one moving or fixed tag in the fake Docker registry.
+publish_image_tag() {
+    local tag=$1 digest=$2 key
+    key=$(test_tag_key "$tag")
+    printf '%s\n' "$digest" > "$state_dir/remote_digest_$key"
+}
+
+# Publish a moving branch tag and the fixed image for one source commit.
+publish_branch_tip() {
+    local branch=$1 commit=$2 digest=$3
+    publish_image_tag "hassanshamseddine/osposlb:$branch" "$digest"
+    publish_image_tag "hassanshamseddine/osposlb:$branch-${commit:0:7}" "$digest"
+}
+
+# Give a branch image a local ID and digest in the fake Docker daemon.
+set_local_branch_image() {
+    local branch=$1 image_id=$2 digest=$3 key
+    key=$(test_tag_key "hassanshamseddine/osposlb:$branch")
+    printf '%s\n' "$image_id" > "$state_dir/local_image_$key"
+    printf '%s\n' "$digest" > "$state_dir/local_digest_$key"
+}
+
+# Install the requested and followed branch values in a test client.
+set_wanted_branch() {
+    local branch=$1
+    sed -i '/^OSPOS_BRANCH=/d' "$data_dir/ospos.conf"
+    if [[ $branch != develop ]]; then
+        printf 'OSPOS_BRANCH=%s\n' "$branch" >> "$data_dir/ospos.conf"
+    fi
+}
+
+# Install the requested and followed branch values in a test client.
+set_shop_branch() {
+    local branch=$1
+    set_wanted_branch "$branch"
+    if [[ $branch != develop ]]; then
+        printf 'INSTALLED_BRANCH=%s\n' "$branch" > "$data_dir/installed-branch.conf"
+    else
+        rm -f -- "$data_dir/installed-branch.conf"
+    fi
+    installed_branch=$branch
+    set_local_branch_image "$branch" "$old_image_id" "$digest_old"
+    printf '%s\n' "$old_image_id" > "$state_dir/app_image_id"
+    printf '%s\n' "$digest_old" > "$state_dir/app_digest"
+}
+
+# Write the setup command used by first-install branch tests.
+write_first_install_stub() {
+    cat > "$checkout/scripts/setup-client.sh" <<'SETUP'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\n' > "$OSPOS_DATA_DIR/ospos.conf"
+mkdir -p -- "$OSPOS_DATA_DIR/uploads" "$OSPOS_DATA_DIR/backups" "$OSPOS_DATA_DIR/secrets"
+printf 'database.default.database=ospos\n' > "$OSPOS_DATA_DIR/secrets/app.env"
+printf 'New shop\n' > "$OSPOS_DATA_DIR/db-state.txt"
+SETUP
+    chmod +x "$checkout/scripts/setup-client.sh"
+}
+
+# Create and publish a remote mislmani branch based on the current develop tip.
+make_mislmani_history() {
+    "$real_git" -C "$seed_repo" switch -c mislmani "$latest_commit" >/dev/null 2>&1
+    printf 'mislmani feature\n' > "$seed_repo/branch.txt"
+    "$real_git" -C "$seed_repo" add branch.txt
+    "$real_git" -C "$seed_repo" commit -m 'mislmani feature' >/dev/null
+    mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+}
+
+# Merge the published branch into develop with the merge history used by the switch guard.
+merge_mislmani_into_develop() {
+    "$real_git" -C "$seed_repo" switch develop >/dev/null 2>&1
+    "$real_git" -C "$seed_repo" merge --no-ff mislmani -m 'Merge mislmani into develop' >/dev/null 2>&1
+    "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
+    latest_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    publish_branch_tip develop "$latest_commit" "$digest_new"
 }
 
 # Create shop settings, the uploads folder, and simulated database state for one test.
@@ -460,7 +587,7 @@ run_shop() {
     (
         cd "$checkout"
         REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
-            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="$new_image_id" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
             OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
             ./shop "$target" "$@"
     ) > "$output_file" 2>&1
@@ -473,7 +600,7 @@ run_shop_with_input() {
     (
         cd "$checkout"
         printf '%s\n' "$input" | REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
-            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="$new_image_id" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
             OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
             ./shop "$target" "$@"
     ) > "$output_file" 2>&1
@@ -1740,7 +1867,7 @@ test_shared_lock_blocks_parallel_commands() {
     if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Last backup: '
     assert_contains "$output_file" 'result=failed'
-    if run_shop unlock --yes; then
+    if run_shop unlock --yes < /dev/null; then
         printf 'Expected --yes to be insufficient to clear a lock.\n' >&2
         exit 1
     fi
@@ -2049,8 +2176,498 @@ test_restore_counts_and_elapsed_time() {
     assert_contains "$output_file" 'Restore took '
 }
 
+# Keep a shop with no branch setting on develop and avoid creating the branch record.
+test_default_branch_remains_develop() {
+    make_case default-branch
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$event_file" 'GIT_FETCH fetch origin develop'
+    assert_not_contains "$event_file" 'refs/heads/mislmani'
+    assert_contains "$docker_log" 'hassanshamseddine/osposlb:develop'
+    assert_not_contains "$docker_log" 'hassanshamseddine/osposlb:mislmani'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+}
+
+# Advance an installed mislmani branch and update its app image and code together.
+test_mislmani_ordinary_update() {
+    make_case mislmani-ordinary-update
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    printf 'mislmani next change\n' >> "$seed_repo/branch.txt"
+    "$real_git" -C "$seed_repo" commit -am 'mislmani next change' >/dev/null
+    mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+    set_shop_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+    assert_contains "$output_file" 'mislmani image ID:'
+    [[ $(<"$state_dir/app_image_id") == "$new_image_id" ]]
+}
+
+# Switch from develop when the checkout is still on develop.
+test_develop_to_mislmani_from_develop_checkout() {
+    make_case develop-to-mislmani
+    make_mislmani_history
+    set_wanted_branch mislmani
+    "$real_git" -C "$checkout" config remote.origin.fetch '+refs/heads/develop:refs/remotes/origin/develop'
+    if ! NO_OSPOS_CONTAINER=1 run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$event_file" '+refs/heads/mislmani:refs/remotes/origin/mislmani'
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$base_commit"
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH=mislmani'
+    assert_contains "$data_dir/db-state.txt" 'Monday sale'
+    assert_contains "$data_dir/db-state.txt" 'sale during image pull'
+    assert_not_contains "$event_file" 'RESTORE'
+}
+
+# Switch to mislmani when the checkout is already on the desired branch.
+test_develop_to_mislmani_from_target_checkout() {
+    make_case develop-to-mislmani-target-checkout
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_wanted_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$base_commit"
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+}
+
+# Switch a merged mislmani shop back to develop without restoring its backup.
+test_mislmani_to_develop_after_merge_keeps_shop_data() {
+    make_case mislmani-to-develop
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    merge_mislmani_into_develop
+    set_wanted_branch develop
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == develop ]]
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_HTTP_PORT=18080'
+    assert_not_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH='
+    assert_contains "$data_dir/db-state.txt" 'Monday sale'
+    assert_contains "$data_dir/db-state.txt" 'sale during image pull'
+    assert_not_contains "$event_file" 'RESTORE'
+}
+
+# Refuse a switch to develop until it contains the installed mislmani commit.
+test_mislmani_to_develop_refuses_before_merge() {
+    make_case mislmani-to-develop-before-merge
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    set_wanted_branch develop
+    if run_shop update --yes; then
+        printf 'Expected develop to refuse the unmerged mislmani commit.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'does not contain this shop'
+    assert_no_pull_stop_backup
+}
+
+# Refuse a switch while the moving image has no matching fixed image for the source version.
+test_branch_switch_refuses_stale_image() {
+    make_case branch-stale-image
+    make_mislmani_history
+    set_wanted_branch mislmani
+    publish_image_tag "hassanshamseddine/osposlb:mislmani-${mislmani_commit:0:7}" "$digest_old"
+    if run_shop update --yes; then
+        printf 'Expected the stale moving image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'does not contain this shop'
+    assert_no_pull_stop_backup
+}
+
+# Reject unsafe branch settings before asking Docker to pull or stop anything.
+test_unsafe_branch_names_are_refused_without_changes() {
+    local branch index=0
+    for branch in 'bad/name' 'bad..name' '-bad' 'two words' 'bad;touch /tmp/shop-branch-name-ran' rollback; do
+        index=$((index + 1))
+        make_case "unsafe-branch-$index"
+        printf "OSPOS_BRANCH='%s'\n" "$branch" >> "$data_dir/ospos.conf"
+        if run_shop update --yes; then
+            printf 'Expected unsafe branch name %s to be refused.\n' "$branch" >&2
+            exit 1
+        fi
+        assert_contains "$output_file" 'OSPOS_BRANCH'
+        [[ ! -e /tmp/shop-branch-name-ran ]]
+        assert_no_pull_stop_backup
+    done
+}
+
+# Refuse an unpublished branch image before the update backup or service stop.
+test_unpublished_branch_image_is_refused() {
+    make_case unpublished-branch
+    make_mislmani_history
+    rm -f -- "$state_dir/remote_digest_mislmani" "$state_dir/remote_digest_mislmani_${mislmani_commit:0:7}"
+    set_wanted_branch mislmani
+    if run_shop update --yes; then
+        printf 'Expected an unpublished branch image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'No published app image was found for branch mislmani'
+    assert_no_pull_stop_backup
+}
+
+# Install a new mislmani client only from that checkout and only with its published image.
+test_first_install_with_branch_setting() {
+    make_case first-install-mislmani
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if ! run_shop install BRANCH=mislmani --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH=mislmani'
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    [[ $(<"$state_dir/app_image_id") == "$new_image_id" ]]
+
+    make_case first-install-default-from-other-branch
+    "$real_git" -C "$checkout" switch -c feature/test >/dev/null 2>&1
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if ! run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'checkout is on feature/test, but the shop will use the develop image'
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_not_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH='
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+
+    make_case first-install-wrong-checkout
+    make_mislmani_history
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected a first install from the wrong checkout to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'requires this checkout on that branch'
+    [[ ! -e $data_dir/ospos.conf ]]
+    assert_no_pull_stop_backup
+
+    make_case first-install-no-image
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -f -- "$state_dir/remote_digest_mislmani"
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected a first install without a published image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'No published app image was found for branch mislmani'
+    [[ ! -e $data_dir/ospos.conf ]]
+    assert_no_pull_stop_backup
+}
+
+# Refuse start, restore, and install after an operator edits the wanted branch by hand.
+test_hand_edited_branch_setting_is_refused() {
+    make_case hand-edited-branch
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected BRANCH to match the configured setting on an existing client.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'BRANCH=mislmani does not match OSPOS_BRANCH=develop'
+    assert_no_pull_stop_backup
+    set_wanted_branch mislmani
+    if run_shop start; then printf 'Expected start to refuse a changed branch setting.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+    : > "$docker_log"
+    if run_shop restore ARCHIVE=ospos-backup-20260924-010001.tar.gz --yes; then
+        printf 'Expected restore to refuse a changed branch setting.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+    : > "$docker_log"
+    if run_shop install --yes; then
+        printf 'Expected install on an existing client to refuse a changed branch setting.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+}
+
+# Keep safe operations on the installed branch even when OSPOS_BRANCH contains a typo.
+test_branch_typo_does_not_block_recovery_or_backup_commands() {
+    make_case branch-typo-safe-commands
+    set_shop_branch mislmani
+    set_wanted_branch 'bad/name'
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Following branch: mislmani'
+    assert_contains "$output_file" 'Wanted branch: bad/name'
+    if ! run_shop stop; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=mislmani'
+    if ! run_shop logs; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=mislmani'
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop backups; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop schedule-backup; then cat "$output_file" >&2; exit 1; fi
+    write_old_lock
+    if ! run_shop_with_input 'UNLOCK SHOP LOCK' unlock; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Shop command lock cleared.'
+
+    make_case branch-typo-rollback
+    set_shop_branch mislmani
+    set_wanted_branch 'bad/name'
+    write_rollback_record "$base_commit" 0 0 '' ''
+    printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Rollback is active.'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+}
+
+# Keep rollback metadata defaulted for older rollback records without branch keys.
+test_legacy_rollback_record_defaults_to_develop() {
+    make_case legacy-branch-record
+    write_rollback_record "$base_commit" 0 0 '' ''
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=develop'
+    [[ ! -e $data_dir/installed-branch.conf ]]
+}
+
+# Refuse a setting change while an update is pending on another branch.
+test_changed_branch_setting_during_pending_update_is_refused() {
+    make_case pending-branch-setting
+    write_rollback_record "$base_commit" 0 1 "$latest_commit" "$digest_old"
+    printf 'ROLLBACK_BRANCH=develop\nUPDATE_BRANCH=mislmani\nROLLBACK_FROM_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if run_shop update --yes; then
+        printf 'Expected a pending update to refuse a different OSPOS_BRANCH.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'database may already have been changed by mislmani'
+    assert_contains "$output_file" 'Safe next step: ./shop rollback'
+    assert_no_pull_stop_backup
+}
+
+# Keep all three failed update paths and their rollback retry on the installed mislmani branch.
+test_mislmani_failed_updates_rollback_and_retry() {
+    local failure name target_digest target_id
+    for failure in image-pull git-pull app-start; do
+        name="mislmani-failure-$failure"
+        make_case "$name"
+        make_mislmani_history
+        "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+        "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+        set_shop_branch mislmani
+        if [[ $failure == image-pull ]]; then
+            write_rollback_record "$mislmani_commit" 0 0 '' ''
+            printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+            if PULL_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani image pull to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        elif [[ $failure == git-pull ]]; then
+            if GIT_PULL_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani Git pull to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+        else
+            if APP_UP_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani app start to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+        fi
+        if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$mislmani_commit" ]]
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        target_digest="sha256:$(printf '7%.0s' {1..64})"
+        target_id="sha256:$(printf '8%.0s' {1..64})"
+        remote_digest=$target_digest
+        publish_branch_tip mislmani "$mislmani_commit" "$target_digest"
+        if ! PULLED_IMAGE_ID_OVERRIDE=$target_id run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'UPDATE_PENDING=0'
+        [[ $(<"$state_dir/app_image_id") == "$target_id" ]]
+        assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+        assert_not_contains "$docker_log" 'osposlb:develop'
+        assert_not_contains "$event_file" 'origin develop'
+    done
+}
+
+# Advise a failed rollback retry on the recorded mislmani branch in the command and in status.
+test_failed_rollback_advises_mislmani_branch() {
+    local expected_advice actual_advice
+    make_case mislmani-rollback-advice
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    write_rollback_record "$base_commit" 0 1 "$latest_commit" "$digest_old"
+    printf 'ROLLBACK_BRANCH=develop\nUPDATE_BRANCH=mislmani\nROLLBACK_FROM_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ROLLBACK_APP_UP_FAIL=1 run_shop rollback --yes; then
+        printf 'Expected the rollback app start to fail after checkout.\n' >&2
+        exit 1
+    fi
+    expected_advice=$'Recovery command: git switch mislmani\nRecovery command: git pull --ff-only origin mislmani\nRecovery command: ./shop rollback'
+    actual_advice=$(grep -F 'Recovery command:' "$output_file")
+    [[ $actual_advice == "$expected_advice" ]]
+    if run_shop status; then :; else cat "$output_file" >&2; exit 1; fi
+    actual_advice=$(grep -F 'Recovery command:' "$output_file")
+    [[ $actual_advice == "$expected_advice" ]]
+}
+
+# Reset the installed-branch record after a failed switch is rolled back to develop.
+test_failed_switch_rollback_resets_develop_record() {
+    make_case failed-switch-rollback
+    make_mislmani_history
+    set_wanted_branch mislmani
+    if GIT_PULL_FAIL=1 run_shop update --yes; then
+        printf 'Expected the branch switch Git pull to fail.\n' >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$output_file" 'The shop is back on develop while OSPOS_BRANCH says mislmani'
+    assert_contains "$output_file" 'git switch mislmani'
+}
+
+# Run the workflow's actual tag script for develop and mislmani and guard against cross-tagging.
+test_workflow_tags_follow_the_pushed_branch() {
+    local script_file output_path
+    make_case workflow-tags
+    script_file="$case_root/workflow-tag-script.sh"
+    output_path="$case_root/workflow-tags.out"
+    awk '
+        /- name: Set image tags/ { found = 1; next }
+        found && /run: \|/ { script = 1; next }
+        script && /^          / { sub(/^          /, ""); print; next }
+        script { exit }
+    ' "$source_root/.github/workflows/main.yml" > "$script_file"
+    [[ -s $script_file ]]
+    : > "$output_path"
+    REF_NAME=develop SHORT_SHA=abc1234 IS_BRANCH_TIP=true GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:develop-abc1234'
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:develop'
+    : > "$output_path"
+    REF_NAME=mislmani SHORT_SHA=def5678 IS_BRANCH_TIP=true GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani-def5678'
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani'
+    assert_not_contains "$output_path" 'osposlb:develop'
+    : > "$output_path"
+    REF_NAME=mislmani SHORT_SHA=def5678 IS_BRANCH_TIP=false GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani-def5678'
+    if grep -Fxq 'hassanshamseddine/osposlb:mislmani' "$output_path"; then
+        printf 'The workflow moved mislmani before its commit was the branch tip.\n' >&2
+        exit 1
+    fi
+}
+
+# Refuse pull, stop, or backup operations in a branch switch that is not ready.
+assert_no_pull_stop_backup() {
+    if grep -Eq '^(PULL|COMPOSE_STOP|BACKUP)$' "$event_file"; then
+        printf 'A refused branch operation pulled, stopped, or backed up the shop.\n' >&2
+        cat "$event_file" >&2
+        exit 1
+    fi
+    if grep -Eq 'compose .* (pull|stop)( |$)' "$docker_log"; then
+        printf 'A refused branch operation invoked Compose pull or stop.\n' >&2
+        cat "$docker_log" >&2
+        exit 1
+    fi
+}
+
+# Retry a first mislmani update after a failed pull, before any rollback point exists.
+test_mislmani_pull_failure_retries_on_mislmani() {
+    make_case mislmani-pull-retry
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    if PULL_FAIL=1 run_shop update --yes; then printf 'Expected the image pull to fail.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Recovery command: ./shop update'
+    if run_shop start; then printf 'Expected start to stay blocked.\n' >&2; exit 1; fi
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_IMAGE=$old_image_id"
+    assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+}
+
+# Roll back a stopped shop by reading the installed branch image, not develop.
+test_mislmani_rollback_without_container_uses_its_image() {
+    make_case mislmani-rollback-stopped
+    set_shop_branch mislmani
+    set_local_branch_image mislmani "$new_image_id" "$digest_new"
+    write_rollback_record "$base_commit" 0 0 '' ''
+    printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ! NO_OSPOS_CONTAINER=1 run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_FROM_IMAGE_ID=$new_image_id"
+    assert_not_contains "$docker_log" 'osposlb:develop'
+}
+
+# Refuse an update from a detached checkout when no recovery is active.
+test_update_refuses_detached_checkout() {
+    make_case detached-update
+    "$real_git" -C "$checkout" checkout --detach >/dev/null 2>&1
+    if run_shop update --yes; then printf 'Expected a detached checkout to be refused.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Update requires the develop branch; current branch is detached HEAD.'
+    assert_no_pull_stop_backup
+}
+
+# Finish an update on its first target when ospos.conf is edited while it runs.
+test_setting_edited_during_update_keeps_target() {
+    make_case setting-edited-mid-update
+    make_mislmani_history
+    set_wanted_branch mislmani
+    sed -i '1a sed -i "/^OSPOS_BRANCH=/d" "$OSPOS_DATA_DIR/ospos.conf"' "$bin_dir/git"
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+}
+
+# Keep backups working when the rollback record is damaged.
+test_backup_ignores_damaged_rollback_record() {
+    make_case backup-damaged-record
+    printf 'broken\n' > "$data_dir/rollback.conf"
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+}
+
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
 run_all_tests() {
+    test_default_branch_remains_develop
+    test_mislmani_ordinary_update
+    test_develop_to_mislmani_from_develop_checkout
+    test_develop_to_mislmani_from_target_checkout
+    test_mislmani_to_develop_after_merge_keeps_shop_data
+    test_mislmani_to_develop_refuses_before_merge
+    test_branch_switch_refuses_stale_image
+    test_unsafe_branch_names_are_refused_without_changes
+    test_unpublished_branch_image_is_refused
+    test_first_install_with_branch_setting
+    test_hand_edited_branch_setting_is_refused
+    test_branch_typo_does_not_block_recovery_or_backup_commands
+    test_legacy_rollback_record_defaults_to_develop
+    test_changed_branch_setting_during_pending_update_is_refused
+    test_mislmani_failed_updates_rollback_and_retry
+    test_failed_rollback_advises_mislmani_branch
+    test_failed_switch_rollback_resets_develop_record
+    test_mislmani_pull_failure_retries_on_mislmani
+    test_mislmani_rollback_without_container_uses_its_image
+    test_update_refuses_detached_checkout
+    test_setting_edited_during_update_keeps_target
+    test_backup_ignores_damaged_rollback_record
+    test_workflow_tags_follow_the_pushed_branch
     test_rollback_restores_before_checkout
     test_rollback_retry_keeps_recorded_source_values
     test_rollback_retries_after_checkout_failure

@@ -25,7 +25,7 @@ The latest `3.4` version is a complete overhaul of the original software. It use
 This fork uses `develop` for project work and is based on the stable OSPOS `3.4.1` release.
 Phase branches are reviewed through pull requests into `develop`, and required checks must pass before merging.
 GitHub Actions checks full-project PHP syntax on PHP 8.1 and 8.2, then validates Composer configuration and coding standards for changed PHP files on PHP 8.2.
-The workflow publishes the shop image after all checks pass on `develop`, except for merges from `docs/` and `chore/` branches, which publish nothing.
+The workflow publishes the shop image after all checks pass on `develop` or `mislmani`, except for merges from `docs/` and `chore/` branches, which publish nothing. Each branch has a moving tag and fixed `<branch>-<short sha>` tags.
 Pull requests from `docs/` branches, and their merges into `develop`, skip every check, so keep `docs/` branches free of code changes.
 The development stack uses a one-shot `assets` service to build front-end assets before the app starts.
 The asset build needs no host Node.js, PHP, or Composer installation.
@@ -108,7 +108,7 @@ For a new Windows shop computer, follow [the Windows client install checklist](d
 
 Run `./shop check` to review the Windows secrets folder, USB backup folder, restart policies, and Docker Desktop startup setting.
 
-Set `OSPOS_IMAGE_TAG` to `develop-<sha>` to pin a build, then rerun the same full `up -d` command shown above for your system.
+Set `OSPOS_IMAGE_TAG` to `<branch>-<sha>` to pin a build, for example `develop-<sha>` or `mislmani-<sha>`, then rerun the same full `up -d` command shown above for your system.
 
 Use `./shop rollback` to return to the backup and version saved before the last update; it validates the archive before stopping the app, restores through the current checkout, then checks out the saved code and starts the saved image.
 
@@ -126,7 +126,7 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
 `./shop restore ARCHIVE=<known-good-backup>` validates the archive before stopping the app and stays refused while an update or rollback is unfinished.
 
@@ -136,7 +136,7 @@ After restore, the command prints item, sale, and employee counts and the elapse
 
 After rollback, `./shop update` compares the saved image digest and downloaded image ID; if neither was recorded, it requires `--allow-unknown-image` and a typed confirmation even when `--yes` is used.
 
-Keep the checkout on the same `develop` commit as the image tag because a fresh database is seeded from the checkout's tracked schema files.
+Keep the checkout on the branch the shop follows because a fresh database is seeded from the checkout's tracked schema files.
 
 The development stack builds its assets through the one-shot `assets` service in `docker-compose.dev.yml`.
 

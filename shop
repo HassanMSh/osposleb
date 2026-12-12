@@ -5,7 +5,9 @@ cd "$script_dir"
 repo_root=$PWD
 repo_name=$(basename -- "$repo_root")
 project_name=${COMPOSE_PROJECT_NAME:-$repo_name}
-platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 yes_flag=0 allow_unknown_image_flag=0
+platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 https_port=443 network_ip='' network_enabled=0 yes_flag=0 allow_unknown_image_flag=0
+network_ip_error='' network_port_error='' network_settings_error='' network_file_used=0
+certificate_ip='' certificate_until='' certificate_sha256=''
 installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
 install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
@@ -42,6 +44,7 @@ Targets:
                    Use --allow-unknown-image only when rollback saved no image ID or digest.
   rollback         Restore the backup and version saved by the last update.
   start            Start the shop without pulling anything.
+  certificate      Create or renew HTTPS certificates for the shop LAN.
   stop             Stop the shop and keep its data.
   status           Show containers, recovery state, lock owner, and backup result.
   logs             Show app and database logs; use LINES=<count> to change the limit.
@@ -50,6 +53,12 @@ Targets:
   restore          Restore an archive; use ARCHIVE=<file>.
   unlock           Clear a lock after reviewing its owner and typing a confirmation phrase.
   schedule-backup  Schedule or remove Windows backups; Linux prints the cron line.
+
+Network settings in ospos.conf:
+  OSPOS_NETWORK_IP  Empty means this computer only; set a private shop LAN IPv4 to enable HTTPS.
+  OSPOS_HTTPS_PORT  Optional HTTPS port; defaults to 443 and must differ from OSPOS_HTTP_PORT.
+  Run ./shop certificate after setting the IP, then ./shop start. Copy only
+  https/ospos-shop-root.crt to the other PCs; keep https/private on this PC.
 HELP
 }
 # Validate a branch name before using it as a Git ref or Docker image tag.
@@ -127,7 +136,110 @@ read_config_value() {
         fail "The config file must contain one value for $key."
     fi
 }
-# Read the requested branch, installed branch, HTTP port, and backup folder.
+# Read a network setting without allowing invalid values to stop recovery commands.
+read_network_setting() {
+    local file=$1 key=$2 line raw
+    local pattern="^[[:space:]]*${key//./\\.}[[:space:]]*=[[:space:]]*(.*)$"
+    network_value=''
+    network_matches=0
+    network_parse_error=''
+    [[ -f $file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line =~ $pattern ]]; then
+            network_matches=$((network_matches + 1))
+            raw=${BASH_REMATCH[1]}
+            raw="${raw#"${raw%%[![:space:]]*}"}"
+            raw="${raw%"${raw##*[![:space:]]}"}"
+            if [[ ${raw:0:1} == "'" ]]; then
+                if [[ ${#raw} -ge 2 && ${raw: -1} == "'" ]]; then network_value=${raw:1:${#raw}-2}
+                else network_parse_error="$key has an unmatched quote."
+                fi
+            elif [[ ${raw:0:1} == '"' ]]; then
+                if [[ ${#raw} -ge 2 && ${raw: -1} == '"' ]]; then network_value=${raw:1:${#raw}-2}
+                else network_parse_error="$key has an unmatched quote."
+                fi
+            else
+                raw=${raw%%#*}
+                raw="${raw#"${raw%%[![:space:]]*}"}"
+                raw="${raw%"${raw##*[![:space:]]}"}"
+                network_value=$raw
+            fi
+        fi
+    done < "$file"
+    (( network_matches <= 1 )) || network_parse_error="$key appears more than once."
+}
+# Check that an address is in the allowed private IPv4 ranges.
+validate_private_ipv4() {
+    local octet number
+    local -a octets=()
+    [[ $1 =~ ^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$ ]] || return 1
+    IFS=. read -r -a octets <<< "$1"
+    (( ${#octets[@]} == 4 )) || return 1
+    for octet in "${octets[@]}"; do
+        [[ $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+        number=$((10#$octet))
+        (( number <= 255 )) || return 1
+    done
+    (( 10#${octets[3]} != 0 && 10#${octets[3]} != 255 )) || return 1
+    (( 10#${octets[0]} == 10 )) && return 0
+    (( 10#${octets[0]} == 172 && 10#${octets[1]} >= 16 && 10#${octets[1]} <= 31 )) && return 0
+    (( 10#${octets[0]} == 192 && 10#${octets[1]} == 168 ))
+}
+# Read and validate the address and optional HTTPS port.
+read_network_settings() {
+    read_network_setting "$data_dir/ospos.conf" OSPOS_NETWORK_IP
+    network_ip=$network_value
+    network_ip_error=$network_parse_error
+    read_network_setting "$data_dir/ospos.conf" OSPOS_HTTPS_PORT
+    network_port_error=$network_parse_error
+    https_port=443
+    if (( network_matches == 1 )); then
+        if [[ $network_value =~ ^[0-9]{1,5}$ ]]; then
+            https_port=$((10#$network_value))
+            (( https_port >= 1 && https_port <= 65535 )) || network_port_error='OSPOS_HTTPS_PORT must be a number from 1 to 65535.'
+        else
+            network_port_error='OSPOS_HTTPS_PORT must be a number from 1 to 65535.'
+        fi
+    fi
+    network_settings_error=''
+    network_enabled=0
+    if [[ -n $network_ip ]]; then
+        network_enabled=1
+        network_settings_error=$network_ip_error
+        if [[ -z $network_settings_error ]] && ! validate_private_ipv4 "$network_ip"; then
+            network_settings_error='OSPOS_NETWORK_IP must be a private IPv4 address without leading zeros, and its last octet cannot be 0 or 255.'
+        fi
+        if [[ -z $network_settings_error ]]; then network_settings_error=$network_port_error; fi
+        if [[ -z $network_settings_error ]] && (( https_port == http_port )); then
+            network_settings_error='OSPOS_HTTPS_PORT must be different from OSPOS_HTTP_PORT.'
+        fi
+    elif [[ -n $network_ip_error ]]; then
+        network_settings_error=$network_ip_error
+    fi
+}
+# Read certificate metadata without executing it.
+read_certificate_settings() {
+    local line
+    certificate_ip='' certificate_until='' certificate_sha256=''
+    [[ -f $data_dir/https/certificate.conf ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+            CERTIFICATE_IP=*) certificate_ip=${line#CERTIFICATE_IP=} ;;
+            CERTIFICATE_UNTIL=*) certificate_until=${line#CERTIFICATE_UNTIL=} ;;
+            CERTIFICATE_SHA256=*) certificate_sha256=${line#CERTIFICATE_SHA256=} ;;
+        esac
+    done < "$data_dir/https/certificate.conf"
+}
+# Refuse an app start unless the certificate files match the configured address.
+require_network_ready() {
+    read_network_settings
+    [[ -z $network_settings_error ]] \
+        || refuse_without_changes "$network_settings_error Edit OSPOS_NETWORK_IP or OSPOS_HTTPS_PORT in $data_dir/ospos.conf, then run ./shop check." './shop check'
+    (( network_enabled == 1 )) || return 0
+    network_certificate_is_valid \
+        || refuse_without_changes 'The HTTPS certificate is missing or is for another IP. Run ./shop certificate.' './shop certificate'
+}
+# Read the requested branch, installed branch, HTTP port, network settings, and backup folder.
 read_client_settings() {
     local port_number
     [[ -n $data_dir ]] || fail 'The client data directory is not set.'
@@ -149,6 +261,7 @@ read_client_settings() {
         (( port_number >= 1 && port_number <= 65535 )) || fail 'OSPOS_HTTP_PORT must be a number from 1 to 65535.'
         http_port=$port_number
     fi
+    read_network_settings
     read_config_value "$data_dir/ospos.conf" OSPOS_BACKUP_DESTINATION optional
     if (( config_matches == 1 )); then
         if [[ $platform == windows ]]; then
@@ -675,6 +788,8 @@ run_marked_restore() {
 # Run Compose with the client configuration files and block unsafe app starts.
 run_compose() {
     local argument found_up=0 app_requested=0 service_requested=0
+    local -a compose_args=(--env-file "$data_dir/ospos.conf" -f docker-compose.yml -f docker-compose.client.yml)
+    network_file_used=0
     for argument in "$@"; do
         case $argument in
             up) found_up=1 ;;
@@ -685,9 +800,18 @@ run_compose() {
     if (( found_up == 1 && (app_requested == 1 || service_requested == 0) )); then
         refuse_unfinished_restore
         if (( update_checkout_ready == 0 )); then refuse_incomplete_update_start; fi
+        if (( network_enabled == 1 )); then
+            if [[ -f docker-compose.network.yml ]]; then
+                compose_args+=(-f docker-compose.network.yml)
+                network_file_used=1
+            else
+                printf 'Warning: this saved version has no HTTPS network Compose file and will run on this computer only.\n'
+            fi
+        fi
     fi
     export OSPOS_DATA_DIR=$data_dir OSPOS_IMAGE_TAG=$image_tag OSPOS_HTTP_PORT=$http_port
-    docker compose --env-file "$data_dir/ospos.conf" -f docker-compose.yml -f docker-compose.client.yml "$@"
+    export OSPOS_HTTPS_PORT=$https_port OSPOS_CERTIFICATE_SHA256=$certificate_sha256
+    docker compose "${compose_args[@]}" "$@"
 }
 # Run the existing setup, backup, restore, or schedule launcher.
 run_launcher() {
@@ -724,7 +848,7 @@ confirm_unknown_image() {
 }
 # Wait for the local app to answer and show logs if it does not.
 wait_for_app() {
-    local started=$SECONDS next_poll=$((SECONDS + 5)) status='' url
+    local started=$SECONDS next_poll=$((SECONDS + 5)) status='' url network_url try
     if (( http_port == 80 )); then
         url='http://localhost/'
     else
@@ -732,7 +856,23 @@ wait_for_app() {
     fi
     while (( SECONDS - started < 180 )); do
         status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)
-        [[ $status =~ ^[23][0-9]{2}$ ]] && return 0
+        if [[ $status =~ ^[23][0-9]{2}$ ]]; then
+            if (( network_file_used == 1 )); then
+                network_url="https://$network_ip"
+                (( https_port == 443 )) || network_url="$network_url:$https_port"
+                network_url="$network_url/"
+                for try in 1 2 3; do
+                    status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$data_dir/https/ospos-shop-root.crt" --ssl-no-revoke "$network_url" || true)
+                    if [[ $status =~ ^[23][0-9]{2}$ ]]; then
+                        printf 'The shop is available to other PCs at %s\n' "$network_url"
+                        return 0
+                    fi
+                    (( try == 3 )) || sleep 1
+                done
+                printf 'Warning: HTTPS at %s did not answer. Check that OSPOS_NETWORK_IP is on this computer, check the firewall, then run ./shop check.\n' "$network_url"
+            fi
+            return 0
+        fi
         if (( SECONDS < next_poll )); then sleep "$((next_poll - SECONDS))"; fi
         next_poll=$((next_poll + 5))
     done
@@ -837,17 +977,138 @@ check_optional_settings() {
     check_restart_policies
     check_docker_autostart
 }
-# Check whether this project's app container owns the configured host port.
-project_uses_http_port() {
+# Check whether this project's app container owns a configured published port.
+project_uses_host_port() {
     local container port
     container=$(project_ospos_container)
     [[ -n $container ]] || return 1
-    port=$(docker inspect --format '{{range (index .NetworkSettings.Ports "80/tcp")}}{{.HostPort}}{{end}}' "$container" 2>/dev/null) || return 1
-    [[ $port == "$http_port" ]]
+    port=$(docker inspect --format "{{range (index .NetworkSettings.Ports \"$1\")}}{{.HostPort}}{{end}}" "$container" 2>/dev/null) || return 1
+    [[ $port == "$2" ]]
+}
+# Check whether this project's app container owns the configured HTTP port.
+project_uses_http_port() {
+    project_uses_host_port 80/tcp "$http_port"
+}
+# Check whether the configured certificate is present and its metadata matches.
+network_certificate_is_valid() {
+    local actual_hash=''
+    read_certificate_settings
+    [[ -f $data_dir/https/ospos-shop-root.crt && -f $data_dir/https/private/server/server.crt \
+        && -f $data_dir/https/private/server/server.key && -r $data_dir/https/private/server/server.crt \
+        && -r $data_dir/https/private/server/server.key && $certificate_ip == "$network_ip" \
+        && $certificate_until =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $certificate_sha256 =~ ^[a-fA-F0-9]{64}$ ]] || return 1
+    actual_hash=$(sha256sum "$data_dir/https/private/server/server.crt" 2>/dev/null | awk '{print $1}') || return 1
+    [[ $actual_hash == "$certificate_sha256" ]]
+}
+# Print the network address and warnings without making status fail.
+print_network_status() {
+    local container published address until='unknown'
+    read_network_settings
+    if [[ -n $network_settings_error ]]; then
+        printf 'Network: not known, because the settings in ospos.conf are not valid\n'
+        printf 'warning: network settings are invalid: %s\n' "$network_settings_error"
+    elif (( network_enabled == 0 )); then
+        printf 'Network: this computer only\n'
+    else
+        address="https://$network_ip"
+        (( https_port == 443 )) || address="$address:$https_port"
+        if network_certificate_is_valid; then until=$certificate_until; fi
+        printf 'Network: open to the shop network at %s/ (certificate until %s)\n' "$address" "$until"
+        if [[ $until == unknown ]]; then
+            printf 'warning: the HTTPS certificate is missing or is for another IP; run ./shop certificate.\n'
+        fi
+    fi
+    container=$(project_ospos_container || true)
+    [[ -n $container ]] || return 0
+    published=$(docker inspect --format '{{range (index .NetworkSettings.Ports "443/tcp")}}{{.HostPort}}{{end}}' "$container" 2>/dev/null || true)
+    if (( network_enabled == 0 )); then
+        [[ -z $published ]] || printf 'warning: the running app still publishes HTTPS while OSPOS_NETWORK_IP is off; run ./shop start to close it.\n'
+    elif [[ -n $network_settings_error ]]; then
+        [[ -z $published ]] || printf 'warning: the running app publishes HTTPS while network settings are invalid.\n'
+    elif [[ -z $published ]]; then
+        printf 'warning: the running app does not publish HTTPS; run ./shop start.\n'
+    elif [[ $published != "$https_port" ]]; then
+        printf 'warning: the running app publishes HTTPS on port %s, but OSPOS_HTTPS_PORT is %s; run ./shop start.\n' "$published" "$https_port"
+    fi
+}
+# Check whether the configured shop address belongs to this computer.
+check_shop_address() {
+    local command result status=0
+    if [[ $platform == windows ]]; then
+        command="\$ErrorActionPreference = 'Stop'; try { if (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object { \$_.IPAddress -eq '$network_ip' }) { Write-Output 'present' } else { Write-Output 'missing' } } catch { exit 2 }"
+        result=$(run_powershell -NoProfile -Command "$command" 2>/dev/null) || status=$?
+        (( status == 0 )) || return 2
+        [[ $result == present ]] && return 0
+        return 1
+    fi
+    type -P ip >/dev/null 2>&1 || return 2
+    ip -4 -o addr show 2>/dev/null | awk -v wanted="$network_ip" '{ split($4, address, "/"); if (address[1] == wanted) found = 1 } END { exit !found }'
+}
+# Report network settings, certificate, HTTPS port, and local address during check.
+check_network_settings() {
+    local days='' end_epoch now_epoch
+    read_network_settings
+    if [[ -n $network_settings_error ]]; then
+        printf 'missing: valid network settings: %s\n' "$network_settings_error"
+        failed=1
+        return 0
+    fi
+    (( network_enabled == 1 )) || return 0
+    if network_certificate_is_valid; then
+        end_epoch=$(date -u -d "$certificate_until 00:00:00" '+%s' 2>/dev/null || true)
+        now_epoch=$(date -u '+%s')
+        if [[ $end_epoch =~ ^[0-9]+$ ]]; then
+            days=$(((end_epoch - now_epoch) / 86400))
+        fi
+        if [[ -n $days ]] && (( end_epoch <= now_epoch )); then
+            printf 'missing: the HTTPS certificate ended on %s, so other PCs cannot connect; see "About the certificate" in docs/multi-register-setup.md.\n' "$certificate_until"
+            failed=1
+        else
+            printf 'ok: HTTPS certificate is present for %s until %s.\n' "$network_ip" "$certificate_until"
+            [[ -z $days ]] || (( days > 60 )) || printf 'warning: the HTTPS certificate ends within 60 days; see "About the certificate" in docs/multi-register-setup.md.\n'
+        fi
+    else
+        printf 'missing: the HTTPS certificate is missing or is for another IP; run ./shop certificate.\n'
+        failed=1
+    fi
+    check_port_listener "$https_port"
+    if (( listening == 2 )); then
+        printf 'warning: could not check whether HTTPS port %s is free.\n' "$https_port"
+    elif (( listening == 0 )) || project_uses_host_port 443/tcp "$https_port"; then
+        printf 'ok: HTTPS port %s is free or used by this project.\n' "$https_port"
+    else
+        printf 'missing: free HTTPS port %s or set OSPOS_HTTPS_PORT in ospos.conf.\n' "$https_port"
+        failed=1
+    fi
+    if check_shop_address; then
+        printf 'ok: this computer has the shop address %s.\n' "$network_ip"
+    else
+        case $? in
+            1) printf 'warning: this computer does not have the shop address %s; check OSPOS_NETWORK_IP.\n' "$network_ip" ;;
+            *) printf 'warning: could not check whether this computer has the shop address %s.\n' "$network_ip" ;;
+        esac
+    fi
+}
+# Check whether a TCP port is listening on this computer.
+check_port_listener() {
+    local port=$1 port_result
+    listening=0
+    if [[ $platform == windows ]]; then
+        if run_powershell -NoProfile -Command "try { \$used = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { \$_.LocalPort -eq $port }).Count -gt 0 } catch { exit 2 }; if (\$used) { exit 1 } else { exit 0 }" >/dev/null 2>&1; then
+            listening=0
+        else
+            port_result=$?
+            if (( port_result == 1 )); then listening=1; else listening=2; fi
+        fi
+    elif ! type -P ss >/dev/null 2>&1; then
+        listening=2
+    elif [[ -n $(ss -H -ltn "sport = :$port") ]]; then
+        listening=1
+    fi
 }
 # Print required host checks and optional warnings without changing the established return codes.
 run_check() {
-    local failed=0 port_busy=0 docker_type filesystem listening port_result utility
+    local failed=0 port_busy=0 docker_type filesystem listening utility
     if type -P docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         printf 'ok: Docker is running.\n'
     else
@@ -873,17 +1134,7 @@ run_check() {
         filesystem=$(run_powershell -NoProfile -Command '(Get-Volume -DriveLetter C).FileSystem' 2>/dev/null | tail -n 1 || true)
         if [[ $filesystem == NTFS ]]; then printf 'ok: C: uses NTFS.\n'; else printf 'missing: put the client folder on an NTFS drive.\n'; failed=1; fi
     fi
-    listening=0
-    if [[ $platform == windows ]]; then
-        if run_powershell -NoProfile -Command "try { \$used = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { \$_.LocalPort -eq $http_port }).Count -gt 0 } catch { exit 2 }; if (\$used) { exit 1 } else { exit 0 }" >/dev/null 2>&1; then
-            listening=0
-        else
-            port_result=$?
-            if (( port_result == 1 )); then listening=1; else listening=2; fi
-        fi
-    elif ! type -P ss >/dev/null 2>&1; then listening=2
-    elif [[ -n $(ss -H -ltn "sport = :$http_port") ]]; then listening=1
-    fi
+    check_port_listener "$http_port"
     if (( listening == 2 )); then
         if [[ $platform == windows ]]; then
             printf 'missing: check that Windows can read listening TCP ports.\n'
@@ -897,6 +1148,7 @@ run_check() {
         printf 'missing: free HTTP port %s or set OSPOS_HTTP_PORT in ospos.conf.\n' "$http_port"
         port_busy=1
     fi
+    check_network_settings
     check_optional_settings
     (( failed == 0 )) || return 1
     (( port_busy == 0 )) || return 3
@@ -916,6 +1168,7 @@ run_install() {
     refuse_unfinished_rollback
     refuse_unfinished_restore
     read_client_settings
+    require_network_ready
     refuse_incomplete_update_start
     if (( install_branch_arg_set == 1 )); then validate_branch_name BRANCH "$install_branch_arg"; fi
     if [[ -f $data_dir/ospos.conf ]]; then
@@ -1150,6 +1403,7 @@ run_update() {
     local branch new_code image_changed=0 commit archive image_id pulled_image_id keep_rollback=0 marker_exists=0
     local unknown_rollback_source=0 switching=0 source_commit remote_ref local_ref candidate fixed_digest source_contains=0
     local fixed_reference found_matching_image=0 fetch_refspec target_branch
+    require_network_ready
     read_rollback_config
     refuse_unfinished_restore
     require_archive_tools
@@ -1187,6 +1441,9 @@ run_update() {
     fi
     git rev-parse --verify "$remote_ref^{commit}" >/dev/null 2>&1 \
         || refuse_without_changes "Branch $target_branch was not found on origin." './shop update'
+    if (( network_enabled == 1 )) && ! git cat-file -e "$remote_ref:docker-compose.network.yml" 2>/dev/null; then
+        refuse_without_changes "The target version has no HTTPS network Compose file, so the update cannot keep the shop open to the LAN." './shop start'
+    fi
     if (( update_pending == 1 || rollback_active == 1 )); then
         source_commit=$rollback_commit
     elif (( switching == 1 )) && [[ $branch == "$target_branch" ]]; then
@@ -1319,6 +1576,7 @@ run_update() {
 # Mark rollback before changing state, restore with the current checkout, and clear the marker only after the app answers.
 run_rollback() {
     local archive_copy source_commit source_container source_image source_references source_reference source_digest='' source_image_id=''
+    require_network_ready
     read_rollback_config
     require_archive_tools
     check_clean_worktree 'Rollback'
@@ -1406,10 +1664,20 @@ run_start() {
     refuse_unfinished_rollback
     refuse_incomplete_update_start
     read_client_settings
+    require_network_ready
     refuse_branch_mismatch
     select_image_tag
     run_compose up -d --pull never
     wait_for_app
+}
+# Create or renew the certificates for a configured shop LAN address.
+run_certificate() {
+    read_network_settings
+    [[ -z $network_settings_error ]] \
+        || refuse_without_changes "$network_settings_error Edit OSPOS_NETWORK_IP or OSPOS_HTTPS_PORT in $data_dir/ospos.conf, then run ./shop check." './shop check'
+    (( network_enabled == 1 )) \
+        || refuse_without_changes 'Set OSPOS_NETWORK_IP in ospos.conf before creating a shop HTTPS certificate.' './shop check'
+    run_launcher certificate --data-directory "$data_dir" --ip "$network_ip" --https-port "$https_port"
 }
 # Stop the Compose services without deleting their data volumes.
 run_stop() {
@@ -1424,6 +1692,7 @@ run_status() {
     read_rollback_config
     select_image_tag
     run_compose ps
+    print_network_status
     commit=$(git log -1 --oneline)
     branch=$(git branch --show-current)
     printf 'Git: %s (%s)\n' "$commit" "${branch:-detached HEAD}"
@@ -1564,6 +1833,7 @@ print_restored_counts() {
 # Validate and restore an archive, restart after a first pre-import failure, and report restored counts and elapsed time.
 run_restore() {
     local archive_path restore_status=0 recovery_command='./shop update' restore_started
+    require_network_ready
     read_rollback_config
     refuse_unfinished_rollback
     if [[ -e $data_dir/update.in-progress ]] || (( update_pending == 1 )); then
@@ -1679,6 +1949,7 @@ main() {
             read_client_settings
             case $target in
                 check) run_check ;;
+                certificate) run_certificate ;;
                 update) run_update ;;
                 rollback) run_rollback ;;
                 start) run_start ;;

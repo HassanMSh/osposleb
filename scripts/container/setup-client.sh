@@ -195,6 +195,11 @@ OSPOS_BACKUP_KEEP=7
 OSPOS_BACKUP_COPY_TO=''
 # Open the till only on this computer using this port.
 OSPOS_HTTP_PORT=80
+# Leave empty to keep the till on this computer only. Set a private shop LAN IPv4,
+# then run ./shop certificate and ./shop start to enable HTTPS for other PCs.
+OSPOS_NETWORK_IP=''
+# Optional HTTPS port; leave unset to use 443.
+# OSPOS_HTTPS_PORT=443
 EOF
 
 if [[ $platform == windows ]]; then

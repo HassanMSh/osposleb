@@ -20,6 +20,8 @@ Back up the shop before starting a new image because it may apply pending databa
 
 Backups deliberately exclude the secrets files, including the encryption key.
 
+They also exclude the `https` folder of a shop with several registers. Its private keys must never leave the server, so do not copy that folder; see [Set up a shop with several registers](multi-register-setup.md#the-private-keys).
+
 Losing the encryption key makes stored email and messaging credentials unreadable.
 
 After restoring a database with a different encryption key, clear the stored SMTP Password before opening Settings.

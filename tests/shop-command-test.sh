@@ -57,8 +57,11 @@ make_case() {
     "$real_git" clone "$origin" "$checkout" >/dev/null 2>&1
     "$real_git" -C "$seed_repo" config user.name 'Shop Test'
     "$real_git" -C "$seed_repo" config user.email 'shop-test@example.invalid'
+    cp -- "$source_root/docker-compose.network.yml" "$seed_repo/docker-compose.network.yml"
+    "$real_git" -C "$seed_repo" add docker-compose.network.yml
     printf 'middle\n' > "$seed_repo/version.txt"
-    "$real_git" -C "$seed_repo" commit -am 'middle test version' >/dev/null
+    "$real_git" -C "$seed_repo" add version.txt
+    "$real_git" -C "$seed_repo" commit -m 'middle test version' >/dev/null
     middle_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
     "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
     printf 'latest\n' > "$seed_repo/version.txt"
@@ -72,6 +75,10 @@ make_case() {
 # Write a backup stub and copy the real restore launcher into the throwaway checkout.
 write_launcher_stubs() {
     local script_dir=$1
+    mkdir -p -- "$script_dir/container"
+    cp -- "$source_root/scripts/certificate.sh" "$script_dir/certificate.sh"
+    cp -- "$source_root/scripts/container/certificate.sh" "$script_dir/container/certificate.sh"
+    chmod +x "$script_dir/certificate.sh" "$script_dir/container/certificate.sh"
     cat > "$script_dir/backup.sh" <<'BACKUP'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -163,6 +170,7 @@ if [[ $1 == ps ]]; then
     exit 0
 fi
 if [[ $1 == run ]]; then
+    if [[ " $* " == *'scripts/container/certificate.sh'* ]]; then exit 0; fi
     if [[ -n ${EVENTS:-} ]]; then
         printf 'RESTORE\n' >> "$EVENTS"
         if [[ -n ${REAL_GIT:-} ]]; then
@@ -179,6 +187,9 @@ if [[ $1 == inspect ]]; then
         if [[ $1 == --format ]]; then format=$2; shift 2; else target=$1; shift; fi
     done
     case $format in
+        *443/tcp*)
+            [[ -z ${HTTPS_PUBLISHED_PORT:-} ]] || printf '%s\n' "$HTTPS_PUBLISHED_PORT"
+            ;;
         *RestartPolicy.Name*)
             if [[ $target == mysql-container ]]; then printf '%s\n' "${MYSQL_RESTART_POLICY:-always}"; else printf '%s\n' "${OSPOS_RESTART_POLICY:-always}"; fi
             ;;
@@ -297,7 +308,7 @@ exit 0
 DOCKER
     cat > "$bin_dir/curl" <<'CURL'
 #!/usr/bin/env bash
-printf '200'
+if [[ " $* " == *'https://'* && ${HTTPS_CURL_FAIL:-0} == 1 ]]; then printf '000'; else printf '200'; fi
 CURL
     cat > "$bin_dir/git" <<'GIT'
 #!/usr/bin/env bash
@@ -322,6 +333,7 @@ if [[ $command_text == *'-File'*'backup.ps1'* ]]; then
 fi
 if [[ $command_text == *'Get-Volume'* ]]; then printf 'NTFS\r\n'; exit 0; fi
 if [[ $command_text == *'Get-NetTCPConnection'* ]]; then exit "${PS_LISTENER_STATUS:-0}"; fi
+if [[ $command_text == *'Get-NetIPAddress'* ]]; then printf '%s\r\n' "${PS_SHOP_ADDRESS:-missing}"; exit 0; fi
 if [[ $command_text == *'Get-Acl'* ]]; then
     case ${PS_ACL_MODE:-ok} in
         ok) printf 'ok\r\n' ;;
@@ -438,7 +450,6 @@ set_shop_branch() {
     else
         rm -f -- "$data_dir/installed-branch.conf"
     fi
-    installed_branch=$branch
     set_local_branch_image "$branch" "$old_image_id" "$digest_old"
     printf '%s\n' "$old_image_id" > "$state_dir/app_image_id"
     printf '%s\n' "$digest_old" > "$state_dir/app_digest"
@@ -550,7 +561,7 @@ MANIFEST
         printf 'Could not create the expected dangling hard-link archive entry.\n' >&2
         exit 1
     fi
-    if tar -tf "$raw_archive" | grep -Fqx 'uploads/item_pics/a-target'; then
+    if grep -Fqx 'uploads/item_pics/a-target' < <(tar -tf "$raw_archive"); then
         printf 'The dangling hard-link archive still contains its target.\n' >&2
         exit 1
     fi
@@ -1414,11 +1425,11 @@ test_rollback_recovers_from_pre_fix_saved_code() {
     "$real_git" -C "$checkout" reset --hard "$pre_fix_commit" >/dev/null 2>&1
     [[ $("$real_git" -C "$checkout" rev-parse develop) == "$pre_fix_commit" ]]
     [[ $("$real_git" -C "$checkout" rev-parse origin/develop) == "$fixed_commit" ]]
-    if "$real_git" -C "$checkout" show develop:shop | grep -Fq 'rollback_checkout_succeeded'; then
+    if grep -Fq 'rollback_checkout_succeeded' < <("$real_git" -C "$checkout" show develop:shop); then
         printf 'Expected local develop to keep the pre-fix shop launcher.\n' >&2
         exit 1
     fi
-    if "$real_git" -C "$checkout" show develop:scripts/restore.sh | grep -Fq 'OSPOS_RESTORE_FOR_ROLLBACK'; then
+    if grep -Fq 'OSPOS_RESTORE_FOR_ROLLBACK' < <("$real_git" -C "$checkout" show develop:scripts/restore.sh); then
         printf 'Expected local develop to keep the pre-fix restore guard.\n' >&2
         exit 1
     fi
@@ -1573,7 +1584,7 @@ test_missing_update_source_image_requires_manual_recovery_and_rollback() {
     fi
     assert_contains "$output_file" 'Restore is refused while an update is unfinished'
     assert_contains "$output_file" 'Nothing was changed. Safe next step: ./shop rollback'
-    ! grep -Fq 'compose stop' "$docker_log"
+    if grep -Fq 'compose stop' "$docker_log"; then exit 1; fi
     [[ -e $data_dir/update.in-progress ]]
     [[ ! -e $data_dir/rollback.unfinished ]]
     if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
@@ -2016,7 +2027,7 @@ SS
             SETUP_RELEASE="$case_root/setup-release" ./shop install --yes
     ) > "$case_root/first-install.log" 2>&1 &
     first_pid=$!
-    for attempt in {1..200}; do
+    for ((attempt = 1; attempt <= 200; attempt++)); do
         [[ -e $case_root/setup-entered ]] && break
         sleep 0.02
     done
@@ -2646,6 +2657,7 @@ test_setting_edited_during_update_keeps_target() {
     make_case setting-edited-mid-update
     make_mislmani_history
     set_wanted_branch mislmani
+    # shellcheck disable=SC2016
     sed -i '1a sed -i "/^OSPOS_BRANCH=/d" "$OSPOS_DATA_DIR/ospos.conf"' "$bin_dir/git"
     if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
@@ -2732,6 +2744,287 @@ test_first_switch_rolls_back_to_old_shop_script() {
     done
 }
 
+# Set or clear the configured shop LAN address.
+set_network_ip() {
+    local value=$1
+    sed -i '/^OSPOS_NETWORK_IP=/d' "$data_dir/ospos.conf"
+    printf 'OSPOS_NETWORK_IP=%s\n' "$value" >> "$data_dir/ospos.conf"
+}
+
+# Create real test certificates with the host OpenSSL and no Docker wrapper.
+create_real_certificate() {
+    local address=$1
+    bash "$source_root/scripts/container/certificate.sh" \
+        --data-directory "$data_dir" --host-data-directory "$data_dir" --platform linux \
+        --ip "$address" --https-port 443
+}
+
+# Return a stable file and mode listing for a certificate folder.
+certificate_tree_state() {
+    local directory=$1
+    (
+        cd "$directory"
+        find . -printf '%P %y %m %s\n' | sort
+        find . -type f -exec sha256sum {} + | sort
+    )
+}
+
+# Keep the default local-only mode and exercise certificate, start, and switch-off.
+test_network_default_and_switch() {
+    make_case network-default
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Network: this computer only'
+    [[ ! -e $data_dir/https ]]
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" 'Network:'
+    assert_not_contains "$output_file" 'HTTPS certificate'
+    assert_not_contains "$output_file" 'HTTPS port'
+
+    set_network_ip 192.168.50.10
+    if ! run_shop certificate; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" '--network none'
+    assert_contains "$docker_log" 'scripts/container/certificate.sh'
+    cp -- "$source_root/docker-compose.network.yml" "$checkout/docker-compose.network.yml"
+    create_real_certificate 192.168.50.10 >/dev/null
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.10/'
+    printf 'OSPOS_HTTPS_PORT=8443\n' >> "$data_dir/ospos.conf"
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.10:8443/'
+    HTTPS_PUBLISHED_PORT=443 run_shop status
+    assert_contains "$output_file" 'Network: open to the shop network at https://192.168.50.10:8443/'
+    assert_contains "$output_file" 'the running app publishes HTTPS on port 443'
+
+    sed -i '/^OSPOS_NETWORK_IP=/d' "$data_dir/ospos.conf"
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+    HTTPS_PUBLISHED_PORT=443 run_shop status
+    assert_contains "$output_file" 'Network: this computer only'
+    assert_contains "$output_file" 'publishes HTTPS while OSPOS_NETWORK_IP is off'
+}
+
+# Refuse invalid network addresses before a command can create a lock or change the shop.
+test_invalid_network_settings_do_not_block_recovery() {
+    local address target port
+    make_case network-invalid
+    for address in 8.8.8.8 127.0.0.1 256.1.1.10 192.168.01.10 text 192.168.1.0 192.168.1.255; do
+        set_network_ip "$address"
+        for target in start update restore rollback install; do
+            : > "$event_file"
+            : > "$docker_log"
+            if [[ $target == restore ]]; then
+                if run_shop "$target" ARCHIVE=ospos-backup-20260924-010001.tar.gz --yes; then
+                    printf 'Expected %s to refuse invalid network IP %s.\n' "$target" "$address" >&2
+                    exit 1
+                fi
+            elif run_shop "$target" --yes; then
+                printf 'Expected %s to refuse invalid network IP %s.\n' "$target" "$address" >&2
+                exit 1
+            fi
+            assert_contains "$output_file" 'OSPOS_NETWORK_IP must be a private IPv4 address'
+            [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+        done
+    done
+    set_network_ip 192.168.1.10
+    for port in 0 65536 text 18080; do
+        sed -i '/^OSPOS_HTTPS_PORT=/d' "$data_dir/ospos.conf"
+        printf 'OSPOS_HTTPS_PORT=%s\n' "$port" >> "$data_dir/ospos.conf"
+        : > "$event_file"
+        : > "$docker_log"
+        if run_shop start; then printf 'Expected start to refuse HTTPS port %s.\n' "$port" >&2; exit 1; fi
+        if [[ $port == 18080 ]]; then
+            assert_contains "$output_file" 'OSPOS_HTTPS_PORT must be different from OSPOS_HTTP_PORT'
+        else
+            assert_contains "$output_file" 'OSPOS_HTTPS_PORT must be a number from 1 to 65535'
+        fi
+        [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+    done
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Network: not known'
+    if ! run_shop stop; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+}
+
+# Refuse missing and mismatched certificate files before starting the app.
+test_network_certificate_required_for_start() {
+    make_case network-certificate
+    set_network_ip 192.168.50.10
+    if run_shop start; then printf 'Expected start to refuse a missing HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" './shop certificate'
+    [[ ! -s $event_file && ! -s $docker_log ]]
+    if run_shop check; then printf 'Expected check to report the missing HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'missing: the HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" 'ok: HTTPS port 443 is free or used by this project'
+
+    create_real_certificate 192.168.50.10 >/dev/null
+    : > "$event_file"
+    : > "$docker_log"
+    sed -i "s/^CERTIFICATE_UNTIL=.*/CERTIFICATE_UNTIL=$(date -u -d '+30 days' '+%Y-%m-%d')/" "$data_dir/https/certificate.conf"
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'ends within 60 days'
+    sed -i 's/^CERTIFICATE_UNTIL=.*/CERTIFICATE_UNTIL=2020-01-01/' "$data_dir/https/certificate.conf"
+    if run_shop check; then printf 'Expected check to report an ended HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'the HTTPS certificate ended on 2020-01-01'
+    : > "$event_file"
+    : > "$docker_log"
+    set_network_ip 192.168.50.11
+    if run_shop start; then printf 'Expected start to refuse a certificate for another IP.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" './shop certificate'
+    [[ ! -s $event_file && ! -s $docker_log ]]
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the HTTPS certificate is missing or is for another IP'
+}
+
+# Use HTTPS for a network update, warn on a failed network probe, and roll back locally.
+test_network_update_and_rollback_old_compose() {
+    make_case network-update-rollback
+    "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -C develop "$middle_commit" >/dev/null 2>&1
+    set_network_ip 192.168.50.20
+    create_real_certificate 192.168.50.20 >/dev/null
+    if ! HTTPS_CURL_FAIL=1 run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'HTTPS at https://192.168.50.20/ did not answer'
+    assert_contains "$output_file" 'Updated to commit:'
+
+    write_rollback_record "$base_commit" 0 0 '' ''
+    : > "$docker_log"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'this saved version has no HTTPS network Compose file'
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+}
+
+# Keep HTTPS open when the rollback goes back to a version that already supports it.
+test_network_rollback_keeps_https() {
+    make_case network-rollback-https
+    "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -C develop "$middle_commit" >/dev/null 2>&1
+    set_network_ip 192.168.50.20
+    create_real_certificate 192.168.50.20 >/dev/null
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    : > "$docker_log"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$middle_commit" ]]
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.20/'
+    assert_not_contains "$output_file" 'this saved version has no HTTPS network Compose file'
+}
+
+# Exercise real root and server certificate creation, renewal, and safe refusal paths.
+test_certificate_generator_with_host_openssl() {
+    local root_key root_cert server_key state saved_key saved_root_key wrong_key bad_key bad_csr bad_cert
+    make_case certificate-openssl
+    mkdir -p -- "$case_root/cert-client"
+    cert_data="$case_root/cert-client"
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.30 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    root_key="$cert_data/https/private/root/root.key"
+    root_cert="$cert_data/https/private/root/root.crt"
+    server_key="$cert_data/https/private/server/server.key"
+    server_cert="$cert_data/https/private/server/server.crt"
+    [[ $(stat -c '%a' "$root_key") == 600 && $(stat -c '%a' "$server_key") == 600 ]]
+    openssl verify -x509_strict -verify_ip 192.168.50.30 -CAfile "$cert_data/https/ospos-shop-root.crt" \
+        -purpose sslserver "$server_cert" >/dev/null
+    state=$(certificate_tree_state "$cert_data/https")
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.30 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    assert_contains "$output_file" 'no certificate files were changed'
+
+    root_key=$(sha256sum "$cert_data/https/private/root/root.key")
+    root_cert=$(sha256sum "$cert_data/https/private/root/root.crt")
+    server_key=$(sha256sum "$cert_data/https/private/server/server.key")
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'do not need to trust anything new'
+    [[ $root_key == "$(sha256sum "$cert_data/https/private/root/root.key")" ]]
+    [[ $root_cert == "$(sha256sum "$cert_data/https/private/root/root.crt")" ]]
+    [[ $server_key == "$(sha256sum "$cert_data/https/private/server/server.key")" ]]
+    openssl verify -x509_strict -verify_ip 192.168.50.31 -CAfile "$cert_data/https/ospos-shop-root.crt" \
+        -purpose sslserver "$cert_data/https/private/server/server.crt" >/dev/null
+
+    bad_key="$case_root/outside.key"
+    bad_csr="$case_root/outside.csr"
+    bad_cert="$case_root/outside.crt"
+    openssl ecparam -name prime256v1 -genkey -noout -out "$bad_key"
+    openssl req -new -sha256 -key "$bad_key" -subj '/CN=OSPOS shop server' -out "$bad_csr"
+    cat > "$case_root/outside.cnf" <<'BAD_CERT'
+[outside]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
+subjectAltName = IP:8.8.8.8
+BAD_CERT
+    openssl x509 -req -sha256 -in "$bad_csr" -CA "$cert_data/https/private/root/root.crt" \
+        -CAkey "$cert_data/https/private/root/root.key" -set_serial 0x1234567890 -days 30 \
+        -extfile "$case_root/outside.cnf" -extensions outside -out "$bad_cert" >/dev/null 2>&1
+    if openssl verify -x509_strict -verify_ip 8.8.8.8 -CAfile "$cert_data/https/private/root/root.crt" \
+        -purpose sslserver "$bad_cert" >/dev/null 2>&1; then
+        printf 'The root accepted a server certificate outside its private IP ranges.\n' >&2
+        exit 1
+    fi
+
+    saved_root_key="$case_root/saved-root.key"
+    mv -- "$cert_data/https/private/root/root.key" "$saved_root_key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a missing root key to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'root key or certificate is missing'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_root_key" "$cert_data/https/private/root/root.key"
+
+    saved_key="$case_root/saved-server.key"
+    mv -- "$cert_data/https/private/server/server.key" "$saved_key"
+    printf 'unreadable key\n' > "$cert_data/https/private/server/server.key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected an unreadable server key to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'server private key cannot be read'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_key" "$cert_data/https/private/server/server.key"
+
+    wrong_key="$case_root/wrong-root.key"
+    mv -- "$cert_data/https/private/root/root.key" "$saved_root_key"
+    openssl ecparam -name prime256v1 -genkey -noout -out "$wrong_key"
+    cp -- "$wrong_key" "$cert_data/https/private/root/root.key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a mismatched root key and certificate to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'root key and certificate are not a pair'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_root_key" "$cert_data/https/private/root/root.key"
+
+    mv -- "$cert_data/https/private/root" "$case_root/saved-root"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a missing root with a public copy to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'without a complete root CA'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+}
+
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
 run_all_tests() {
     test_default_branch_remains_develop
@@ -2816,6 +3109,12 @@ run_all_tests() {
     test_status_backup_task
     test_linux_status_has_no_backup_task_row
     test_restore_counts_and_elapsed_time
+    test_network_default_and_switch
+    test_invalid_network_settings_do_not_block_recovery
+    test_network_certificate_required_for_start
+    test_network_update_and_rollback_old_compose
+    test_network_rollback_keeps_https
+    test_certificate_generator_with_host_openssl
     printf 'shop command tests passed\n'
 }
 

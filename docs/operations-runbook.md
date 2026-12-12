@@ -159,6 +159,8 @@ On Windows, `./shop check` also reports secrets-folder access, USB backup-folder
 
 On Windows, `./shop status` shows whether the daily backup task exists, its next run, and its last result.
 
+`./shop status` also says whether the shop is open to the network. To open it for other PCs, or to create the certificate with `./shop certificate`, follow [Set up a shop with several registers](multi-register-setup.md).
+
 ## One-minute weekly backup check
 
 Run `./shop backups` and check the last line from `./shop status`.

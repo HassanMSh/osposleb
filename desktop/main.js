@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, Menu, net, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
@@ -335,6 +335,37 @@ if (!lock) {
     }, delay);
   }
 
+  /**
+   * Asks the shop for its first page and returns the status and any redirect address.
+   * Uses Chromium's network code because Node's fetch ignores certificates installed in Windows,
+   * so a shop server with its own certificate would never open.
+   */
+  function requestShopPage(address) {
+    return new Promise((resolve, reject) => {
+      const request = net.request({
+        url: address,
+        session: session.fromPartition(SHOP_PARTITION),
+        // Neither send nor store cookies, so this check never replaces the saved login.
+        credentials: 'omit',
+        redirect: 'manual'
+      });
+      const timer = setTimeout(() => finish(reject, new Error('The shop did not answer.')), 2500);
+      const finish = (settle, value) => {
+        clearTimeout(timer);
+        settle(value);
+        request.abort();
+      };
+
+      request.on('redirect', (status, _method, location) => finish(resolve, { status, location }));
+      request.on('response', (response) => {
+        response.on('error', () => {});
+        finish(resolve, { status: response.statusCode, location: '' });
+      });
+      request.on('error', (error) => finish(reject, error));
+      request.end();
+    });
+  }
+
   async function startShopCheck() {
     if (!mainWindow || mainWindow.isDestroyed() || checkingShop) return;
     clearTimeout(retryTimer);
@@ -344,20 +375,12 @@ if (!lock) {
     const startedAt = Date.now();
 
     try {
-      const response = await fetch(address, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(2500)
-      });
-      if (response.body) await response.body.cancel();
+      const { status, location } = await requestShopPage(address);
 
       if (generation !== retryGeneration || address !== shopSettings.shopAddress) return;
-      if (response.status >= 500) throw new Error('The shop is still starting.');
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (location && !sameOrigin(new URL(location, address).href, address)) {
-          throw new Error('The shop redirected to a different address.');
-        }
+      if (status >= 500) throw new Error('The shop is still starting.');
+      if (location && !sameOrigin(new URL(location, address).href, address)) {
+        throw new Error('The shop redirected to a different address.');
       }
 
       try {

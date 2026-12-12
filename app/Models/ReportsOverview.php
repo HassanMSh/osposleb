@@ -192,7 +192,7 @@ class ReportsOverview extends Model
             ];
 
             if ($includeDrawer) {
-                $drawer                  = $this->getDrawerFigures($today, $now, $payments);
+                $drawer                  = $this->getDrawerFigures($today, $now);
                 $data['drawer_cash']     = ['total' => $drawer['total']];
                 $data['cash_receivings'] = $drawer['receivings'];
                 $data['cash_expenses']   = $drawer['expenses'];
@@ -287,25 +287,23 @@ class ReportsOverview extends Model
 
     /**
      * Returns the cash payment, cash receiving, and cash expense parts of today's drawer total.
+     * The whole is the sum of the accounts read here, so a sale saved during the report cannot make the two disagree.
      *
-     * @param array<string, array{total: float}>|null $payments Loaded sale payment totals, if available.
-     *
-     * @return array{total: float, cash_in: array{total: float}, receivings: array{total: float}, expenses: array{total: float}} Dollar-only drawer total and its three checkable parts.
+     * @return array{total: float, cash_in: array{total: float}, receivings: array{total: float}, expenses: array{total: float}, accounts: list<array<string, mixed>>} Dollar-only drawer total, its three checkable parts, and the same figures per account.
      */
-    private function getDrawerFigures(DateTimeImmutable $start, DateTimeImmutable $end, ?array $payments = null): array
+    private function getDrawerFigures(DateTimeImmutable $start, DateTimeImmutable $end): array
     {
-        $payments ??= $this->getPaymentTotals($start, $end);
-        $cashSales  = $this->getCashPaymentAmount($payments);
-        $receivings = $this->getCashReceivingTotal($start, $end);
-        $expenses   = $this->getCashExpenseTotal($start, $end);
-        $drawerCash = $cashSales - $receivings - $expenses;
+        $accounts   = $this->getDrawerAccountFigures($start, $end);
+        $cashSales  = round(array_sum(array_column($accounts, 'cash_in')), 8);
+        $receivings = round(array_sum(array_column($accounts, 'receivings')), 8);
+        $expenses   = round(array_sum(array_column($accounts, 'expenses')), 8);
 
         return [
-            'total'      => $drawerCash,
+            'total'      => round($cashSales - $receivings - $expenses, 8),
             'cash_in'    => ['total' => $cashSales],
             'receivings' => ['total' => $receivings],
             'expenses'   => ['total' => $expenses],
-            'accounts'   => $this->getDrawerAccountFigures($start, $end),
+            'accounts'   => $accounts,
         ];
     }
 
@@ -323,7 +321,7 @@ class ReportsOverview extends Model
         $cashLabels = $this->getLocalizedCashLabels('Sales.php');
         $groups     = [
             'cash_in'    => $this->getCashSalesByEmployee($start, $end),
-            'receivings' => $this->getCashReceivingsByEmployee(),
+            'receivings' => $this->getCashReceivingsByEmployee($start, $end),
             'expenses'   => $this->getCashExpensesByEmployee($start, $end),
         ];
         $employeeIds = [];
@@ -408,12 +406,21 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Returns VAT-inclusive receiving amounts grouped by employee and payment type from the current report temp table.
+     * Returns VAT-inclusive receiving amounts grouped by employee and payment type, from the Detailed Receivings report rows.
      *
      * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
      */
-    private function getCashReceivingsByEmployee(): array
+    private function getCashReceivingsByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
     {
+        $this->dropTemporaryTables(['receivings_items_temp']);
+        $this->detailedReceivings->create([
+            'start_date'     => $this->formatReportBoundary($start),
+            'end_date'       => $this->formatReportBoundary($end),
+            'location_id'    => 'all',
+            'receiving_type' => 'all',
+            'definition_ids' => [],
+        ]);
+
         $builder = $this->db->table('receivings_items_temp AS receivings_items_temp');
         $builder->select('receivings_items_temp.employee_id, receivings_items_temp.payment_type, SUM(receivings_items_temp.total) AS amount');
         $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
@@ -502,88 +509,6 @@ class ReportsOverview extends Model
         }
 
         return $payments;
-    }
-
-    /**
-     * Returns today's cash receiving amount in store currency.
-     *
-     * @return float Cash receiving amount in store currency.
-     */
-    private function getCashReceivingTotal(DateTimeImmutable $start, DateTimeImmutable $end): float
-    {
-        $this->dropTemporaryTables(['receivings_items_temp']);
-        $inputs = [
-            'start_date'     => $this->formatReportBoundary($start),
-            'end_date'       => $this->formatReportBoundary($end),
-            'location_id'    => 'all',
-            'receiving_type' => 'all',
-            'definition_ids' => [],
-        ];
-        $this->detailedReceivings->create($inputs);
-        $summary    = $this->detailedReceivings->getData($inputs)['summary'];
-        $cashLabels = $this->getLocalizedCashLabels('Sales.php');
-        $total      = 0.0;
-
-        foreach ($summary as $row) {
-            if (! $this->isCashPaymentType((string) $row['payment_type'], $cashLabels)) {
-                continue;
-            }
-
-            $total += (float) $row['total'];
-        }
-
-        return $total;
-    }
-
-    /**
-     * Returns expenses paid with a cash label from any installed language.
-     *
-     * @return float Cash expenses within the requested date range.
-     */
-    private function getCashExpenseTotal(DateTimeImmutable $start, DateTimeImmutable $end): float
-    {
-        $builder = $this->db->table('expenses');
-        $builder->select('payment_type, SUM(amount) AS amount');
-        $builder->where('deleted', 0);
-
-        $builder->where($this->getDateCondition('date', $start, $end), null, false);
-
-        $cashLabels = array_values(array_unique(array_merge(
-            $this->getLocalizedCashLabels('Sales.php'),
-            $this->getLocalizedCashLabels('Expenses.php'),
-        )));
-        $builder->groupBy('payment_type');
-        $payments = $builder->get()->getResultArray();
-        $total    = 0.0;
-
-        foreach ($payments as $payment) {
-            if ($this->isCashPaymentType((string) $payment['payment_type'], $cashLabels)) {
-                $total += (float) $payment['amount'];
-            }
-        }
-
-        return $total;
-    }
-
-    /**
-     * Adds sale payments whose stored type matches any language's cash label.
-     *
-     * @param array<string, array{total: float}> $payments Payment totals by label.
-     *
-     * @return float Total sale payments tagged as cash.
-     */
-    private function getCashPaymentAmount(array $payments): float
-    {
-        $cashLabels = $this->getLocalizedCashLabels('Sales.php');
-        $total      = 0.0;
-
-        foreach ($payments as $paymentType => $payment) {
-            if ($this->isCashPaymentType($paymentType, $cashLabels)) {
-                $total += $payment['total'];
-            }
-        }
-
-        return $total;
     }
 
     /**

@@ -752,10 +752,10 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
     private function cashReceivingTotal(): float
     {
         $overview = new ReportsOverview();
-        $method   = new ReflectionMethod(ReportsOverview::class, 'getCashReceivingTotal');
+        $method   = new ReflectionMethod(ReportsOverview::class, 'getDrawerFigures');
         $method->setAccessible(true);
 
-        return $method->invoke($overview, new DateTimeImmutable('2026-01-01 00:00:00'), new DateTimeImmutable('2027-01-01 00:00:00'));
+        return $method->invoke($overview, new DateTimeImmutable('2026-01-01 00:00:00'), new DateTimeImmutable('2027-01-01 00:00:00'))['receivings']['total'];
     }
 
     /**

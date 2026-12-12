@@ -1229,6 +1229,14 @@ class Sales extends Secure_Controller
                 $sale_type                 = SALE_TYPE_WORK_ORDER;
 
                 $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
+
+                if ($data['sale_id_num'] == NEW_ENTRY) {
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
+
+                    return;
+                }
+
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1258,6 +1266,14 @@ class Sales extends Secure_Controller
                 $sale_type            = SALE_TYPE_QUOTE;
 
                 $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
+
+                if ($data['sale_id_num'] == NEW_ENTRY) {
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
+
+                    return;
+                }
+
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart']    = $this->sale_lib->sort_and_filter_cart($data['cart']);

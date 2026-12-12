@@ -30,6 +30,8 @@ The item form saves a stock quantity only if you changed it, so sales made while
 
 If you changed it and the item was also sold meanwhile, your difference is applied: the form showed 10, you typed 15, 2 were sold, and the stock becomes 13.
 
+A CSV import is different: it sets the stock and cost to the numbers in the file, so do not import an older file while the registers are selling.
+
 Cost and retail prices both show rounded to the nearest 1,000 LL, with 500 LL and above rounding up.
 
 The Items list shows those same rounded LBP cost and retail prices.
@@ -110,7 +112,7 @@ A PC that was signed out goes back to the login page with a message at its next 
 
 Log out at the end of a shift, so nobody is asked at the next login.
 
-An account left open without use for two hours no longer counts as open.
+An account left open without use for about two hours no longer counts as open.
 
 After a crash or a power cut the app may ask too; choose Continue.
 

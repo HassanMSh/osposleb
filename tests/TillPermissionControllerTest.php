@@ -171,7 +171,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $cases = [];
 
         foreach (['shop', 'restaurant'] as $layout) {
-            foreach (['postAddPayment', 'postAddPaymentAndComplete', 'postComplete'] as $action) {
+            foreach (['postAddPayment', 'postAddPaymentAndComplete', 'postComplete', 'postSuspend'] as $action) {
                 $cases[$layout . ' ' . $action . ' return mode']       = [$layout, $action, 'return', '1', '10'];
                 $cases[$layout . ' ' . $action . ' negative quantity'] = [$layout, $action, 'sale', '-1', '-10'];
                 $cases[$layout . ' ' . $action . ' negative total']    = [$layout, $action, 'sale', '1', '-10'];
@@ -223,6 +223,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
             'shop return type'       => ['shop', SALE_TYPE_RETURN, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']]],
             'shop negative line'     => ['shop', SALE_TYPE_POS, [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-10']]],
             'restaurant return type' => ['restaurant', SALE_TYPE_RETURN, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10']]],
+            'shop negative price'    => ['shop', SALE_TYPE_POS, [1 => ['item_id' => 7, 'quantity' => '1', 'price' => '-10', 'discounted_total' => '10']]],
             'restaurant negative'    => ['restaurant', SALE_TYPE_POS, [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '-10']]],
         ];
     }

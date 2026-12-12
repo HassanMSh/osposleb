@@ -1780,12 +1780,12 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Returns whether any cart line has a negative quantity or discounted total.
+     * Returns whether any cart line has a negative quantity, price, or total.
      */
     private function cartHasNegativeLines(array $cart): bool
     {
         foreach ($cart as $line) {
-            if ((float) ($line['quantity'] ?? 0) < 0 || (float) ($line['discounted_total'] ?? 0) < 0) {
+            if ((float) ($line['quantity'] ?? 0) < 0 || (float) ($line['price'] ?? 0) < 0 || (float) ($line['discounted_total'] ?? 0) < 0) {
                 return true;
             }
         }
@@ -1893,6 +1893,12 @@ class Sales extends Secure_Controller
      */
     public function postSuspend(): void
     {
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
         $sale_id           = $this->sale_lib->get_sale_id();
         $dinner_table      = $this->sale_lib->get_dinner_table();
         $cart              = $this->sale_lib->get_cart();

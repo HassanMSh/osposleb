@@ -3,6 +3,7 @@
 namespace app\Libraries;
 
 use App\Libraries\Sale_lib;
+use App\Libraries\Till_layout;
 use App\Models\Customer;
 use App\Models\Enums\Rounding_mode;
 use App\Models\Item;
@@ -144,6 +145,12 @@ class Tax_lib
                         }
                     } else {
                         $tax_info = $this->sale->get_sales_item_taxes($sale_id, $item['item_id']);
+
+                        // The saved rows hold one copy of each tax per sale line. A shop sale can hold the same
+                        // item on two lines, so drop the copies or each line would be taxed once per line.
+                        if (Till_layout::get_layout($this->config) !== 'restaurant') {
+                            $tax_info = array_values(array_unique($tax_info, SORT_REGULAR));
+                        }
                     }
 
                     $tax_group_sequence  = 0;

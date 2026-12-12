@@ -861,13 +861,16 @@ class Sale_lib
         $restaurant_layout = Till_layout::get_layout($this->config) === 'restaurant';
         $is_addon          = Till_layout::is_addon_category($item_info->category ?? null, $this->config);
         $target_line       = null;
-        if ($restaurant_layout) {
-            foreach ($items as $item) {
-                if ($maxkey <= $item['line']) {
-                    $maxkey = $item['line'];
-                }
-            }
 
+        foreach ($items as $item) {
+            // We primed the loop so maxkey is 0 the first time.
+            // Also, we have stored the key in the element itself so we can compare.
+            if ($maxkey <= $item['line']) {    // TODO: variable naming here does not match the convention
+                $maxkey = $item['line'];
+            }
+        }
+
+        if ($restaurant_layout) {
             $target_line = self::resolve_restaurant_target_line($items, $this->get_restaurant_target_line(), $this->config);
             if ($target_line === null) {
                 $this->clear_restaurant_target_line();
@@ -889,27 +892,21 @@ class Sale_lib
                 $discount_type,
                 $compare_line,
             );
-            if ($updatekey !== null) {
-                $itemalreadyinsale = true;
-                $quantity          = bcadd($quantity, $items[$updatekey]['quantity']);
-            }
         } else {
-            foreach ($items as $item) {
-                // We primed the loop so maxkey is 0 the first time.
-                // Also, we have stored the key in the element itself so we can compare.
+            $updatekey = self::get_shop_item_merge_line(
+                $items,
+                (int) $item_id,
+                $item_location,
+                (bool) $item_info->is_serialized,
+                (string) $price,
+                (string) $applied_discount,
+                $discount_type,
+            );
+        }
 
-                if ($maxkey <= $item['line']) {    // TODO: variable naming here does not match the convention
-                    $maxkey = $item['line'];
-                }
-
-                if ($item['item_id'] == $item_id && $item['item_location'] == $item_location) {    // TODO: === ?
-                    $itemalreadyinsale = true;
-                    $updatekey         = $item['line'];
-                    if (! $item_info->is_serialized) {
-                        $quantity = bcadd($quantity, $items[$updatekey]['quantity']);
-                    }
-                }
-            }
+        if ($updatekey !== null) {
+            $itemalreadyinsale = true;
+            $quantity          = bcadd($quantity, $items[$updatekey]['quantity']);
         }
 
         $insertkey = $maxkey + 1; // TODO: Does not follow naming conventions.
@@ -1044,17 +1041,51 @@ class Sale_lib
             return null;
         }
 
-        if (
-            $last_item['item_id'] != $item_id    // TODO: === ?
-            || $last_item['item_location'] != $item_location    // TODO: === ?
-            || $last_item['discount_type'] != $discount_type    // TODO: === ?
-            || bccomp((string) $last_item['price'], $price, 8) !== 0
-            || bccomp((string) $last_item['discount'], $discount, 8) !== 0
-        ) {
+        return self::line_matches_item($last_item, $item_id, $item_location, $price, $discount, $discount_type)
+            ? (int) $last_item['line']
+            : null;
+    }
+
+    /**
+     * Returns the newest shop line that a scan may join, or null when a new line is needed.
+     * A line whose price or discount was edited is left alone, so its unit price and total stay in step.
+     *
+     * @param array  $items         Current cart lines.
+     * @param int    $item_id       Item id on the new scan.
+     * @param int    $item_location Stock location on the new scan.
+     * @param bool   $is_serialized Whether the item needs a separate line per unit.
+     * @param string $price         Unit price on the new scan.
+     * @param string $discount      Discount value on the new scan.
+     * @param int    $discount_type Discount mode on the new scan.
+     */
+    public static function get_shop_item_merge_line(array $items, int $item_id, int $item_location, bool $is_serialized, string $price, string $discount, int $discount_type): ?int
+    {
+        if ($is_serialized) {
             return null;
         }
 
-        return (int) $last_item['line'];
+        $merge_line = null;
+
+        foreach ($items as $item) {
+            if (self::line_matches_item($item, $item_id, $item_location, $price, $discount, $discount_type)) {
+                $merge_line = (int) $item['line'];
+            }
+        }
+
+        return $merge_line;
+    }
+
+    /**
+     * Checks whether a cart line has the same item, location, price and discount terms as a new scan or tap.
+     * Both tills use this check, so they agree on which lines may be merged.
+     */
+    private static function line_matches_item(array $line, int $item_id, int $item_location, string $price, string $discount, int $discount_type): bool
+    {
+        return $line['item_id'] == $item_id    // TODO: === ?
+            && $line['item_location'] == $item_location    // TODO: === ?
+            && $line['discount_type'] == $discount_type    // TODO: === ?
+            && bccomp((string) $line['price'], $price, 8) === 0
+            && bccomp((string) $line['discount'], $discount, 8) === 0;
     }
 
     /**

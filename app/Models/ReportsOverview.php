@@ -196,6 +196,7 @@ class ReportsOverview extends Model
                 $data['drawer_cash']     = ['total' => $drawer['total']];
                 $data['cash_receivings'] = $drawer['receivings'];
                 $data['cash_expenses']   = $drawer['expenses'];
+                $data['cash_accounts']   = $drawer['accounts'];
             }
 
             return $data;
@@ -304,7 +305,172 @@ class ReportsOverview extends Model
             'cash_in'    => ['total' => $cashSales],
             'receivings' => ['total' => $receivings],
             'expenses'   => ['total' => $expenses],
+            'accounts'   => $this->getDrawerAccountFigures($start, $end),
         ];
+    }
+
+    /**
+     * Returns cash activity grouped by the employee saved on each source record.
+     *
+     * Sale payments are attributed through sales.employee_id, not sales_payments.employee_id.
+     * The receiving report's temporary rows and employee join keep this calculation on the same
+     * VAT-inclusive receiving values as the existing drawer total.
+     *
+     * @return list<array{id: int|null, name: string, username: string|null, total: float, cash_in: float, receivings: float, expenses: float}> Account totals and their drawer parts.
+     */
+    private function getDrawerAccountFigures(DateTimeImmutable $start, DateTimeImmutable $end): array
+    {
+        $cashLabels = $this->getLocalizedCashLabels('Sales.php');
+        $groups     = [
+            'cash_in'    => $this->getCashSalesByEmployee($start, $end),
+            'receivings' => $this->getCashReceivingsByEmployee(),
+            'expenses'   => $this->getCashExpensesByEmployee($start, $end),
+        ];
+        $employeeIds = [];
+
+        foreach ($groups as $rows) {
+            foreach ($rows as $row) {
+                $employeeId = (int) ($row['employee_id'] ?? 0);
+                if ($employeeId > 0) {
+                    $employeeIds[$employeeId] = $employeeId;
+                }
+            }
+        }
+
+        $employees = $this->getDrawerEmployeeDetails(array_values($employeeIds));
+        $accounts  = [];
+
+        foreach ($groups as $part => $rows) {
+            $partCashLabels = $part === 'expenses'
+                ? array_values(array_unique(array_merge($cashLabels, $this->getLocalizedCashLabels('Expenses.php'))))
+                : $cashLabels;
+
+            foreach ($rows as $row) {
+                if (! $this->isCashPaymentType((string) ($row['payment_type'] ?? ''), $partCashLabels)) {
+                    continue;
+                }
+
+                $employeeId = (int) ($row['employee_id'] ?? 0);
+                $hasAccount = $employeeId > 0 && isset($employees[$employeeId]);
+                $accountKey = $hasAccount ? 'employee:' . $employeeId : 'unknown';
+
+                $accounts[$accountKey] ??= [
+                    'id'         => $hasAccount ? $employeeId : null,
+                    'name'       => $hasAccount ? $employees[$employeeId]['name'] : lang('Reports.overview_unknown_account'),
+                    'username'   => $hasAccount ? $employees[$employeeId]['username'] : null,
+                    'total'      => 0.0,
+                    'cash_in'    => 0.0,
+                    'receivings' => 0.0,
+                    'expenses'   => 0.0,
+                ];
+                $accounts[$accountKey][$part] += (float) $row['amount'];
+            }
+        }
+
+        $duplicateNames = [];
+
+        foreach ($accounts as $account) {
+            if ($account['id'] !== null) {
+                $nameKey                  = strtolower($account['name']);
+                $duplicateNames[$nameKey] = ($duplicateNames[$nameKey] ?? 0) + 1;
+            }
+        }
+
+        foreach ($accounts as &$account) {
+            $account['total'] = $account['cash_in'] - $account['receivings'] - $account['expenses'];
+            if ($account['id'] !== null && ($duplicateNames[strtolower($account['name'])] ?? 0) < 2) {
+                $account['username'] = null;
+            }
+        }
+        unset($account);
+
+        usort($accounts, static fn (array $left, array $right): int => strnatcasecmp($left['name'], $right['name']));
+
+        return array_values($accounts);
+    }
+
+    /**
+     * Returns completed sale payments grouped by the cashier saved on the sale and payment type.
+     *
+     * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
+     */
+    private function getCashSalesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
+    {
+        $builder = $this->db->table('sales AS sales');
+        $builder->select('sales.employee_id, sales_payments.payment_type, SUM(sales_payments.payment_amount - sales_payments.cash_refund) AS amount');
+        $builder->join('sales_payments AS sales_payments', 'sales.sale_id = sales_payments.sale_id', 'left');
+        $builder->where('sales.sale_status', COMPLETED);
+        $builder->whereIn('sales.sale_type', [SALE_TYPE_POS, SALE_TYPE_INVOICE, SALE_TYPE_RETURN]);
+        $builder->where($this->getDateCondition('sales.sale_time', $start, $end), null, false);
+        $builder->groupBy(['sales.employee_id', 'sales_payments.payment_type']);
+
+        return $builder->get()->getResultArray();
+    }
+
+    /**
+     * Returns VAT-inclusive receiving amounts grouped by employee and payment type from the current report temp table.
+     *
+     * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
+     */
+    private function getCashReceivingsByEmployee(): array
+    {
+        $builder = $this->db->table('receivings_items_temp AS receivings_items_temp');
+        $builder->select('receivings_items_temp.employee_id, receivings_items_temp.payment_type, SUM(receivings_items_temp.total) AS amount');
+        $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
+        $builder->groupBy(['receivings_items_temp.employee_id', 'receivings_items_temp.payment_type']);
+
+        return $builder->get()->getResultArray();
+    }
+
+    /**
+     * Returns non-deleted expenses grouped by saved employee and payment type.
+     *
+     * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
+     */
+    private function getCashExpensesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
+    {
+        $builder = $this->db->table('expenses');
+        $builder->select('employee_id, payment_type, SUM(amount) AS amount');
+        $builder->where('deleted', 0);
+        $builder->where($this->getDateCondition('date', $start, $end), null, false);
+        $builder->groupBy(['employee_id', 'payment_type']);
+
+        return $builder->get()->getResultArray();
+    }
+
+    /**
+     * Loads one name and username lookup for all employees with a cash record.
+     * Deleted employees stay present because their records must remain attributable.
+     *
+     * @param list<int> $employeeIds Employee IDs found in the grouped cash queries.
+     *
+     * @return array<int, array{name: string, username: string}>
+     */
+    private function getDrawerEmployeeDetails(array $employeeIds): array
+    {
+        if ($employeeIds === []) {
+            return [];
+        }
+
+        $rows = $this->db->table('employees AS employee')
+            ->select('employee.person_id AS id, CONCAT_WS(" ", people.first_name, people.last_name) AS name, employee.username')
+            ->join('people AS people', 'people.person_id = employee.person_id', 'left')
+            ->whereIn('employee.person_id', $employeeIds)
+            ->get()
+            ->getResultArray();
+        $employees = [];
+
+        foreach ($rows as $row) {
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name !== '') {
+                $employees[(int) $row['id']] = [
+                    'name'     => $name,
+                    'username' => (string) $row['username'],
+                ];
+            }
+        }
+
+        return $employees;
     }
 
     /**

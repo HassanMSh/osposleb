@@ -146,5 +146,5 @@ return [
     'show_in_quick_categories'                => 'Show in quick categories',
     'item_date_invalid'                       => 'Enter a valid date for {0}.',
     'stock_changed_reopen_form'               => 'Stock changed while this form was open. Reopen the form and try again.',
-    'stock_changed_while_form_open'           => 'Stock changed while this form was open at {0}, so your change of {1} was added. Stock is now {2}.',
+    'stock_changed_while_form_open'           => 'Stock changed in {0} while this form was open, so your change of {1} was added. Stock is now {2}.',
 ];

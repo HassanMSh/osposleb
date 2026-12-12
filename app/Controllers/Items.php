@@ -963,7 +963,7 @@ class Items extends Secure_Controller
             if ($success && $upload_success && $db->transComplete() && $db->transStatus()) {
                 $message = lang('Items.successful_' . ($new_item ? 'adding' : 'updating')) . ' ' . $item_data['name'];
                 if ($stock_warnings !== []) {
-                    $message .= ' ' . implode(' ', $stock_warnings);
+                    $message .= '. ' . implode(' ', $stock_warnings);
                 }
 
                 echo json_encode(['success' => true, 'message' => $message, 'id' => $item_id]);

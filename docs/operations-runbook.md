@@ -26,6 +26,10 @@ The exported `OSPOS_IMAGE_TAG` set by `./shop` takes priority over a value in `o
 
 Enter item cost and retail prices in Lebanese pounds (LL) on the item form.
 
+The item form saves a stock quantity only if you changed it, so sales made while the form was open are kept.
+
+If you changed it and the item was also sold meanwhile, your difference is applied: the form showed 10, you typed 15, 2 were sold, and the stock becomes 13.
+
 Cost and retail prices both show rounded to the nearest 1,000 LL, with 500 LL and above rounding up.
 
 The Items list shows those same rounded LBP cost and retail prices.
@@ -74,7 +78,7 @@ Today starts at midnight, this week starts Monday at midnight, and this month st
 
 Drawer cash today is cash sale payments minus cash paid for receivings (including VAT) minus cash expenses, with no opening drawer amount.
 
-The drawer tile lists the three parts so you can check the result.
+The drawer tile lists the three parts so you can check the result, and the cash of each account is listed below the tiles.
 
 Open Reports and choose Print today's sales to print the daily summary on the receipt printer.
 
@@ -89,6 +93,36 @@ Best sales shows the highest all-time day, Monday-to-Sunday week, and month, wit
 The current incomplete day, week, or month can be the best period, and a tie uses the earliest period.
 
 If there are no completed sales, each best sales tile says no sales yet.
+
+## Accounts and cash per account
+
+Give each cashier their own account, because the drawer cash is counted per account.
+
+An account can be open on one PC at a time.
+
+If you log in with an account that is open elsewhere, the app asks "This account is open on another PC. Continue here?".
+
+Continue signs the other PC out, and a sale that was not finished there is lost, so finish or hold it first.
+
+Cancel leaves the other PC as it was.
+
+A PC that was signed out goes back to the login page with a message at its next action.
+
+Log out at the end of a shift, so nobody is asked at the next login.
+
+An account left open without use for two hours no longer counts as open.
+
+After a crash or a power cut the app may ask too; choose Continue.
+
+The Sales Dashboard and the printed daily sales show today's cash for each account, for the people who can see the drawer cash.
+
+An account with no cash sale, receiving or expense today is not listed.
+
+The cash counts for the account saved on the sale, receiving or expense, not for the register.
+
+If two cashiers use the same drawer in one day, add their two figures to get the cash of that drawer.
+
+All accounts together add up to the drawer cash of the whole shop.
 
 ## Start the shop
 

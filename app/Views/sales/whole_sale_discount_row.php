@@ -32,7 +32,7 @@ if (
         </td>
     </tr>
     <tr class="whole-sale-discount-row">
-        <td colspan="<?= $label_columns ?>" class="<?= esc($label_class, 'attr') ?>"><?= esc($label) ?> <bdi dir="ltr"><?= esc($label_value) ?></bdi></td>
+        <td colspan="<?= $label_columns ?>" class="<?= esc($label_class, 'attr') ?>"><?= esc($label) ?> <bdi dir="ltr" style="white-space: nowrap;"><?= esc($label_value) ?></bdi></td>
         <td class="<?= esc($value_class, 'attr') ?>">
             <span dir="ltr"><?= to_currency(bcmul((string) $discount_total, '-1', 2)) ?></span>
             <small dir="ltr"><?= esc(format_lbp(-($sale_discount_lbp_reduction ?? 0))) ?></small>

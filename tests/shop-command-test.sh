@@ -2353,6 +2353,21 @@ test_first_install_with_branch_setting() {
     [[ ! -e $data_dir/ospos.conf ]]
     assert_no_pull_stop_backup
 
+    make_case first-install-stale-image
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -f -- "$state_dir/remote_digest_mislmani_${mislmani_commit:0:7}"
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then printf 'Expected a stale image to be refused.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'does not match this checkout'
+    [[ ! -e $data_dir/ospos.conf ]]
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+    "$real_git" -C "$checkout" -c user.name=T -c user.email=t@example.invalid commit --allow-empty \
+        -m 'Merge pull request #1 from HassanMSh/docs/note' >/dev/null
+    if ! run_shop install BRANCH=mislmani --yes; then cat "$output_file" >&2; exit 1; fi
+
     make_case first-install-no-image
     make_mislmani_history
     "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
@@ -2420,11 +2435,12 @@ test_branch_typo_does_not_block_recovery_or_backup_commands() {
 
     make_case branch-typo-rollback
     set_shop_branch mislmani
-    set_wanted_branch 'bad/name'
+    set_wanted_branch "'bad;touch x'"
     write_rollback_record "$base_commit" 0 0 '' ''
     printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
     if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Rollback is active.'
+    assert_not_contains "$output_file" 'git switch'
     assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
 }
 
@@ -2643,6 +2659,79 @@ test_backup_ignores_damaged_rollback_record() {
     if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
 }
 
+# Roll back a finished switch in both directions and return to the branch it came from.
+test_rollback_after_finished_switch_returns_to_source_branch() {
+    make_case finished-switch-to-mislmani
+    make_mislmani_history
+    set_wanted_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$base_commit" ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+
+    make_case finished-switch-to-develop
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    merge_mislmani_into_develop
+    set_wanted_branch develop
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$mislmani_commit" ]]
+    assert_contains "$output_file" 'The shop is back on mislmani while OSPOS_BRANCH says develop'
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+}
+
+# Recover a first switch whose saved develop code holds the ./shop from before branch choice.
+test_first_switch_rolls_back_to_old_shop_script() {
+    local old_shop_commit=0d60f2fdd1e28b609139d9b15b65d7156ca30205 recovery
+    for recovery in printed old-status; do
+        make_case "first-switch-old-shop-$recovery"
+        "$real_git" -C "$source_root" show "$old_shop_commit:shop" > "$seed_repo/shop"
+        "$real_git" -C "$seed_repo" commit -qam 'shop script before branch choice'
+        latest_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+        "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
+        "$real_git" -C "$checkout" pull --ff-only origin develop >/dev/null 2>&1
+        "$real_git" -C "$seed_repo" switch -qc mislmani
+        cp -- "$source_root/shop" "$seed_repo/shop"
+        "$real_git" -C "$seed_repo" commit -qam 'branch choice'
+        mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+        "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+        publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+        "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+        "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        set_wanted_branch mislmani
+        if APP_UP_FAIL=1 run_shop update --yes; then printf 'Expected the first switch to fail.\n' >&2; exit 1; fi
+        assert_contains "$output_file" 'Recovery command: ./shop rollback'
+        if ROLLBACK_APP_UP_FAIL=1 run_shop rollback --yes; then printf 'Expected the rollback to fail after checkout.\n' >&2; exit 1; fi
+        assert_contains "$output_file" 'Recovery command: git switch mislmani'
+        if [[ $recovery == printed ]]; then
+            "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        else
+            # The old script only knows develop; its advice must also finish the rollback.
+            if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+            assert_contains "$output_file" 'Recovery command: git switch develop'
+            "$real_git" -C "$checkout" switch develop >/dev/null 2>&1
+        fi
+        if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ ! -e $data_dir/rollback.unfinished && ! -e $data_dir/installed-branch.conf ]]
+        [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$latest_commit" ]]
+        [[ $(<"$state_dir/app_image_id") == "$old_image_id" ]]
+        if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+        # Retry the switch with the new script once a new image is published.
+        remote_digest="sha256:$(printf '7%.0s' {1..64})"
+        publish_branch_tip mislmani "$mislmani_commit" "$remote_digest"
+        "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        if ! PULLED_IMAGE_ID_OVERRIDE="sha256:$(printf '8%.0s' {1..64})" run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$latest_commit"
+    done
+}
+
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
 run_all_tests() {
     test_default_branch_remains_develop
@@ -2667,6 +2756,8 @@ run_all_tests() {
     test_update_refuses_detached_checkout
     test_setting_edited_during_update_keeps_target
     test_backup_ignores_damaged_rollback_record
+    test_rollback_after_finished_switch_returns_to_source_branch
+    test_first_switch_rolls_back_to_old_shop_script
     test_workflow_tags_follow_the_pushed_branch
     test_rollback_restores_before_checkout
     test_rollback_retry_keeps_recorded_source_values

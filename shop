@@ -909,7 +909,7 @@ print_cron_line() {
 }
 # Lock setup and the full install, refusing to start after an unfinished restore.
 run_install() {
-    local schedule_exists=0 check_status=0 client_entry existing_client=0 checkout_branch image_reference
+    local schedule_exists=0 check_status=0 client_entry existing_client=0 checkout_branch image_reference moving_digest fixed_digest image_commit
     local client_entries=()
     acquire_shop_lock
     read_rollback_config
@@ -943,8 +943,13 @@ run_install() {
     (( check_status != 1 )) || fail 'One or more required checks are missing.'
     if (( existing_client == 0 )) && [[ $install_branch_arg != develop ]]; then
         image_reference="hassanshamseddine/osposlb:$install_branch_arg"
-        docker buildx imagetools inspect "$image_reference" --format '{{json .Manifest.Digest}}' >/dev/null \
+        moving_digest=$(docker buildx imagetools inspect "$image_reference" --format '{{json .Manifest.Digest}}') \
             || refuse_without_changes "No published app image was found for branch $install_branch_arg, or Docker Hub could not be reached." './shop check'
+        # The new database is seeded from this checkout, so the image must be its build. Merges of docs/ and chore/ branches publish nothing.
+        image_commit=$(git log --first-parent --format='%H %s' | awk '!/^[0-9a-f]+ Merge pull request #[0-9]+ from [^ \/]+\/(docs|chore)\// && !found { print $1; found = 1 }')
+        fixed_digest=$(docker buildx imagetools inspect "$image_reference-${image_commit:0:7}" --format '{{json .Manifest.Digest}}' 2>/dev/null || true)
+        [[ -n $fixed_digest && $fixed_digest == "$moving_digest" ]] \
+            || refuse_without_changes "The published image for $install_branch_arg does not match this checkout. If git pull reports no new code, the image is still being built; try again in a few minutes." "git pull --ff-only origin $install_branch_arg"
     fi
     if (( existing_client == 1 )); then
         printf 'Client folder already exists; skipping setup.\n'
@@ -1381,11 +1386,17 @@ run_rollback() {
     run_compose up -d --pull never
     wait_for_app
     rm -f -- "$data_dir/rollback.unfinished"
-    printf 'Rollback is active. Run ./shop update to return to the latest version.\n'
-    if [[ $wanted_branch != "$rollback_branch" ]]; then
-        printf 'The shop is back on %s while OSPOS_BRANCH says %s. To stay on %s, set OSPOS_BRANCH=%s. To try again:\n' \
-            "$rollback_branch" "$wanted_branch" "$rollback_branch" "$rollback_branch"
-        printf 'git switch %s\ngit pull --ff-only origin %s\n./shop update\n' "$wanted_branch" "$wanted_branch"
+    if [[ $wanted_branch == "$rollback_branch" ]]; then
+        printf 'Rollback is active. Run ./shop update to return to the latest version.\n'
+        return 0
+    fi
+    printf 'Rollback is active. The shop is back on %s while OSPOS_BRANCH says %s.\nTo stay on %s, set OSPOS_BRANCH=%s in ospos.conf.\n' \
+        "$rollback_branch" "$wanted_branch" "$rollback_branch" "$rollback_branch"
+    # A subshell keeps a bad setting from failing a finished rollback; never print it inside a command.
+    if (validate_wanted_branch) >/dev/null 2>&1; then
+        # The saved version may hold an older ./shop that cannot switch branches.
+        printf 'To try %s again after a new image is published, run these first:\ngit switch %s\ngit pull --ff-only origin %s\n./shop update\n' \
+            "$wanted_branch" "$wanted_branch" "$wanted_branch"
     fi
 }
 # Start the app only when no update, rollback, or restore needs recovery, then check the page.

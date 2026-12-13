@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
@@ -56,9 +57,7 @@ class Sale extends Model
         $decimals        = totals_decimals();
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
-        $sale_price      = 'CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END - sales_items.sale_discount_share';
+        $sale_price      = Sale_line::sql_total_expression('sales_items', $decimals);
 
         $sale_total = $config['tax_included']
             ? "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}"
@@ -153,9 +152,7 @@ class Sale extends Model
 
         $this->create_temp_table_sales_payments_data($where);
 
-        $sale_price = 'CASE WHEN `sales_items`.`discount_type` = ' . PERCENT
-            . " THEN `sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` - ROUND(`sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` * `sales_items`.`discount` / 100, {$decimals}) "
-            . 'ELSE `sales_items`.`quantity_purchased` * (`sales_items`.`item_unit_price` - `sales_items`.`discount`) END - `sales_items`.`sale_discount_share`';
+        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(`sales_items`.`item_cost_price` * `sales_items`.`quantity_purchased`)';
 
@@ -467,10 +464,18 @@ class Sale extends Model
             $returned_by_line[(int) $row['return_line']] = (string) $row['returned_quantity'];
         }
 
-        $items = [];
+        $items                   = [];
+        $has_offer_line          = false;
+        $has_other_positive_line = false;
 
         foreach ($this->get_sale_items_ordered($sale_id)->getResult() as $row) {
             if (bccomp((string) $row->quantity_purchased, '0', 8) <= 0) {
+                continue;
+            }
+
+            if (($row->offer_id ?? null) !== null) {
+                $has_offer_line = true;
+
                 continue;
             }
 
@@ -478,12 +483,15 @@ class Sale extends Model
             if (bccomp($remaining, '0', 8) <= 0) {
                 continue;
             }
+            $has_other_positive_line = true;
 
             $row->remaining_quantity = $remaining;
             $items[]                 = $row;
         }
 
-        return ['reason' => $items === [] ? 'empty' : null, 'sale' => $sale, 'items' => $items];
+        $reason = $items !== [] ? null : ($has_offer_line && ! $has_other_positive_line ? 'offer_only' : 'empty');
+
+        return ['reason' => $reason, 'sale' => $sale, 'items' => $items, 'has_offer_line' => $has_offer_line];
     }
 
     /**
@@ -565,12 +573,12 @@ class Sale extends Model
         foreach ($linked as $original_sale_id => $lines) {
             foreach ($lines as $original_line => $cart_lines) {
                 $original = $this->db->table('sales_items')
-                    ->select('item_id, quantity_purchased')
+                    ->select('item_id, quantity_purchased, offer_id')
                     ->where('sale_id', $original_sale_id)
                     ->where('line', $original_line)
                     ->get()
                     ->getRow();
-                if ($original === null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+                if ($original === null || $original->offer_id !== null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
                     return false;
                 }
 
@@ -838,7 +846,8 @@ class Sale extends Model
             foreach ($items as $line => $item_data) {
                 $cur_item_info = $locked_items[(int) $item_data['item_id']];
 
-                if ($item_data['price'] == 0.00) {
+                $discount_price = ($item_data['offer_id'] ?? null) !== null ? ($item_data['offer_price'] ?? 0) : $item_data['price'];
+                if ($discount_price == 0.00) {
                     $item_data['discount'] = 0.00;
                 }
 
@@ -858,6 +867,9 @@ class Sale extends Model
                     'print_option'        => $item_data['print_option'],
                     'return_sale_id'      => $item_data['return_sale_id'] ?? null,
                     'return_line'         => $item_data['return_line'] ?? null,
+                    'offer_id'            => $item_data['offer_id'] ?? null,
+                    'offer_quantity'      => $item_data['offer_quantity'] ?? null,
+                    'offer_discount'      => $item_data['offer_discount'] ?? '0.00',
                 ];
 
                 $builder = $this->db->table('sales_items');
@@ -950,9 +962,9 @@ class Sale extends Model
         $items_table    = $this->db->prefixTable('sales_items');
         $payments_table = $this->db->prefixTable('sales_payments');
         $rows           = $this->db->query(
-            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
-            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
-            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
+            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9`, NULL AS `value10`, NULL AS `value11`, NULL AS `value12` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR), CAST(`offer_id` AS CHAR), CAST(`offer_quantity` AS CHAR), CAST(`offer_discount` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
             . ' ORDER BY `record_type` ASC, `record_order` ASC',
             [$sale_id, $sale_id, $sale_id],
         )->getResultArray();
@@ -973,6 +985,11 @@ class Sale extends Model
 
                 foreach (['value1', 'value2', 'value3', 'value4', 'value5', 'value6', 'value7', 'value8', 'value9'] as $field) {
                     $line[] = (string) $row[$field];
+                }
+                if ($row['value10'] !== null) {
+                    foreach (['value10', 'value11', 'value12'] as $field) {
+                        $line[] = (string) $row[$field];
+                    }
                 }
                 $content[1][] = $line;
             } elseif ((int) $row['record_type'] === 2) {
@@ -1302,6 +1319,9 @@ class Sale extends Model
             discount,
             discount_type,
             sale_discount_share,
+            offer_id,
+            offer_quantity,
+            offer_discount,
             item_location,
             print_option,
             return_sale_id,
@@ -1504,9 +1524,7 @@ class Sale extends Model
 
         $decimals = totals_decimals();
 
-        $sale_price = 'CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END - sales_items.sale_discount_share';
+        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
 

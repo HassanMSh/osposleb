@@ -106,24 +106,27 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
     foreach ($cart as $line_key => $item) {
         $quantity               = (float) ($item['quantity'] ?? 0);
         $price                  = (float) ($item['price'] ?? 0);
+        $offer_line             = ($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0;
+        $line_units             = $offer_line ? $quantity / (float) $item['offer_quantity'] : $quantity;
+        $display_price          = $offer_line ? (float) ($item['offer_price'] ?? 0) : $price;
         $discounted_total       = (float) ($item['discounted_total'] ?? 0);
         $sale_discount_share    = (float) ($item['sale_discount_share'] ?? 0);
         $excluded_tax_total     = (float) ($tax_data['amounts'][(string) ($item['line'] ?? $line_key)] ?? 0);
         $excluded_tax_rate      = (float) ($tax_data['rates'][(string) ($item['line'] ?? $line_key)] ?? 0);
         $baseline_total_usd     = $discounted_total + $excluded_tax_total + ($sale_discount_share * $excluded_tax_rate / 100);
-        $customer_paid_unit_usd = $quantity == 0.0
-            ? $price
-            : $baseline_total_usd / $quantity;
+        $customer_paid_unit_usd = $line_units == 0.0
+            ? $display_price
+            : $baseline_total_usd / $line_units;
         $customer_paid_total_usd = $quantity == 0.0 ? 0.0 : $baseline_total_usd;
-        $price_unit_lbp          = round_lbp_to_thousand($price * $exchange_rate);
+        $price_unit_lbp          = round_lbp_to_thousand($display_price * $exchange_rate);
         $customer_unit_lbp       = round_lbp_to_thousand($customer_paid_unit_usd * $exchange_rate);
-        $line_total_lbp          = $quantity == 0.0
+        $line_total_lbp          = $line_units == 0.0
             ? 0
-            : (int) round($customer_unit_lbp * $quantity, 0, PHP_ROUND_HALF_UP);
+            : (int) round($customer_unit_lbp * $line_units, 0, PHP_ROUND_HALF_UP);
 
         $lines[$line_key] = [
             'price_unit_lbp'         => $price_unit_lbp,
-            'price_unit_usd'         => $price,
+            'price_unit_usd'         => $display_price,
             'customer_unit_lbp'      => $customer_unit_lbp,
             'customer_unit_usd'      => $customer_paid_unit_usd,
             'line_total_lbp'         => $line_total_lbp,

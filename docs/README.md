@@ -17,6 +17,7 @@ Upstream files outside this directory are left as the original developers wrote 
 - [shop-expenses.md](shop-expenses.md) — who can record expenses, how to add one, and where to read the monthly total.
 - [shop-item-dates-and-quick-categories.md](shop-item-dates-and-quick-categories.md) — how to record item dates and choose items for the shop till's Categories window.
 - [shop-discounts.md](shop-discounts.md) — how to apply a per-item or whole-sale discount on the shop till, and how rollback affects saved discounts.
+- [item-offers.md](item-offers.md) — how to create, sell, discount, return, remove, and print labels for item offers on the shop till.
 - [till-permissions.md](till-permissions.md) — what the return and discount permissions allow, and how existing and new staff are assigned them.
 - [returns.md](returns.md) — how to return receipt items, what the till refuses, and when a no-receipt return is allowed.
 - `windows-client-install.md` — step-by-step checklist for a new Windows shop computer, the one-time switch to `./shop` for a shop installed by hand, and the Chrome shortcuts for silent receipt printing, with the problems found on the first run.

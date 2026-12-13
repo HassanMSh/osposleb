@@ -9,6 +9,7 @@ use App\Models\Attribute;
 use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
+use App\Models\Item_offer;
 use App\Models\Item_quantity;
 use App\Models\Item_taxes;
 use App\Models\Stock_location;
@@ -321,7 +322,12 @@ class Items extends Secure_Controller
             && ! ($this->config['derive_sale_quantity'] === '1')
         );
 
-        $data['item_info'] = $item_info;
+        $data['item_info']   = $item_info;
+        $data['show_offers'] = Till_layout::get_layout($this->config) !== 'restaurant';
+        $data['offer_rows']  = $data['show_offers'] && $item_id !== NEW_ENTRY
+            ? model(Item_offer::class)->get_for_item($item_id)
+            : [];
+        $data['lbp_rate'] = (float) ($this->config['lbp_exchange_rate'] ?? 0);
 
         $suppliers = ['' => lang('Items.none')];
 
@@ -487,6 +493,24 @@ class Items extends Secure_Controller
             }
         }
         $data['items'] = $result;
+
+        echo view('barcodes/barcode_sheet', $data);
+    }
+
+    /**
+     * Prints one offer using the existing barcode sheet and desktop label printer flow.
+     */
+    public function getPrintOfferLabel(int $offer_id): void
+    {
+        $offer = model(Item_offer::class)->get_label_info($offer_id);
+        if ($offer === null) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Offer not found');
+        }
+
+        $offer['offer_price_lbp'] = round_lbp_to_thousand((float) $offer['price'] * (float) ($this->config['lbp_exchange_rate'] ?? 0));
+        $offer['offer_number']    = (string) $offer['offer_number'];
+        $data['items']            = [$offer];
+        $data['barcode_config']   = $this->barcode_lib->get_barcode_config();
 
         echo view('barcodes/barcode_sheet', $data);
     }
@@ -754,6 +778,84 @@ class Items extends Secure_Controller
 
         $item_data = array_merge($item_data, $shop_item_fields);
 
+        $shop_layout = Till_layout::get_layout($this->config) !== 'restaurant';
+        $offer_model = model(Item_offer::class);
+        if (($item_type !== ITEM || $item_data['is_serialized']) && $offer_model->get_for_item((int) $item_id) !== []) {
+            echo json_encode(['success' => false, 'message' => lang('Items.offer_item_type_error'), 'id' => $item_id]);
+
+            return;
+        }
+        $offers_to_save = [];
+        if ($shop_layout) {
+            $posted_offers = $this->request->getPost('offers') ?? [];
+            if (! is_array($posted_offers)) {
+                echo json_encode(['success' => false, 'message' => lang('Items.offer_row_error', [1, lang('Items.offer_barcode_error')]), 'id' => $item_id]);
+
+                return;
+            }
+
+            if (($item_type !== ITEM || $item_data['is_serialized'])
+                && ($offer_model->get_for_item((int) $item_id) !== [] || $posted_offers !== [])) {
+                $has_offer_values = array_filter($posted_offers, static fn ($row): bool => is_array($row)
+                    && array_filter([
+                        $row['quantity'] ?? '',
+                        $row['price_lbp'] ?? '',
+                        $row['offer_number'] ?? '',
+                    ], static fn ($value): bool => $value !== '' && $value !== null) !== []);
+                if ($has_offer_values !== [] || $offer_model->get_for_item((int) $item_id) !== []) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.offer_item_type_error'), 'id' => $item_id]);
+
+                    return;
+                }
+            }
+
+            $row_count = 0;
+
+            foreach ($posted_offers as $posted_offer) {
+                $row_number = ++$row_count;
+                if (! is_array($posted_offer)) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.offer_row_error', [$row_number, lang('Items.offer_barcode_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+
+                $quantity_value = $posted_offer['quantity'] ?? '';
+                $price_value    = $posted_offer['price_lbp'] ?? '';
+                $barcode_value  = $posted_offer['offer_number'] ?? '';
+                if (! is_string($quantity_value) || ! is_string($price_value) || ! is_string($barcode_value)) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.offer_row_error', [$row_number, lang('Items.offer_barcode_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+
+                $quantity_text = trim($quantity_value);
+                $price_text    = trim($price_value);
+                $barcode       = $barcode_value;
+                if ($quantity_text === '' && $price_text === '' && $barcode === '') {
+                    continue;
+                }
+
+                $posted_offer_id = $posted_offer['offer_id'] ?? '';
+                if ($posted_offer_id !== '' && (! is_string($posted_offer_id) || preg_match('/^\d+$/', $posted_offer_id) !== 1)) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.offer_row_error', [$row_number, lang('Items.offer_id_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+
+                $offer_id         = $posted_offer_id === '' ? null : (int) $posted_offer_id;
+                $stored_price     = $offer_id === null ? null : $offer_model->get_price_for_item($offer_id, (int) $item_id);
+                $price_lbp        = parse_decimals($price_text);
+                $shown_lbp        = $stored_price === null ? null : round_lbp_to_thousand((float) $stored_price * (float) $lbp_rate);
+                $offers_to_save[] = [
+                    'offer_id'     => $offer_id,
+                    'quantity'     => parse_quantity($quantity_text),
+                    'price'        => lbp_to_dollar_string((string) $price_lbp, $lbp_rate, $stored_price, true, (int) ($this->config['currency_decimals'] ?? 2), $shown_lbp),
+                    'offer_number' => $barcode,
+                    '_row_number'  => $row_number,
+                ];
+            }
+        }
+
         if ($item_data['item_type'] === ITEM_TEMP) {
             $item_data['stock_type']         = HAS_NO_STOCK;
             $item_data['receiving_quantity'] = 0;
@@ -774,6 +876,13 @@ class Items extends Secure_Controller
             if ($existing_item !== null) {
                 $message = lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
                 echo json_encode(['success' => false, 'message' => $message, 'id' => $item_id]);
+
+                return;
+            }
+
+            $existing_offer = $offer_model->get_live_offer((string) $item_data['item_number']);
+            if ($existing_offer !== null) {
+                echo json_encode(['success' => false, 'message' => lang('Items.offer_barcode_taken', [$existing_offer->name]), 'id' => $item_id]);
 
                 return;
             }
@@ -905,16 +1014,30 @@ class Items extends Secure_Controller
                     $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
                 }
 
+                $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : $offer_model->get_live_offer((string) $duplicate_number);
+
                 if ($duplicate_number !== null && $duplicate_number !== '') {
                     $existing_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
                 }
 
-                $message = $existing_item === null
-                    ? lang('Items.error_adding_updating') . ' ' . $item_data['name']
-                    : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
+                $message = $duplicate_offer !== null
+                    ? lang('Items.offer_barcode_taken', [$duplicate_offer->name])
+                    : ($existing_item === null
+                        ? lang('Items.error_adding_updating') . ' ' . $item_data['name']
+                        : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
                 echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
 
                 return;
+            }
+
+            if ($shop_layout) {
+                $offer_error = $offer_model->save_for_item((int) $item_data['item_id'], $offers_to_save);
+                if ($offer_error !== null) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => $offer_error, 'id' => $item_id]);
+
+                    return;
+                }
             }
 
             $success  = true;
@@ -1247,6 +1370,13 @@ class Items extends Secure_Controller
             return;
         }
 
+        $existing_offer = model(Item_offer::class)->get_live_offer((string) $item_number);
+        if ($existing_offer !== null) {
+            echo json_encode(lang('Items.offer_barcode_taken', [$existing_offer->name]));
+
+            return;
+        }
+
         $existing_item = $this->item->get_item_number_owner($item_number, $this->request->getPost('item_id'));
 
         echo json_encode($existing_item === null ? true : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
@@ -1532,6 +1662,11 @@ class Items extends Secure_Controller
                             $item_data['item_number'] = $row['Barcode'];
                             $duplicate_item           = $this->item->get_item_number_owner($item_data['item_number']);
                             $is_failed_row            = $is_failed_row || $duplicate_item !== null;
+                            $duplicate_offer          = model(Item_offer::class)->get_live_offer((string) $item_data['item_number']);
+                            if ($duplicate_offer !== null) {
+                                $row_error     = lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
+                                $is_failed_row = true;
+                            }
                         }
 
                         if (! $is_failed_row) {
@@ -1563,6 +1698,11 @@ class Items extends Secure_Controller
                                 && (int) $item_data['item_id'] > 0) {
                                 $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
                                 $duplicate_item   = $this->item->get_item_number_owner($duplicate_number, (string) $item_id);
+                            }
+
+                            $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_offer((string) $duplicate_number);
+                            if ($duplicate_offer !== null) {
+                                $row_error = lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                             }
 
                             $failed_row        = $key + 2;

@@ -89,6 +89,10 @@ class Barcode_lib
      */
     private function get_barcode_value(array $item, array $barcode_config): string
     {
+        if (isset($item['offer_number'])) {
+            return (string) $item['offer_number'];
+        }
+
         return $barcode_config['barcode_content'] !== 'id'
             ? ($item['item_number'] ?? $item['name'])
             : $item['item_id'];
@@ -99,8 +103,9 @@ class Barcode_lib
         try {
             $generator     = new BarcodeGeneratorSVG();
             $barcode_value = $this->get_barcode_value($item, $barcode_config);
+            $barcode_type  = isset($item['offer_number']) ? $generator::TYPE_CODE_128 : $barcode_config['barcode_type'];
 
-            return $generator->getBarcode($barcode_value, $barcode_config['barcode_type'], 2, $barcode_config['barcode_height']);
+            return $generator->getBarcode($barcode_value, $barcode_type, 2, $barcode_config['barcode_height']);
         } catch (Exception $e) {
             echo 'Caught exception: ', $e->getMessage(), "\n";
             echo 'Stack trace: ', $e->getTraceAsString();
@@ -127,6 +132,17 @@ class Barcode_lib
      */
     public function display_barcode(array $item, array $barcode_config): string
     {
+        if (isset($item['offer_number'])) {
+            $barcode     = $this->generate_barcode($item, $barcode_config);
+            $offer_text  = lang('Items.offer_line', [to_quantity_decimals($item['quantity']), '@@price@@']);
+            $offer_parts = explode('@@price@@', $offer_text, 2);
+
+            return '<table><tr><td style="text-align: center;"><span dir="auto">' . esc((string) $item['name']) . '</span></td></tr>'
+                . '<tr><td style="text-align: center;"><span dir="auto">' . esc($offer_parts[0]) . '<span dir="ltr">' . esc(format_lbp($item['offer_price_lbp'])) . '</span>' . esc($offer_parts[1] ?? '') . '</span></td></tr>'
+                . '<tr><td style="text-align: center;"><div class="barcode">' . $barcode . '</div></td></tr>'
+                . '<tr><td style="text-align: center;">' . esc((string) $item['offer_number']) . '</td></tr></table>';
+        }
+
         if ((isset($item['item_number']) || isset($item['name'])) && isset($item['item_id'])) {
             $barcode       = $this->generate_barcode($item, $barcode_config);
             $display_table = '<table>';

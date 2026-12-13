@@ -17,6 +17,7 @@ use App\Models\Giftcard;
 use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
+use App\Models\Item_offer;
 use App\Models\Sale;
 use App\Models\Stock_location;
 use App\Models\Tokens\Token_customer;
@@ -41,6 +42,7 @@ class Sales extends Secure_Controller
     private Dinner_table $dinner_table;
     protected Employee $employee;
     private Item $item;
+    private ?Item_offer $item_offer = null;
     private Item_kit $item_kit;
     private Sale $sale;
     private Stock_location $stock_location;
@@ -61,6 +63,7 @@ class Sales extends Secure_Controller
         $this->customer         = model(Customer::class);
         $this->sale             = model(Sale::class);
         $this->item             = model(Item::class);
+        $this->item_offer       = model(Item_offer::class);
         $this->item_kit         = model(Item_kit::class);
         $this->stock_location   = model(Stock_location::class);
         $this->customer_rewards = model(Customer_rewards::class);
@@ -732,21 +735,79 @@ class Sales extends Secure_Controller
         }
 
         $item_id_or_number_or_item_kit_or_receipt = $this->request->getPost('item', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
-        $mode          = $this->sale_lib->get_mode();
-        $quantity      = ($mode == 'return') ? -$quantity : $quantity;
+        $mode                                     = $this->sale_lib->get_mode();
+        $shop_layout                              = Till_layout::get_layout($this->config) !== 'restaurant';
+        $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number(trim((string) $item_id_or_number_or_item_kit_or_receipt)) : null;
+        $offer_info                               = $any_offer !== null && (int) $any_offer->offer_deleted === 0 ? $any_offer : null;
+
+        if ($mode === 'return' && $offer_info !== null) {
+            $this->_reload(['error' => lang('Items.offer_return_forbidden')]);
+
+            return;
+        }
+
+        if ($offer_info === null) {
+            $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
+            $quantity = ($mode == 'return') ? -$quantity : $quantity;
+        }
         $item_location = $this->sale_lib->get_sale_location();
 
         $item_info                 = $this->item->get_info_by_id_or_number($item_id_or_number_or_item_kit_or_receipt, false);
         $hidden_kitchen_stock_item = is_object($item_info)
             && Till_layout::is_kitchen_stock_category($item_info->category ?? null, $this->config);
 
-        if ($hidden_kitchen_stock_item) {
+        if ($offer_info !== null) {
+            if ($offer_info->item_deleted === null || (int) $offer_info->item_deleted !== 0) {
+                $data['error'] = lang('Items.offer_item_deleted');
+            } elseif ((int) $offer_info->item_type !== ITEM || (int) $offer_info->is_serialized !== 0) {
+                $data['error'] = lang('Sales.unable_to_add_item');
+            } else {
+                $offer_item_id  = (string) $offer_info->item_id;
+                $offer_discount = '0.00';
+                if (! $this->sale_lib->add_item(
+                    $offer_item_id,
+                    $item_location,
+                    (string) $offer_info->quantity,
+                    $offer_discount,
+                    PERCENT,
+                    PRICE_MODE_STANDARD,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    [
+                        'offer_id'       => (int) $offer_info->offer_id,
+                        'offer_quantity' => (string) $offer_info->quantity,
+                        'offer_price'    => (string) $offer_info->price,
+                    ],
+                )) {
+                    $data['error'] = lang('Sales.unable_to_add_item');
+                } else {
+                    $data['warning'] = $this->sale_lib->out_of_stock($offer_item_id, $item_location);
+                }
+            }
+        } elseif ($hidden_kitchen_stock_item) {
             $data['error'] = lang('Sales.unable_to_add_item');
         } elseif ($mode == 'return' && $this->sale->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
             $return_error = null;
             if (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
-                $data['error'] = lang('Sales.' . $return_error);
+                $data['error'] = $return_error === 'offer_return_only'
+                    ? lang('Items.offer_return_only')
+                    : lang('Sales.' . $return_error);
+            } elseif ($return_error === 'offer_return_skipped') {
+                $data['warning'] = lang('Items.offer_return_skipped');
             }
         } elseif (($mode === 'return' || bccomp((string) $quantity, '0', 8) < 0) && ! $this->hasSalesPermission('sales_return_no_receipt')) {
             $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart_before);
@@ -790,7 +851,11 @@ class Sales extends Secure_Controller
             }
         } else {
             if ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
-                $data['error'] = lang('Sales.unable_to_add_item');
+                if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
+                    $data['error'] = lang('Items.offer_removed');
+                } else {
+                    $data['error'] = lang('Sales.unable_to_add_item');
+                }
             } else {
                 $data['warning'] = $this->sale_lib->out_of_stock($item_id_or_number_or_item_kit_or_receipt, $item_location);
             }
@@ -822,8 +887,9 @@ class Sales extends Secure_Controller
         $cart          = $this->sale_lib->get_cart();
         $line_item     = $cart[$line] ?? [];
         $linked_return = isset($line_item['return_sale_id'], $line_item['return_line']);
-        $price         = $linked_return ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
-        $quantity      = $this->request->getPost('quantity');
+        $offer_line    = ($line_item['offer_id'] ?? null) !== null;
+        $price         = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $quantity      = $offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity');
 
         if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
@@ -841,8 +907,13 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $rules = ['quantity' => 'trim|required|decimal_locale'];
-        if (! $linked_return) {
+        $rules = $offer_line
+            ? [
+                'discount'      => 'trim|permit_empty|decimal_locale',
+                'discount_type' => 'required|in_list[' . PERCENT . ',' . FIXED . ']',
+            ]
+            : ['quantity' => 'trim|required|decimal_locale'];
+        if (! $linked_return && ! $offer_line) {
             $rules += [
                 'price'            => 'trim|required|decimal_locale',
                 'discount'         => 'trim|permit_empty|decimal_locale',
@@ -853,8 +924,8 @@ class Sales extends Secure_Controller
         if ($this->validate($rules)) {
             $description       = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $serialnumber      = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp         = $linked_return ? null : parse_decimals($this->request->getPost('price'));
-            $quantity          = parse_decimals($this->request->getPost('quantity'));
+            $price_lbp         = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
+            $quantity          = $offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity'));
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
             $restaurant_till   = Till_layout::get_layout($this->config) === 'restaurant';
             $posted_fields     = $this->request->getPost();
@@ -906,12 +977,12 @@ class Sales extends Secure_Controller
                 return;
             }
 
-            $item_location = $this->request->getPost('location', FILTER_VALIDATE_INT);
-            if (! is_int($item_location)) {
+            $item_location = $offer_line ? (int) $line_item['item_location'] : $this->request->getPost('location', FILTER_VALIDATE_INT);
+            if (! $offer_line && ! is_int($item_location)) {
                 $item_location = $cart[$line]['item_location'] ?? $this->sale_lib->get_sale_location();
             }
 
-            if ($linked_return) {
+            if ($linked_return || $offer_line) {
                 $price = (string) $line_item['price'];
             } else {
                 $price = lbp_to_dollar_string(
@@ -923,14 +994,15 @@ class Sales extends Secure_Controller
                 );
             }
 
-            if (! $restaurant_till && (int) ($discount_type ?? $line_item['discount_type'] ?? PERCENT) === FIXED && bccomp((string) $discount, (string) $price, 8) > 0) {
+            $fixed_discount_limit = $offer_line ? (string) $line_item['offer_price'] : (string) $price;
+            if (! $restaurant_till && (int) ($discount_type ?? $line_item['discount_type'] ?? PERCENT) === FIXED && bccomp((string) $discount, $fixed_discount_limit, 8) > 0) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 
                 return;
             }
 
-            $posted_discounted_total = $linked_return ? null : $this->request->getPost('discounted_total');
+            $posted_discounted_total = $linked_return || $offer_line ? null : $this->request->getPost('discounted_total');
             $discounted_total        = null;
 
             if (is_string($posted_discounted_total) && trim($posted_discounted_total) !== '') {
@@ -961,7 +1033,7 @@ class Sales extends Secure_Controller
                 }
             }
 
-            if (is_quantity_zero($quantity)) {
+            if (! $offer_line && is_quantity_zero($quantity)) {
                 $data['error'] = lang('Sales.quantity_zero');
                 $this->_reload($data);
 
@@ -987,7 +1059,7 @@ class Sales extends Secure_Controller
             $person_id        = $this->session->get('person_id');
             $may_change_price = $this->employee->has_grant('items', $person_id)
                 && $this->employee->has_grant('sales_change_price', $person_id);
-            if (! $may_change_price && bccomp($price, (string) ($line_item['price'] ?? '0'), 8) !== 0) {
+            if (! $offer_line && ! $may_change_price && bccomp($price, (string) ($line_item['price'] ?? '0'), 8) !== 0) {
                 $this->reloadWithPermissionError('price_change_not_allowed');
 
                 return;
@@ -1027,8 +1099,14 @@ class Sales extends Secure_Controller
                 $result_quantity = $this->sale_lib->get_quantity_sold($discounted_total, $price);
             }
 
-            $result_total            = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type);
-            $result_discounted_total = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type, true);
+            $result_line = array_merge($line_item, [
+                'quantity'      => $result_quantity,
+                'price'         => $price,
+                'discount'      => $discount,
+                'discount_type' => $result_discount_type,
+            ]);
+            $result_total            = $this->sale_lib->get_cart_item_total($result_line);
+            $result_discounted_total = $this->sale_lib->get_cart_item_total($result_line, true);
 
             if (! $linked_return && $this->hasSalesPermission('sales_return_items') && ! $this->hasSalesPermission('sales_return_no_receipt') && (
                 bccomp((string) $result_quantity, '0', 8) < 0
@@ -2528,9 +2606,12 @@ class Sales extends Secure_Controller
             $existing_item = $duplicate_number === null || $duplicate_number === ''
                 ? null
                 : $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
-            $message = $existing_item === null
-                ? lang('Items.error_adding_updating')
-                : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
+            $existing_offer = $duplicate_number === null || $duplicate_number === '' ? null : $this->itemOfferModel()->get_live_offer((string) $duplicate_number);
+            $message        = $existing_offer !== null
+                ? lang('Items.offer_barcode_taken', [$existing_offer->name])
+                : ($existing_item === null
+                    ? lang('Items.error_adding_updating')
+                    : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
 
             echo json_encode(['success' => false, 'message' => $message]);
 
@@ -2609,5 +2690,10 @@ class Sales extends Secure_Controller
         }
 
         return null;
+    }
+
+    private function itemOfferModel(): Item_offer
+    {
+        return $this->item_offer ??= model(Item_offer::class);
     }
 }

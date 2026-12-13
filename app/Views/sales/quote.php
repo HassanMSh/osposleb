@@ -131,12 +131,12 @@ if ($discount > 0) {
                 ?>
                 <tr class="item-row">
                     <td><?= esc($item['item_number']) ?></td>
-                    <td class="item-name"><?= esc($item['name']) ?></td>
-                    <td style="text-align: center;"><?= to_quantity_decimals($item['quantity']) ?></td>
-                    <td><?= to_currency($item['price']) ?></td>
+                    <td class="item-name"><?= esc($item['name']) ?><?= ($item['offer_id'] ?? null) !== null ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?></td>
+                    <td style="text-align: center;"><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item) ?></td>
+                    <td><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . sale_line_display_price($item) . '</span>' : sale_line_display_price($item) ?></td>
                     <td style="text-align: center;"><?= ($item['discount_type'] == FIXED) ? to_currency($item['discount']) : to_decimals($item['discount']) . '%' ?></td>
                     <?php if ($discount > 0): ?>
-                        <td style="text-align: center;"><?= to_currency($item['discounted_total'] / $item['quantity']) ?></td>
+                        <td style="text-align: center;"><?= to_currency($item['discounted_total'] / (($item['offer_id'] ?? null) !== null ? (float) $item['quantity'] / (float) $item['offer_quantity'] : $item['quantity'])) ?></td>
                     <?php endif; ?>
                     <td style="border-right: solid 1px; text-align: right;"><?= to_currency($item['discounted_total']) ?></td>
                 </tr>

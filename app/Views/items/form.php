@@ -236,6 +236,10 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
             </div>
         </div>
 
+        <?php if ($show_offers) { ?>
+            <?= view('items/offers_fields', ['offer_rows' => $offer_rows, 'lbp_rate' => $lbp_rate]) ?>
+        <?php } ?>
+
         <?php if (! $use_destination_based_tax) { ?>
             <div class="form-group form-group-sm">
                 <?= form_label(lang('Items.tax_mode'), 'tax_mode', ['class' => 'control-label col-xs-3']) ?>
@@ -650,6 +654,9 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                                 $(':input', '#item_form').removeAttr('checked').removeAttr('selected');<?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? "\n                                $('.shop-item-date').datetimepicker('reset');\n                                $('#show_in_quick_categories').prop('checked', false);" : '' ?>
                                 $('input[name="original_cost_price"]').val('0');
                                 $('input[name^="original_quantity_"]').val('<?= esc(to_quantity_decimals('0'), 'js') ?>');
+                                if (typeof resetItemOfferRows === 'function') {
+                                    resetItemOfferRows();
+                                }
                             } else {
                                 dialog_support.hide();
                             }

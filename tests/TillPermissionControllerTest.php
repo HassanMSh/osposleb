@@ -583,6 +583,9 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'session', session());
         $this->setControllerProperty($controller, 'sale_lib', $sale_library);
+        $sale = $this->createMock(Sale::class);
+        $sale->method('check_held_sale')->willReturn(0);
+        $this->setControllerProperty($controller, 'sale', $sale);
         $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'item', $item);
         $this->setControllerProperty($controller, 'tax_lib', $tax_lib);

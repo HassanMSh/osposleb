@@ -143,9 +143,9 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 ## 4. Accounts
 
 - Give each person their own account, and use an account on one PC at a time.
-- Drawer cash is meant to be counted per account. Two PCs on one account mix their cash, so a missing amount cannot be traced to a drawer.
+- Drawer cash is counted per account. Two PCs on one account mix their cash, so a missing amount cannot be traced to a drawer.
 - If two cashiers share a register in one day, their two figures add up to that drawer.
-- The warning for an account that is open on another PC, and the cash figure per account, come with the other part of issue #252. Until then, nothing stops two PCs from sharing an account, so follow this rule by hand.
+- The app warns when an account is open on another PC. Continue signs out the other PC, and a sale not finished there is lost, so finish or hold it first. Cancel leaves it as it was. The Sales Dashboard and printed daily sales show today's cash by account. See [Accounts and cash per account](operations-runbook.md#accounts-and-cash-per-account).
 
 ## 5. Daily use
 

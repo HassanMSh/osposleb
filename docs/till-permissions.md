@@ -1,5 +1,11 @@
 # Till permissions
 
-The Sales permissions include extra tick boxes. **Return items** allows an employee to process returns, **Return without a receipt** allows an employee to add an unlinked return, and **Give discounts** allows an employee to change discounts on the till. Current staff who already have Sales keep these permissions after the update. New employees get none of them until an administrator ticks the permissions they need.
+The Sales permissions include three extra tick boxes:
 
-Receipt returns use the original sale price and discount and are limited to the quantity still available. A return without a receipt uses today's item price and discount. See [Returns](returns.md) for the cashier steps and limits.
+- **Return Items:** process returns.
+- **Return No Receipt:** return an item without scanning its receipt. It also needs **Return Items**.
+- **Give Discount:** change discounts on the till.
+
+Current staff who already have Sales keep all three after the update. New employees get none of them until an administrator ticks what each person needs.
+
+A return with the receipt uses the price and discount of the sale and is limited to what is left on it. See [Returns](returns.md).

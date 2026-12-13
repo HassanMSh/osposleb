@@ -1,9 +1,37 @@
 # Returns
 
-Use Return items and scan or enter the sale receipt number to return items from a sale. The till loads only quantities that have not already been returned. You can return part of a line now and the rest later. Each return quantity must stay negative and cannot exceed what remains. The original price and discount stay fixed.
+The till remembers which sale a return came from, so the same receipt cannot be refunded twice.
 
-The till refuses a receipt that is not a completed sale, such as a held, cancelled, quote, work order, or another return. It also refuses a receipt when every original item has already been returned. Sales completed before receipt returns were tracked cannot be matched to their original lines; a staff member with **Return without a receipt** can add the items without the receipt.
+## Return with the receipt (shop till)
 
-An employee needs **Return items** to process returns. To return an item without scanning its receipt, the employee also needs **Return without a receipt**. That permission is needed when scanning an item or kit in return mode, adding a negative quantity, or adding an unlinked item to a receipt return. A return without a receipt uses today's item price and discount.
+1. Set Register Mode to **Return**.
+2. Scan the receipt, or type its number, for example `POS 120`.
+3. The till loads only what has not been returned yet. Delete the lines the customer keeps, or lower the quantity. Quantities stay negative: `-1` returns one piece.
+4. Complete the return as usual.
 
-Do not delete a sale after its linked return is completed. The till refuses to delete that sale because deleting both could restore the stock twice. Delete the return first, then delete the sale if needed.
+The price and discount are the ones from the sale and cannot be changed. The customer can bring the rest back later with the same receipt.
+
+## When the till refuses a receipt
+
+| Message | Why | What to do |
+|---|---|---|
+| Nothing is left to return | Everything on it was already returned | Nothing more can be refunded |
+| Not a completed sale | It is a held or cancelled sale, a quote, a work order, or another return | Use the receipt of the sale itself |
+| From before receipt returns were tracked | The sale was completed before this update | Someone with **Return No Receipt** can return the items without the receipt. Check the price on the paper receipt |
+| The quantity is no longer available | Another register returned it first. Nothing was saved | Scan the receipt again to see what is left |
+
+A held return does not count as refunded until it is completed.
+
+## Return without a receipt
+
+Scanning an item in Return mode, or typing a negative quantity, is a return without a receipt. It needs two permissions: **Return Items** and **Return No Receipt**. It uses today's price, not the price the customer paid, and the till cannot check whether the item was already refunded.
+
+The restaurant till has no box to scan a receipt, so every return there is a return without a receipt.
+
+## Deleting a sale that was refunded
+
+The till refuses to delete a sale while a completed return belongs to it, because the stock would be added back twice. Delete the return first, then the sale.
+
+## Going back to an older version
+
+Rolling back the update removes the link between returns and sales, so receipts could be refunded twice again. After installing the update again, all earlier receipts count as "before the update". Restore the backup made before the update if you need to go back.

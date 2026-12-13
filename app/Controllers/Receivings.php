@@ -110,9 +110,10 @@ class Receivings extends Secure_Controller
         ) {
             $this->receiving_lib->clear_reference();
             $this->receiving_lib->set_exchange_rate(null);
-            $mode = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $mode          = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $previous_mode = $this->receiving_lib->get_mode();
             $this->receiving_lib->set_mode($mode);
-            $this->receiving_lib->apply_mode_to_lines();
+            $this->receiving_lib->apply_mode_to_lines($previous_mode);
         } elseif ($this->stock_location->is_allowed_location($stock_source, 'receivings')) {
             $this->receiving_lib->set_stock_source($stock_source);
             $this->receiving_lib->set_stock_destination($stock_destination);
@@ -309,7 +310,11 @@ class Receivings extends Secure_Controller
                 : $this->receiving->get_receiving_by_reference($item_id_or_number_or_item_kit_or_receipt)->getRowArray()['receiving_id'];
 
             if ($this->hasSavedReceivingLocationAccess([$receiving_id])) {
-                $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt);
+                if ($this->isPlainDelivery($receiving_id)) {
+                    $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt);
+                } else {
+                    $data['error'] = lang('Receivings.only_deliveries_returned');
+                }
             } else {
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
@@ -411,6 +416,13 @@ class Receivings extends Secure_Controller
         $quantity = parse_quantity($quantity_input);
         if (is_quantity_zero($quantity)) {
             $data['error'] = lang('Receivings.quantity_zero');
+            $this->_reload($data);
+
+            return;
+        }
+
+        if ($quantity < 0 && $this->receiving_lib->get_mode() === 'receive') {
+            $data['error'] = lang('Receivings.negative_quantity_use_return');
             $this->_reload($data);
 
             return;
@@ -590,14 +602,30 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $mode = $this->receiving_lib->get_mode();
+        $cart = $this->receiving_lib->get_cart();
+
+        foreach ($cart as $item) {
+            $quantity = (float) ($item['quantity'] ?? 0);
+            if ($mode === 'receive' && $quantity < 0) {
+                $this->_reload(['error' => lang('Receivings.negative_quantity_use_return')]);
+
+                return;
+            }
+            if ($mode === 'return' && $quantity > 0) {
+                $this->receiving_lib->apply_mode_to_lines('receive');
+                $this->_reload(['error' => lang('Receivings.lines_turned_to_return')]);
+
+                return;
+            }
+        }
+
         $lbp_rate = $this->config['lbp_exchange_rate'] ?? null;
         if (! is_numeric($lbp_rate) || (float) $lbp_rate <= 0) {
             $this->_reload(['error' => lang('Common.lbp_rate_missing')]);
 
             return;
         }
-
-        $cart = $this->receiving_lib->get_cart();
 
         foreach ($cart as $item) {
             if ((float) ($item['price'] ?? 0) < 0) {
@@ -692,6 +720,13 @@ class Receivings extends Secure_Controller
     public function postRequisitionComplete(): void
     {
         if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        // The mode may have changed in another tab. Outside a stock move both halves would get the same sign.
+        if ($this->receiving_lib->get_mode() !== 'requisition') {
+            $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
             return;
         }
 
@@ -908,6 +943,20 @@ class Receivings extends Secure_Controller
                 ) {
                     return false;
                 }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks that a saved receiving has only delivery quantities before returning it by number.
+     */
+    private function isPlainDelivery(int $receiving_id): bool
+    {
+        foreach ($this->receiving->get_receiving_items($receiving_id)->getResultArray() as $item) {
+            if ((float) ($item['quantity_purchased'] ?? 0) < 0) {
+                return false;
             }
         }
 

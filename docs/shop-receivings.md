@@ -54,7 +54,7 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 10. To change an item's details, open More for its line and use the edit button. After saving, the existing line refreshes; it is not added a second time. The line's cost follows the new wholesale price only if that cost was not typed by hand. The button shows only for employees who have Items. If deliveries update the wholesale price, finishing the receiving can recalculate a wholesale price that was just edited.
 11. Press `Finish` (`إنهاء`). Finish waits for saves to end. If a save failed, it stays on the page and points to the problem. Submit or clear any code left in the scan box before Finish can continue.
 12. Stock goes up by all received units, including the free units, and the wholesale price follows the cost price rule above.
-13. A negative price, zero quantity, or free quantity above the quantity is refused.
+13. A negative price, a quantity below zero in Receive mode, zero quantity, or free quantity above the quantity is refused. To send goods back, change to Return mode and enter the quantity without a minus sign.
 
 ## Correct a merchant
 
@@ -73,9 +73,11 @@ The app records who finished, edited, or deleted each receiving, with the receiv
 ## Return goods to the merchant
 
 1. Open Receivings and set `Receiving Mode` to `Return` (`إرجاع للتاجر`).
-2. Scan the products or scan a saved receiving ID to return its full contents. For a typed line, enter the quantity sent back, the price that was paid, and any free units as positive quantities. The app applies the return signs.
+2. Scan the products or scan a saved delivery number to return its full contents. For a typed line, enter the quantity sent back, the price that was paid, and any free units without a minus sign. Typing 2 or -2 sends 2 back; after saving the page shows -2. A price of 0 stays 0.
 3. Returning a saved receiving keeps its merchant and reverses its saved VAT rate and exchange rate, even if the item's tax settings changed later.
-4. Press `Finish`. Stock goes down and the return is recorded in the report.
+4. Keep deliveries and returns in separate receivings. If products are already on the page when you change between Receive and Return, all of them turn around: 4 received becomes 4 sent back, with its free units, discount, and VAT. Check the lines after changing the mode.
+5. Only a plain delivery can be returned by number. A return, a mixed receiving, or a stock move is refused. To undo a return, record a delivery or delete the return in Reports > Detailed Reports > Receivings. To undo a stock move, move the stock back.
+6. Press `Finish`. Stock goes down and the return is recorded in the report.
 
 ## Month-end reports
 

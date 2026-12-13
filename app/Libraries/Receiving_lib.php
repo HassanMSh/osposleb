@@ -351,7 +351,7 @@ class Receiving_lib
         $insertKey = $maxKey + 1;
         $itemInfo  = $this->item->get_info((int) $itemId);
 
-        $price = $price != null ? $price : $itemInfo->cost_price;
+        $price ??= $itemInfo->cost_price;
 
         if ($config['multi_pack_enabled']) {
             $itemInfo->name .= NAME_SEPARATOR . $itemInfo->pack_name;
@@ -375,11 +375,14 @@ class Receiving_lib
 
         // Saved lines keep the signs they were stored with, so old returns reprint with their old totals.
         if ($receivingId === null) {
+            if ($this->get_mode() === 'return') {
+                $quantity = $this->with_sign($quantity, true);
+            }
             if ($quantity < 0 && $discountType == FIXED) {
-                $discount = -abs($discount);
+                $discount = $this->with_sign($discount, true);
             }
             if ($quantity < 0) {
-                $freeQuantity = -abs($freeQuantity);
+                $freeQuantity = $this->with_sign($freeQuantity, true);
             }
             if ($receivingQuantity == 0) {
                 $receivingQuantity = 1;
@@ -445,20 +448,23 @@ class Receiving_lib
     {
         $items = $this->get_cart();
         if (isset($items[$line])) {
-            $line                       = &$items[$line];
+            $line = &$items[$line];
+            if ($this->get_mode() === 'return') {
+                $quantity = $this->with_sign($quantity, true);
+            }
             $line['description']        = $description;
             $line['serialnumber']       = $serialnumber;
             $line['quantity']           = $quantity;
             $line['receiving_quantity'] = $receiving_quantity;
             $line['discount']           = $discount;
-            $line['free_quantity']      = $quantity < 0 ? -abs($freeQuantity) : abs($freeQuantity);
+            $line['free_quantity']      = $this->with_sign($freeQuantity, $quantity < 0);
 
             if (null !== $discount_type) {
                 $line['discount_type'] = $discount_type;
             }
 
             if ($line['discount_type'] == FIXED) {
-                $line['discount'] = $quantity < 0 ? -abs($discount) : abs($discount);
+                $line['discount'] = $this->with_sign($discount, $quantity < 0);
             }
 
             $old_price     = (float) ($line['price'] ?? 0);
@@ -477,14 +483,25 @@ class Receiving_lib
     }
 
     /**
-     * Removes free units and VAT from the lines of a stock move, and gives VAT back when the mode changes again.
+     * Turns the lines to the direction of the new mode, so deliveries and returns are never mixed.
+     * A stock move has no free units or VAT; the VAT comes back when the mode changes again.
      */
-    public function apply_mode_to_lines(): void
+    public function apply_mode_to_lines(?string $previous_mode = null): void
     {
-        $is_requisition = $this->get_mode() === 'requisition';
+        $mode           = $this->get_mode();
+        $is_requisition = $mode === 'requisition';
         $items          = $this->get_cart();
 
         foreach ($items as &$line) {
+            if ($mode === 'return' || $mode === 'receive' || ($is_requisition && $previous_mode === 'return')) {
+                $negative              = $mode === 'return';
+                $line['quantity']      = $this->with_sign((float) $line['quantity'], $negative);
+                $line['free_quantity'] = $this->with_sign((float) ($line['free_quantity'] ?? 0), $negative);
+                if (($line['discount_type'] ?? FIXED) == FIXED) {
+                    $line['discount'] = $this->with_sign((float) ($line['discount'] ?? 0), $negative);
+                }
+            }
+
             if ($is_requisition) {
                 $line['free_quantity'] = 0;
                 $line['vat_rate']      = 0;
@@ -497,6 +514,18 @@ class Receiving_lib
         // Reading the cart again recalculates the changed lines.
         $this->set_cart($items);
         $this->get_cart();
+    }
+
+    /**
+     * Applies a receiving direction without storing negative zero.
+     */
+    private function with_sign(float $value, bool $negative): float
+    {
+        if ($value == 0.0) {
+            return 0.0;
+        }
+
+        return $negative ? -abs($value) : abs($value);
     }
 
     /**

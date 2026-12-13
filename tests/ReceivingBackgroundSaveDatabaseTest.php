@@ -385,6 +385,33 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses a scan again when it is resent after its answer was lost, and adds it once when it becomes valid.
+     */
+    public function testRefusedAddOperationIsRefusedAgainAndNeverCountsTwice(): void
+    {
+        $library = new Receiving_lib();
+        $code    = 'unknown-' . bin2hex(random_bytes(4));
+        $post    = ['item' => $code, 'op' => '9202'];
+
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $answer = $this->captureAction($this->makeController($library, $post), 'postAdd');
+            $this->assertStringContainsString('data-op-status="error"', $answer);
+            $this->assertStringContainsString('data-message="' . esc(lang('Receivings.unable_to_add_item')) . '"', $answer);
+            $this->assertSame([], $library->get_cart());
+        }
+
+        $this->database->table('items')->where('item_id', $this->createItem(1, 0))->update(['item_number' => $code]);
+
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $answer = $this->captureAction($this->makeController($library, $post), 'postAdd');
+            $this->assertStringContainsString('data-op-status="ok"', $answer);
+            $this->assertCount(1, $library->get_cart());
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+        }
+        $library->clear_all();
+    }
+
+    /**
      * Creates the common initial receiving session state.
      */
     private function prepareReceiving(string $mode, string $currency): void

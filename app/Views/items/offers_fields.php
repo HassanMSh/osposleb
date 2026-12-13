@@ -2,24 +2,30 @@
 /** @var array $offer_rows */
 /** @var string $controller_name */
 $offer_input_row = static function (array $offer, int|string $index, float $rate, bool $saved = false): string {
-    $offer_id    = (int) ($offer['offer_id'] ?? 0);
-    $quantity    = (string) ($offer['quantity'] ?? '');
-    $price       = isset($offer['price']) ? round_lbp_to_thousand((float) $offer['price'] * $rate) : '';
-    $barcode     = (string) ($offer['offer_number'] ?? '');
-    $price_input = $price === '' ? '' : format_lbp_input($price);
-    $fields      = '<div class="row item-offer-row form-group form-group-sm" data-offer-row>'
-        . '<input type="hidden" name="offers[' . $index . '][offer_id]" value="' . $offer_id . '">'
-        . '<div class="col-xs-2"><label class="sr-only" for="offer_quantity_' . $index . '">' . esc(lang('Items.offer_quantity')) . '</label><input class="form-control input-sm" type="number" min="2" step="1" id="offer_quantity_' . $index . '" name="offers[' . $index . '][quantity]" value="' . esc($quantity) . '" placeholder="' . esc(lang('Items.offer_quantity')) . '"></div>'
-        . '<div class="col-xs-3"><label class="sr-only" for="offer_price_' . $index . '">' . esc(lang('Items.offer_price')) . '</label><div class="input-group input-group-sm"><input class="form-control" type="text" inputmode="numeric" dir="ltr" id="offer_price_' . $index . '" name="offers[' . $index . '][price_lbp]" value="' . esc($price_input) . '" placeholder="' . esc(lang('Items.offer_price')) . '"><span class="input-group-addon"><b dir="ltr">LL</b></span></div></div>'
-        . '<div class="col-xs-5"><label class="sr-only" for="offer_barcode_' . $index . '">' . esc(lang('Items.offer_barcode')) . '</label><input class="form-control input-sm" type="text" dir="ltr" id="offer_barcode_' . $index . '" name="offers[' . $index . '][offer_number]" value="' . esc($barcode) . '" placeholder="' . esc(lang('Items.offer_barcode')) . '"></div>'
-        . '<div class="col-xs-2">';
+    $offer_id = (int) ($offer['offer_id'] ?? 0);
+    // Offers hold whole pieces, so "3.000" is shown as "3"; the form's step check refuses the decimals.
+    $quantity = isset($offer['quantity']) ? (string) (int) $offer['quantity'] : '';
+    $price    = isset($offer['price']) ? format_lbp_input(round_lbp_to_thousand((float) $offer['price'] * $rate)) : '';
+    $barcode  = (string) ($offer['offer_number'] ?? '');
+    $name     = 'offers[' . $index . ']';
+
+    $fields = '<div class="well well-sm" data-offer-row>'
+        . '<input type="hidden" name="' . $name . '[offer_id]" value="' . $offer_id . '">'
+        . '<div class="row">'
+        . '<div class="col-xs-4"><label for="offer_quantity_' . $index . '">' . esc(lang('Items.offer_quantity')) . '</label>'
+        . '<input class="form-control input-sm" type="number" min="2" step="1" dir="ltr" id="offer_quantity_' . $index . '" name="' . $name . '[quantity]" value="' . esc($quantity) . '"></div>'
+        . '<div class="col-xs-8"><label for="offer_price_' . $index . '">' . esc(lang('Items.offer_price')) . '</label>'
+        . '<input class="form-control input-sm" type="text" inputmode="numeric" dir="ltr" id="offer_price_' . $index . '" name="' . $name . '[price_lbp]" value="' . esc($price) . '"></div>'
+        . '</div>'
+        . '<label for="offer_barcode_' . $index . '">' . esc(lang('Items.offer_barcode')) . '</label>'
+        . '<input class="form-control input-sm" type="text" dir="ltr" id="offer_barcode_' . $index . '" name="' . $name . '[offer_number]" value="' . esc($barcode) . '" placeholder="' . esc(lang('Items.offer_barcode_blank')) . '" data-offer-barcode>'
+        . '<div class="btn-toolbar" style="margin-top: 8px;">';
 
     if ($saved && $offer_id > 0) {
-        $fields .= '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printOfferLabel/' . $offer_id)) . '">' . esc(lang('Items.offer_label')) . '</a> ';
+        $fields .= '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printOfferLabel/' . $offer_id)) . '">' . esc(lang('Items.offer_label')) . '</a>';
     }
-    $fields .= '<button type="button" class="btn btn-default btn-sm" data-remove-offer>' . esc(lang('Items.offer_remove')) . '</button></div></div>';
 
-    return $fields;
+    return $fields . '<button type="button" class="btn btn-default btn-sm" data-remove-offer>' . esc(lang('Items.offer_remove')) . '</button></div></div>';
 };
 ?>
 
@@ -46,7 +52,6 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
     function resetItemOfferRows() {
         $('#offer_rows').empty();
         nextOfferIndex = 0;
-        addItemOfferRow();
     }
 
     $('#add_offer_row').on('click', addItemOfferRow);
@@ -54,7 +59,10 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
         $(this).closest('[data-offer-row]').remove();
     });
 
-    if (nextOfferIndex === 0) {
-        addItemOfferRow();
-    }
+    // Scanner Enter must not submit the incomplete form.
+    $('#offer_rows').on('keydown', '[data-offer-barcode]', function(event) {
+        if (event.which === 13) {
+            event.preventDefault();
+        }
+    });
 </script>

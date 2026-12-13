@@ -40,6 +40,7 @@ use App\Models\Stock_location;
 use App\Models\Supplier;
 use App\Models\Tax;
 use App\Models\Tax_category;
+use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -797,6 +798,98 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertTrue($tax_lib->apply_destination_tax($offer, '', '', 1, 'sale', NEW_ENTRY, $taxes, $item_taxes, 1));
         $this->assertFalse($tax_lib->apply_destination_tax($free, '', '', 1, 'sale', NEW_ENTRY, $taxes, $item_taxes, 2));
         $this->assertCount(1, $taxes);
+    }
+
+    public function testTillShowsTheOfferPriceOnceWithLockedPriceAndQuantity(): void
+    {
+        $cart = [1 => array_merge($this->offerLine('6.000', '0.45', '3.000', '1.12'), [
+            'line'                  => 1,
+            'item_number'           => '111',
+            'name'                  => 'Pepsi',
+            'item_type'             => ITEM,
+            'stock_type'            => HAS_STOCK,
+            'stock_name'            => 'stock',
+            'in_stock'              => '10',
+            'is_serialized'         => 0,
+            'allow_alt_description' => 0,
+            'attribute_values'      => '',
+            'attribute_dtvalues'    => '',
+            'description'           => '',
+            'serialnumber'          => '',
+            'category'              => 'Drinks',
+            'discount'              => '0',
+            'discount_type'         => PERCENT,
+            'offer_discount'        => '0.46',
+            'discounted_total'      => '2.24',
+        ])];
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $html = view('sales/register', [
+                'user_info'                  => (object) ['person_id' => 1, 'first_name' => 'Test', 'last_name' => 'User'],
+                'allowed_modules'            => [],
+                'controller_name'            => 'sales',
+                'modes'                      => ['sale' => 'Sale'],
+                'mode'                       => 'sale',
+                'empty_tables'               => [],
+                'selected_table'             => '',
+                'stock_locations'            => [],
+                'stock_location'             => '',
+                'cart'                       => $cart,
+                'items_module_allowed'       => true,
+                'change_price'               => true,
+                'give_discount'              => true,
+                'item_count'                 => 1,
+                'total_units'                => 6,
+                'subtotal'                   => 2.24,
+                'taxes'                      => [],
+                'lbp_totals'                 => get_lbp_cart_totals($cart, [], '89500'),
+                'lbp_total'                  => 200000,
+                'lbp_amount_due'             => 200000,
+                'total'                      => 2.24,
+                'payments_total'             => 0,
+                'amount_due'                 => 2.24,
+                'payments_cover_total'       => false,
+                'pos_mode'                   => true,
+                'payments'                   => [],
+                'payment_options'            => [],
+                'selected_payment_type'      => '',
+                'mode_label'                 => 'Sale',
+                'sale_discount_value'        => null, 'sale_discount_type' => null, 'sale_discount_share_total' => '0.00', 'sale_discount_dollar_total' => '0.00', 'sale_discount_lbp_reduction' => 0,
+                'sale_discount_before_total' => '0.00', 'sale_discount_before_lbp_total' => 0,
+                'comment'                    => '',
+                'print_after_sale'           => false,
+                'invoice_number'             => '',
+                'cash_mode'                  => 0,
+                'non_cash_total'             => 2.24,
+                'cash_amount_due'            => 2.24,
+                'quick_category_items'       => [],
+                'restaurant_target_line'     => null,
+                'config'                     => config(OSPOS::class)->settings,
+            ]);
+        } finally {
+            Factories::reset('models');
+        }
+
+        $this->assertStringContainsString(to_quantity_decimals('2') . ' × ' . to_quantity_decimals('3'), $html);
+        $this->assertSame(2, substr_count($html, '100,000 LL'));
+        $this->assertSame(1, substr_count($html, '>' . to_currency('1.12') . '<'));
+        $this->assertStringNotContainsString('>' . to_currency('0.45') . '<', $html);
+        $this->assertDoesNotMatchRegularExpression('/<input[^>]*name="(price|quantity)"/', $html);
+        $this->assertMatchesRegularExpression('/<input[^>]*name="discount"/', $html);
+    }
+
+    public function testItemFormShowsSavedPiecesAsAWholeNumber(): void
+    {
+        $html = view('items/offers_fields', [
+            'offer_rows' => [['offer_id' => 5, 'quantity' => '3.000', 'price' => '1.12', 'offer_number' => 'OFR-3']],
+            'lbp_rate'   => 89500.0,
+        ]);
+
+        $this->assertStringContainsString('name="offers[0][quantity]" value="3"', $html);
+        $this->assertStringContainsString('items/printOfferLabel/5', $html);
     }
 
     public function testSalesPostEditItemIgnoresForgedOfferTermsAndAppliesBothDiscountTypesPerOffer(): void

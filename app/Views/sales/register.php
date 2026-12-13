@@ -221,7 +221,7 @@ if ($restaurant_till) {
                                     <br>
                                     <?php if ((string) $item['stock_type'] === '0'): echo '[' . to_quantity_decimals($item['in_stock']) . ' in ' . $item['stock_name'] . ']';
                                     endif; ?>
-                                    <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?>
+                                    <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $config['lbp_exchange_rate'] ?? 0]) : '' ?>
                                 </td>
                             <?php } ?>
 
@@ -237,7 +237,7 @@ if ($restaurant_till) {
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                     echo form_input(['type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'form' => "cart_{$line}"]);
                                 }
-                    if ($items_module_allowed && $change_price) {
+                    if (! $offer_line && $items_module_allowed && $change_price) {
                         echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                     }
                     // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.

@@ -74,6 +74,7 @@ return [
     'offer_quantity'                          => 'القطع',
     'offer_price'                             => 'السعر بالليرة',
     'offer_barcode'                           => 'الباركود',
+    'offer_barcode_blank'                     => 'اتركه فارغاً لإنشاء باركود',
     'offer_label'                             => 'اطبع الملصق',
     'offer_row_error'                         => 'سطر العرض {0}: {1}',
     'offer_quantity_error'                    => 'عدد القطع يجب أن يكون صحيحاً واثنين أو أكثر',

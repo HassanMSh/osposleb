@@ -2,6 +2,7 @@
 
 namespace App\Models\Reports;
 
+use App\Libraries\Sale_line;
 use Config\OSPOS;
 
 class Summary_discounts extends Summary_report
@@ -20,15 +21,16 @@ class Summary_discounts extends Summary_report
 
     public function getData(array $inputs): array
     {
-        $config   = config(OSPOS::class)->settings;
-        $decimals = totals_decimals();
-        $builder  = $this->db->table('sales_items AS sales_items');
+        $config          = config(OSPOS::class)->settings;
+        $decimals        = totals_decimals();
+        $builder         = $this->db->table('sales_items AS sales_items');
+        $discount_amount = Sale_line::sql_discount_expression('sales_items', $decimals);
 
         if ($inputs['discount_type'] == FIXED) {
-            $builder->select("SUM(ROUND(sales_items.quantity_purchased * sales_items.discount, {$decimals})) AS total, " . 'MAX(CONCAT("' . $config['currency_symbol'] . '",sales_items.discount)) AS discount');
+            $builder->select("SUM(ROUND({$discount_amount}, {$decimals})) AS total, " . 'MAX(CONCAT("' . $config['currency_symbol'] . '",sales_items.discount)) AS discount');
             $builder->where('discount_type', FIXED);
         } elseif ($inputs['discount_type'] == PERCENT) {    // TODO: === ?
-            $builder->select("SUM(ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals})) AS total, MAX(CONCAT(sales_items.discount, \"%\")) AS discount");
+            $builder->select("SUM(ROUND({$discount_amount}, {$decimals})) AS total, MAX(CONCAT(sales_items.discount, \"%\")) AS discount");
             $builder->where('discount_type', PERCENT);
         }
 

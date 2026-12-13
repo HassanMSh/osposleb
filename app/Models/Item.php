@@ -523,6 +523,7 @@ class Item extends Model
         $builder           = $this->db->table('items');
         $config            = config(OSPOS::class)->settings;
         $generate_if_empty = ($config['barcode_generate_if_empty'] ?? '0') == '1';
+        $offer_model       = model(Item_offer::class);
 
         if ($item_id < 1 || ! $this->exists_by_item_id($item_id)) {
             if (! isset($item_data['name']) || ! is_string($item_data['name']) || trim($item_data['name']) === '') {
@@ -532,7 +533,7 @@ class Item extends Model
             if (array_key_exists('item_number', $item_data)
                 && $item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && $this->item_number_exists((string) $item_data['item_number'])) {
+                && ($this->item_number_exists((string) $item_data['item_number']) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
@@ -568,7 +569,7 @@ class Item extends Model
                         || $item_data['item_number'] === '')) {
                     $item_number = $this->generate_item_number($item_data['item_id']);
 
-                    if ($this->item_number_exists($item_number, (string) $item_data['item_id'])) {
+                    if ($this->item_number_exists($item_number, (string) $item_data['item_id']) || $offer_model->get_live_offer($item_number) !== null) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
@@ -601,17 +602,24 @@ class Item extends Model
         }
         $item_data['item_id'] = $item_id;
 
+        $item_type_change = array_key_exists('item_type', $item_data) && (int) $item_data['item_type'] !== ITEM;
+        $serialized_item  = array_key_exists('is_serialized', $item_data) && (bool) $item_data['is_serialized'];
+        if (($item_type_change || $serialized_item)
+            && $this->db->table('item_offers')->where('item_id', $item_id)->where('deleted', 0)->countAllResults() > 0) {
+            return false;
+        }
+
         if (array_key_exists('item_number', $item_data)) {
             if ($item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && $this->item_number_exists((string) $item_data['item_number'], (string) $item_id)) {
+                && ($this->item_number_exists((string) $item_data['item_number'], (string) $item_id) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
             if ($generate_if_empty && ($item_data['item_number'] === null || $item_data['item_number'] === '')) {
                 $item_number = $this->generate_item_number($item_id);
 
-                if ($this->item_number_exists($item_number, (string) $item_id)) {
+                if ($this->item_number_exists($item_number, (string) $item_id) || $offer_model->get_live_offer($item_number) !== null) {
                     return false;
                 }
 

@@ -435,6 +435,15 @@ final class TvaModelTest extends CIUnitTestCase
                 return bcsub($total, (string) $discountAmount, 8);
             },
         );
+        $saleLib->method('get_cart_item_total')->willReturnCallback(
+            static fn (array $item, bool $includeDiscount = false): string => $saleLib->get_item_total(
+                (string) $item['quantity'],
+                (string) $item['price'],
+                (string) $item['discount'],
+                (int) $item['discount_type'],
+                $includeDiscount,
+            ),
+        );
 
         $customer = $this->createMock(Customer::class);
         $customer->method('get_info')->willReturn((object) [

@@ -2,6 +2,7 @@
 
 namespace App\Models\Reports;
 
+use App\Libraries\Sale_line;
 use Config\OSPOS;
 
 class Summary_taxes extends Summary_report
@@ -40,9 +41,7 @@ class Summary_taxes extends Summary_report
         $decimals     = totals_decimals();
         $returns_only = $inputs['sale_type'] === 'returns';
 
-        $sale_base = '((CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals})"
-            . ' ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END) - sales_items.sale_discount_share)';
+        $sale_base = '(' . Sale_line::sql_total_expression('sales_items', $decimals) . ')';
 
         if ($this->config['tax_included']) {
             $sale_total    = $sale_base;

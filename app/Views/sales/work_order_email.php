@@ -5,11 +5,11 @@
  * @var string $work_order_number
  * @var string $transaction_date
  * @var string $amount_due
- * @var float $total
- * @var array $cart
- * @var float $tax_exclusive_subtotal
- * @var array $taxes
- * @var array $config
+ * @var float  $total
+ * @var array  $cart
+ * @var float  $tax_exclusive_subtotal
+ * @var array  $taxes
+ * @var array  $config
  */
 ?>
 
@@ -26,9 +26,10 @@
     <?php
     if (isset($error_message)) {
         echo '<div class="alert alert-dismissible alert-danger">' . $error_message . '</div>';
+
         exit;
     }
-    ?>
+?>
 
     <div id="page-wrap">
         <div id="header"><?= lang('Sales.work_order') ?></div>
@@ -42,10 +43,10 @@
                 <td id="customer-title">
                     <pre>
                         <?php
-                        if (isset($customer)) {
-                            echo esc($customer_info);
-                        }
-                        ?>
+                    if (isset($customer)) {
+                        echo esc($customer_info);
+                    }
+?>
                     </pre>
                 </td>
             </tr>
@@ -88,19 +89,19 @@
             <?php
             foreach ($cart as $line => $item) {
                 if ($item['print_option'] == PRINT_YES) {
-            ?>
+                    ?>
                     <tr class="item-row">
                         <td><?= esc($item['item_number']) ?></td>
-                        <td class="item-name"><?= esc($item['name']) ?></td>
-                        <td><?= to_quantity_decimals($item['quantity']) ?></td>
-                        <td><?= to_currency($item['price']) ?></td>
+                        <td class="item-name"><?= esc($item['name']) ?><?= ($item['offer_id'] ?? null) !== null ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?></td>
+                        <td><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item) ?></td>
+                        <td><?= sale_line_display_price($item) ?></td>
                         <td><?= ($item['discount_type'] == FIXED) ? to_currency($item['discount']) : to_decimals($item['discount']) . '%' ?></td>
                         <td class="total-line"><?= to_currency($item['discounted_total']) ?></td>
                     </tr>
             <?php
                 }
             }
-            ?>
+?>
 
             <tr>
                 <td colspan="6" align="center"><?= '&nbsp;' ?></td>
@@ -130,7 +131,7 @@
         <div id="terms">
             <div id="sale_return_policy">
                 <h5>
-                    <span style="padding: 4%;"><?= empty($comments) ? '' : lang('Sales.comments') . esc(": $comments") ?></span>
+                    <span style="padding: 4%;"><?= empty($comments) ? '' : lang('Sales.comments') . esc(": {$comments}") ?></span>
                 </h5>
             </div>
         </div>

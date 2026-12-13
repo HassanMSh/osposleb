@@ -182,7 +182,9 @@ if ($restaurant_till) {
 
                 foreach ($cart_display as $line => $item) {
                     $lbp_line                   = $lbp_totals['lines'][$line];
-                    $customer_paid_unit_differs = abs((float) $lbp_line['customer_unit_usd'] - (float) $item['price']) > 0.00000001;
+                    $offer_line                 = ($item['offer_id'] ?? null) !== null;
+                    $display_unit_price         = $offer_line ? (float) $item['offer_price'] : (float) $item['price'];
+                    $customer_paid_unit_differs = abs((float) $lbp_line['customer_unit_usd'] - $display_unit_price) > 0.00000001;
                     $is_addon                   = Till_layout::is_addon_category($item['category'] ?? null, $config);
                     $is_target                  = $restaurant_till && (int) $line === $restaurant_target_line;
                     $row_class                  = $is_addon ? 'restaurant-addon-line' : '';
@@ -219,19 +221,23 @@ if ($restaurant_till) {
                                     <br>
                                     <?php if ((string) $item['stock_type'] === '0'): echo '[' . to_quantity_decimals($item['in_stock']) . ' in ' . $item['stock_name'] . ']';
                                     endif; ?>
+                                    <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $config['lbp_exchange_rate'] ?? 0]) : '' ?>
                                 </td>
                             <?php } ?>
 
                             <td>
                                 <?php
-                                if (empty($item['return_sale_id']) && $items_module_allowed && $change_price) {
+                                if ($offer_line) {
+                                    echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
+                                    echo '<small class="text-muted" dir="ltr">' . to_currency($item['offer_price']) . '</small>';
+                                } elseif (empty($item['return_sale_id']) && $items_module_allowed && $change_price) {
                                     echo form_input(['name' => 'price', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
                                 } else {
                                     echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                     echo form_input(['type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'form' => "cart_{$line}"]);
                                 }
-                    if ($items_module_allowed && $change_price) {
+                    if (! $offer_line && $items_module_allowed && $change_price) {
                         echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                     }
                     // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
@@ -244,7 +250,10 @@ if ($restaurant_till) {
 
                             <td>
                                 <?php
-                    if ($restaurant_till && ! $item['is_serialized']) {
+                    if ($offer_line) {
+                        $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
+                        echo '<span dir="ltr">' . esc(to_quantity_decimals($offer_count) . ' × ' . to_quantity_decimals($item['offer_quantity'])) . '</span>';
+                    } elseif ($restaurant_till && ! $item['is_serialized']) {
                         echo view('sales/restaurant_quantity_cell', ['item' => $item, 'line' => $line, 'tabindex' => ++$tabindex]);
                     } elseif ($item['is_serialized']) {
                         echo to_quantity_decimals($item['quantity']);

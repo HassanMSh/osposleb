@@ -111,7 +111,7 @@ class Sale_lib
 
         foreach ($cart as $k => $v) {    // TODO: We should not be using single-letter variable names for readability.  Several of these foreach loops should be refactored.
             if ($v['print_option'] == PRINT_YES) {
-                if ($v['price'] == 0.0) {
+                if ((($v['offer_id'] ?? null) !== null ? $v['offer_price'] : $v['price']) == 0.0) {
                     $v['discount'] = 0.0;
                 }
                 $filtered_cart[] = $v;

@@ -412,7 +412,7 @@ class Tax_lib
         $tax_code_id = $this->get_applicable_tax_code($register_mode, $city, $state, $sales_tax_code_id);
 
         // If tax code cannot be determined or the price is zero then skip this item
-        if ($tax_code_id !== -1 && (float) $item['price'] !== 0.0) {    // TODO: Replace -1 with constant.
+        if ($tax_code_id !== -1 && (float) (($item['offer_id'] ?? null) !== null ? $item['offer_price'] : $item['price']) !== 0.0) {    // TODO: Replace -1 with constant.
             $tax_decimals = tax_decimals();
 
             $tax_definition = $this->tax->get_taxes($tax_code_id, $item['tax_category_id']);

@@ -54,6 +54,7 @@ $client_config = [
         'notSaved'          => lang('Receivings.not_saved'),
         'noAnswer'          => lang('Receivings.no_answer'),
         'tryAgain'          => lang('Receivings.try_again'),
+        'remove'            => lang('Common.remove'),
         'saving'            => lang('Receivings.saving'),
         'lineNotSaved'      => lang('Receivings.line_not_saved'),
         'linesNotSaved'     => lang('Receivings.lines_not_saved'),

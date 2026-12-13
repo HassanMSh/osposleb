@@ -19,6 +19,9 @@ use Config\OSPOS;
  */
 class Receiving_lib
 {
+    private const PROCESSED_OPS_KEY = 'recv_processed_ops';
+    private const MAX_PROCESSED_OPS = 50;
+
     private Attribute $attribute;
     private Item $item;
     private Item_taxes $item_taxes;
@@ -264,6 +267,52 @@ class Receiving_lib
         }
 
         return $this->session->get('recv_exchange_rate') ?? $default;
+    }
+
+    /**
+     * Checks whether a background operation was already applied in this receiving session.
+     */
+    public function has_processed_op(int $op): bool
+    {
+        return in_array($op, $this->processed_ops(), true);
+    }
+
+    /**
+     * Returns the highest operation number accepted in this receiving session.
+     */
+    public function highest_processed_op(): int
+    {
+        $ops = $this->processed_ops();
+
+        return $ops === [] ? 0 : max($ops);
+    }
+
+    /**
+     * Remembers the most recent operation numbers without clearing them with the cart.
+     */
+    public function record_processed_op(int $op): void
+    {
+        $ops = $this->processed_ops();
+        if (! in_array($op, $ops, true)) {
+            $ops[] = $op;
+        }
+
+        $this->session->set(self::PROCESSED_OPS_KEY, array_slice($ops, -self::MAX_PROCESSED_OPS));
+    }
+
+    /**
+     * Returns valid operation numbers saved for this session.
+     *
+     * @return list<int>
+     */
+    private function processed_ops(): array
+    {
+        $ops = $this->session->get(self::PROCESSED_OPS_KEY);
+        if (! is_array($ops)) {
+            return [];
+        }
+
+        return array_values(array_filter($ops, static fn ($op): bool => is_int($op) && $op > 0));
     }
 
     /**

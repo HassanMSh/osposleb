@@ -605,7 +605,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $reference     = 'issue-192-missing-rate-' . bin2hex(random_bytes(3));
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale', 'highest_processed_op'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturn($cart);
         $receiving_lib->method('get_stock_source')->willReturn($this->fixture['location_id']);
@@ -714,7 +714,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $reference     = 'issue-192-negative-price-' . bin2hex(random_bytes(3));
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_total', 'get_mode', 'get_comment', 'get_reference', 'get_supplier_id', 'is_print_after_sale', 'highest_processed_op'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturnCallback(static function () use (&$cart): array {
             return $cart;

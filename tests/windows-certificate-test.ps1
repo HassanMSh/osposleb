@@ -26,6 +26,12 @@ function Write-Script([string]$path, [string]$text) {
     [System.IO.File]::WriteAllText($path, $text.Replace("`r", ''))
 }
 
+# Check that a new private folder is closed from the moment it exists, before any icacls command runs.
+function Assert-NewFolderIsClosed {
+    Assert-StopsSafely "@exit /b 5`r`n" 'icacls could not protect'
+    Assert-PrivateAccess
+}
+
 # Run the certificate command the way ./shop does, and return its exit code and output.
 function Invoke-Certificate([string]$ip) {
     $ErrorActionPreference = 'Continue'
@@ -129,6 +135,9 @@ bash "$script" "${arguments[@]}"
 '@
     $env:PATH = "$binDirectory;$originalPath"
 
+    Write-Host '== A new private folder'
+    Assert-NewFolderIsClosed
+
     Write-Host '== First run'
     Assert-CertificateWorks '192.168.50.10' 'Created or renewed the HTTPS certificate'
     Assert-PrivateAccess
@@ -168,8 +177,10 @@ bash "$script" "${arguments[@]}"
     Assert-PrivateAccess
     Assert-SameFiles $repaired (Get-PrivateHashes) $true
 
-    Write-Host '== Access given to others on a private file is taken away'
+    Write-Host '== Access given to others on the private folder or a file is taken away'
     & $realIcacls (Join-Path $privateDirectory 'server\server.key') /grant '*S-1-5-32-545:R' /Q
+    & $realIcacls $privateDirectory /grant '*S-1-5-11:(OI)(CI)R' /Q
+    Assert-StopsSafely "@echo %* | %SystemRoot%\System32\find.exe `"/remove`" >nul && exit /b 5`r`n@`"$realIcacls`" %*`r`n" 'icacls could not remove another account'
     Assert-CertificateWorks '192.168.50.12' 'no certificate files were changed'
     Assert-PrivateAccess
 

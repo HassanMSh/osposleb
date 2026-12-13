@@ -2,9 +2,9 @@
 /**
  * @var string $controller_name
  * @var string $table_headers
- * @var array $filters
- * @var array $selected_filters
- * @var array $config
+ * @var array  $filters
+ * @var array  $selected_filters
+ * @var array  $config
  */
 ?>
 
@@ -60,11 +60,48 @@
 
 <?= view('partial/print_receipt', ['print_after_sale' => false, 'selected_printer' => 'takings_printer']) ?>
 
+<script>
+    var dailySalesPrintWindow = null;
+
+    function openDailySalesPrintWindow(url) {
+        if (dailySalesPrintWindow && !dailySalesPrintWindow.closed) {
+            dailySalesPrintWindow.focus();
+            return;
+        }
+
+        dailySalesPrintWindow = window.open(url, '_blank');
+    }
+
+    function printSalesList() {
+        if (!(window.posApp && typeof window.posApp.print === 'function')) {
+            printdoc();
+            return;
+        }
+
+        var table = $('#table');
+        // Select all also ticks the totals row, which selected_ids leaves out.
+        var selectedIds = table_support.selected_ids();
+
+        if (selectedIds.length > 0) {
+            openDailySalesPrintWindow(<?= json_encode(site_url('sales/printReceipts')) ?> + '/' + selectedIds.join(':'));
+            return;
+        }
+
+        var options = table.bootstrapTable('getOptions');
+        var params = $.extend({}, table_support.query_params(), {
+            search: options.searchText || '',
+            sort: options.sortName || 'sale_id',
+            order: options.sortOrder || 'desc'
+        });
+        openDailySalesPrintWindow(<?= json_encode(site_url('sales/printDaily')) ?> + '?' + $.param(params));
+    }
+</script>
+
 <div id="title_bar" class="print_hide btn-toolbar">
-    <button onclick="javascript:printdoc()" class="btn btn-info btn-sm pull-right">
+    <button onclick="javascript:printSalesList()" class="btn btn-info btn-sm pull-right">
         <span class="glyphicon glyphicon-print">&nbsp;</span><?= lang('Common.print') ?>
     </button>
-    <?= anchor("sales", '<span class="glyphicon glyphicon-shopping-cart">&nbsp;</span>' . lang('Sales.register'), ['class' => 'btn btn-info btn-sm pull-right', 'id' => 'show_sales_button']) ?>
+    <?= anchor('sales', '<span class="glyphicon glyphicon-shopping-cart">&nbsp;</span>' . lang('Sales.register'), ['class' => 'btn btn-info btn-sm pull-right', 'id' => 'show_sales_button']) ?>
 </div>
 
 <div id="toolbar">
@@ -80,7 +117,7 @@
             'class'                     => 'selectpicker show-menu-arrow',
             'data-selected-text-format' => 'count > 1',
             'data-style'                => 'btn-default btn-sm',
-            'data-width'                => 'fit'
+            'data-width'                => 'fit',
         ]) ?>
     </div>
 </div>

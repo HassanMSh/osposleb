@@ -471,7 +471,7 @@ class Reports extends Secure_Controller
             $tabular_data[] = [
                 'reporting_authority' => $row['reporting_authority'],
                 'jurisdiction_name'   => $row['jurisdiction_name'],
-                'tax_category'        => $row['tax_category'],
+                'tax_category'        => format_tax_group_label($row['tax_category']),
                 'tax_rate'            => $row['tax_rate'],
                 'tax'                 => to_currency_tax($row['tax']),
             ];
@@ -965,8 +965,9 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['jurisdiction_name'];
-            $series[] = ['meta' => $row['tax_rate'] . '%', 'value' => $row['tax']];
+            $tax_category = format_tax_group_label($row['tax_category']);
+            $labels[]     = empty($row['jurisdiction_name']) ? $tax_category : $row['jurisdiction_name'];
+            $series[]     = ['meta' => $row['tax_rate'] . '%', 'value' => $row['tax']];
         }
 
         $data = [

@@ -291,6 +291,8 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
         $this->assertSame('380000', (string) $info['lbp_total']);
         $this->assertSame('90000.0000', (string) $info['lbp_exchange_rate']);
 
+        // Only a held sale can be saved again.
+        (new Sale())->update_sale_status($sale_id, SUSPENDED);
         $this->saveSale($sale_id, SUSPENDED, SALE_TYPE_POS, [1]);
 
         $row = $this->getSaleRow($sale_id);

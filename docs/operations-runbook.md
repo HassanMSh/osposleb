@@ -126,6 +126,18 @@ If two cashiers use the same drawer in one day, add their two figures to get the
 
 All accounts together add up to the drawer cash of the whole shop.
 
+## Held sales on several registers
+
+A held sale can be opened on two registers at once. The first register to finish it, cancel it, or change it and hold it again wins.
+
+If the other register tries to finish after the sale was finished or cancelled, nothing is saved or printed. Its cart stays open. Write down any items you added, then press **Cancel** to clear the cart.
+
+If the sale was changed and held again, it stays in the Suspended list. Write down any items you added, press **Cancel** to clear the cart, then open the sale again from that list.
+
+Pressing **Cancel** there clears only that register's cart. The sale that was finished, cancelled or changed on the first register stays as it is.
+
+If the Suspended list was left open and you pick a sale that has since ended, the app says it is no longer held and opens nothing.
+
 ## Start the shop
 
 ```bash

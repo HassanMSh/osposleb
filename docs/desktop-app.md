@@ -15,6 +15,10 @@ The OSPOS Till app opens the shop in one desktop window. The shop and restaurant
 
 Use Printer settings in the app menu to change the address or printers. If a saved printer is removed or renamed in Windows, the app reports the missing printer and never sends that job to another printer. Reconnect the printer and choose **Try again**, or pick another one in Printer settings.
 
+Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0` (reset), or from the OSPOS Till menu: 10% a step, from 50% to 200%. The number pad works too. The app keeps the zoom after it is closed.
+
+Right-click a text box for Cut, Copy and Paste, or selected text for Copy. After a right-click on the page, the scanner still types into the scan box.
+
 ## What prints where
 
 - Sales receipts, the restaurant kitchen ticket, receiving receipts and the daily sales slip print silently to the selected receipt printer.
@@ -40,6 +44,8 @@ Before using the app for sales, check these items on the shop computer:
 - Turn the receipt printer off and complete a sale. Write down what Windows and the app show. Windows may accept the job and keep it in its queue, so the app can only say that a job was sent, not that paper came out.
 - Check that the cash drawer opens after the receipt, if it is connected.
 - Scan a barcode to add an item. Also test a message box and cancel-sale confirmation, then check that the scanner still types into the till.
+- Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0`, also from the number pad.
+- Right-click the scan box and paste. Select text on the page, right-click it and copy. After each, scan a barcode and check that it adds the item.
 - In the restaurant layout, check that the customer receipt and kitchen ticket print in the right order.
 - Restart the PC, open OSPOS Till, and check that the login remains active and both printers are still selected.
 - Stop the shop, start OSPOS Till and confirm the waiting page appears. Start the shop and confirm the app opens it by itself.

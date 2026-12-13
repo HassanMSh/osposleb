@@ -8,10 +8,12 @@ const {
   PRINT_KINDS,
   createPrinter,
   isHttpUrl,
+  nextZoom,
   normalizeSettings,
   resolvePrintJob,
   sameOrigin,
-  validateShopAddress
+  validateShopAddress,
+  zoomKeyAction
 } = require('./lib');
 
 test('default settings use the local shop address and no printers', () => {
@@ -67,6 +69,28 @@ test('URL helpers accept only web URLs and compare origins', () => {
   assert.equal(sameOrigin('http://localhost/sales', 'http://localhost/items'), true);
   assert.equal(sameOrigin('http://localhost/', 'https://localhost/'), false);
   assert.equal(sameOrigin('invalid', 'http://localhost/'), false);
+});
+
+test('zoom changes round to one decimal and stay within the supported range', () => {
+  assert.equal(nextZoom(0.96, 0.1), 1.1);
+  assert.equal(nextZoom(1.01, 0.02), 1);
+  assert.equal(nextZoom(1.95, 0.1), 2);
+  assert.equal(nextZoom(0.5, -0.1), 0.5);
+});
+
+test('zoom keys require Ctrl and ignore AltGr and Meta', () => {
+  assert.equal(zoomKeyAction({ control: true, key: '+', type: 'keyDown' }), 'in');
+  assert.equal(zoomKeyAction({ control: true, key: '=', type: 'keyDown' }), 'in');
+  assert.equal(zoomKeyAction({ control: true, key: '-', type: 'keyDown' }), 'out');
+  assert.equal(zoomKeyAction({ control: true, key: '0', type: 'keyDown' }), 'reset');
+  assert.equal(zoomKeyAction({ control: true, key: '٠', code: 'Digit0', shift: false }), 'reset');
+  assert.equal(zoomKeyAction({ control: true, key: '0', code: 'Numpad0' }), 'reset');
+  assert.equal(zoomKeyAction({ control: true, key: 'Insert', code: 'Numpad0' }), null);
+  assert.equal(zoomKeyAction({ control: true, key: '٠', code: 'Digit0', shift: true }), null);
+  assert.equal(zoomKeyAction({ control: false, key: '+' }), null);
+  assert.equal(zoomKeyAction({ control: true, alt: true, key: '+' }), null);
+  assert.equal(zoomKeyAction({ control: true, meta: true, key: '+' }), null);
+  assert.equal(zoomKeyAction({ control: true, key: 'p' }), null);
 });
 
 function printerWith(overrides = {}) {

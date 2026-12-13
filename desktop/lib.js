@@ -116,13 +116,32 @@ function sameOrigin(first, second) {
   }
 }
 
+/** Rounds a zoom change to one decimal place and keeps it between 0.5 and 2. */
+function nextZoom(current, amount) {
+  const rounded = Math.round((current + amount) * 10) / 10;
+  return Math.min(2, Math.max(0.5, rounded));
+}
+
+/** Returns the zoom action for a supported Ctrl key press. */
+function zoomKeyAction(input) {
+  if (!input || !input.control || input.alt || input.meta) return null;
+
+  if (input.key === '+' || input.key === '=') return 'in';
+  if (input.key === '-') return 'out';
+  if (input.key === '0' || (input.code === 'Digit0' && !input.shift)) return 'reset';
+
+  return null;
+}
+
 module.exports = {
   DEFAULT_SETTINGS,
   PRINT_KINDS,
   createPrinter,
   isHttpUrl,
+  nextZoom,
   normalizeSettings,
   resolvePrintJob,
   sameOrigin,
-  validateShopAddress
+  validateShopAddress,
+  zoomKeyAction
 };

@@ -8,6 +8,7 @@
  * @var int|string $line
  * @var int        $tabindex
  * @var bool       $give_discount
+ * @var bool       $locked
  */
 $discount_type  = (int) ($item['discount_type'] ?? 0);
 $discount       = (float) ($item['discount'] ?? 0);
@@ -16,7 +17,7 @@ $discount_minus = max(0, $discount - 5);
 $discount_plus  = min(100, $discount + 5);
 $discount_value = $discount_type ? format_lbp_input($discount_lbp) : to_decimals($item['discount']);
 ?>
-<?php if (! $give_discount) { ?>
+<?php if (! $give_discount || ! empty($locked)) { ?>
     <?= view('sales/discount_readonly_cell', [
         'line'           => $line,
         'discount_value' => $discount_value,

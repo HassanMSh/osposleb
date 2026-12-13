@@ -296,6 +296,192 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Requires the new permission for unlinked and mixed receipt/unlinked returns in both till layouts.
+     */
+    #[DataProvider('noReceiptRefusalProvider')]
+    public function testUnlinkedReturnRequiresNoReceiptPermission(string $layout, string $action, array $cart): void
+    {
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['amount_tendered' => '5.00'],
+            $cart,
+            ['sales_return_items' => true, 'sales_return_no_receipt' => false],
+            $layout,
+        );
+        $payments = ['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '1', 'cash_adjustment' => 0]];
+        session()->set('sales_payments', $payments);
+        $sale_library->expects($this->never())->method('add_payment');
+        $sale_library->expects($this->never())->method('get_sale_id');
+
+        $this->invokeUntilReload($controller, $reload_exception, $action);
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertSame($payments, session()->get('sales_payments'));
+    }
+
+    public static function noReceiptRefusalProvider(): array
+    {
+        $unlinked = [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-5']];
+        $mixed    = [
+            1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-5', 'return_sale_id' => 12, 'return_line' => 1],
+            2 => ['item_id' => 8, 'quantity' => '-1', 'discounted_total' => '-4'],
+        ];
+        $cases = [];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['postAddPayment', 'postAddPaymentAndComplete', 'postComplete', 'postSuspend'] as $action) {
+                $cases[$layout . ' ' . $action . ' unlinked'] = [$layout, $action, $unlinked];
+                $cases[$layout . ' ' . $action . ' mixed']    = [$layout, $action, $mixed];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Allows an unlinked return payment when the employee has both return permissions.
+     */
+    public function testNoReceiptReturnCanAddPaymentWithBothPermissions(): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart             = [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-5']];
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'get_sale_id', 'reset_cash_rounding', 'get_total', 'add_payment'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->method('get_sale_id')->willReturn(NEW_ENTRY);
+        $sale_library->method('get_total')->willReturn('5.00');
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $sale_library->expects($this->once())->method('add_payment')->with(
+            $this->anything(),
+            $this->anything(),
+            $this->anything(),
+        );
+        $controller = $this->makeBareController(
+            ['amount_tendered' => '5.00'],
+            $sale_library,
+            ['sales_return_items' => true, 'sales_return_no_receipt' => true],
+            'shop',
+        );
+        $sale = $this->createMock(Sale::class);
+        $sale->method('check_return_links')->willReturn(true);
+        $this->setControllerProperty($controller, 'sale', $sale);
+
+        try {
+            $controller->postAddPayment();
+        } catch (RuntimeException $exception) {
+            $this->assertSame('register reload reached', $exception->getMessage());
+
+            return;
+        }
+
+        $this->fail('The allowed payment did not reach the register reload.');
+    }
+
+    /**
+     * Keeps linked return prices and discounts fixed when a till posts altered values.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testLinkedReturnEditIgnoresPostedPriceAndDiscount(string $layout): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart             = [1 => [
+            'item_id'          => 7,
+            'item_location'    => 2,
+            'quantity'         => '-1.000',
+            'price'            => '5.00',
+            'discount'         => '10.00',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '-4.50',
+            'return_sale_id'   => 12,
+            'return_line'      => 1,
+        ]];
+        $sale_library = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'get_sale_id', 'get_sale_location', 'reset_cash_rounding', 'edit_item', 'empty_payments', 'get_item_total', 'get_item_id', 'out_of_stock'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->method('get_sale_id')->willReturn(NEW_ENTRY);
+        $sale_library->method('get_sale_location')->willReturn(2);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $sale_library->method('get_item_total')->willReturn('-4.50');
+        $sale_library->method('get_item_id')->willReturn(7);
+        $sale_library->method('out_of_stock')->willReturn('');
+        $sale_library->expects($this->once())->method('edit_item')->with(
+            '1',
+            'Original item',
+            'ABC',
+            '-1',
+            '10.00',
+            (string) PERCENT,
+            '5.00',
+            null,
+        );
+        $sale_library->expects($this->once())->method('empty_payments');
+        $controller = $this->makeBareController([
+            'description'      => 'Original item',
+            'serialnumber'     => 'ABC',
+            'quantity'         => '-1.000',
+            'price'            => '999999',
+            'discount'         => '100',
+            'discount_type'    => (string) FIXED,
+            'discounted_total' => '123456',
+        ], $sale_library, ['sales_return_items' => true], $layout);
+        $sale = $this->createMock(Sale::class);
+        $sale->method('get_returnable_line_quantity')->with(12, 1, NEW_ENTRY)->willReturn('1.000');
+        $this->setControllerProperty($controller, 'sale', $sale);
+
+        try {
+            $controller->postEditItem('1');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('register reload reached', $exception->getMessage());
+
+            return;
+        }
+
+        $this->fail('The linked line edit did not reload the register.');
+    }
+
+    /**
+     * Requires the no-receipt permission when editing an unlinked negative line.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testUnlinkedNegativeEditRequiresNoReceiptPermission(string $layout): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart             = [1 => [
+            'item_id'          => 7,
+            'item_location'    => 2,
+            'quantity'         => '-1',
+            'price'            => '5.00',
+            'discount'         => '0',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '-5.00',
+        ]];
+        $sale_library = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'get_sale_id', 'reset_cash_rounding', 'get_item_total', 'edit_item', 'empty_payments'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->method('get_sale_id')->willReturn(NEW_ENTRY);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $sale_library->method('get_item_total')->willReturn('-5.00');
+        $sale_library->expects($this->never())->method('edit_item');
+        $sale_library->expects($this->never())->method('empty_payments');
+        $controller = $this->makeBareController([
+            'description'  => 'Unlinked item',
+            'serialnumber' => '',
+            'quantity'     => '-1',
+            'price'        => '450000',
+        ], $sale_library, ['sales_return_items' => true, 'sales_return_no_receipt' => false], $layout);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postEditItem', ['1']);
+    }
+
+    /**
      * Exercises every payment endpoint against return mode and each negative line field.
      */
     public static function paymentRefusalProvider(): array
@@ -347,6 +533,63 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Requires the no-receipt permission to resume a held return that has no source links.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testUnlinkedHeldReturnNeedsNoReceiptPermissionToResume(string $layout): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart             = [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-5']];
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->expects($this->exactly(2))->method('clear_all');
+        $sale_library->expects($this->once())->method('copy_entire_sale')->with(12);
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_sale_type')->willReturn(SALE_TYPE_RETURN);
+        $sale_library->expects($this->once())->method('set_mode')->with('sale');
+        $sale_library->expects($this->once())->method('set_sale_type')->with(SALE_TYPE_POS);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $controller = $this->makeBareController(
+            ['suspended_sale_id' => '12'],
+            $sale_library,
+            ['sales_return_items' => true, 'sales_return_no_receipt' => false],
+            $layout,
+        );
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postUnsuspend');
+    }
+
+    /**
+     * Resumes a linked held return when the employee has Return items.
+     */
+    #[DataProvider('layoutProvider')]
+    public function testLinkedHeldReturnCanResumeWithReturnPermission(string $layout): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $cart             = [1 => ['item_id' => 7, 'quantity' => '-1', 'return_sale_id' => 9, 'return_line' => 1]];
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->expects($this->once())->method('clear_all');
+        $sale_library->expects($this->once())->method('copy_entire_sale')->with(12);
+        $sale_library->method('get_cart')->willReturn($cart);
+        $sale_library->method('get_sale_type')->willReturn(SALE_TYPE_RETURN);
+        $sale_library->expects($this->once())->method('set_mode')->with('return');
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $controller = $this->makeBareController(
+            ['suspended_sale_id' => '12'],
+            $sale_library,
+            ['sales_return_items' => true, 'sales_return_no_receipt' => false],
+            $layout,
+        );
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postUnsuspend');
+    }
+
+    /**
      * Covers both suspended-return type and negative-line refusal paths in both layouts.
      */
     public static function unsuspendRefusalProvider(): array
@@ -377,11 +620,11 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'sale', $sale);
 
         $item = $this->createMock(Item::class);
-        $item->method('get_search_suggestions')->willReturn([]);
+        $item->expects($this->never())->method('get_search_suggestions');
         $this->setControllerProperty($controller, 'item', $item);
 
         $item_kit = $this->createMock(Item_kit::class);
-        $item_kit->method('get_search_suggestions')->willReturn([]);
+        $item_kit->expects($this->never())->method('get_search_suggestions');
         $this->setControllerProperty($controller, 'item_kit', $item_kit);
 
         ob_start();
@@ -604,10 +847,10 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     /**
      * Calls a controller action and confirms the refusal reaches its register reload.
      */
-    private function invokeUntilReload(SalesController $controller, RuntimeException $reload_exception, string $action): void
+    private function invokeUntilReload(SalesController $controller, RuntimeException $reload_exception, string $action, array $arguments = []): void
     {
         try {
-            $controller->{$action}();
+            $controller->{$action}(...$arguments);
         } catch (RuntimeException $exception) {
             $this->assertSame($reload_exception, $exception);
 

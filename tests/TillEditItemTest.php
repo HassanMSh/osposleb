@@ -943,7 +943,7 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $this->assertIsString($source);
         $this->assertMatchesRegularExpression(
-            '/if \(! is_string\(\$price\) \|\| ! is_string\(\$quantity\)\) \{\s*\$data\[\'error\'\] = lang\(\'Sales\.error_editing_item\'\);\s*\$this->_reload\(\$data\);\s*return;\s*\}/',
+            '/if \(\(! \$linked_return && ! is_string\(\$price\)\) \|\| ! is_string\(\$quantity\)\) \{\s*\$data\[\'error\'\] = lang\(\'Sales\.error_editing_item\'\);\s*\$this->_reload\(\$data\);\s*return;\s*\}/',
             $source,
         );
     }

@@ -1288,7 +1288,7 @@ class Sale_lib
      *
      * @noinspection PhpUnused
      */
-    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null): bool
+    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null): bool
     {
         $item_info = $this->item->get_info_by_id_or_number($item_id, $include_deleted);
 
@@ -1382,6 +1382,8 @@ class Sale_lib
                 (string) $applied_discount,
                 $discount_type,
                 $compare_line,
+                $return_sale_id,
+                $return_line,
             );
         } else {
             $updatekey = self::get_shop_item_merge_line(
@@ -1392,6 +1394,8 @@ class Sale_lib
                 (string) $price,
                 (string) $applied_discount,
                 $discount_type,
+                $return_sale_id,
+                $return_line,
             );
         }
 
@@ -1463,6 +1467,9 @@ class Sale_lib
                     'sale_discount_frozen'            => $frozen_sale_discount,
                     'sale_discount_original_quantity' => $original_quantity ?? '0',
                     'sale_discount_original_share'    => $original_sale_discount_share ?? '0.00',
+                    'return_sale_id'                  => $return_sale_id,
+                    'return_line'                     => $return_line,
+                    'return_quantity_limit'           => $return_quantity_limit,
                     'print_option'                    => $print_option_selected,
                     'stock_type'                      => $stock_type,
                     'item_type'                       => $item_type,
@@ -1471,7 +1478,9 @@ class Sale_lib
                 ],
             ];
 
-            if ($restaurant_layout && $is_addon) {
+            if ($return_sale_id !== null || $return_line !== null) {
+                $items += $item;
+            } elseif ($restaurant_layout && $is_addon) {
                 $result = self::insert_restaurant_addon_line($items, $item[$insertkey], $target_line, $this->config);
                 $items  = $result['cart'];
                 if ($result['target_line'] === null) {
@@ -1524,7 +1533,7 @@ class Sale_lib
      *
      * @return int|null Matching line id, or null when a new line is needed.
      */
-    public static function get_restaurant_item_merge_line(array $items, int $item_id, int $item_location, bool $is_serialized, string $price, string $discount, int $discount_type, ?int $line_to_compare = null): ?int
+    public static function get_restaurant_item_merge_line(array $items, int $item_id, int $item_location, bool $is_serialized, string $price, string $discount, int $discount_type, ?int $line_to_compare = null, ?int $return_sale_id = null, ?int $return_line = null): ?int
     {
         if ($is_serialized || $items === []) {
             return null;
@@ -1546,7 +1555,7 @@ class Sale_lib
             return null;
         }
 
-        return self::line_matches_item($last_item, $item_id, $item_location, $price, $discount, $discount_type)
+        return self::line_matches_item($last_item, $item_id, $item_location, $price, $discount, $discount_type, $return_sale_id, $return_line)
             ? (int) $last_item['line']
             : null;
     }
@@ -1563,7 +1572,7 @@ class Sale_lib
      * @param string $discount      Discount value on the new scan.
      * @param int    $discount_type Discount mode on the new scan.
      */
-    public static function get_shop_item_merge_line(array $items, int $item_id, int $item_location, bool $is_serialized, string $price, string $discount, int $discount_type): ?int
+    public static function get_shop_item_merge_line(array $items, int $item_id, int $item_location, bool $is_serialized, string $price, string $discount, int $discount_type, ?int $return_sale_id = null, ?int $return_line = null): ?int
     {
         if ($is_serialized) {
             return null;
@@ -1572,7 +1581,7 @@ class Sale_lib
         $merge_line = null;
 
         foreach ($items as $item) {
-            if (self::line_matches_item($item, $item_id, $item_location, $price, $discount, $discount_type)) {
+            if (self::line_matches_item($item, $item_id, $item_location, $price, $discount, $discount_type, $return_sale_id, $return_line)) {
                 $merge_line = (int) $item['line'];
             }
         }
@@ -1584,8 +1593,12 @@ class Sale_lib
      * Checks whether a cart line has the same item, location, price and discount terms as a new scan or tap.
      * Both tills use this check, so they agree on which lines may be merged.
      */
-    private static function line_matches_item(array $line, int $item_id, int $item_location, string $price, string $discount, int $discount_type): bool
+    private static function line_matches_item(array $line, int $item_id, int $item_location, string $price, string $discount, int $discount_type, ?int $return_sale_id = null, ?int $return_line = null): bool
     {
+        if (($line['return_sale_id'] ?? null) !== null || ($line['return_line'] ?? null) !== null || $return_sale_id !== null || $return_line !== null) {
+            return false;
+        }
+
         return $line['item_id'] == $item_id    // TODO: === ?
             && $line['item_location'] == $item_location    // TODO: === ?
             && $line['discount_type'] == $discount_type    // TODO: === ?
@@ -1898,21 +1911,33 @@ class Sale_lib
         $this->set_cart($items);
     }
 
-    public function return_entire_sale(string $receipt_sale_id): void
+    public function return_entire_sale(string $receipt_sale_id, ?string &$error = null): bool
     {
         // POS #
-        $pieces  = explode(' ', $receipt_sale_id);
-        $sale_id = $pieces[1];
+        $pieces      = explode(' ', $receipt_sale_id);
+        $sale_id     = isset($pieces[1]) ? (int) $pieces[1] : 0;
+        $return_data = $this->sale->get_returnable_sale_data($sale_id);
+        if ($return_data['reason'] !== null) {
+            $error = match ($return_data['reason']) {
+                'old'   => 'receipt_return_old',
+                'empty' => 'receipt_return_empty',
+                default => 'receipt_return_unavailable',
+            };
+
+            return false;
+        }
 
         $this->empty_cart();
         $this->remove_customer();
+        $this->clear_restaurant_target_line();
 
-        $rows                 = $this->sale->get_sale_items_ordered((int) $sale_id)->getResult();
         $discount_data        = $this->sale->get_sale_discount_data((int) $sale_id);
         $original_share_total = '0.00';
 
-        foreach ($rows as $row) {
-            $original_share_total = bcadd($original_share_total, (string) ($row->sale_discount_share ?? '0.00'), 2);
+        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $original_row) {
+            if (bccomp((string) $original_row->quantity_purchased, '0', 8) > 0) {
+                $original_share_total = bcadd($original_share_total, (string) ($original_row->sale_discount_share ?? '0.00'), 2);
+            }
         }
         $this->set_return_sale_discount(
             $discount_data['sale_discount'] ?? null,
@@ -1921,17 +1946,20 @@ class Sale_lib
             isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null,
         );
 
-        foreach ($rows as $row) {
-            $item_id        = (string) $row->item_id;
-            $discount       = (string) $row->discount;
-            $quantity       = bcsub('0', (string) $row->quantity_purchased, 8);
-            $saved_share    = bcsub('0', (string) ($row->sale_discount_share ?? '0.00'), 2);
-            $original_qty   = $this->absolute_decimal((string) $row->quantity_purchased, 8);
-            $original_share = (string) ($row->sale_discount_share ?? '0.00');
-            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share);
+        foreach ($return_data['items'] as $row) {
+            $item_id         = (string) $row->item_id;
+            $discount        = (string) $row->discount;
+            $quantity        = bcsub('0', (string) $row->remaining_quantity, 8);
+            $original_qty    = $this->absolute_decimal((string) $row->quantity_purchased, 8);
+            $original_share  = (string) ($row->sale_discount_share ?? '0.00');
+            $unrounded_share = bcdiv(bcmul($original_share, (string) $row->remaining_quantity, 8), $original_qty, 8);
+            $saved_share     = bcsub('0', $this->round_decimal_string($unrounded_share, 2), 2);
+            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
+
+        return true;
     }
 
     public function add_item_kit(string $external_item_kit_id, int $item_location, float $discount, string $discount_type, bool $kit_price_option, bool $kit_print_option, ?string &$stock_warning): bool
@@ -1985,10 +2013,24 @@ class Sale_lib
             $item_id  = (string) $row->item_id;
             $discount = (string) $row->discount;
 
-            if ($reopen_live) {
+            if ($reopen_live && $row->return_sale_id === null) {
                 $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option);
             } else {
-                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, (string) ($row->sale_discount_share ?? '0.00'), true, $this->absolute_decimal((string) $row->quantity_purchased, 8), $this->absolute_decimal((string) ($row->sale_discount_share ?? '0.00'), 2));
+                $return_sale_id = isset($row->return_sale_id) ? (int) $row->return_sale_id : null;
+                $return_line    = isset($row->return_line) ? (int) $row->return_line : null;
+                $original       = $return_sale_id !== null && $return_line !== null
+                    ? $this->sale->get_return_original_line($return_sale_id, $return_line)
+                    : null;
+                $original_quantity = $original !== null
+                    ? (string) $original->quantity_purchased
+                    : $this->absolute_decimal((string) $row->quantity_purchased, 8);
+                $original_share = $original !== null
+                    ? (string) ($original->sale_discount_share ?? '0.00')
+                    : $this->absolute_decimal((string) ($row->sale_discount_share ?? '0.00'), 2);
+                $return_limit = $return_sale_id !== null && $return_line !== null
+                    ? $this->sale->get_returnable_line_quantity($return_sale_id, $return_line, $sale_id) ?? '0'
+                    : null;
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, (string) ($row->sale_discount_share ?? '0.00'), true, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit);
             }
         }
 
@@ -2102,6 +2144,11 @@ class Sale_lib
         $items = $this->get_cart();
 
         foreach ($items as &$item) {
+            // A line returned by receipt keeps the terms of its sale.
+            if (($item['return_sale_id'] ?? null) !== null) {
+                continue;
+            }
+
             $quantity = $item['quantity'];
             $price    = $item['price'];
 

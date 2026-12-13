@@ -118,6 +118,8 @@ try {
             'cost_price'         => (string) ($line['cost_price'] ?? '1.00'),
             'item_location'      => (int) $line['location_id'],
             'print_option'       => 0,
+            'return_sale_id'     => isset($line['return_sale_id']) ? (int) $line['return_sale_id'] : null,
+            'return_line'        => isset($line['return_line']) ? (int) $line['return_line'] : null,
         ];
     }
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, Menu, net, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, Menu, net, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
@@ -8,8 +8,10 @@ const {
   DEFAULT_SETTINGS,
   createPrinter,
   isHttpUrl,
+  nextZoom,
   normalizeSettings,
-  sameOrigin
+  sameOrigin,
+  zoomKeyAction
 } = require('./lib');
 
 const APP_ID = 'lb.ospos.till';
@@ -73,7 +75,50 @@ if (!lock) {
     }
   }
 
+  /** Sends the till focus message only while its window still has focus. */
+  function sendMenuClosed(contents, window) {
+    if (contents.isDestroyed() || !window || window.isDestroyed() || !window.isFocused()) return;
+    contents.send('posApp:menuClosed');
+  }
+
+  /** Adds the limited edit and selection menu to a window's web contents. */
+  function attachContextMenu(contents) {
+    contents.on('context-menu', (event, params) => {
+      event.preventDefault();
+
+      const window = BrowserWindow.fromWebContents(contents);
+      if (!window || window.isDestroyed()) return;
+
+      let items;
+      if (params.isEditable) {
+        items = [
+          { label: 'Cut | قص', click: () => contents.cut(), enabled: params.editFlags?.canCut ?? false },
+          { label: 'Copy | نسخ', click: () => contents.copy(), enabled: params.editFlags?.canCopy ?? false },
+          {
+            label: 'Paste | لصق',
+            click: () => contents.paste(),
+            enabled: (params.editFlags?.canPaste ?? false) && clipboard.readText() !== ''
+          }
+        ];
+      } else if (typeof params.selectionText === 'string' && params.selectionText.trim() !== '') {
+        items = [{ label: 'Copy | نسخ', click: () => clipboard.writeText(params.selectionText) }];
+      } else {
+        sendMenuClosed(contents, window);
+        return;
+      }
+
+      const menu = Menu.buildFromTemplate(items);
+      if (params.isEditable) {
+        menu.popup({ window });
+      } else {
+        menu.popup({ window, callback: () => sendMenuClosed(contents, window) });
+      }
+    });
+  }
+
   function attachShopWindow(contents) {
+    attachContextMenu(contents);
+
     const keepInShop = (event) => {
       if (sameOrigin(event.url, shopSettings.shopAddress)) return;
 
@@ -110,12 +155,27 @@ if (!lock) {
       });
     });
 
-    // Only Ctrl+P is handled here. F12 and every other key must reach the till.
+    // Ctrl/Cmd+P and Ctrl zoom keys are handled here; F12 and every other key reach the till.
     contents.on('before-input-event', (event, input) => {
-      if (!(input.control || input.meta) || input.alt || input.key.toLowerCase() !== 'p') return;
+      const zoomAction = zoomKeyAction(input);
+      if (zoomAction) {
+        event.preventDefault();
+        if (input.type === 'keyDown') {
+          if (zoomAction === 'in') changeZoom(contents, 0.1);
+          if (zoomAction === 'out') changeZoom(contents, -0.1);
+          if (zoomAction === 'reset') setZoom(contents, 1);
+        }
+        return;
+      }
+
+      const key = typeof input.key === 'string' ? input.key.toLowerCase() : '';
+      if (!(input.control || input.meta) || input.alt || key !== 'p') return;
       event.preventDefault();
       if (input.type === 'keyDown' && !input.isAutoRepeat) void print(contents, 'other').catch(() => {});
     });
+
+    // Ctrl with the mouse wheel.
+    contents.on('zoom-changed', (event, direction) => changeZoom(contents, direction === 'in' ? 0.1 : -0.1));
 
     contents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (contents === mainWindow?.webContents && isMainFrame && errorCode !== -3) {
@@ -137,6 +197,8 @@ if (!lock) {
   }
 
   function attachSettingsWindow(contents) {
+    attachContextMenu(contents);
+
     contents.on('will-navigate', (event) => {
       let targetPath = '';
       try {
@@ -274,9 +336,24 @@ if (!lock) {
           { label: 'Printer settings | إعدادات الطابعة', click: openSettings },
           { type: 'separator' },
           { label: 'Reload | إعادة التحميل', click: () => reloadMainWindow() },
-          { label: 'Zoom in | تكبير', click: () => changeZoom(0.1) },
-          { label: 'Zoom out | تصغير', click: () => changeZoom(-0.1) },
-          { label: 'Reset zoom | الحجم الأصلي', click: () => setZoom(1) },
+          {
+            label: 'Zoom in | تكبير',
+            accelerator: 'CmdOrCtrl+Plus',
+            registerAccelerator: false,
+            click: () => changeZoom(mainWindow?.webContents, 0.1)
+          },
+          {
+            label: 'Zoom out | تصغير',
+            accelerator: 'CmdOrCtrl+-',
+            registerAccelerator: false,
+            click: () => changeZoom(mainWindow?.webContents, -0.1)
+          },
+          {
+            label: 'Reset zoom | الحجم الأصلي',
+            accelerator: 'CmdOrCtrl+0',
+            registerAccelerator: false,
+            click: () => setZoom(mainWindow?.webContents, 1)
+          },
           { label: 'Full screen | ملء الشاشة', click: () => toggleFullScreen() },
           { type: 'separator' },
           { label: 'Quit | خروج', click: () => app.quit() }
@@ -286,14 +363,14 @@ if (!lock) {
     Menu.setApplicationMenu(menu);
   }
 
-  function setZoom(value) {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    mainWindow.webContents.setZoomFactor(Math.min(2, Math.max(0.5, value)));
+  function setZoom(contents, value) {
+    if (!contents || contents.isDestroyed()) return;
+    contents.setZoomFactor(Math.min(2, Math.max(0.5, value)));
   }
 
-  function changeZoom(amount) {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    setZoom(mainWindow.webContents.getZoomFactor() + amount);
+  function changeZoom(contents, amount) {
+    if (!contents || contents.isDestroyed()) return;
+    setZoom(contents, nextZoom(contents.getZoomFactor(), amount));
   }
 
   function toggleFullScreen() {

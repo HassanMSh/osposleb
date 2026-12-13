@@ -19,3 +19,13 @@ contextBridge.executeInMainWorld({
   },
   args: [() => ipcRenderer.send('posApp:refocus')]
 });
+
+/** Puts the cursor back in the scan box after a right-click on plain page text, so the next scan is not lost. */
+function focusItemAfterMenuClosed() {
+  if (document.activeElement && document.activeElement !== document.body) return;
+
+  const item = document.getElementById('item');
+  if (item && item.getClientRects().length > 0) item.focus();
+}
+
+ipcRenderer.on('posApp:menuClosed', focusItemAfterMenuClosed);

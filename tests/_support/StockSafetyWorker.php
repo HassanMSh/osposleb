@@ -74,6 +74,18 @@ try {
         exit($result ? 0 : 1);
     }
 
+    if (($task['operation'] ?? '') === 'cancel_held') {
+        $result = (new Sale())->delete_suspended_sale(
+            (int) $task['sale_id'],
+            array_key_exists('held_version', $task) ? $task['held_version'] : null,
+            isset($task['dinner_table_id']) ? (int) $task['dinner_table_id'] : null,
+        );
+        echo 'RESULT:' . json_encode(['result' => $result]) . "\n";
+        flush();
+
+        exit($result == -1 ? 1 : 0);
+    }
+
     if (($task['operation'] ?? '') === 'delete_receiving_list') {
         $result = (new Receiving())->delete_list(array_map('intval', $task['receiving_ids']), (int) $task['employee_id'], true);
         echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
@@ -95,13 +107,13 @@ try {
     foreach ($task['lines'] as $line_number => $line) {
         $lines[] = [
             'item_id'            => (int) $line['item_id'],
-            'line'               => $line_number + 1,
-            'description'        => '',
-            'serialnumber'       => '',
+            'line'               => (int) ($line['line'] ?? $line_number + 1),
+            'description'        => (string) ($line['description'] ?? ''),
+            'serialnumber'       => (string) ($line['serialnumber'] ?? ''),
             'quantity'           => (float) $line['quantity'],
             'receiving_quantity' => 1,
-            'discount'           => '0.00',
-            'discount_type'      => PERCENT,
+            'discount'           => (string) ($line['discount'] ?? '0.00'),
+            'discount_type'      => (int) ($line['discount_type'] ?? PERCENT),
             'price'              => (string) ($line['price'] ?? '1.00'),
             'cost_price'         => (string) ($line['cost_price'] ?? '1.00'),
             'item_location'      => (int) $line['location_id'],
@@ -139,27 +151,42 @@ try {
     }
 
     if (($task['operation'] ?? '') === 'sale') {
-        $sale_status = COMPLETED;
+        $sale_status = (string) ($task['sale_status'] ?? COMPLETED);
         $taxes       = [[], []];
-        $sale_id     = (new Sale())->save_value(
+        $payments    = [];
+
+        foreach ($task['payments'] ?? [] as $payment) {
+            $payments[] = [
+                'payment_type'    => $payment['payment_type'],
+                'payment_amount'  => $payment['payment_amount'],
+                'cash_refund'     => $payment['cash_refund'] ?? 0,
+                'cash_adjustment' => $payment['cash_adjustment'] ?? CASH_ADJUSTMENT_FALSE,
+            ];
+        }
+        $sale_id = (new Sale())->save_value(
             (int) ($task['sale_id'] ?? NEW_ENTRY),
             $sale_status,
             $lines,
             NEW_ENTRY,
             (int) $task['employee_id'],
-            'Concurrent stock test',
+            (string) ($task['comment'] ?? 'Concurrent stock test'),
             null,
             null,
             null,
-            SALE_TYPE_POS,
-            [],
-            null,
+            (int) ($task['sale_type'] ?? SALE_TYPE_POS),
+            $payments,
+            isset($task['dinner_table_id']) ? (int) $task['dinner_table_id'] : null,
             $taxes,
+            null,
+            null,
+            isset($task['sale_discount']) ? (string) $task['sale_discount'] : null,
+            isset($task['sale_discount_type']) ? (int) $task['sale_discount_type'] : null,
+            array_key_exists('held_version', $task) ? $task['held_version'] : null,
         );
-        echo 'RESULT:' . json_encode(['sale_id' => $sale_id]) . "\n";
+        echo 'RESULT:' . json_encode(['sale_id' => $sale_id, 'result' => $sale_id]) . "\n";
         flush();
 
-        exit($sale_id > 0 ? 0 : 1);
+        exit($sale_id == -1 ? 1 : 0);
     }
 
     throw new RuntimeException('Worker operation is unsupported.');

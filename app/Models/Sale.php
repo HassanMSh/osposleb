@@ -15,6 +15,9 @@ use Throwable;
  */
 class Sale extends Model
 {
+    public const HELD_SALE_ENDED   = -2;
+    public const HELD_SALE_CHANGED = -3;
+
     protected $table            = 'sales';
     protected $primaryKey       = 'sale_id';
     protected $useAutoIncrement = true;
@@ -516,8 +519,11 @@ class Sale extends Model
      * The rounded Lebanese pound total and the exchange rate are written to the sale row on every save.
      * Pass them only for completed sales; null clears them, for example when a sale is suspended.
      *
-     * @param int|null   $lbp_total         Rounded pound total the till showed, negative for returns.
-     * @param float|null $lbp_exchange_rate Pounds per dollar used for that total.
+     * @param int|null    $lbp_total         Rounded pound total the till showed, negative for returns.
+     * @param float|null  $lbp_exchange_rate Pounds per dollar used for that total.
+     * @param string|null $held_version      Version captured when a held sale was opened.
+     *
+     * @return int Sale ID on success, -1 on failure, HELD_SALE_ENDED if it ended, or HELD_SALE_CHANGED if it changed.
      *
      * @throws ReflectionException
      */
@@ -539,6 +545,7 @@ class Sale extends Model
         ?float $lbp_exchange_rate = null,
         ?string $sale_discount = null,
         ?int $sale_discount_type = null,
+        ?string $held_version = null,
     ): int {    // TODO: this method returns the sale_id but the override is expecting it to return a bool. The signature needs to be reworked.  Generally when there are more than 3 maybe 4 parameters, there's a good chance that an object needs to be passed rather than so many params.
         if (! $this->hasOnlyCashPayments($payments)) {
             return -1;
@@ -579,8 +586,12 @@ class Sale extends Model
             $item_quantity->begin_stock_transaction();
 
             if ($sale_id != NEW_ENTRY) {
-                // The same order as delete(): the sale first, then its items.
-                $this->db->query('SELECT `sale_id` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ? FOR UPDATE', [$sale_id]);
+                $held_check = $this->check_held_sale($sale_id, $held_version, true);
+                if ($held_check != 0) {
+                    $this->db->transRollback();
+
+                    return $held_check;
+                }
             }
 
             // Lock every item before the sales_items foreign keys acquire shared locks.
@@ -741,6 +752,76 @@ class Sale extends Model
         }
 
         return true;
+    }
+
+    /**
+     * Returns a stable hash of the saved content of a held sale.
+     */
+    public function get_held_sale_version(int $sale_id): ?string
+    {
+        $sales_table    = $this->db->prefixTable('sales');
+        $items_table    = $this->db->prefixTable('sales_items');
+        $payments_table = $this->db->prefixTable('sales_payments');
+        $rows           = $this->db->query(
+            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
+            . ' ORDER BY `record_type` ASC, `record_order` ASC',
+            [$sale_id, $sale_id, $sale_id],
+        )->getResultArray();
+
+        if ($rows === [] || (int) $rows[0]['sale_status'] !== SUSPENDED) {
+            return null;
+        }
+
+        $content = [[], [], []];
+
+        foreach ($rows as $row) {
+            if ((int) $row['record_type'] === 0) {
+                foreach (['value1', 'value2', 'value3', 'value4', 'value5', 'value6', 'value7', 'value8', 'value9'] as $field) {
+                    $content[0][] = (string) $row[$field];
+                }
+            } elseif ((int) $row['record_type'] === 1) {
+                $line = [];
+
+                foreach (['value1', 'value2', 'value3', 'value4', 'value5', 'value6', 'value7', 'value8', 'value9'] as $field) {
+                    $line[] = (string) $row[$field];
+                }
+                $content[1][] = $line;
+            } elseif ((int) $row['record_type'] === 2) {
+                $payment = [];
+
+                foreach (['value1', 'value2', 'value3', 'value4'] as $field) {
+                    $payment[] = (string) $row[$field];
+                }
+                $content[2][] = $payment;
+            }
+        }
+
+        return hash('sha256', serialize($content));
+    }
+
+    /**
+     * Checks whether a sale is still held and still matches the version opened by this register.
+     */
+    public function check_held_sale(int $sale_id, ?string $held_version = null, bool $lock = false): int
+    {
+        $sales_table = $this->db->prefixTable('sales');
+        $sql         = 'SELECT `sale_status` FROM `' . $sales_table . '` WHERE `sale_id` = ?';
+        if ($lock) {
+            $sql .= ' FOR UPDATE';
+        }
+        $sale = $this->db->query($sql, [$sale_id]);
+
+        if ($sale === false || $sale->getNumRows() === 0 || (int) $sale->getRow()->sale_status !== SUSPENDED) {
+            return self::HELD_SALE_ENDED;
+        }
+
+        if ($held_version === null) {
+            return 0;
+        }
+
+        return hash_equals($held_version, $this->get_held_sale_version($sale_id) ?? '') ? 0 : self::HELD_SALE_CHANGED;
     }
 
     /**
@@ -1431,23 +1512,41 @@ class Sale extends Model
      * Removes a selected sale from the sales table.
      * This function should only be called for suspended sales that are being restored to the current cart
      */
-    public function delete_suspended_sale(int $sale_id): bool
+    public function delete_suspended_sale(int $sale_id, ?string $held_version = null, ?int $dinner_table_id = null): int
     {
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
-        $config = config(OSPOS::class)->settings;
+        try {
+            $item_quantity = model(Item_quantity::class);
+            if (! $item_quantity->begin_stock_transaction()) {
+                return -1;
+            }
 
-        if ($config['dinner_table_enable']) {
-            $dinner_table    = model(Dinner_table::class);
-            $dinner_table_id = $this->get_dinner_table($sale_id);
-            $dinner_table->release($dinner_table_id);
+            $held_check = $this->check_held_sale($sale_id, $held_version, true);
+            if ($held_check != 0) {
+                $this->db->transRollback();
+
+                return $held_check;
+            }
+
+            $config = config(OSPOS::class)->settings;
+            if ($config['dinner_table_enable']) {
+                $dinner_table_id ??= $this->get_dinner_table($sale_id);
+                if ($dinner_table_id !== null && ! model(Dinner_table::class)->release($dinner_table_id)) {
+                    $this->db->transRollback();
+
+                    return -1;
+                }
+            }
+
+            $this->update_sale_status($sale_id, CANCELED);
+            $this->db->transComplete();
+
+            return $this->db->transStatus() ? 0 : -1;
+        } catch (Throwable $exception) {
+            log_message('error', 'Suspended sale delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return -1;
         }
-
-        $this->update_sale_status($sale_id, CANCELED);
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
     }
 
     /**

@@ -783,11 +783,19 @@ class Sale_lib
     public function set_suspended_id(int $suspended_id): void
     {
         $this->session->set('suspended_id', $suspended_id);
+        $this->session->set('suspended_version', $this->sale->get_held_sale_version($suspended_id) ?? '');
     }
 
     public function get_suspended_id(): int
     {
         return $this->session->get('suspended_id');
+    }
+
+    public function get_suspended_version(): ?string
+    {
+        $version = $this->session->get('suspended_version');
+
+        return $version === null ? null : (string) $version;
     }
 
     /**
@@ -1947,6 +1955,7 @@ class Sale_lib
 
     public function copy_entire_sale(int $sale_id): void
     {
+        $this->session->set('held_version', $this->sale->get_held_sale_version($sale_id));
         $this->empty_cart();
         $this->remove_customer();
 
@@ -2022,12 +2031,20 @@ class Sale_lib
 
     public function get_sale_id(): int
     {
-        return $this->session->get('sale_id');
+        return (int) ($this->session->get('sale_id') ?: NEW_ENTRY);
+    }
+
+    public function get_held_version(): ?string
+    {
+        $version = $this->session->get('held_version');
+
+        return $version === null ? null : (string) $version;
     }
 
     public function clear_all(): void
     {
         $this->session->set('sale_id', -1);    // TODO: Replace -1 with constant
+        $this->session->remove('held_version');
         $this->clear_mode();
         $this->clear_table();
         $this->empty_cart();

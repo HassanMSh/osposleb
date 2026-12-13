@@ -552,6 +552,10 @@ class Sales extends Secure_Controller
             return;
         }
 
+        if ($this->refuseEndedHeldSale()) {
+            return;
+        }
+
         $data = $this->recordPayment();
 
         if (isset($data['error'])) {
@@ -1060,6 +1064,10 @@ class Sales extends Secure_Controller
             return;
         }
 
+        if ($this->refuseEndedHeldSale()) {
+            return;
+        }
+
         $sale_id              = $this->sale_lib->get_sale_id();
         $data                 = [];
         $data['dinner_table'] = $this->sale_lib->get_dinner_table();
@@ -1190,8 +1198,13 @@ class Sales extends Secure_Controller
                 $invoice_view = $this->config['invoice_type'];
 
                 // Save the data to the sales table
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type']);
-                $data['sale_id']     = 'POS ' . $data['sale_id_num'];
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
+                $data['sale_id'] = 'POS ' . $data['sale_id_num'];
 
                 // Resort and filter cart lines for printing
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1228,7 +1241,13 @@ class Sales extends Secure_Controller
                 $data['sale_status']       = SUSPENDED;
                 $sale_type                 = SALE_TYPE_WORK_ORDER;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
 
                 if ($data['sale_id_num'] == NEW_ENTRY) {
                     $data['error'] = lang('Sales.transaction_failed');
@@ -1265,7 +1284,13 @@ class Sales extends Secure_Controller
                 $data['sale_status']  = SUSPENDED;
                 $sale_type            = SALE_TYPE_QUOTE;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type']);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
 
                 if ($data['sale_id_num'] == NEW_ENTRY) {
                     $data['error'] = lang('Sales.transaction_failed');
@@ -1293,7 +1318,13 @@ class Sales extends Secure_Controller
             }
             $data['sale_type'] = $sale_type;
 
-            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type']);
+            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+            if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                return;
+            }
 
             $data['sale_id'] = 'POS ' . $data['sale_id_num'];
 
@@ -2043,6 +2074,41 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Reloads with a message and returns true when the opened held sale was ended or changed on another register.
+     * Runs before a payment is added or a document number is used; save_value() checks again with the sale locked.
+     */
+    private function refuseEndedHeldSale(): bool
+    {
+        $sale_id = $this->sale_lib->get_sale_id();
+
+        if ($sale_id == NEW_ENTRY) {
+            return false;
+        }
+
+        $held_check = $this->sale->check_held_sale($sale_id, $this->sale_lib->get_held_version());
+
+        if ($held_check == 0) {
+            return false;
+        }
+
+        $this->_reload(['error' => $this->heldSaleMessage($held_check)]);
+
+        return true;
+    }
+
+    /**
+     * Returns the message for a held sale that changed on another register.
+     */
+    private function heldSaleMessage(int $result, bool $left = false): string
+    {
+        if ($result === Sale::HELD_SALE_ENDED) {
+            return lang($left ? 'Sales.held_sale_left_ended' : 'Sales.held_sale_ended');
+        }
+
+        return lang($left ? 'Sales.held_sale_left_changed' : 'Sales.held_sale_changed');
+    }
+
+    /**
      * Reloads with an error and any active expiry notices.
      */
     private function reloadWithSaleDiscountError(string $message, string $language = 'Sales'): void
@@ -2107,26 +2173,28 @@ class Sales extends Secure_Controller
     public function postCancel(): void
     {
         $sale_id = $this->sale_lib->get_sale_id();
+        $data    = [];
         if ($sale_id != NEW_ENTRY && $sale_id != '') {
-            $sale_type = $this->sale_lib->get_sale_type();
+            $result = $this->sale->delete_suspended_sale(
+                $sale_id,
+                $this->sale_lib->get_held_version(),
+                $this->sale_lib->get_dinner_table(),
+            );
 
-            if ($this->config['dinner_table_enable']) {
-                $dinner_table = $this->sale_lib->get_dinner_table();
-                $this->dinner_table->release($dinner_table);
+            if ($result == -1) {
+                $this->_reload(['error' => lang('Sales.transaction_failed')]);
+
+                return;
             }
-
-            if ($sale_type == SALE_TYPE_WORK_ORDER) {
-                $this->sale->update_sale_status($sale_id, CANCELED);
-            } else {
-                $this->sale->delete($sale_id);
-                $this->session->set('sale_id', NEW_ENTRY);
+            if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
+                $data['error'] = $this->heldSaleMessage($result, true);
             }
         } else {
             $this->sale_lib->remove_temp_items();
         }
 
         $this->sale_lib->clear_all();
-        $this->_reload();    // TODO: Hungarian notation
+        $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
@@ -2137,9 +2205,15 @@ class Sales extends Secure_Controller
     public function getDiscardSuspendedSale(): void
     {
         $suspended_id = $this->sale_lib->get_suspended_id();
+        $result       = $this->sale->delete_suspended_sale($suspended_id, $this->sale_lib->get_suspended_version());
         $this->sale_lib->clear_all();
-        $this->sale->delete_suspended_sale($suspended_id);
-        $this->_reload();    // TODO: Hungarian notation
+        $data = [];
+        if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
+            $data['error'] = $this->heldSaleMessage($result, true);
+        } elseif ($result == -1) {
+            $data['error'] = lang('Sales.transaction_failed');
+        }
+        $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
@@ -2180,7 +2254,15 @@ class Sales extends Secure_Controller
         $sales_taxes        = [[], []];
         $sale_discount_data = $this->sale_lib->get_sale_discount_details();
 
-        if ($this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes, null, null, $sale_discount_data['value'], $sale_discount_data['type']) == '-1') {
+        $result = $this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes, null, null, $sale_discount_data['value'], $sale_discount_data['type'], $this->sale_lib->get_held_version());
+
+        if (in_array($result, [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+            $this->_reload(['error' => $this->heldSaleMessage($result)]);
+
+            return;
+        }
+
+        if ($result == '-1') {
             $data['error'] = lang('Sales.unsuccessfully_suspended_sale');
         } else {
             $data['success'] = lang('Sales.successfully_suspended_sale');
@@ -2214,6 +2296,11 @@ class Sales extends Secure_Controller
         $this->sale_lib->clear_all();
 
         if ($sale_id > 0) {
+            if ($this->sale->check_held_sale((int) $sale_id) != 0) {
+                $this->_reload(['error' => lang('Sales.held_sale_not_available')]);
+
+                return;
+            }
             $this->sale_lib->copy_entire_sale($sale_id);
         }
 

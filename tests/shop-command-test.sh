@@ -2934,6 +2934,8 @@ test_certificate_generator_with_host_openssl() {
     [[ $(stat -c '%a' "$root_key") == 600 && $(stat -c '%a' "$server_key") == 600 ]]
     openssl verify -x509_strict -verify_ip 192.168.50.30 -CAfile "$cert_data/https/ospos-shop-root.crt" \
         -purpose sslserver "$server_cert" >/dev/null
+    # Windows refuses a CN here because the root certificate limits DNS names.
+    [[ $(openssl x509 -in "$server_cert" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
     state=$(certificate_tree_state "$cert_data/https")
     bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
         --platform linux --ip 192.168.50.30 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
@@ -2956,7 +2958,7 @@ test_certificate_generator_with_host_openssl() {
     bad_csr="$case_root/outside.csr"
     bad_cert="$case_root/outside.crt"
     openssl ecparam -name prime256v1 -genkey -noout -out "$bad_key"
-    openssl req -new -sha256 -key "$bad_key" -subj '/CN=OSPOS shop server' -out "$bad_csr"
+    openssl req -new -sha256 -key "$bad_key" -subj '/O=OSPOS shop server' -out "$bad_csr"
     cat > "$case_root/outside.cnf" <<'BAD_CERT'
 [outside]
 basicConstraints = critical,CA:FALSE
@@ -3023,6 +3025,86 @@ BAD_CERT
     fi
     assert_contains "$output_file" 'without a complete root CA'
     [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+}
+
+# Run the certificate generator for a folder and address, with an optional PATH prefix of stand-in commands.
+run_certificate_generator() {
+    local folder=$1 address=$2 path_prefix=${3:-}
+    PATH="${path_prefix:+$path_prefix:}$PATH" bash "$source_root/scripts/container/certificate.sh" \
+        --data-directory "$folder" --host-data-directory "$folder" --platform linux --ip "$address" --https-port 443 > "$output_file" 2>&1
+}
+
+# Stop unless the server certificate verifies for an address and its settings name the same file.
+assert_server_certificate() {
+    local folder=$1 address=$2
+    openssl verify -x509_strict -verify_ip "$address" -CAfile "$folder/https/ospos-shop-root.crt" \
+        -purpose sslserver "$folder/https/private/server/server.crt" >/dev/null
+    assert_contains "$folder/https/certificate.conf" "CERTIFICATE_IP=$address"
+    assert_contains "$folder/https/certificate.conf" \
+        "CERTIFICATE_SHA256=$(sha256sum "$folder/https/private/server/server.crt" | awk '{print $1}')"
+}
+
+# Renew a valid certificate that has the old name, once, and keep the old one when the renewal fails half way.
+test_certificate_old_name_is_renewed() {
+    local folder old_generator certificate stubs state keys step
+    make_case certificate-old-name
+    folder="$case_root/cert-client"
+    certificate="$folder/https/private/server/server.crt"
+    stubs="$case_root/stubs"
+    mkdir -p -- "$folder" "$stubs"
+    old_generator="$case_root/old-certificate.sh"
+    sed 's/^O = \$server_name$/CN = OSPOS shop server/' "$source_root/scripts/container/certificate.sh" > "$old_generator"
+    bash "$old_generator" --data-directory "$folder" --host-data-directory "$folder" --platform linux \
+        --ip 192.168.50.40 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=CN=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.40
+    keys=$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")
+    state=$(certificate_tree_state "$folder/https")
+
+    # Each stand-in fails one step of the renewal: signing, the new certificate, then its settings.
+    cat > "$stubs/openssl" <<'STUB'
+#!/usr/bin/env bash
+if [[ $FAIL_STEP == sign && " $* " == *' -CAkey '* ]]; then exit 1; fi
+PATH=${PATH#*:} exec openssl "$@"
+STUB
+    cat > "$stubs/mv" <<'STUB'
+#!/usr/bin/env bash
+if [[ $FAIL_STEP == certificate && " $* " == *'/server.crt '*'/server/server.crt '* ]]; then exit 1; fi
+if [[ $FAIL_STEP == settings && " $* " == *'/https/certificate.conf '* ]]; then exit 1; fi
+PATH=${PATH#*:} exec mv "$@"
+STUB
+    chmod +x "$stubs/openssl" "$stubs/mv"
+    for step in sign certificate settings; do
+        if FAIL_STEP=$step run_certificate_generator "$folder" 192.168.50.40 "$stubs"; then
+            printf 'Expected the renewal to fail at step %s.\n' "$step" >&2
+            exit 1
+        fi
+        case $step in
+            sign) assert_contains "$output_file" 'Could not sign the server certificate' ;;
+            certificate) assert_contains "$output_file" 'Could not publish the server certificate' ;;
+            settings) assert_contains "$output_file" 'Could not publish certificate settings' ;;
+        esac
+        [[ $state == "$(certificate_tree_state "$folder/https")" ]]
+        assert_server_certificate "$folder" 192.168.50.40
+    done
+
+    run_certificate_generator "$folder" 192.168.50.40 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'Created or renewed the HTTPS certificate for 192.168.50.40'
+    assert_contains "$output_file" 'Next step: ./shop start'
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.40
+    [[ $keys == "$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")" ]]
+
+    state=$(certificate_tree_state "$folder/https")
+    run_certificate_generator "$folder" 192.168.50.40 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'no certificate files were changed'
+    [[ $state == "$(certificate_tree_state "$folder/https")" ]]
+
+    run_certificate_generator "$folder" 192.168.50.41 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'do not need to trust anything new'
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.41
+    [[ $keys == "$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")" ]]
 }
 
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
@@ -3115,6 +3197,7 @@ run_all_tests() {
     test_network_update_and_rollback_old_compose
     test_network_rollback_keeps_https
     test_certificate_generator_with_host_openssl
+    test_certificate_old_name_is_renewed
     printf 'shop command tests passed\n'
 }
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-data_dir='' host_data_dir='' platform='' ip='' https_port=443 work=''
+data_dir='' host_data_dir='' platform='' ip='' https_port=443 work='' server_name='OSPOS shop server'
 
 # Stop with a readable certificate setup error.
 fail() {
@@ -108,16 +108,24 @@ atomic_copy() {
     mv -f -- "$temporary" "$target" || fail "Could not publish $(basename -- "$target")."
 }
 
-# Atomically save the address, expiry date, and server certificate hash.
-write_certificate_config() {
-    local until=$1 digest=$2 temporary
-    temporary=$(mktemp "$https_dir/.certificate.conf.XXXXXX") || fail 'Could not create temporary certificate settings.'
-    if ! printf 'CERTIFICATE_IP=%s\nCERTIFICATE_UNTIL=%s\nCERTIFICATE_SHA256=%s\n' "$ip" "$until" "$digest" > "$temporary"; then
-        rm -f -- "$temporary"
-        fail 'Could not write certificate settings.'
-    fi
-    protect 600 "$temporary" || fail 'Could not protect certificate settings.'
-    mv -f -- "$temporary" "$certificate_config" || fail 'Could not publish certificate settings.'
+# Read the expiry date and hash of a certificate into until and cert_hash.
+read_certificate_details() {
+    local end_date
+    end_date=$(openssl x509 -in "$1" -noout -enddate) || fail 'Could not read the server certificate end date.'
+    until=$(date -u -d "${end_date#notAfter=}" '+%Y-%m-%d') || fail 'Could not read the server certificate end date.'
+    cert_hash=$(openssl dgst -sha256 "$1" | awk '{print $NF}')
+}
+
+# Write the address, expiry date, and server certificate hash to a temporary file in the work folder.
+stage_certificate_config() {
+    printf 'CERTIFICATE_IP=%s\nCERTIFICATE_UNTIL=%s\nCERTIFICATE_SHA256=%s\n' "$ip" "$until" "$cert_hash" > "$work/certificate.conf" \
+        || fail 'Could not write certificate settings.'
+    protect 600 "$work/certificate.conf" || fail 'Could not protect certificate settings.'
+}
+
+# Check that the server certificate has the name that Windows accepts.
+server_name_is_current() {
+    [[ $(openssl x509 -in "$server_cert" -noout -subject -nameopt RFC2253 2>/dev/null) == "subject=O=$server_name" ]]
 }
 
 # Sign and strictly verify a server certificate before replacing the old certificate.
@@ -125,12 +133,13 @@ create_server_certificate() {
     local root_date root_epoch now_epoch days serial
     work=$(mktemp -d "$private_dir/.server-cert.XXXXXX") || fail 'Could not create a temporary server certificate folder.'
     protect 700 "$work" || fail 'Could not protect the temporary server certificate folder.'
-    cat > "$work/request.cnf" <<'EOF'
+    # No CN here: Windows checks a CN against the DNS limit in the root certificate and refuses it.
+    cat > "$work/request.cnf" <<EOF
 [req]
 distinguished_name = subject
 prompt = no
 [subject]
-CN = OSPOS shop server
+O = $server_name
 EOF
     cat > "$work/server.cnf" <<EOF
 [server_certificate]
@@ -158,7 +167,17 @@ EOF
     openssl verify -x509_strict -verify_ip "$ip" -CAfile "$root_cert" -purpose sslserver "$work/server.crt" >/dev/null \
         || fail 'The server certificate did not pass strict address and TLS verification.'
     protect 600 "$work/server.crt" || fail 'Could not protect the server certificate.'
+    # Prepare everything first, so a failure leaves the old certificate and its settings together.
+    read_certificate_details "$work/server.crt"
+    stage_certificate_config
+    if [[ -e $server_cert ]]; then
+        cp -p -- "$server_cert" "$work/old.crt" || fail 'Could not keep a copy of the old server certificate.'
+    fi
     mv -f -- "$work/server.crt" "$server_cert" || fail 'Could not publish the server certificate.'
+    if ! mv -f -- "$work/certificate.conf" "$certificate_config"; then
+        [[ ! -e $work/old.crt ]] || mv -f -- "$work/old.crt" "$server_cert" || true
+        fail 'Could not publish certificate settings.'
+    fi
     rm -rf -- "$work"
     work=''
 }
@@ -204,7 +223,7 @@ print_result() {
 
 # Create or renew certificates while preserving every existing key.
 main() {
-    local root_material=0 server_material=0 old_ip='' changed=0 certificate_changed=0 root_hash key_hash cert_hash end_date until
+    local root_material=0 server_material=0 old_ip='' changed=0 certificate_changed=0 root_hash key_hash cert_hash until
     parse_args "$@"
     [[ -d $data_dir && ! -L $data_dir ]] || fail "Client data directory does not exist: $host_data_dir"
     https_dir="$data_dir/https"
@@ -283,7 +302,8 @@ main() {
     if [[ -f $server_cert && ! -L $server_cert && -r $server_cert ]]; then
         cert_hash=$(public_hash "$server_cert" cert 2>/dev/null || true)
     fi
-    if [[ $key_hash != "$cert_hash" ]] || ! openssl verify -x509_strict -verify_ip "$ip" -CAfile "$root_cert" -purpose sslserver "$server_cert" >/dev/null 2>&1; then
+    if [[ $key_hash != "$cert_hash" ]] || ! openssl verify -x509_strict -verify_ip "$ip" -CAfile "$root_cert" -purpose sslserver "$server_cert" >/dev/null 2>&1 \
+        || ! server_name_is_current; then
         create_server_certificate
         changed=1
         certificate_changed=1
@@ -292,14 +312,15 @@ main() {
         atomic_copy "$root_cert" "$public_root" 644
         changed=1
     fi
-    end_date=$(openssl x509 -in "$server_cert" -noout -enddate)
-    end_date=${end_date#notAfter=}
-    until=$(date -u -d "$end_date" '+%Y-%m-%d') || fail 'Could not read the server certificate end date.'
-    cert_hash=$(openssl dgst -sha256 "$server_cert" | awk '{print $NF}')
+    read_certificate_details "$server_cert"
     if [[ ! -f $certificate_config ]] || ! grep -Fxq "CERTIFICATE_IP=$ip" "$certificate_config" \
         || ! grep -Fxq "CERTIFICATE_UNTIL=$until" "$certificate_config" \
         || ! grep -Fxq "CERTIFICATE_SHA256=$cert_hash" "$certificate_config"; then
-        write_certificate_config "$until" "$cert_hash"
+        work=$(mktemp -d "$private_dir/.server-cert.XXXXXX") || fail 'Could not create temporary certificate settings.'
+        stage_certificate_config
+        mv -f -- "$work/certificate.conf" "$certificate_config" || fail 'Could not publish certificate settings.'
+        rmdir -- "$work"
+        work=''
         changed=1
     fi
     if [[ -n $old_ip && $old_ip != "$ip" ]]; then

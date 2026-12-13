@@ -224,7 +224,7 @@ if ($restaurant_till) {
 
                             <td>
                                 <?php
-                                if ($items_module_allowed && $change_price) {
+                                if (empty($item['return_sale_id']) && $items_module_allowed && $change_price) {
                                     echo form_input(['name' => 'price', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
                                 } else {
                                     echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
@@ -255,13 +255,13 @@ if ($restaurant_till) {
                     ?>
                             </td>
                             <?php if ($restaurant_till) { ?>
-                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount]) ?>
+                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id'])]) ?>
                             <?php } else { ?>
-                                <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount]) ?>
+                                <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id'])]) ?>
                             <?php } ?>
                             <td>
                                 <?php
-                    if ((int) $item['item_type'] === ITEM_AMOUNT_ENTRY) {
+                    if ((int) $item['item_type'] === ITEM_AMOUNT_ENTRY && empty($item['return_sale_id'])) {
                         echo form_input(['name' => 'discounted_total', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['line_total_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
                         echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['line_total_usd']) . '</small>';
                     } else {

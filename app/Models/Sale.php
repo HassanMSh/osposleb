@@ -15,14 +15,16 @@ use Throwable;
  */
 class Sale extends Model
 {
-    public const HELD_SALE_ENDED   = -2;
-    public const HELD_SALE_CHANGED = -3;
+    public const HELD_SALE_ENDED     = -2;
+    public const HELD_SALE_CHANGED   = -3;
+    public const RETURN_LINK_INVALID = -4;
 
-    protected $table            = 'sales';
-    protected $primaryKey       = 'sale_id';
-    protected $useAutoIncrement = true;
-    protected $useSoftDeletes   = false;
-    protected $allowedFields    = [
+    private ?int $delete_blocked_sale_id = null;
+    protected $table                     = 'sales';
+    protected $primaryKey                = 'sale_id';
+    protected $useAutoIncrement          = true;
+    protected $useSoftDeletes            = false;
+    protected $allowedFields             = [
         'sale_time',
         'customer_id',
         'employee_id',
@@ -431,6 +433,183 @@ class Sale extends Model
     }
 
     /**
+     * Returns only the positive original lines and quantities that are still available for a receipt return.
+     *
+     * @return array{reason: ?string, sale: ?object, items: array<int, object>}
+     */
+    public function get_returnable_sale_data(int $sale_id): array
+    {
+        $sale = $this->db->table('sales')
+            ->select('sale_id, sale_status, sale_type, sale_time')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRow();
+
+        if ($sale === null || (int) $sale->sale_status !== COMPLETED || in_array((int) $sale->sale_type, [SALE_TYPE_RETURN, SALE_TYPE_WORK_ORDER, SALE_TYPE_QUOTE], true)) {
+            return ['reason' => 'unavailable', 'sale' => $sale, 'items' => []];
+        }
+
+        if ($this->sale_is_before_return_link_update($sale_id, (string) $sale->sale_time)) {
+            return ['reason' => 'old', 'sale' => $sale, 'items' => []];
+        }
+
+        $returned_rows = $this->db->query(
+            'SELECT `sales_items`.`return_line`, SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`
+             FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+             INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+             WHERE `sales_items`.`return_sale_id` = ? AND `sales`.`sale_status` = ? AND `sales_items`.`quantity_purchased` < 0
+             GROUP BY `sales_items`.`return_line`',
+            [$sale_id, COMPLETED],
+        )->getResultArray();
+        $returned_by_line = [];
+
+        foreach ($returned_rows as $row) {
+            $returned_by_line[(int) $row['return_line']] = (string) $row['returned_quantity'];
+        }
+
+        $items = [];
+
+        foreach ($this->get_sale_items_ordered($sale_id)->getResult() as $row) {
+            if (bccomp((string) $row->quantity_purchased, '0', 8) <= 0) {
+                continue;
+            }
+
+            $remaining = bcsub((string) $row->quantity_purchased, $returned_by_line[(int) $row->line] ?? '0', 8);
+            if (bccomp($remaining, '0', 8) <= 0) {
+                continue;
+            }
+
+            $row->remaining_quantity = $remaining;
+            $items[]                 = $row;
+        }
+
+        return ['reason' => $items === [] ? 'empty' : null, 'sale' => $sale, 'items' => $items];
+    }
+
+    /**
+     * Returns the quantity still available for one original line, excluding an optional saved return being replaced.
+     */
+    public function get_returnable_line_quantity(int $sale_id, int $line, ?int $exclude_return_sale_id = null): ?string
+    {
+        $original = $this->db->table('sales_items')
+            ->select('quantity_purchased')
+            ->where('sale_id', $sale_id)
+            ->where('line', $line)
+            ->get()
+            ->getRow();
+        if ($original === null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+            return null;
+        }
+
+        $sql = 'SELECT SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`
+            FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+            INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+            WHERE `sales_items`.`return_sale_id` = ? AND `sales_items`.`return_line` = ?
+                AND `sales`.`sale_status` = ? AND `sales_items`.`quantity_purchased` < 0';
+        $bindings = [$sale_id, $line, COMPLETED];
+        if ($exclude_return_sale_id !== null && $exclude_return_sale_id !== NEW_ENTRY) {
+            $sql .= ' AND `sales_items`.`sale_id` != ?';
+            $bindings[] = $exclude_return_sale_id;
+        }
+
+        $returned = (string) ($this->db->query($sql, $bindings)->getRow()->returned_quantity ?? '0');
+
+        return bcsub((string) $original->quantity_purchased, $returned, 8);
+    }
+
+    /**
+     * Checks linked cart lines against their original sales. The locking form is used inside save_value().
+     */
+    public function check_return_links(array $items, int $sale_id = NEW_ENTRY): bool
+    {
+        return $this->validate_return_links($items, $sale_id, false);
+    }
+
+    /**
+     * Returns whether every linked line still fits in what is left of its original line.
+     */
+    private function validate_return_links(array $items, int $sale_id, bool $lock_sales): bool
+    {
+        $linked = [];
+
+        foreach ($items as $item) {
+            $return_sale_id = $item['return_sale_id'] ?? null;
+            $return_line    = $item['return_line'] ?? null;
+            if ($return_sale_id === null && $return_line === null) {
+                continue;
+            }
+            if (! is_numeric($return_sale_id) || ! is_numeric($return_line)) {
+                return false;
+            }
+            $linked[(int) $return_sale_id][(int) $return_line][] = $item;
+        }
+
+        if ($linked === []) {
+            return true;
+        }
+
+        $sale_ids = array_keys($linked);
+        sort($sale_ids, SORT_NUMERIC);
+
+        foreach ($sale_ids as $original_sale_id) {
+            $sql           = 'SELECT `sale_id`, `sale_status`, `sale_type`, `sale_time` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ?' . ($lock_sales ? ' FOR UPDATE' : '');
+            $original_sale = $this->db->query($sql, [$original_sale_id])->getRow();
+            if ($original_sale === null || (int) $original_sale->sale_status !== COMPLETED || in_array((int) $original_sale->sale_type, [SALE_TYPE_RETURN, SALE_TYPE_WORK_ORDER, SALE_TYPE_QUOTE], true)) {
+                return false;
+            }
+            if ($this->sale_is_before_return_link_update($original_sale_id, (string) $original_sale->sale_time)) {
+                return false;
+            }
+        }
+
+        foreach ($linked as $original_sale_id => $lines) {
+            foreach ($lines as $original_line => $cart_lines) {
+                $original = $this->db->table('sales_items')
+                    ->select('item_id, quantity_purchased')
+                    ->where('sale_id', $original_sale_id)
+                    ->where('line', $original_line)
+                    ->get()
+                    ->getRow();
+                if ($original === null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+                    return false;
+                }
+
+                $proposed = '0';
+
+                foreach ($cart_lines as $cart_line) {
+                    if ((int) $cart_line['item_id'] !== (int) $original->item_id || bccomp((string) ($cart_line['quantity'] ?? '0'), '0', 8) >= 0) {
+                        return false;
+                    }
+                    $proposed = bcadd($proposed, bcsub('0', (string) $cart_line['quantity'], 8), 8);
+                }
+
+                $remaining = $this->get_returnable_line_quantity($original_sale_id, $original_line, $sale_id);
+                if ($remaining === null || bccomp($proposed, $remaining, 8) > 0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns whether a completed sale was saved before returns were linked to their sale.
+     */
+    private function sale_is_before_return_link_update(int $sale_id, string $sale_time): bool
+    {
+        $markers = $this->db->table('app_config')
+            ->whereIn('key', ['return_link_sale_id_at_update', 'return_link_sale_time_at_update'])
+            ->get()
+            ->getResultArray();
+        $values      = array_column($markers, 'value', 'key');
+        $marker_id   = (int) ($values['return_link_sale_id_at_update'] ?? 0);
+        $marker_time = (string) ($values['return_link_sale_time_at_update'] ?? '');
+
+        return $marker_id > 0 && $marker_time !== '' && $sale_id <= $marker_id && $sale_time <= $marker_time;
+    }
+
+    /**
      * Checks if sale exists
      */
     public function exists(int $sale_id): bool
@@ -594,6 +773,12 @@ class Sale extends Model
                 }
             }
 
+            if ((int) $sale_status === COMPLETED && ! $this->validate_return_links($items, $sale_id, true)) {
+                $this->db->transRollback();
+
+                return self::RETURN_LINK_INVALID;
+            }
+
             // Lock every item before the sales_items foreign keys acquire shared locks.
             $locked_items = $item->lock_items(array_column($items, 'item_id'));
             if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
@@ -671,6 +856,8 @@ class Sale extends Model
                     'item_unit_price'     => $item_data['price'],
                     'item_location'       => $item_data['item_location'],
                     'print_option'        => $item_data['print_option'],
+                    'return_sale_id'      => $item_data['return_sale_id'] ?? null,
+                    'return_line'         => $item_data['return_line'] ?? null,
                 ];
 
                 $builder = $this->db->table('sales_items');
@@ -903,15 +1090,46 @@ class Sale extends Model
      */
     public function delete_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool
     {
-        $result = true;
-
+        $this->delete_blocked_sale_id = null;
+        $sale_ids                     = array_values(array_unique(array_map('intval', $sale_ids)));
         sort($sale_ids, SORT_NUMERIC);
+        $ordered_ids = $sale_ids;
 
-        foreach ($sale_ids as $sale_id) {
-            $result &= $this->delete($sale_id, false, $update_inventory, $employee_id);
+        if ($sale_ids !== []) {
+            $placeholders       = implode(',', array_fill(0, count($sale_ids), '?'));
+            $linked_return_rows = $this->db->query(
+                'SELECT DISTINCT `sales_items`.`sale_id` FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+                 INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+                 WHERE `sales_items`.`sale_id` IN (' . $placeholders . ') AND `sales_items`.`return_sale_id` IN (' . $placeholders . ')
+                   AND `sales`.`sale_status` = ?',
+                array_merge($sale_ids, $sale_ids, [COMPLETED]),
+            )->getResultArray();
+            $return_ids = array_map('intval', array_column($linked_return_rows, 'sale_id'));
+            sort($return_ids, SORT_NUMERIC);
+            $ordered_ids = array_values(array_unique(array_merge($return_ids, array_diff($sale_ids, $return_ids))));
         }
 
-        return $result;
+        $item_quantity = model(Item_quantity::class);
+        if (! $item_quantity->begin_stock_transaction()) {
+            return false;
+        }
+
+        foreach ($ordered_ids as $sale_id) {
+            if (! $this->delete($sale_id, false, $update_inventory, $employee_id)) {
+                $this->db->transRollback();
+
+                return false;
+            }
+        }
+
+        $this->db->transComplete();
+
+        return $this->db->transStatus();
+    }
+
+    public function get_delete_blocked_sale_id(): ?int
+    {
+        return $this->delete_blocked_sale_id;
     }
 
     /**
@@ -954,6 +1172,21 @@ class Sale extends Model
             }
 
             $sale_status = (int) $sale->getRow()->sale_status;
+
+            $linked_return = $this->db->table('sales_items AS sales_items')
+                ->select('sales_items.sale_id')
+                ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
+                ->where('sales_items.return_sale_id', $sale_id)
+                ->where('sales.sale_status', COMPLETED)
+                ->limit(1)
+                ->get()
+                ->getRow();
+            if ($sale_status === COMPLETED && $linked_return !== null) {
+                $this->delete_blocked_sale_id = (int) $sale_id;
+                $this->db->transRollback();
+
+                return false;
+            }
 
             $sales_items_table = $this->db->prefixTable('sales_items');
             $items_result      = $this->db->query('SELECT * FROM `' . $sales_items_table . '` WHERE `sale_id` = ? ORDER BY `item_id` ASC, `item_location` ASC, `line` ASC', [$sale_id]);
@@ -1071,6 +1304,8 @@ class Sale extends Model
             sale_discount_share,
             item_location,
             print_option,
+            return_sale_id,
+            return_line,
             ' . $item->get_item_name('name') . ',
             category,
             item_type,
@@ -1102,6 +1337,18 @@ class Sale extends Model
         }
 
         return $builder->get();
+    }
+
+    /**
+     * Gets one original sale line used by a linked return.
+     */
+    public function get_return_original_line(int $sale_id, int $line): ?object
+    {
+        return $this->db->table('sales_items')
+            ->where('sale_id', $sale_id)
+            ->where('line', $line)
+            ->get()
+            ->getRow();
     }
 
     /**

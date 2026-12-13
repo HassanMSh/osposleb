@@ -174,9 +174,26 @@ class Sales extends Secure_Controller
             ? $this->request->getGet('term')
             : null;
 
-        if ($this->sale_lib->get_mode() == 'return' && $this->hasSalesPermission('sales_return_items') && $this->sale->is_valid_receipt($receipt)) {
-            // If a valid receipt or invoice was found the search term will be replaced with a receipt number (POS #)
-            $suggestions[] = $receipt;
+        if ($this->sale_lib->get_mode() === 'return') {
+            if (! $this->hasSalesPermission('sales_return_items')) {
+                echo json_encode($suggestions);
+
+                return;
+            }
+
+            if ($this->sale->is_valid_receipt($receipt)) {
+                $sale_id = (int) explode(' ', $receipt)[1];
+                if ($this->sale->get_returnable_sale_data($sale_id)['reason'] === null) {
+                    // If a returnable receipt or invoice was found, suggest its POS number.
+                    $suggestions[] = $receipt;
+                }
+            }
+
+            if (! $this->hasSalesPermission('sales_return_no_receipt')) {
+                echo json_encode($suggestions);
+
+                return;
+            }
         }
         $kitchen_stock_category = Till_layout::get_layout($this->config) === 'restaurant'
             ? (string) ($this->config['till_kitchen_stock_category'] ?? '')
@@ -520,9 +537,7 @@ class Sales extends Secure_Controller
      */
     public function postAddPayment(): void
     {
-        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
-            $this->reloadWithPermissionError('return_not_allowed');
-
+        if ($this->refuseUnauthorizedReturn(true)) {
             return;
         }
 
@@ -540,13 +555,12 @@ class Sales extends Secure_Controller
      */
     public function postAddPaymentAndComplete(): void
     {
-        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
-            $this->reloadWithPermissionError('return_not_allowed');
-
+        $cart = $this->sale_lib->get_cart();
+        if ($this->refuseUnauthorizedReturn(true, $cart)) {
             return;
         }
 
-        if ($this->cartHasZeroQuantity()) {
+        if ($this->cartHasZeroQuantity($cart)) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
             return;
@@ -730,7 +744,14 @@ class Sales extends Secure_Controller
         if ($hidden_kitchen_stock_item) {
             $data['error'] = lang('Sales.unable_to_add_item');
         } elseif ($mode == 'return' && $this->sale->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
-            $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt);
+            $return_error = null;
+            if (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
+                $data['error'] = lang('Sales.' . $return_error);
+            }
+        } elseif (($mode === 'return' || bccomp((string) $quantity, '0', 8) < 0) && ! $this->hasSalesPermission('sales_return_no_receipt')) {
+            $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart_before);
+
+            return;
         } elseif ($this->item_kit->is_valid_item_kit($item_id_or_number_or_item_kit_or_receipt)) {
             // Add kit item to order if one is assigned
             $pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
@@ -798,10 +819,13 @@ class Sales extends Secure_Controller
     {
         $data = [];
 
-        $price    = $this->request->getPost('price');
-        $quantity = $this->request->getPost('quantity');
+        $cart          = $this->sale_lib->get_cart();
+        $line_item     = $cart[$line] ?? [];
+        $linked_return = isset($line_item['return_sale_id'], $line_item['return_line']);
+        $price         = $linked_return ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $quantity      = $this->request->getPost('quantity');
 
-        if (! is_string($price) || ! is_string($quantity)) {
+        if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
             $this->_reload($data);
 
@@ -817,20 +841,20 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $rules = [
-            'price'            => 'trim|required|decimal_locale',
-            'quantity'         => 'trim|required|decimal_locale',
-            'discount'         => 'trim|permit_empty|decimal_locale',
-            'discounted_total' => 'trim|permit_empty|decimal_locale',
-        ];
+        $rules = ['quantity' => 'trim|required|decimal_locale'];
+        if (! $linked_return) {
+            $rules += [
+                'price'            => 'trim|required|decimal_locale',
+                'discount'         => 'trim|permit_empty|decimal_locale',
+                'discounted_total' => 'trim|permit_empty|decimal_locale',
+            ];
+        }
 
         if ($this->validate($rules)) {
             $description       = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $serialnumber      = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp         = parse_decimals($this->request->getPost('price'));
+            $price_lbp         = $linked_return ? null : parse_decimals($this->request->getPost('price'));
             $quantity          = parse_decimals($this->request->getPost('quantity'));
-            $cart              = $this->sale_lib->get_cart();
-            $line_item         = $cart[$line] ?? [];
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
             $restaurant_till   = Till_layout::get_layout($this->config) === 'restaurant';
             $posted_fields     = $this->request->getPost();
@@ -838,7 +862,10 @@ class Sales extends Secure_Controller
             $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $discount_input    = $this->request->getPost('discount');
 
-            if (! $discount_posted) {
+            if ($linked_return) {
+                $discount      = (string) ($line_item['discount'] ?? '0');
+                $discount_type = (int) ($line_item['discount_type'] ?? PERCENT);
+            } elseif (! $discount_posted) {
                 $discount      = (string) ($line_item['discount'] ?? '0');
                 $discount_type = $line_item['discount_type'] ?? null;
             } else {
@@ -884,13 +911,17 @@ class Sales extends Secure_Controller
                 $item_location = $cart[$line]['item_location'] ?? $this->sale_lib->get_sale_location();
             }
 
-            $price = lbp_to_dollar_string(
-                (string) $price_lbp,
-                $lbp_rate,
-                $line_item['price'] ?? null,
-                true,
-                $currency_decimals,
-            );
+            if ($linked_return) {
+                $price = (string) $line_item['price'];
+            } else {
+                $price = lbp_to_dollar_string(
+                    (string) $price_lbp,
+                    $lbp_rate,
+                    $line_item['price'] ?? null,
+                    true,
+                    $currency_decimals,
+                );
+            }
 
             if (! $restaurant_till && (int) ($discount_type ?? $line_item['discount_type'] ?? PERCENT) === FIXED && bccomp((string) $discount, (string) $price, 8) > 0) {
                 $data['error'] = lang('Sales.error_editing_item');
@@ -899,7 +930,7 @@ class Sales extends Secure_Controller
                 return;
             }
 
-            $posted_discounted_total = $this->request->getPost('discounted_total');
+            $posted_discounted_total = $linked_return ? null : $this->request->getPost('discounted_total');
             $discounted_total        = null;
 
             if (is_string($posted_discounted_total) && trim($posted_discounted_total) !== '') {
@@ -935,6 +966,19 @@ class Sales extends Secure_Controller
                 $this->_reload($data);
 
                 return;
+            }
+
+            if ($linked_return) {
+                $remaining = $this->sale->get_returnable_line_quantity(
+                    (int) $line_item['return_sale_id'],
+                    (int) $line_item['return_line'],
+                    $this->sale_lib->get_sale_id(),
+                );
+                if (bccomp((string) $quantity, '0', 8) >= 0 || $remaining === null || bccomp(bcsub('0', (string) $quantity, 8), $remaining, 8) > 0) {
+                    $this->_reload(['error' => lang('Sales.return_quantity_invalid')]);
+
+                    return;
+                }
             }
 
             $result_discount_type = $discount_type !== null
@@ -985,6 +1029,17 @@ class Sales extends Secure_Controller
 
             $result_total            = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type);
             $result_discounted_total = $this->sale_lib->get_item_total($result_quantity, $price, $discount, $result_discount_type, true);
+
+            if (! $linked_return && $this->hasSalesPermission('sales_return_items') && ! $this->hasSalesPermission('sales_return_no_receipt') && (
+                bccomp((string) $result_quantity, '0', 8) < 0
+                || bccomp((string) $price, '0', 8) < 0
+                || bccomp((string) $result_total, '0', 8) < 0
+                || bccomp((string) $result_discounted_total, '0', 8) < 0
+            )) {
+                $this->reloadWithPermissionError('return_no_receipt_not_allowed');
+
+                return;
+            }
 
             if (! $has_return_permission && (
                 (float) $result_quantity < 0
@@ -1052,13 +1107,12 @@ class Sales extends Secure_Controller
      */
     public function postComplete(): void    // TODO: this function is huge.  Probably should be refactored.
     {
-        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
-            $this->reloadWithPermissionError('return_not_allowed');
-
+        $cart = $this->sale_lib->get_cart();
+        if ($this->refuseUnauthorizedReturn(true, $cart)) {
             return;
         }
 
-        if ($this->cartHasZeroQuantity()) {
+        if ($this->cartHasZeroQuantity($cart)) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
             return;
@@ -1072,7 +1126,7 @@ class Sales extends Secure_Controller
         $data                 = [];
         $data['dinner_table'] = $this->sale_lib->get_dinner_table();
 
-        $data['cart'] = $this->sale_lib->get_cart();
+        $data['cart'] = $cart;
 
         $data['include_hsn']          = (bool) $this->config['include_hsn'];
         $transaction_timestamp        = time();
@@ -1199,6 +1253,9 @@ class Sales extends Secure_Controller
 
                 // Save the data to the sales table
                 $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
                 if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
                     $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
 
@@ -1243,6 +1300,10 @@ class Sales extends Secure_Controller
 
                 $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
 
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
+
                 if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
                     $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
 
@@ -1286,6 +1347,10 @@ class Sales extends Secure_Controller
 
                 $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
 
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
+
                 if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
                     $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
 
@@ -1319,6 +1384,10 @@ class Sales extends Secure_Controller
             $data['sale_type'] = $sale_type;
 
             $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+            if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                return;
+            }
 
             if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
                 $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
@@ -1809,7 +1878,11 @@ class Sales extends Secure_Controller
                     'ids'     => $sale_ids,
                 ]);
             } else {
-                echo json_encode(['success' => false, 'message' => lang('Sales.unsuccessfully_deleted')]);
+                $blocked_sale_id = $this->sale->get_delete_blocked_sale_id();
+                $message         = $blocked_sale_id === null
+                    ? lang('Sales.unsuccessfully_deleted')
+                    : lang('Sales.delete_return_first', [$blocked_sale_id]);
+                echo json_encode(['success' => false, 'message' => $message]);
             }
         }
     }
@@ -1966,9 +2039,9 @@ class Sales extends Secure_Controller
     /**
      * Returns true when any line in the current cart has a quantity of zero.
      */
-    private function cartHasZeroQuantity(): bool
+    private function cartHasZeroQuantity(array $cart): bool
     {
-        foreach ($this->sale_lib->get_cart() as $line) {
+        foreach ($cart as $line) {
             if (is_quantity_zero($line['quantity'] ?? 0)) {
                 return true;
             }
@@ -1980,13 +2053,13 @@ class Sales extends Secure_Controller
     /**
      * Returns whether this sale is in return mode or contains a negative line.
      */
-    private function cartIsReturn(): bool
+    private function cartIsReturn(array $cart): bool
     {
         if ($this->sale_lib->get_mode() === 'return') {
             return true;
         }
 
-        return $this->cartHasNegativeLines($this->sale_lib->get_cart());
+        return $this->cartHasNegativeLines($cart);
     }
 
     /**
@@ -2001,6 +2074,64 @@ class Sales extends Secure_Controller
         }
 
         return false;
+    }
+
+    /**
+     * Returns true if a negative cart line has no server-created receipt link.
+     */
+    private function cartHasUnlinkedReturn(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            $is_negative = bccomp((string) ($line['quantity'] ?? '0'), '0', 8) < 0
+                || bccomp((string) ($line['price'] ?? '0'), '0', 8) < 0
+                || bccomp((string) ($line['discounted_total'] ?? '0'), '0', 8) < 0;
+            $is_linked = isset($line['return_sale_id'], $line['return_line']);
+            if ($is_negative && ! $is_linked) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Refuses a return unless both the return permission and, when needed, the no-receipt permission are present.
+     */
+    private function refuseUnauthorizedReturn(bool $check_linked_returns = false, ?array $cart = null): bool
+    {
+        $cart ??= $this->sale_lib->get_cart();
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn($cart)) {
+            $this->reloadWithPermissionError('return_not_allowed', $cart);
+
+            return true;
+        }
+        if (! $this->hasSalesPermission('sales_return_no_receipt') && $this->cartHasUnlinkedReturn($cart)) {
+            $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart);
+
+            return true;
+        }
+
+        if ($check_linked_returns && ! $this->sale->check_return_links($cart, $this->sale_lib->get_sale_id())) {
+            $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Handles the distinct save_value result for a linked return rejected under the source-sale lock.
+     */
+    private function handleInvalidLinkedReturnResult(int $result): bool
+    {
+        if ($result !== Sale::RETURN_LINK_INVALID) {
+            return false;
+        }
+
+        $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+        return true;
     }
 
     /**
@@ -2226,9 +2357,7 @@ class Sales extends Secure_Controller
      */
     public function postSuspend(): void
     {
-        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn()) {
-            $this->reloadWithPermissionError('return_not_allowed');
-
+        if ($this->refuseUnauthorizedReturn()) {
             return;
         }
 
@@ -2255,6 +2384,10 @@ class Sales extends Secure_Controller
         $sale_discount_data = $this->sale_lib->get_sale_discount_details();
 
         $result = $this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes, null, null, $sale_discount_data['value'], $sale_discount_data['type'], $this->sale_lib->get_held_version());
+
+        if ($this->handleInvalidLinkedReturnResult($result)) {
+            return;
+        }
 
         if (in_array($result, [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
             $this->_reload(['error' => $this->heldSaleMessage($result)]);
@@ -2305,14 +2438,17 @@ class Sales extends Secure_Controller
         }
 
         $cart = $this->sale_lib->get_cart();
-        if (! $this->hasSalesPermission('sales_return_items') && (
+        if ((! $this->hasSalesPermission('sales_return_items') && (
             $this->sale_lib->get_sale_type() === SALE_TYPE_RETURN
             || $this->cartHasNegativeLines($cart)
-        )) {
+        )) || (! $this->hasSalesPermission('sales_return_no_receipt') && $this->cartHasUnlinkedReturn($cart))) {
             $this->sale_lib->clear_all();
             $this->sale_lib->set_mode('sale');
             $this->sale_lib->set_sale_type(SALE_TYPE_POS);
-            $this->reloadWithPermissionError('return_not_allowed', $cart);
+            $this->reloadWithPermissionError(
+                ! $this->hasSalesPermission('sales_return_items') ? 'return_not_allowed' : 'return_no_receipt_not_allowed',
+                $cart,
+            );
 
             return;
         }

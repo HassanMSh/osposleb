@@ -927,7 +927,7 @@ class Employee extends Person
             ->groupEnd()
             ->groupEnd();
         if ($permission_id === 'sales') {
-            $builder->whereNotIn('grants.permission_id', ['sales_return_items', 'sales_give_discount']);
+            $builder->whereNotIn('grants.permission_id', ['sales_return_items', 'sales_return_no_receipt', 'sales_give_discount']);
         }
         $builder->where('grants.person_id', $person_id);
         $result_count = $builder->get()->getNumRows();
@@ -948,7 +948,7 @@ class Employee extends Person
         $builder->like('permission_id', $permission_id . '_', 'after');
         $builder->where('module_id', $permission_id);
         if ($permission_id === 'sales') {
-            $builder->whereNotIn('permission_id', ['sales_return_items', 'sales_give_discount']);
+            $builder->whereNotIn('permission_id', ['sales_return_items', 'sales_return_no_receipt', 'sales_give_discount']);
         }
 
         return $builder->get()->getNumRows() == 0;    // TODO: ===

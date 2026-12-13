@@ -25,6 +25,11 @@ class Receivings extends Secure_Controller
     private Supplier $supplier;
     private array $config;
 
+    /**
+     * The operation that counts once and is handled by this request.
+     */
+    private ?int $current_op = null;
+
     public function __construct()
     {
         parent::__construct('receivings');
@@ -787,6 +792,10 @@ class Receivings extends Secure_Controller
      */
     private function _reload(array $data = []): void    // TODO: Hungarian notation
     {
+        // A refusal changed nothing. If its answer is lost, the same operation must be refused again, not reported as saved.
+        if (isset($data['error']) && $this->current_op !== null) {
+            $this->receiving_lib->forget_processed_op($this->current_op);
+        }
         if (! isset($data['op_status'])) {
             $data['op_status'] = isset($data['error']) ? 'error' : 'ok';
         }
@@ -850,6 +859,7 @@ class Receivings extends Secure_Controller
         }
 
         $this->receiving_lib->record_processed_op((int) $op);
+        $this->current_op = (int) $op;
 
         return 'new';
     }

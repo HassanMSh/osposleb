@@ -174,6 +174,9 @@ if (!lock) {
       if (input.type === 'keyDown' && !input.isAutoRepeat) void print(contents, 'other').catch(() => {});
     });
 
+    // Ctrl with the mouse wheel.
+    contents.on('zoom-changed', (event, direction) => changeZoom(contents, direction === 'in' ? 0.1 : -0.1));
+
     contents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (contents === mainWindow?.webContents && isMainFrame && errorCode !== -3) {
         void showWaitingAndRetry();

@@ -130,6 +130,12 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
         $this->persistPostedSupplierSelection();
 
         $currency = $this->request->getPost('currency');
@@ -180,6 +186,12 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
         $this->persistPostedSupplierSelection();
 
         if (is_string($this->request->getPost('comment'))) {
@@ -213,6 +225,9 @@ class Receivings extends Secure_Controller
     public function postSetComment(): void
     {
         $this->receiving_lib->set_comment($this->postedText('comment'));
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -223,6 +238,9 @@ class Receivings extends Secure_Controller
     public function postSetPrintAfterSale(): void
     {
         $this->receiving_lib->set_print_after_sale($this->request->getPost('recv_print_after_sale') != null);
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -233,6 +251,9 @@ class Receivings extends Secure_Controller
     public function postSetReference(): void
     {
         $this->receiving_lib->set_reference($this->postedText('recv_reference'));
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -247,6 +268,9 @@ class Receivings extends Secure_Controller
         }
 
         $this->persistPostedSupplierSelection();
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -257,6 +281,12 @@ class Receivings extends Secure_Controller
     public function postAdd(): void
     {
         if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
             return;
         }
 
@@ -305,6 +335,23 @@ class Receivings extends Secure_Controller
     {
         if (! $this->hasReceivingLocationAccess()) {
             return;
+        }
+
+        if ($this->beginBackgroundMutation('edit') === 'stale') {
+            $this->_reload(['op_status' => 'stale']);
+
+            return;
+        }
+
+        $posted_item_id = $this->request->getPost('item_id');
+        if ($posted_item_id !== null) {
+            $cart         = $this->receiving_lib->get_cart();
+            $current_item = $cart[$item_id]['item_id'] ?? null;
+            if ((string) $posted_item_id !== (string) $current_item) {
+                $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
+                return;
+            }
         }
 
         $data                   = [];
@@ -470,6 +517,23 @@ class Receivings extends Secure_Controller
     {
         if (! $this->hasReceivingLocationAccess()) {
             return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent', true) === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $requested_item_id = $this->request->getGet('item_id');
+        if ($requested_item_id !== null) {
+            $cart         = $this->receiving_lib->get_cart();
+            $current_item = $cart[$item_number]['item_id'] ?? null;
+            if ((string) $requested_item_id !== (string) $current_item) {
+                $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
+                return;
+            }
         }
 
         $this->receiving_lib->delete_item($item_number);
@@ -688,6 +752,9 @@ class Receivings extends Secure_Controller
      */
     private function _reload(array $data = []): void    // TODO: Hungarian notation
     {
+        if (! isset($data['op_status'])) {
+            $data['op_status'] = isset($data['error']) ? 'error' : 'ok';
+        }
         $data['cart']                 = $this->receiving_lib->get_cart();
         $data['modes']                = ['receive' => lang('Receivings.receiving'), 'return' => lang('Receivings.return')];
         $data['mode']                 = $this->receiving_lib->get_mode();
@@ -715,8 +782,41 @@ class Receivings extends Secure_Controller
         $data['payment_options']      = $this->receiving->get_payment_options();
 
         $data['print_after_sale'] = $this->receiving_lib->is_print_after_sale();
+        $data['last_op']          = $this->receiving_lib->highest_processed_op();
 
-        echo view('receivings/receiving', $data);
+        echo $this->request->isAJAX()
+            ? view('receivings/register_content', $data)
+            : view('receivings/receiving', $data);
+    }
+
+    /**
+     * Records a background operation, or reports a duplicate or stale edit.
+     */
+    private function beginBackgroundMutation(string $kind, bool $allowGet = false): string
+    {
+        $raw_op = $allowGet ? $this->request->getGet('op') : $this->request->getPost('op');
+        $op     = is_string($raw_op) || is_int($raw_op) ? filter_var($raw_op, FILTER_VALIDATE_INT) : false;
+        if ($op === false || $op === null || $op < 1) {
+            return 'none';
+        }
+
+        if ($kind === 'edit') {
+            if ($op <= $this->receiving_lib->highest_processed_op()) {
+                return 'stale';
+            }
+
+            $this->receiving_lib->record_processed_op((int) $op);
+
+            return 'new';
+        }
+
+        if ($this->receiving_lib->has_processed_op((int) $op)) {
+            return 'duplicate';
+        }
+
+        $this->receiving_lib->record_processed_op((int) $op);
+
+        return 'new';
     }
 
     /**

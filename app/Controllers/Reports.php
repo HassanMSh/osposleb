@@ -928,7 +928,9 @@ class Reports extends Secure_Controller
 
         foreach ($report_data as $row) {
             $labels[] = $row['percent'];
-            $series[] = ['meta' => $row['percent'] . ' ' . round($row['total'] / $summary['total'] * 100, 2) . '%', 'value' => $row['total']];
+            // A sale and its full return leave a total of zero, which has no shares.
+            $share    = (float) $summary['total'] === 0.0 ? 0 : round($row['total'] / $summary['total'] * 100, 2);
+            $series[] = ['meta' => $row['percent'] . ' ' . $share . '%', 'value' => $row['total']];
         }
 
         $data = [

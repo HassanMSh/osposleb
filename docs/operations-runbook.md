@@ -66,6 +66,8 @@ The "Total (LBP)" cell stays blank for a day that includes a sale completed befo
 
 The Detailed Transactions report also has a "Total (LBP)" column with each sale's saved total, blank for older sales, and a footer that follows the same rule.
 
+The Taxes and Sales Taxes reports follow the chosen sale type and stock location. When a receipt has items from several locations, Sales Taxes shows each location its own part, and the parts add up to the TVA on the receipt. In Taxes, Returns is the combined figure minus Sales, so it can be 1 cent away from the TVA on the return receipts.
+
 Held sales, quotes, and work orders save no LBP total until they are completed.
 
 A reprinted or emailed receipt shows the saved LBP total and the rate used at the sale, not today's rate; receipts of older sales still use the current rate.

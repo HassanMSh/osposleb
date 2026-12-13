@@ -43,6 +43,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'currency_decimals'   => '2',
             'currency_symbol'     => '$',
             'lbp_exchange_rate'   => '90000',
+            'language_code'       => 'en',
             'number_locale'       => 'en_US',
             'quantity_decimals'   => '0',
             'thousands_separator' => '1',
@@ -143,6 +144,32 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
+     * Prints one dollar price hint for editable, read-only, and linked-return lines.
+     */
+    public function testTillPrintsOneDollarPriceHintForEveryLineKind(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $cases = [
+                'editable line'  => [false, true],
+                'read-only line' => [false, false],
+                'linked return'  => [true, true],
+            ];
+
+            foreach ($cases as $label => [$linkedReturn, $changePrice]) {
+                $html      = $this->renderRegisterWithPriceLine($linkedReturn, $changePrice);
+                $priceHint = '<small class="text-muted" dir="ltr">' . to_currency('1.23') . '</small>';
+                $this->assertSame(1, substr_count($html, $priceHint), $label);
+            }
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
+    /**
      * Names the two register price fields that post the same LBP value to the edit endpoint.
      */
     public static function priceInputVisibilityProvider(): array
@@ -151,6 +178,106 @@ final class TillEditItemTest extends CIUnitTestCase
             'visible price input' => [false],
             'hidden price input'  => [true],
         ];
+    }
+
+    /**
+     * Renders a minimal shop register line with one of the price-cell permission/return states.
+     */
+    private function renderRegisterWithPriceLine(bool $linkedReturn, bool $changePrice): string
+    {
+        $cart = [1 => [
+            'line'                  => 1,
+            'item_id'               => 7,
+            'item_number'           => '111',
+            'name'                  => 'Test item',
+            'item_type'             => ITEM,
+            'stock_type'            => HAS_STOCK,
+            'stock_name'            => 'stock',
+            'in_stock'              => '10',
+            'is_serialized'         => false,
+            'allow_alt_description' => 0,
+            'attribute_values'      => '',
+            'attribute_dtvalues'    => '',
+            'description'           => '',
+            'serialnumber'          => '',
+            'category'              => 'General',
+            'item_location'         => 1,
+            'price'                 => '1.23',
+            'quantity'              => $linkedReturn ? '-2' : '2',
+            'total'                 => $linkedReturn ? '-2.46' : '2.46',
+            'discount'              => '0',
+            'discount_type'         => PERCENT,
+            'discounted_total'      => $linkedReturn ? '-2.46' : '2.46',
+            'offer_id'              => null,
+            'offer_price'           => null,
+            'offer_quantity'        => null,
+            'return_sale_id'        => $linkedReturn ? 12 : null,
+        ]];
+        $lbpTotals = get_lbp_cart_totals($cart, [], '90000');
+        $settings  = [
+            'company'                    => 'Test Shop',
+            'currency_decimals'          => 2,
+            'currency_symbol'            => '$',
+            'dateformat'                 => 'Y-m-d',
+            'dinner_table_enable'        => false,
+            'invoice_enable'             => false,
+            'lbp_exchange_rate'          => '90000',
+            'notify_horizontal_position' => 'right',
+            'notify_vertical_position'   => 'top',
+            'number_locale'              => 'en_US',
+            'quantity_decimals'          => 0,
+            'thousands_separator'        => '1',
+            'theme'                      => 'flatly',
+            'timeformat'                 => 'H:i:s',
+            'till_layout'                => 'shop',
+        ];
+
+        return view('sales/register', [
+            'user_info'                      => (object) ['person_id' => 1, 'first_name' => 'Test', 'last_name' => 'User'],
+            'allowed_modules'                => [],
+            'controller_name'                => 'sales',
+            'modes'                          => ['sale' => 'Sale'],
+            'mode'                           => 'sale',
+            'empty_tables'                   => [],
+            'selected_table'                 => '',
+            'stock_locations'                => [],
+            'stock_location'                 => '',
+            'cart'                           => $cart,
+            'restaurant_menu_items'          => [],
+            'items_module_allowed'           => true,
+            'change_price'                   => $changePrice,
+            'give_discount'                  => false,
+            'item_count'                     => 2,
+            'total_units'                    => 2,
+            'subtotal'                       => 2.46,
+            'taxes'                          => [],
+            'lbp_totals'                     => $lbpTotals,
+            'lbp_total'                      => $lbpTotals['total'],
+            'lbp_amount_due'                 => $lbpTotals['total'],
+            'total'                          => $linkedReturn ? -2.46 : 2.46,
+            'payments_total'                 => 0,
+            'amount_due'                     => $linkedReturn ? -2.46 : 2.46,
+            'payments_cover_total'           => false,
+            'pos_mode'                       => true,
+            'payments'                       => [],
+            'mode_label'                     => 'Sale',
+            'sale_discount_value'            => null,
+            'sale_discount_type'             => null,
+            'sale_discount_share_total'      => '0.00',
+            'sale_discount_dollar_total'     => '0.00',
+            'sale_discount_lbp_reduction'    => 0,
+            'sale_discount_before_total'     => '0.00',
+            'sale_discount_before_lbp_total' => 0,
+            'comment'                        => '',
+            'print_after_sale'               => false,
+            'invoice_number'                 => '',
+            'cash_mode'                      => 0,
+            'non_cash_total'                 => 0,
+            'cash_amount_due'                => $linkedReturn ? -2.46 : 2.46,
+            'quick_category_items'           => [],
+            'restaurant_target_line'         => null,
+            'config'                         => $settings,
+        ]);
     }
 
     /**

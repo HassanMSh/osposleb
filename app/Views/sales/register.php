@@ -232,14 +232,12 @@ if ($restaurant_till) {
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['offer_price']) . '</small>';
                                 } elseif (empty($item['return_sale_id']) && $items_module_allowed && $change_price) {
                                     echo form_input(['name' => 'price', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
+                                    echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                 } else {
                                     echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                     echo form_input(['type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'form' => "cart_{$line}"]);
                                 }
-                    if (! $offer_line && $items_module_allowed && $change_price) {
-                        echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
-                    }
                     // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
                     if ($customer_paid_unit_differs && ! $restaurant_till) {
                         echo '<div class="small text-muted">' . esc(lang('Sales.customer_paid_unit')) . ': <span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . '</span></div>';
@@ -281,7 +279,7 @@ if ($restaurant_till) {
                             </td>
 
                             <td>
-                                <a href="javascript:document.getElementById('<?= "cart_{$line}" ?>').submit();" title="<?= lang(ucfirst($controller_name) . '.update') ?>">
+                                <a href="#" class="cart-line-refresh" data-cart-form="<?= esc("cart_{$line}", 'attr') ?>" title="<?= lang(ucfirst($controller_name) . '.update') ?>">
                                     <span class="glyphicon glyphicon-refresh"></span>
                                 </a>
                             </td>
@@ -666,6 +664,8 @@ if ($restaurant_till) {
                 return false;
             }
 
+            const preservedValues = capturePendingRegisterValues();
+
             const changeHelperAmount = $('#change_helper_amount').val();
             const changeHelperCurrency = $('#change_helper_currency').val();
 
@@ -675,6 +675,7 @@ if ($restaurant_till) {
             $('#register_wrapper').replaceWith($register);
             $('#register_wrapper .selectpicker').selectpicker();
             $('#overall_sale').replaceWith($sale);
+            restorePendingRegisterValues(preservedValues);
             changeHelperTotal = responseTotal;
             changeHelperPoundsTotal = responsePoundsTotal;
             if (changeHelperAmount !== undefined) {
@@ -683,7 +684,10 @@ if ($restaurant_till) {
             }
 
             bindRegisterHandlers();
-            $('#item').val(scanBuffer).focus();
+            $('#item').val(scanBuffer);
+            if (!preservedValues.wholeSale || !preservedValues.wholeSale.hadFocus) {
+                $('#item').focus();
+            }
 
             return true;
         };
@@ -705,7 +709,20 @@ if ($restaurant_till) {
                 }
 
                 pendingItemScans.push(itemValue);
+                const dirtyForm = unsavedForm();
+                if (dirtyForm) {
+                    saveLine(dirtyForm, false);
+                }
                 $('#item').val('');
+
+                return;
+            }
+
+            const dirtyForm = unsavedForm();
+            if (dirtyForm) {
+                pendingItemScans.push(itemValue);
+                $('#item').val(scanBuffer);
+                saveLine(dirtyForm, false);
 
                 return;
             }
@@ -731,65 +748,13 @@ if ($restaurant_till) {
                         return;
                     }
 
-                    addItemInFlight = false;
-                    if (pendingItemScans.length > 0) {
-                        const nextScan = pendingItemScans.shift();
-                        const nextScanBuffer = $('#item').val();
-                        submitItemScan(nextScan, nextScanBuffer);
-                    } else {
-                        $('#item').focus();
-                    }
+                    continueAfterRegisterRequest();
                 }
             });
         };<?= $restaurant_till ? '' : view('sales/quick_categories_script') ?>
 
-        let f12ShortcutTriggered = false;
-
         const f12ShortcutEnabled = <?= $pos_mode ? 'true' : 'false' ?>;
-
-        /**
-         * F12 stops Chrome DevTools opening and, in sale or return mode, clicks the Complete button that is shown (the one-step Complete while cash is still due).
-         * It does nothing when the cart is empty (neither button is rendered), while a scan is still being added or typed,
-         * or while a Bootstrap modal is open. The restaurant change-helper panel stays open while F12 completes the sale. If a cart field holds an unsaved edit, it saves that edit instead and the next F12 continues.
-         * It clicks at most once per page load so a double press cannot send two requests.
-         */
-        const handleF12Shortcut = function(event) {
-            if (event.key !== 'F12' && event.keyCode !== 123) {
-                return;
-            }
-
-            event.preventDefault();
-
-            if ($(document.activeElement).is('[data-whole-sale-discount-field]')) {
-                return;
-            }
-
-            if (!f12ShortcutEnabled || f12ShortcutTriggered || addItemInFlight || pendingItemScans.length > 0 || registerRecoveryInProgress) {
-                return;
-            }
-
-            if ($('.modal:visible').length > 0 || String($('#item').val() || '').trim() !== '') {
-                return;
-            }
-
-            const activeField = document.activeElement;
-            if ($(activeField).is('#cart_contents input, #cart_contents textarea') && activeField.value !== activeField.defaultValue) {
-                f12ShortcutTriggered = true;
-                $(activeField).trigger('change');
-
-                return;
-            }
-
-            const targetButton = document.getElementById('finish_sale_button') || document.getElementById('complete_sale_button');
-            if (!targetButton) {
-                return;
-            }
-
-            f12ShortcutTriggered = true;
-            targetButton.click();
-        };
-
-        document.addEventListener('keydown', handleF12Shortcut);
+        <?= view('sales/cart_line_save_script', ['restaurant_till' => $restaurant_till]) ?>
 
         /**
          * Rebinds controls after an AJAX response replaces the register fragments.
@@ -1023,27 +988,6 @@ if ($restaurant_till) {
                 }
             });
 
-            $('#cart_contents input').off('keypress.register').on('keypress.register', function(event) {
-                if (event.which == 13) {
-                    $(this).parents('tr').prevAll('form:first').submit();
-                }
-            });
-
-            $('#finish_sale_button').off('keypress.register').on('keypress.register', function(event) {
-                if (event.which == 13) {
-                    event.preventDefault();
-                    $(this).trigger('click');
-
-                    return false;
-                }
-            });
-
-            $('[name="price"],[name="quantity"],[name="description"],[name="serialnumber"],[name="discounted_total"]')
-                .off('change.register')
-                .on('change.register', function() {
-                    $(this).parents('tr').prevAll('form:first').submit();
-                });
-
             $('#change_helper_amount, #change_helper_currency')
                 .off('input.register change.register')
                 .on('input.register change.register', updateChangeHelper);
@@ -1069,6 +1013,7 @@ if ($restaurant_till) {
         };
 
         showRecoveryNotice();
+        showCartLineSuccessNotice();
         bindRegisterHandlers();
         $('#item').focus();
     });
@@ -1153,20 +1098,20 @@ if ($restaurant_till) {
                 $("#item").select();
                 break;
             case 51: // Alt + 3 Suspend Current Sale
-                $("#suspend_sale_button").click();
+                document.getElementById('suspend_sale_button')?.click();
                 break;
             case 52: // Alt + 4 Check Suspended
-                $("#show_suspended_sales_button").click();
+                document.getElementById('show_suspended_sales_button')?.click();
                 break;
             case 53: // Alt + 5 Edit Amount Tendered Value
                 $("#amount_tendered").focus();
                 $("#amount_tendered").select();
                 break;
             case 54: // Alt + 6 Complete payment or sale
-                $("#complete_sale_button").length ? $("#complete_sale_button").click() : $("#finish_sale_button").click();
+                (document.getElementById('complete_sale_button') || document.getElementById('finish_sale_button'))?.click();
                 break;
             case 56: // Alt + 8 Finish Invoice without payment
-                $("#finish_invoice_button").click();
+                document.getElementById('finish_invoice_button')?.click();
                 break;
         }
 

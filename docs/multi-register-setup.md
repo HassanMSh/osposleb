@@ -164,7 +164,7 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 | Certificate warning on one PC | Do not continue past it. Check the date and time on that PC, the address you typed, then repeat steps 2 to 5 of section 3. |
 | Certificate warning on every PC | The server's IP and certificate may not match. See "The server's IP changed". |
 | The Till app stays on "Waiting for the shop" | Open the same address in Chrome on that PC. Chrome shows whether it is the network or the certificate. |
-| `./shop start` on Windows warns that HTTPS did not answer, but the other PCs open the shop | The certificate may have the old name. See "A certificate made before 2026-12-14". |
+| `./shop start` on Windows warns that HTTPS did not answer, but the other PCs open the shop | The certificate may have the old name. See "A certificate with the old name". |
 | `./shop start` asks for `./shop certificate` | The certificate is missing or is for another IP. Run `./shop certificate`, then `./shop start`. |
 | `./shop certificate` refuses because a key is missing | It never replaces a key by itself. If the folder cannot be put back, move `C:\OSPOS\Client\https` aside and run it again. Every PC must then trust the new certificate. |
 
@@ -175,9 +175,9 @@ Give the server its old IP back if you can. Then nothing else changes. To keep t
 1. Set the new IP in `OSPOS_NETWORK_IP` and run `./shop certificate`, then `./shop start`.
 2. On each PC, change the shop address in the Till app or shortcut. Do not install a certificate again; the PCs already trust the shop.
 
-### A certificate made before 2026-12-14
+### A certificate with the old name
 
-Windows refuses the name in these certificates, so `./shop start` wrongly warns that HTTPS did not answer. Stop sales, then run this on the server:
+Certificates made by the first version of this feature have a name that Windows refuses, so `./shop start` wrongly warns that HTTPS did not answer. Stop sales, then run this on the server:
 
 ```bash
 ./shop update

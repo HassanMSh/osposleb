@@ -304,9 +304,6 @@
                         lineKeys[lineKey(queue[i].line, queue[i].itemId)] = true;
                     }
                 }
-                if (queue[0].type === 'add') {
-                    failedScans[queue[0].item] = { job: queue[0], noAnswer: true };
-                }
             }
 
             var count = 0;
@@ -327,8 +324,10 @@
                 }
                 $warning.show();
             } else if (Object.keys(failedSmall).length > 0 || Object.keys(failedScans).length > 0) {
-                $warning.text(message('notSaved'));
-                if (Object.keys(failedSmall).length > 0) {
+                $warning.text(message(stopped ? 'noAnswer' : 'notSaved'));
+                if (stopped) {
+                    addRetryButton($warning, { kind: 'queue' });
+                } else if (Object.keys(failedSmall).length > 0) {
                     addRetryButton($warning, { kind: 'small', key: Object.keys(failedSmall)[0] });
                 } else {
                     addRetryButton($warning, { kind: 'scan', key: Object.keys(failedScans)[0] });
@@ -344,6 +343,9 @@
         };
 
         var renderLineFailures = function() {
+            if (stopped && queue.length && queue[0].type === 'add') {
+                failedScans[queue[0].item] = { job: queue[0], noAnswer: true };
+            }
             $.each(failedLines, function(key, failure) {
                 var pieces = key.split(':');
                 var fields = lineFields(key);
@@ -377,13 +379,19 @@
             }
 
             var $scanNotice = $('.receiving-scan-notice');
-            $scanNotice.empty().removeClass('receiving-error');
+            $scanNotice.empty();
             $.each(failedScans, function(code, failure) {
                 var text = failure.noAnswer ? message('noAnswer') : message('notSaved') + ': ' + (failure.reason || message('notFound'));
-                $scanNotice.text(text + ' ' + code);
-                $scanNotice.addClass('receiving-error');
-                addRetryButton($scanNotice, { kind: 'scan', key: code });
-                return false;
+                var $failure = $('<div class="receiving-error"></div>').text(text + ' ' + code);
+                addRetryButton($failure, { kind: 'scan', key: code });
+                // A scan without an answer may have been saved, so only a refused one can be removed.
+                if (!failure.noAnswer) {
+                    $('<button type="button" class="btn btn-link btn-xs receiving-scan-remove"></button>')
+                        .text(message('remove'))
+                        .attr({ 'data-scan': code, 'aria-label': message('remove') + ' ' + code })
+                        .appendTo($failure);
+                }
+                $scanNotice.append($failure);
             });
 
             var $finishError = $('.receiving-finish-error');
@@ -856,7 +864,8 @@
                 }
             });
             if (result) {
-                $('.receiving-scan-notice').removeClass('receiving-error').text(result.label + ': ' + result.name);
+                // Scans that failed stay listed below the result.
+                $('.receiving-scan-notice').prepend($('<div></div>').text(result.label + ': ' + result.name));
             }
         };
 
@@ -1799,11 +1808,18 @@
             if (stopped) {
                 if (queue.length && queue[0].type === 'edit') {
                     queue[0].op = null;
+                } else if (queue.length && queue[0].type === 'add') {
+                    // It is being sent again. A second press must not add it twice.
+                    delete failedScans[queue[0].item];
+                    $('#item').focus();
                 }
                 stopped = false;
-                renderLineFailures();
-                runQueue();
-                return;
+                // A refused scan picked here is sent too, after the saves that were waiting.
+                if (kind !== 'scan' || !failedScans[key]) {
+                    renderLineFailures();
+                    runQueue();
+                    return;
+                }
             }
             if (kind === 'line' && failedLines[key]) {
                 var pieces = key.split(':');
@@ -1829,6 +1845,18 @@
             }
             renderLineFailures();
             runQueue();
+            if (kind === 'scan') {
+                $('#item').focus();
+            }
+        });
+
+        $(document).off('click.receivingscanremove').on('click.receivingscanremove', '.receiving-scan-remove', function() {
+            var code = this.getAttribute('data-scan');
+            if (failedScans[code] && !failedScans[code].noAnswer) {
+                delete failedScans[code];
+                renderLineFailures();
+            }
+            $('#item').focus();
         });
 
         var onFocusSelect = function() {

@@ -189,7 +189,7 @@ html[data-ospos-theme="earthy"] .receivings-page {
     display: none;
 }
 
-.receivings-page .receiving-scan-notice.receiving-error,
+.receivings-page .receiving-scan-notice .receiving-error,
 .receivings-page .receiving-line-status.receiving-error,
 .receivings-page .receiving-finish-error {
     color: var(--receiving-error);
@@ -428,7 +428,8 @@ html[data-ospos-theme="earthy"] .receivings-page {
     color: var(--receiving-error);
 }
 
-.receivings-page .receiving-retry {
+.receivings-page .receiving-retry,
+.receivings-page .receiving-scan-remove {
     color: var(--receiving-text);
     font-weight: 700;
     text-decoration: underline;
@@ -593,6 +594,11 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page .receiving-scan-input {
         height: 44px;
         font-size: 16px;
+    }
+
+    .receivings-page .receiving-scan-notice button {
+        min-height: 40px;
+        padding: 0 10px;
     }
 
     .receivings-page .receiving-table-scroll {

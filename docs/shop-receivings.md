@@ -43,19 +43,18 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 ## Record a delivery
 
 1. From Home, open Receivings (`استلام الأصناف`).
-2. Check that `Receiving Mode` (`وضع الإستلام`) is `Receive` (`إستلام`).
-3. Scan or type each product in `Find or Scan Item` (`بحث/مسح باركود صنف`).
-4. Choose USD or LBP in the `Currency` (`العملة`) list. Every new receiving starts in USD. One currency covers the whole receiving: typing prices and paying the merchant. Prices and fixed discounts are entered in that currency. A currency change converts the amount tendered and shows the other currency in small text; change due is shown in the selected currency, and the saved item price stays in dollars.
-5. Optional: choose a merchant in the list beside Currency. Choose `No merchant` when the delivery is not assigned to one. The picker shows active goods and cost merchants; it has no add button.
-6. For each line, enter the quantity and the price paid for one unit, not the price of the whole box. Quantity includes free units, and `Free` (`مجاني`) says how many of them cost nothing. Free units come off first, then the discount, then VAT is added. For a case of 12 with one case free, enter 3 in Quantity and 1 in Free.
-7. VAT is added on top of the typed price, even if the till's `Tax Included` setting is on. Receivings uses the item's VAT rates, or the default first rate when the item has none. Destination-based tax adds no VAT to a receiving.
-8. Example with LBP chosen: a pack of 24 cans for 1,440,000 LL is quantity 24 at 60,000 LL each.
-9. Optional: type the merchant's invoice number in `Reference` (`رقم المرجع`) so the delivery can be found later.
-10. Check every line against the merchant's invoice. Scans are added in order. If you press Finish or change a receiving control while scans are still being added, that action runs after the scans finish and the cart updates. If an add fails or shows a warning while an action waits, check the cart and press that action again. If the cart line changes while an edit or delete waits, choose the line again from the current cart. If a reload notice appears, scan again any item it says may be missing.
-11. To change an item's details, use its edit button. After saving, the existing line refreshes; it is not added a second time. The line's cost follows the new wholesale price only if that cost was not typed by hand. The button shows only for employees who have Items. If deliveries update the wholesale price, finishing the receiving can recalculate a wholesale price that was just edited.
-12. Press `Finish` (`إنهاء`).
-13. Stock goes up by all received units, including the free units, and the wholesale price follows the cost price rule above.
-14. A negative price, zero quantity, or free quantity above the quantity is refused.
+2. The scan box is at the top. Scan or type a product in `Find or Scan Item` (`بحث/مسح باركود صنف`), then press Enter. You can also choose a search result or double-click the box. Use `New Item` to add a product; after it saves, it is added to this receiving.
+3. The Merchant, Currency, and Reference fields are in the next panel. The merchant picker searches active goods and cost merchants; it has no add button. Choose `No merchant` when the delivery is not assigned to one. Reference (`رقم المرجع`) appears only in Receive mode.
+4. Every new receiving starts in USD. One currency covers the whole receiving: typing prices and paying the merchant. Prices and fixed discounts are entered in that currency. A currency change converts the amount tendered and shows the other currency in small text; change due is shown in the selected currency, and the saved item price stays in dollars.
+5. Open `More` to change Receiving Mode, add comments, choose Print after sale, or choose a stock source or destination when more than one location is available.
+6. For each line, enter the quantity and the `Cost per piece` (`تكلفة القطعة`) you paid for one unit, not the price of the whole box. Quantity includes free units, and `Free` (`مجاني`) says how many of them cost nothing. Free units come off first, then the discount, then VAT is added. For a case of 12 with one case free, enter 3 in Quantity and 1 in Free.
+7. A pack size other than 1 shows how many pieces the quantity represents and the pack cost. A discount, a pack size, or a description that is in use always shows on the line, even when More is closed. The Total column shows both currencies and, when set, the VAT rate and amount.
+8. VAT is added on top of the typed cost, even if the till's `Tax Included` setting is on. Receivings uses the item's VAT rates, or the default first rate when the item has none. Destination-based tax adds no VAT to a receiving. Example with LBP chosen: a pack of 24 cans for 1,440,000 LL is quantity 24 at 60,000 LL each.
+9. Changes save by themselves. Check every line against the merchant's invoice. If a change is refused, the line says `Not saved` with the reason and a `Try again` button. If the server does not answer, the line or scan says `Not saved. No answer from the server.` Use `Try again` to resume saving; new scans and changes wait in order. Totals do not include changes that are not saved.
+10. To change an item's details, open More for its line and use the edit button. After saving, the existing line refreshes; it is not added a second time. The line's cost follows the new wholesale price only if that cost was not typed by hand. The button shows only for employees who have Items. If deliveries update the wholesale price, finishing the receiving can recalculate a wholesale price that was just edited.
+11. Press `Finish` (`إنهاء`). Finish waits for saves to end. If a save failed, it stays on the page and points to the problem. Submit or clear any code left in the scan box before Finish can continue.
+12. Stock goes up by all received units, including the free units, and the wholesale price follows the cost price rule above.
+13. A negative price, zero quantity, or free quantity above the quantity is refused.
 
 ## Correct a merchant
 

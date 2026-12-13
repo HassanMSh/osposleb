@@ -25,9 +25,11 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
 {
     private const DISCOUNT_DAY = '2031-03-01';
     private const TAX_DAY      = '2031-04-01';
+    private const FILTER_DAY   = '2031-05-01';
 
     private $database;
     private ?array $fixture       = null;
+    private ?int $secondLocation  = null;
     private array $saleIds        = [];
     private array $savedSettings  = [];
     private bool $settingsChanged = false;
@@ -49,7 +51,7 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
-        foreach (['currency_decimals', 'date_or_time_format'] as $key) {
+        foreach (['currency_decimals', 'date_or_time_format', 'tax_included'] as $key) {
             $this->savedSettings[$key] = [
                 'exists' => array_key_exists($key, config(OSPOS::class)->settings),
                 'value'  => config(OSPOS::class)->settings[$key] ?? null,
@@ -68,16 +70,7 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
     {
         if ($this->database !== null) {
             $this->removeFixture();
-
-            foreach ([
-                'sales_items_taxes_temp',
-                'sales_payments_temp',
-                'sumpay_taxes_temp',
-                'sumpay_items_temp',
-                'sumpay_payments_temp',
-            ] as $table) {
-                $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
-            }
+            $this->dropReportTables();
         }
 
         if ($this->settingsChanged) {
@@ -90,10 +83,11 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
             }
         }
 
-        $this->database      = null;
-        $this->fixture       = null;
-        $this->saleIds       = [];
-        $this->savedSettings = [];
+        $this->database       = null;
+        $this->fixture        = null;
+        $this->secondLocation = null;
+        $this->saleIds        = [];
+        $this->savedSettings  = [];
         parent::tearDown();
     }
 
@@ -373,6 +367,209 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Applies every sale type and stock location to both tax reports, with hand-checked TVA for each choice.
+     */
+    public function testTaxReportsFollowSaleTypeAndLocation(): void
+    {
+        [$shop, $depot] = $this->useTwoLocations();
+
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_POS, [
+            [$shop, '1', '4.75', '11'],
+            [$depot, '1', '4.80', '11'],
+            [$shop, '1', '10.00', 'exempt'],
+            [$depot, '1', '3.00', null],
+        ]);
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_INVOICE, [[$shop, '1', '10.00', '5']]);
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_RETURN, [[$shop, '-1', '4.75', '11']]);
+        $this->saveTaxedSale(SUSPENDED, SALE_TYPE_QUOTE, [[$shop, '1', '20.00', '11']]);
+        $this->saveTaxedSale(SUSPENDED, SALE_TYPE_WORK_ORDER, [[$depot, '1', '30.00', '11']]);
+        $this->saveTaxedSale(CANCELED, SALE_TYPE_POS, [[$shop, '1', '40.00', '11']]);
+        $this->saveTaxedSale(SUSPENDED, SALE_TYPE_POS, [[$shop, '1', '50.00', '11']]);
+
+        // TVA per rate. A rate that is missing must have no row. Rate 0 is the exempt item.
+        $expected = [
+            'complete'    => ['all' => [0 => 0.0, 5 => 0.5, 11 => 0.53], $shop => [0 => 0.0, 5 => 0.5, 11 => 0.0], $depot => [11 => 0.53]],
+            'sales'       => ['all' => [0 => 0.0, 5 => 0.5, 11 => 1.05], $shop => [0 => 0.0, 5 => 0.5, 11 => 0.52], $depot => [11 => 0.53]],
+            'returns'     => ['all' => [11 => -0.52], $shop => [11 => -0.52], $depot => []],
+            'quotes'      => ['all' => [11 => 2.2], $shop => [11 => 2.2], $depot => []],
+            'work_orders' => ['all' => [11 => 3.3], $shop => [], $depot => [11 => 3.3]],
+            'canceled'    => ['all' => [11 => 4.4], $shop => [11 => 4.4], $depot => []],
+        ];
+
+        foreach ($expected as $saleType => $locations) {
+            foreach ($locations as $location => $taxes) {
+                $inputs = $this->reportInputs(self::FILTER_DAY, self::FILTER_DAY, $saleType, null, (string) $location);
+                $this->assertSame($taxes, $this->taxesByRate($inputs), "Taxes: {$saleType}, location {$location}");
+                $this->assertSame($taxes, $this->salesTaxesByRate($inputs), "Sales Taxes: {$saleType}, location {$location}");
+
+                // The footers must select the same sales as the Sales report.
+                $sales = (new Summary_sales())->getSummaryData($inputs);
+                unset($sales['lbp_total']);
+                $this->assertSame($sales, (new Summary_taxes())->getSummaryData($inputs), "Taxes footer: {$saleType}, location {$location}");
+                $this->assertSame($sales, (new Summary_sales_taxes())->getSummaryData($inputs), "Sales Taxes footer: {$saleType}, location {$location}");
+            }
+        }
+
+        // The line without TVA has its own row, in its own location only.
+        foreach ([[(string) $shop, 0], [(string) $depot, 1]] as [$location, $count]) {
+            $rows = (new Summary_taxes())->getData($this->reportInputs(self::FILTER_DAY, self::FILTER_DAY, 'sales', null, $location));
+            $this->assertCount($count, array_filter($rows, static fn (array $row): bool => $row['name'] === null));
+        }
+    }
+
+    /**
+     * Puts the missing cent in Returns, so sales and returns always add up to the unchanged combined figure.
+     */
+    public function testSalesAndReturnsAddUpToTheCombinedTaxes(): void
+    {
+        [$shop] = $this->useTwoLocations();
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_POS, [[$shop, '1', '4.95', '11']]);
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_RETURN, [[$shop, '-1', '1.35', '11']]);
+
+        $inputs = fn (string $saleType): array => $this->reportInputs(self::FILTER_DAY, self::FILTER_DAY, $saleType);
+        $this->assertSame([11 => 0.4], $this->taxesByRate($inputs('complete')));
+        $this->assertSame([11 => 0.54], $this->taxesByRate($inputs('sales')));
+        $this->assertSame([11 => -0.14], $this->taxesByRate($inputs('returns')));
+
+        $returns = (new Summary_taxes())->getData($inputs('returns'));
+        $this->assertSame([1, -1.35, -1.49], [(int) $returns[0]['count'], (float) $returns[0]['subtotal'], (float) $returns[0]['total']]);
+
+        // Each receipt is already rounded here, so this report adds up by itself.
+        $this->assertSame([11 => 0.39], $this->salesTaxesByRate($inputs('complete')));
+        $this->assertSame([11 => 0.54], $this->salesTaxesByRate($inputs('sales')));
+        $this->assertSame([11 => -0.15], $this->salesTaxesByRate($inputs('returns')));
+    }
+
+    /**
+     * Splits the saved TVA of a discounted receipt between locations, and follows exact times.
+     */
+    public function testLocationsShareTheSavedTvaOfADiscountedReceipt(): void
+    {
+        [$shop, $depot] = $this->useTwoLocations();
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_POS, [
+            [$shop, '1', '10.00', '11', '1.00'],
+            [$depot, '1', '5.00', '11', '0.50'],
+        ], '08:00:00');
+        $this->saveTaxedSale(COMPLETED, SALE_TYPE_RETURN, [
+            [$shop, '-1', '10.00', '11', '-1.00'],
+            [$depot, '-1', '5.00', '11', '-0.50'],
+        ], '08:30:00');
+
+        config(OSPOS::class)->settings['date_or_time_format'] = 1;
+        $start                                                = rawurlencode(self::FILTER_DAY . ' 08:00:00');
+        $early                                                = rawurlencode(self::FILTER_DAY . ' 08:10:00');
+        $late                                                 = rawurlencode(self::FILTER_DAY . ' 08:30:00');
+
+        foreach (['all' => 1.49, $shop => 0.99, $depot => 0.5] as $location => $tax) {
+            $location = (string) $location;
+
+            foreach (['taxesByRate', 'salesTaxesByRate'] as $report) {
+                $this->assertSame([11 => $tax], $this->{$report}($this->reportInputs($start, $early, 'sales', null, $location)));
+                $this->assertSame([], $this->{$report}($this->reportInputs($start, $early, 'returns', null, $location)));
+                $this->assertSame([11 => -$tax], $this->{$report}($this->reportInputs($start, $late, 'returns', null, $location)));
+                $this->assertSame([11 => 0.0], $this->{$report}($this->reportInputs($start, $late, 'complete', null, $location)));
+            }
+        }
+    }
+
+    /**
+     * Returns the TVA per rate of the Taxes report, without the row for lines that have no TVA.
+     *
+     * @return array<int, float>
+     */
+    private function taxesByRate(array $inputs): array
+    {
+        $taxes = [];
+
+        foreach ((new Summary_taxes())->getData($inputs) as $row) {
+            if ($row['name'] !== null) {
+                $taxes[(int) $row['percent']] = (float) $row['tax'];
+            }
+        }
+        ksort($taxes);
+
+        return $taxes;
+    }
+
+    /**
+     * Returns the TVA per rate of the Sales Taxes report.
+     *
+     * @return array<int, float>
+     */
+    private function salesTaxesByRate(array $inputs): array
+    {
+        $taxes = [];
+
+        foreach ((new Summary_sales_taxes())->getData($inputs) as $row) {
+            $taxes[(int) $row['tax_rate']] = (float) $row['tax'];
+        }
+        ksort($taxes);
+
+        return $taxes;
+    }
+
+    /**
+     * Adds a second stock location and uses prices without TVA.
+     *
+     * @return array{0: int, 1: int} Location IDs in the order the reports share a receipt's TVA.
+     */
+    private function useTwoLocations(): array
+    {
+        config(OSPOS::class)->settings['tax_included'] = false;
+        $this->database->table('stock_locations')->insert(['location_name' => 'Tax report fixture', 'deleted' => 0]);
+        $this->secondLocation = (int) $this->database->insertID();
+
+        return [$this->getFixture()['location_id'], $this->secondLocation];
+    }
+
+    /**
+     * Saves a sale on the filter day with the TVA rows the till would save.
+     *
+     * @param list<array{0: int, 1: string, 2: string, 3: string|null, 4?: string}> $lines Location, quantity, price, rate and whole-sale discount share.
+     */
+    private function saveTaxedSale(int $status, int $saleType, array $lines, string $time = '12:00:00'): void
+    {
+        $saleLines  = [];
+        $itemTaxes  = [];
+        $salesTaxes = [];
+
+        foreach ($lines as $index => $line) {
+            [$location, $quantity, $price, $rate] = $line;
+            $share                                = $line[4] ?? '0.00';
+            $saleLines[]                          = ['location_id' => $location] + $this->line($quantity, $price, '0.00', PERCENT, $share);
+
+            // Holding a sale saves no TVA rows.
+            if ($rate === null || ($status === SUSPENDED && $saleType === SALE_TYPE_POS)) {
+                continue;
+            }
+
+            $name              = $rate === 'exempt' ? 'exempt' : 'TVA';
+            $percent           = $rate === 'exempt' ? '0' : $rate;
+            $tax               = bcdiv(bcmul(bcsub(bcmul($quantity, $price, 4), $share, 4), $percent, 4), '100', 4);
+            $itemTaxes[]       = $this->itemTaxRow($index + 1, $name, $percent, $tax);
+            $salesTaxes[$rate] = $this->taxRow($name, bcadd($salesTaxes[$rate]['sale_tax_amount'] ?? '0', $tax, 4), $percent);
+        }
+
+        foreach ($salesTaxes as &$salesTax) {
+            $salesTax['sale_tax_amount'] = (string) round((float) $salesTax['sale_tax_amount'], 2);
+        }
+        unset($salesTax);
+
+        $saleId = $this->saveSale($status, $saleType, $saleLines, array_values($salesTaxes), null, null, $itemTaxes);
+        $this->moveSaleToTime($saleId, self::FILTER_DAY . ' ' . $time);
+    }
+
+    /**
+     * Drops the temporary tables the reports keep for the length of a request.
+     */
+    private function dropReportTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
+        }
+    }
+
+    /**
      * Builds one report line with the requested price and discount.
      *
      * @return array<string, mixed>
@@ -414,7 +611,7 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
                 'sale_discount_share' => $line['sale_discount_share'] ?? '0.00',
                 'cost_price'          => $line['cost_price'] ?? '0.50',
                 'price'               => $line['price'],
-                'item_location'       => $fixture['location_id'],
+                'item_location'       => $line['location_id'] ?? $fixture['location_id'],
                 'print_option'        => PRINT_YES,
             ];
         }
@@ -507,13 +704,13 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
      *
      * @return array<string, mixed>
      */
-    private function reportInputs(string $startDate, string $endDate, string $saleType, ?int $discountType = null): array
+    private function reportInputs(string $startDate, string $endDate, string $saleType, ?int $discountType = null, string $location = 'all'): array
     {
         $inputs = [
             'start_date'  => $startDate,
             'end_date'    => $endDate,
             'sale_type'   => $saleType,
-            'location_id' => 'all',
+            'location_id' => $location,
         ];
 
         if ($discountType !== null) {
@@ -600,6 +797,10 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
             $this->database->table('item_quantities')->where('item_id', $itemId)->delete();
             $this->database->table('items_taxes')->where('item_id', $itemId)->delete();
             $this->database->table('items')->where('item_id', $itemId)->delete();
+        }
+
+        if ($this->secondLocation !== null) {
+            $this->database->table('stock_locations')->where('location_id', $this->secondLocation)->delete();
         }
     }
 }

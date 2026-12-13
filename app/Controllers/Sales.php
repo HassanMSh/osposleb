@@ -24,6 +24,7 @@ use App\Models\Tokens\Token_customer;
 use App\Models\Tokens\Token_invoice_count;
 use App\Models\Tokens\Token_invoice_sequence;
 use CodeIgniter\Exceptions\PageNotFoundException;
+use CodeIgniter\HTTP\ResponseInterface;
 use Config\OSPOS;
 use Config\Services;
 use ReflectionException;
@@ -123,12 +124,103 @@ class Sales extends Secure_Controller
 
     public function getSearch(): void
     {
-        $search = $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $limit  = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
-        $offset = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $sort   = $this->sanitizeSortColumn(sales_headers(), $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS), 'sale_id');
-        $order  = $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $query           = $this->getSalesSearchParameters();
+        $sales           = $this->sale->search($query['search'], $query['filters'], $limit, $offset, $query['sort'], $query['order']);
+        $total_rows      = $this->sale->get_found_rows($query['search'], $query['filters']);
+        $payments        = $this->sale->get_payments_summary($query['search'], $query['filters']);
+        $payment_summary = get_sales_manage_payments_summary($payments);
 
+        $data_rows = [];
+
+        foreach ($sales->getResult() as $sale) {
+            $data_rows[] = get_sale_data_row($sale);
+        }
+
+        if ($total_rows > 0) {
+            $data_rows[] = get_sale_data_last_row($sales);
+        }
+
+        echo json_encode(['total' => $total_rows, 'rows' => $data_rows, 'payment_summary' => $payment_summary]);
+    }
+
+    /**
+     * Prints every sale matching the Daily Sales table's current search and filters.
+     */
+    public function getPrintDaily(): ResponseInterface
+    {
+        if (! $this->employee->has_grant('reports_sales', (int) $this->session->get('person_id'))) {
+            return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
+
+        $query = $this->getSalesSearchParameters();
+        $sales = $this->sale->search($query['search'], $query['filters'], 0, 0, $query['sort'], $query['order'])->getResult();
+        $ids   = array_map(static fn (object $sale): int => (int) $sale->sale_id, $sales);
+
+        $employeeInfo = $this->employee->get_info((int) $this->session->get('person_id'));
+        $startDate    = strtotime(rawurldecode((string) $query['filters']['start_date']));
+        $endDate      = strtotime(rawurldecode((string) $query['filters']['end_date']));
+        $data         = $this->global_view_data;
+
+        $data['rows']       = $sales;
+        $data['print_data'] = $this->getDailySalesPrintTotals($sales, $ids, $query['filters']);
+        $data['date_range'] = [
+            'start' => date($this->config['dateformat'], $startDate),
+            'end'   => date($this->config['dateformat'], $endDate),
+        ];
+        $data['show_sale_date'] = date('Y-m-d', $startDate) !== date('Y-m-d', $endDate);
+        $data['printed_at']     = date($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['printed_by']     = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+
+        return $this->response->setBody($this->renderDailySalesSlip($data));
+    }
+
+    /**
+     * Prints selected completed customer receipts in the order supplied by the table.
+     */
+    public function getPrintReceipts(string $ids = ''): ResponseInterface
+    {
+        if (! $this->employee->has_grant('reports_sales', (int) $this->session->get('person_id'))) {
+            return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
+
+        if ($ids === '' || preg_match('/\A[1-9][0-9]*(?::[1-9][0-9]*)*\z/', $ids) !== 1) {
+            throw PageNotFoundException::forPageNotFound(lang('Sales.no_sales_to_display'));
+        }
+
+        $saleIds = array_map('intval', explode(':', $ids));
+        if (count(array_unique($saleIds)) !== count($saleIds) || ! $this->areCompletedSales($saleIds)) {
+            throw PageNotFoundException::forPageNotFound(lang('Sales.no_sales_to_display'));
+        }
+
+        // _load_sale_data mutates the session through both Sale_lib instances used by Sales and Tax_lib.
+        $sessionData = $_SESSION ?? [];
+        $receipts    = [];
+
+        try {
+            foreach ($saleIds as $saleId) {
+                $receipts[] = $this->renderCustomerReceiptForPrint($saleId);
+            }
+        } finally {
+            $_SESSION = $sessionData;
+        }
+
+        $data = $this->global_view_data;
+
+        $data['receipts'] = $receipts;
+
+        return $this->response->setBody($this->renderReceiptBatch($data));
+    }
+
+    /**
+     * Builds the shared search, filter, and order values used by Daily Sales table actions.
+     *
+     * @return array{search: string, filters: array, sort: string, order: string}
+     */
+    private function getSalesSearchParameters(): array
+    {
+        $search  = (string) $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $filters = [
             'sale_type'         => 'all',
             'location_id'       => 'all',
@@ -143,26 +235,211 @@ class Sales extends Secure_Controller
             'is_valid_receipt'  => $this->sale->is_valid_receipt($search),
         ];
 
-        // Check if any filter is set in the multiselect dropdown
-        $request_filters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
-        $filters         = array_merge($filters, $request_filters);
+        $requestFilters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
+        $filters        = array_merge($filters, $requestFilters);
 
-        $sales           = $this->sale->search($search, $filters, $limit, $offset, $sort, $order);
-        $total_rows      = $this->sale->get_found_rows($search, $filters);
-        $payments        = $this->sale->get_payments_summary($search, $filters);
-        $payment_summary = get_sales_manage_payments_summary($payments);
+        return [
+            'search'  => $search,
+            'filters' => $filters,
+            'sort'    => $this->sanitizeSortColumn(sales_headers(), $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS), 'sale_id'),
+            'order'   => $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+        ];
+    }
 
-        $data_rows = [];
-
-        foreach ($sales->getResult() as $sale) {
-            $data_rows[] = get_sale_data_row($sale);
+    /**
+     * Totals all matching sales without deriving pound amounts from the current exchange rate.
+     *
+     * @param array<int, object>   $sales   Matching rows in the table's sort order.
+     * @param array<int, int>      $saleIds Identifiers in the same order as the matching rows.
+     * @param array<string, mixed> $filters Screen filters used for the matching rows.
+     *
+     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     */
+    protected function getDailySalesPrintTotals(array $sales, array $saleIds, array $filters): array
+    {
+        if ($saleIds === []) {
+            return $this->summarizeDailySalesPrintRows($sales, [], [], [], $filters);
         }
 
-        if ($total_rows > 0) {
-            $data_rows[] = get_sale_data_last_row($sales);
+        $metadataRows = db_connect()->table('sales')
+            ->select('sale_id, sale_type, lbp_total')
+            ->whereIn('sale_id', $saleIds)
+            ->get()
+            ->getResultArray();
+        $paymentRows = db_connect()->table('sales_payments')
+            ->select('sale_id, payment_type, SUM(payment_amount - cash_refund) AS payment_amount')
+            ->whereIn('sale_id', $saleIds)
+            ->groupBy(['sale_id', 'payment_type'])
+            ->orderBy('sale_id', 'asc')
+            ->get()
+            ->getResultArray();
+
+        return $this->summarizeDailySalesPrintRows($sales, $saleIds, $metadataRows, $paymentRows, $filters);
+    }
+
+    /**
+     * Summarizes the matched sales rows and their saved payment and pound values.
+     *
+     * @param array<int, object>               $sales        Matching table rows.
+     * @param array<int, int>                  $saleIds      Matched identifiers.
+     * @param array<int, array<string, mixed>> $metadataRows Saved type and pound values.
+     * @param array<int, array<string, mixed>> $paymentRows  Payment totals by sale and type.
+     * @param array<string, mixed>             $filters      Screen filters used for the matching rows.
+     *
+     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     */
+    protected function summarizeDailySalesPrintRows(array $sales, array $saleIds, array $metadataRows, array $paymentRows, array $filters): array
+    {
+        $total = '0';
+
+        foreach ($sales as $sale) {
+            // Each sale is rounded first, so the total equals the sum of the printed lines.
+            $total = bcadd($total, number_format((float) $sale->total, totals_decimals(), '.', ''), totals_decimals());
         }
 
-        echo json_encode(['total' => $total_rows, 'rows' => $data_rows, 'payment_summary' => $payment_summary]);
+        $salesCount   = 0;
+        $returnsCount = 0;
+        $lbpTotal     = 0;
+        $lbpMissing   = count($metadataRows) !== count($saleIds);
+
+        foreach ($metadataRows as $row) {
+            if (in_array((int) $row['sale_type'], [SALE_TYPE_POS, SALE_TYPE_INVOICE], true)) {
+                $salesCount++;
+            } elseif ((int) $row['sale_type'] === SALE_TYPE_RETURN) {
+                $returnsCount++;
+            }
+
+            if ($row['lbp_total'] === null) {
+                $lbpMissing = true;
+            } else {
+                $lbpTotal += (int) $row['lbp_total'];
+            }
+        }
+
+        $paymentTotals  = [];
+        $paymentsBySale = [];
+        $giftCard       = '0';
+
+        foreach ($paymentRows as $row) {
+            $storedPaymentType = (string) ($row['payment_type'] ?? '');
+            $paymentType       = trim($storedPaymentType);
+            if ($paymentType === '') {
+                $paymentType = lang('Sales.cash');
+            }
+            $saleId = (int) $row['sale_id'];
+            $paymentsBySale[$saleId] ??= [];
+            $paymentsBySale[$saleId][] = [
+                'type'   => $paymentType,
+                'amount' => (string) $row['payment_amount'],
+            ];
+
+            if (($filters['only_cash'] ?? false) && ($storedPaymentType === '' || stripos($storedPaymentType, lang('Sales.cash')) === false)) {
+                continue;
+            }
+            if (($filters['only_due'] ?? false) && stripos($storedPaymentType, lang('Sales.due')) === false) {
+                continue;
+            }
+            if (($filters['only_check'] ?? false) && stripos($storedPaymentType, lang('Sales.check')) === false) {
+                continue;
+            }
+            if (($filters['only_creditcard'] ?? false) && stripos($storedPaymentType, lang('Sales.credit')) === false) {
+                continue;
+            }
+
+            if (strstr($paymentType, lang('Sales.giftcard'))) {
+                $giftCard = bcadd($giftCard, (string) $row['payment_amount'], totals_decimals());
+
+                continue;
+            }
+
+            $paymentTotals[$paymentType] = bcadd($paymentTotals[$paymentType] ?? '0', (string) $row['payment_amount'], totals_decimals());
+        }
+
+        ksort($paymentTotals, SORT_STRING);
+
+        $payments = [];
+
+        foreach ($paymentTotals as $paymentType => $paymentAmount) {
+            $payments[] = ['payment_type' => $paymentType, 'payment_amount' => $paymentAmount];
+        }
+        if ($giftCard !== '0') {
+            $payments[] = ['payment_type' => lang('Sales.giftcard'), 'payment_amount' => $giftCard];
+        }
+
+        return [
+            'payments'         => $payments,
+            'payments_by_sale' => $paymentsBySale,
+            'sales_total'      => $total,
+            'lbp_total'        => $saleIds === [] ? 0 : ($lbpMissing ? null : $lbpTotal),
+            'sales_count'      => $salesCount,
+            'returns_count'    => $returnsCount,
+        ];
+    }
+
+    /**
+     * Renders the 80 mm Daily Sales list slip.
+     */
+    protected function renderDailySalesSlip(array $data): string
+    {
+        return view('sales/print_daily', $data);
+    }
+
+    /**
+     * Renders one print page containing all selected customer receipts.
+     */
+    protected function renderReceiptBatch(array $data): string
+    {
+        return view('sales/print_receipts', $data);
+    }
+
+    /**
+     * Confirms that every requested receipt exists and is completed before any receipt is rendered.
+     *
+     * @param array<int, int> $saleIds Requested receipts.
+     */
+    protected function areCompletedSales(array $saleIds): bool
+    {
+        $rows = db_connect()->table('sales')
+            ->select('sale_id, sale_status')
+            ->whereIn('sale_id', $saleIds)
+            ->get()
+            ->getResultArray();
+
+        if (count($rows) !== count($saleIds)) {
+            return false;
+        }
+
+        $completedIds = array_map(static fn (array $row): int => (int) $row['sale_id'], array_filter($rows, static fn (array $row): bool => (int) $row['sale_status'] === COMPLETED));
+
+        return count($completedIds) === count($saleIds);
+    }
+
+    /**
+     * Renders a customer receipt without the separate restaurant kitchen ticket.
+     */
+    protected function renderCustomerReceiptForPrint(int $saleId): string
+    {
+        $this->dropSaleReceiptTemporaryTables();
+
+        try {
+            $saleData = $this->_load_sale_data($saleId, true);
+
+            return view('sales/' . $this->config['receipt_template'], $saleData);
+        } finally {
+            $this->dropSaleReceiptTemporaryTables();
+        }
+    }
+
+    /**
+     * Removes per-sale summary tables so the next receipt cannot reuse the prior sale's data.
+     */
+    protected function dropSaleReceiptTemporaryTables(): void
+    {
+        $database = db_connect();
+
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            $database->query('DROP TEMPORARY TABLE IF EXISTS ' . $database->prefixTable($table));
+        }
     }
 
     /**

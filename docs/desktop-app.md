@@ -21,12 +21,14 @@ Right-click a text box for Cut, Copy and Paste, or selected text for Copy. After
 
 ## What prints where
 
-- Sales receipts, the restaurant kitchen ticket, receiving receipts and the daily sales slip print silently to the selected receipt printer.
+- Sales receipts, the restaurant kitchen ticket, receiving receipts, today's sales slip, and the Daily Sales and Expenses lists print silently to the selected receipt printer. Daily Sales prints every row matching the dates, filters and search. When sales are selected, their customer receipts print in one job without kitchen tickets.
 - Barcode labels print silently to the selected label printer, one page per label. The label window closes after a successful print and stays open after a failure.
-- Invoices, takings and other pages open the normal Windows print dialog. Ctrl+P also opens that dialog.
+- Invoices and other pages open the normal Windows print dialog. Ctrl+P also opens that dialog.
 - Reload, zoom, full screen and quit are in the OSPOS Till menu.
 
 The app does not set paper size, quality, or printer defaults. Windows driver settings control them.
+
+The installed desktop app 1.1.0 does not need an update for these print changes.
 
 ## Update or remove
 
@@ -39,6 +41,8 @@ Windows may warn that the installer is from an unknown publisher because it is u
 Before using the app for sales, check these items on the shop computer:
 
 - Complete a sale. The receipt prints once on the receipt printer.
+- On Daily Sales, print with no rows selected and check that every matching sale is included. Select several sales and check that their receipts print in order, in one job, without kitchen tickets.
+- On Expenses, apply a date range, filter and search, then print. Check that the full matching list and payment totals appear on an 80 mm slip.
 - Set the shop language to Arabic and print a receipt. Check Arabic letters and direction.
 - Print a barcode label. Check that one label uses the full label size and scan its barcode.
 - Turn the receipt printer off and complete a sale. Write down what Windows and the app show. Windows may accept the job and keep it in its queue, so the app can only say that a job was sent, not that paper came out.

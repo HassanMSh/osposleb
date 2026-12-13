@@ -148,9 +148,9 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
      */
     public function testEditDialogIsMarkedAfterTheDialogButtonsAreSetUp(): void
     {
-        $source = (string) file_get_contents(APPPATH . 'Views/receivings/receiving.php');
+        $source = (string) file_get_contents(dirname(APPPATH) . '/public/js/receivings.js');
         $setup  = strpos($source, "dialog_support.init('a.modal-dlg, button.modal-dlg');");
-        $mark   = strpos($source, "$('.receiving-item-edit').on('click.receivingdialog'");
+        $mark   = strpos($source, "$('.receiving-item-edit').off('click.receivingdialog').on('click.receivingdialog'");
 
         $this->assertNotFalse($setup);
         $this->assertNotFalse($mark);

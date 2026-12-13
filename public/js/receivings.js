@@ -21,6 +21,7 @@
         var failedLines = {};
         var failedScans = {};
         var failedSmall = {};
+        var lineGoneReason = '';
         var debounceTimers = {};
         var pendingDialogAction = { type: 'add' };
         var scanKeyState = null;
@@ -380,6 +381,9 @@
 
             var $scanNotice = $('.receiving-scan-notice');
             $scanNotice.empty();
+            if (lineGoneReason) {
+                $scanNotice.append($('<div class="receiving-error"></div>').text(lineGoneReason));
+            }
             $.each(failedScans, function(code, failure) {
                 var text = failure.noAnswer ? message('noAnswer') : message('notSaved') + ': ' + (failure.reason || message('notFound'));
                 var $failure = $('<div class="receiving-error"></div>').text(text + ' ' + code);
@@ -401,6 +405,20 @@
                 $finishError.empty();
             }
             syncQueueWarnings();
+        };
+
+        // The server no longer has the line, so its change is forgotten and the reason shows until the next action.
+        var forgetGoneLine = function(key, reason) {
+            delete failedLines[key];
+            lineGoneReason = reason;
+            finishRequested = false;
+            if (modeSubmitRequested) {
+                modeSubmitRequested = false;
+                setModeValues(lastModeValues);
+            }
+            if (!hasFailures()) {
+                $('.receiving-finish-error').empty();
+            }
         };
 
         var hideLineSaving = function(line, itemId) {
@@ -694,6 +712,12 @@
             var currentKeys = {};
             $serverRows.each(function() {
                 currentKeys[lineKey(this.getAttribute('data-line'), this.getAttribute('data-item-id'))] = true;
+            });
+
+            $.each(Object.keys(failedLines), function(index, key) {
+                if (!currentKeys[key]) {
+                    forgetGoneLine(key, message('changedLine'));
+                }
             });
 
             $tbody.find('.receiving-line').each(function() {
@@ -1019,7 +1043,16 @@
             if (status === 'error') {
                 // The server answered, so "Try again" must count as a new operation.
                 job.op = null;
-                if (job.type === 'edit') {
+                var lineGone = (job.type === 'edit' || job.type === 'delete')
+                    && !$partial.find('#cart_contents > .receiving-line').filter(function() {
+                        return lineKey(this.getAttribute('data-line'), this.getAttribute('data-item-id')) === lineKey(job.line, job.itemId);
+                    }).length;
+                if (lineGone) {
+                    if (queue[0] === job) {
+                        queue.shift();
+                    }
+                    forgetGoneLine(lineKey(job.line, job.itemId), reason);
+                } else if (job.type === 'edit') {
                     if (queue[0] === job) {
                         queue.shift();
                     }
@@ -1049,9 +1082,6 @@
                 if (job.type === 'currency') {
                     $('#register').prop('inert', false).removeAttr('inert');
                     $('#receiving_currency').val(root.getAttribute('data-currency') || 'USD');
-                }
-                if (job.type === 'delete') {
-                    failedSmall.delete = { job: job, reason: reason };
                 }
                 reconcilePartial($partial, null, false);
                 inFlight = false;
@@ -1275,6 +1305,7 @@
             if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)) {
                 return;
             }
+            lineGoneReason = '';
             var last = queue.length ? queue[queue.length - 1] : null;
             if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key) {
                 last.changes[fieldName] = stringValue;
@@ -1288,6 +1319,7 @@
         };
 
         var enqueueSmall = function(field, value) {
+            lineGoneReason = '';
             var lastIndex = queue.length - 1;
             for (var i = lastIndex; i >= (inFlight ? 1 : 0); i--) {
                 if (queue[i].type === 'small' && queue[i].field === field) {
@@ -1337,6 +1369,7 @@
             if (!code) {
                 return;
             }
+            lineGoneReason = '';
             queue.push({ type: 'add', item: code, op: null, before: null });
             delete failedScans[code];
             $('#item').val('');
@@ -1350,6 +1383,7 @@
             if (!itemId) {
                 return;
             }
+            lineGoneReason = '';
             queue.push({ type: 'refresh', itemId: String(itemId) });
             runQueue();
         };
@@ -1369,6 +1403,7 @@
             }
             queue = next;
             delete failedLines[key];
+            lineGoneReason = '';
             $('.receiving-line[data-line="' + line + '"][data-item-id="' + itemId + '"]').removeClass('receiving-line-unsaved').find('[aria-invalid="true"]').removeAttr('aria-invalid');
             setLineStatus(line, itemId, '', '', null);
             queue.push({ type: 'delete', line: String(line), itemId: String(itemId) });
@@ -1385,6 +1420,7 @@
                 refuseCurrency();
                 return;
             }
+            lineGoneReason = '';
             flushSmallFields(false);
             $('#register').prop('inert', true).attr('inert', '');
             queue.push({ type: 'currency', currency: currency });
@@ -1803,6 +1839,7 @@
         });
 
         $(document).off('click.receivingretry').on('click.receivingretry', '.receiving-retry', function() {
+            lineGoneReason = '';
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
             if (stopped) {

@@ -301,6 +301,15 @@ class Receiving_lib
     }
 
     /**
+     * Forgets an operation that was refused, so sending it again is checked again.
+     */
+    public function forget_processed_op(int $op): void
+    {
+        $ops = array_filter($this->processed_ops(), static fn (int $processed): bool => $processed !== $op);
+        $this->session->set(self::PROCESSED_OPS_KEY, array_values($ops));
+    }
+
+    /**
      * Returns valid operation numbers saved for this session.
      *
      * @return list<int>

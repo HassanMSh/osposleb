@@ -176,6 +176,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
             $this->validEditPost(['quantity' => '-1']),
             readsBeforeReload: 2,
+            mode: 'return',
         );
         $edit_arguments = [];
         $receiving_lib->expects($this->once())
@@ -272,7 +273,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
      *
      * @return array{0: Receivings, 1: \PHPUnit\Framework\MockObject\MockObject&Receiving_lib, 2: RuntimeException}
      */
-    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP'): array
+    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP', string $mode = 'receive'): array
     {
         $reload_exception = new RuntimeException('receiving reload reached');
         $cart             = [1 => [
@@ -287,7 +288,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $cart_reads    = 0;
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_currency', 'get_exchange_rate', 'edit_item'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_currency', 'get_exchange_rate', 'get_mode', 'edit_item'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturnCallback(static function () use (&$cart_reads, $readsBeforeReload, $cart, $reload_exception): array {
             if ($cart_reads++ >= $readsBeforeReload) {
@@ -300,6 +301,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $receiving_lib->method('get_stock_destination')->willReturn('1');
         $receiving_lib->method('get_currency')->willReturn($currency);
         $receiving_lib->method('get_exchange_rate')->willReturn('89500');
+        $receiving_lib->method('get_mode')->willReturn($mode);
         $stock_location = $this->getMockBuilder(Stock_location::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['get_allowed_locations', 'is_allowed_location'])

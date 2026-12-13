@@ -25,6 +25,7 @@ The priority is a working, maintainable solution delivered quickly. This is not 
 - When work finds a problem outside the current change, open an issue for it and name the issue number in the completion report instead of fixing it on the side.
 - Link every pull request to its issue with `Closes #<number>` in the pull request body, so the merge closes it. Use `Refs #<number>` when the pull request only covers part of the issue.
 - An issue labelled `mislmani` is implemented from `origin/mislmani` and its pull request targets `mislmani`. Use `Closes #<number>` as usual: GitHub closes the issue only when the change reaches `develop`, so it stays open until `mislmani` is merged there.
+- When the owner defers an issue, write "Deferred by the owner on <date>" at the top of its body, and do not start it until the owner asks.
 - Do not close an issue by hand unless the project owner asks, or the work is proven done and no pull request carries it. Say why in a closing comment.
 - Opening and commenting on issues does not need approval. Closing, relabeling another person's issue, or deleting anything does.
 - If you are the implementer or the reviewer started by `codex exec`, do not touch issues. Put suggested issues in your report and let the coordinating agent open them.
@@ -41,6 +42,60 @@ The priority is a working, maintainable solution delivered quickly. This is not 
 Read `docs/adr/OSPOS_IMPLEMENTATION_PLAN.md` before making changes. It is untracked, so it exists only on the developer machine.
 
 Follow its phases, ADR numbering, scope, and acceptance criteria. If this file conflicts with the implementation plan, the implementation plan wins.
+
+## Sessions: planner and workers
+
+The owner runs several agent sessions at once in Orca, often from a phone. One session plans, and each of the others builds one task. Decided by the owner on 2026-12-12 to 2026-12-14.
+
+**Planner session** (`mislmani-planner`)
+
+- Tracks the open issues, recommends the order and what to group, opens and updates issues, writes the briefs, and starts the worker sessions. It does not write application code.
+- Does not watch the workers. The owner answers their questions in their own tabs. When the owner asks for a status, read the tabs, the pull requests, and the checks on the merged branch first, then answer.
+- Checks every worker report on GitHub before repeating it: the merge, the `Checks passed` job, and any new issue.
+- Keeps answers to the owner short: what is done, what is waiting, and numbered questions, each with a recommendation, so the owner can reply "1. Yes 2. No". Never present an agent's proposal as the owner's decision.
+
+**Starting a worker**
+
+- Put issues that touch the same code in one session and one pull request. Run sessions in parallel only when they do not change the same files. Say which issue must be merged first when the order matters.
+- Start a worker only after the owner agrees to it. Start it as a tab in the `murex` worktree, so that all tabs are on one page, and name the tab after its issue numbers:
+
+```bash
+orca agent launch --agent claude --worktree path:/home/hassan/orca/workspaces/osposleb/murex --prompt "$(cat <brief>)" --json
+orca terminal rename --terminal <handle> --title "#<number> #<number>"
+```
+
+- `murex` is shared. Never edit files, switch branches, or commit there. Each worker creates its own `../wt-<topic>` worktree from the latest base branch.
+- The brief names: the issues, the worktree and branch, a free Compose project name and port, the owner's decisions so far, the earlier pull requests to read, what other sessions are changing, the tests, and how to report.
+
+**Worker session**
+
+- Asks the owner in its own tab about undecided behaviour, with options and a recommendation, and records the answers on the issue.
+- A brief the owner agreed to allows pushing its own branch and opening the pull request. It does not allow merging.
+- After opening the pull request, gives the completion report in its tab and waits.
+- Reports to the planner once with `SendMessage`, when the pull request is merged or when another issue blocks it: result, pull request link, what changed, decisions the owner made, new issues, and what is left.
+
+**Answers passed on by the planner**
+
+- An answer that the owner gave in the planner tab, and that the planner passes on in the owner's own words, counts for ordinary decisions: starting a follow-up, choosing an option, or updating an issue.
+- It does not count for merging, deleting, changing permissions or settings, or anything destructive. For those the owner must type in that session, or the planner does it itself when the owner told the planner directly.
+
+**Merging**
+
+- Only the owner decides a merge, separately for each pull request. The session where the owner typed the approval does the merge: the worker in its own tab, or the planner in the planner tab.
+- Before merging, check that the pull request targets the right branch, has no conflicts, and that `Checks passed` succeeded on its latest commit. Use a merge commit: `gh pr merge <number> --merge --match-head-commit <sha>`.
+- When the planner merges, it tells the worker, and the worker does not need to send its report.
+- Afterwards, check the run on the merged branch. The shop image exists only when that run succeeds, so nobody updates a shop computer before then.
+
+**Closing a session**
+
+- A finished worker tells the planner that it is done. The planner either gives it a follow-up the owner agreed to, or tells it to close itself. The owner does not need to approve each close.
+- A worker closes itself only when its pull request is merged, the planner has the report or did the merge, its throwaway containers are removed, nothing is uncommitted or unpushed, no question to the owner is open, and the planner said that it is not needed any more:
+
+```bash
+orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab
+```
+
+- Closing a tab does not remove its worktree or branch. Removing those needs the owner's approval.
 
 ## Agent roles
 
@@ -226,7 +281,8 @@ Stop and ask the user before:
 - Performing destructive database operations.
 - Removing existing functionality.
 - Changing shared code so that one version (shop or restaurant) needs different behaviour from the other. See "Shop and restaurant versions".
-- Pushing, merging, rebasing shared branches, or opening pull requests.
+- Pushing or opening pull requests, unless the session has a brief the owner agreed to (see "Sessions: planner and workers").
+- Merging, or rebasing shared branches.
 - Claiming hardware compatibility without real-device testing.
 
 For ordinary implementation details inside an accepted ADR, proceed autonomously.
@@ -255,6 +311,8 @@ Add focused automated tests for business logic. Use manual testing for UI layout
 
 Do not spend time increasing unrelated test coverage.
 
+The owner does every test on the shop computers by hand, so ask for one there only when it needs Windows, a real device (printer, scanner, cash drawer, touchscreen), the connection between two computers, or the owner in person. Prove everything else on the developer machine first, and list only what is left. Decided by the owner on 2026-12-14.
+
 ## Hardware
 
 Do not assume a printer, scanner, or cash drawer works because it uses a common protocol.
@@ -273,14 +331,14 @@ When hardware is unavailable, implement the software-side integration and clearl
 - Normal work branches from `origin/develop` and opens a pull request against `develop`.
 - Issues labelled `mislmani` branch from `origin/mislmani` and open a pull request against `mislmani`. The owner merges `develop` into `mislmani` when it needs newer work. Use a merge commit when `mislmani` is merged into `develop` once it is stable; do not squash, because the shop branch-switch guard depends on history. The issue closes only when `mislmani` reaches `develop`.
 - A pull request that conflicts with its base branch gets no checks because GitHub cannot build its trial merge. Merge the base branch into the phase branch before opening the pull request.
-- One branch per phase. Leave the review and the merge to the project owner. Never merge a pull request. Never push directly to `develop` or `mislmani`.
+- One branch per phase. Leave the review and the merge decision to the project owner. Merge a pull request only when the owner approves that one, as described in "Sessions: planner and workers". Never push directly to `develop` or `mislmani`.
 - Check the working tree before editing.
 - Preserve user changes and unrelated modifications.
 - Use small, focused commits.
 - Follow existing repository conventions.
 - Never commit secrets, databases, backups, customer data, generated dependencies, or environment-specific credentials.
 - Never add AI attribution or `Co-Authored-By` trailers.
-- Do not push unless explicitly requested.
+- Do not push unless the owner or a brief the owner agreed to says so.
 
 Suggested branch prefixes:
 

@@ -2111,7 +2111,8 @@ class Sales extends Secure_Controller
             return true;
         }
 
-        if ($check_linked_returns && ! $this->sale->check_return_links($cart, $this->sale_lib->get_sale_id())) {
+        $has_links = array_filter(array_column($cart, 'return_sale_id')) !== [];
+        if ($check_linked_returns && $has_links && ! $this->sale->check_return_links($cart, $this->sale_lib->get_sale_id())) {
             $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
 
             return true;

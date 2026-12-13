@@ -30,7 +30,7 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
     }
 
     /**
-     * Renders percent discount steps with limits at zero and one hundred.
+     * Keeps a linked return between what is left on the receipt and one piece.
      */
     public function testLinkedReturnStepperStaysWithinWhatIsLeftOnTheReceipt(): void
     {
@@ -44,6 +44,9 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
         $this->assertSame(1, substr_count($this->renderCell('sales/restaurant_quantity_cell', ['quantity' => '-1'] + $line), ' disabled'));
     }
 
+    /**
+     * Renders percent discount steps with limits at zero and one hundred.
+     */
     public function testPercentDiscountTargetsAndLimits(): void
     {
         $html = $this->renderCell('sales/restaurant_discount_cell', ['discount' => '10', 'discount_type' => PERCENT]);

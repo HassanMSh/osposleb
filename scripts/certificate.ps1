@@ -47,15 +47,44 @@ $dataName = [System.IO.Path]::GetFileName($dataDirectory)
 
 $httpsDirectory = Join-Path $dataDirectory 'https'
 $privateDirectory = Join-Path $httpsDirectory 'private'
-New-Item -ItemType Directory -Force -Path $privateDirectory | Out-Null
 $driveRoot = [System.IO.Path]::GetPathRoot($dataDirectory)
 $volume = Get-Volume -DriveLetter $driveRoot.Substring(0, 1) -ErrorAction Stop
 if ($null -eq $volume -or $volume.FileSystem -ne 'NTFS') {
     throw 'The HTTPS private folder must be on NTFS so its access can be protected.'
 }
-$account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-& icacls $privateDirectory /inheritance:r /grant:r "$account`:(OI)(CI)F" /T /C
-if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $privateDirectory." }
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$account = $identity.Name
+New-Item -ItemType Directory -Force -Path $httpsDirectory | Out-Null
+if (-not (Test-Path -LiteralPath $privateDirectory)) {
+    # Create the folder already closed to other accounts, because the client folder may be open to them.
+    $security = New-Object System.Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $security.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $identity.User, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    [System.IO.Directory]::CreateDirectory($privateDirectory, $security) | Out-Null
+}
+$notReady = "The shop's HTTPS files were not changed, and no key was replaced. Do not restart or update the shop until ./shop certificate works."
+# Protect only the folder. With /T this rule would also replace the access of the files inside and lock them.
+& icacls $privateDirectory /inheritance:r /grant:r "$account`:(OI)(CI)F" /Q
+if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $privateDirectory. $notReady" }
+# Remove accounts that were added to the folder by hand, before the files follow it.
+$rules = (Get-Acl -LiteralPath $privateDirectory).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+foreach ($sid in @($rules | ForEach-Object { $_.IdentityReference.Value } | Where-Object { $_ -ne $identity.User.Value } | Select-Object -Unique)) {
+    & icacls $privateDirectory /remove "*$sid" /Q
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not remove another account from $privateDirectory. $notReady" }
+}
+# Let everything inside follow the protected folder again. This also repairs files that an older version locked.
+if (@(Get-ChildItem -LiteralPath $privateDirectory -Force).Count -gt 0) {
+    & icacls (Join-Path $privateDirectory '*') /reset /T /Q
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not restore access to the files in $privateDirectory. $notReady" }
+    foreach ($file in @(Get-ChildItem -LiteralPath $privateDirectory -Recurse -Force -File)) {
+        try {
+            [System.IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete').Dispose()
+        } catch {
+            throw "$account still cannot read $($file.FullName). $notReady"
+        }
+    }
+}
 
 $dockerArgs = @(
     'run', '--rm', '--network', 'none',

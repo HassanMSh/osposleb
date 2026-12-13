@@ -166,14 +166,16 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 | The Till app stays on "Waiting for the shop" | Open the same address in Chrome on that PC. Chrome shows whether it is the network or the certificate. |
 | `./shop start` on Windows warns that HTTPS did not answer, but the other PCs open the shop | The certificate may have the old name. See "A certificate with the old name". |
 | `./shop start` asks for `./shop certificate` | The certificate is missing or is for another IP. Run `./shop certificate`, then `./shop start`. |
+| On Windows, `./shop certificate` fails with `Permission denied` or says it cannot read a file | The files may be locked by an older version. See "The HTTPS files are locked". |
 | `./shop certificate` refuses because a key is missing | It never replaces a key by itself. If the folder cannot be put back, move `C:\OSPOS\Client\https` aside and run it again. Every PC must then trust the new certificate. |
 
 ### The server's IP changed
 
 Give the server its old IP back if you can. Then nothing else changes. To keep the new IP:
 
-1. Set the new IP in `OSPOS_NETWORK_IP` and run `./shop certificate`, then `./shop start`.
-2. On each PC, change the shop address in the Till app or shortcut. Do not install a certificate again; the PCs already trust the shop.
+1. On Windows, run `./shop update` before changing the setting. Versions from before 2026-12-14 lock the HTTPS files when `./shop certificate` runs a second time.
+2. Set the new IP in `OSPOS_NETWORK_IP` and run `./shop certificate`, then `./shop start`.
+3. On each PC, change the shop address in the Till app or shortcut. Do not install a certificate again; the PCs already trust the shop.
 
 ### A certificate with the old name
 
@@ -186,6 +188,23 @@ Certificates made by the first version of this feature have a name that Windows 
 ```
 
 `./shop certificate` makes a new server certificate with the right name **(untested on Windows)**. `./shop start` restarts the shop app to use it, so the registers stop for a short time. No key changes, and the other PCs need nothing new. Running `./shop certificate` again changes nothing.
+
+Keep this order on Windows: `./shop update` brings the version that can run `./shop certificate` again without locking the files. If `./shop update` itself says that the certificate is missing, see the next section.
+
+### The HTTPS files are locked
+
+On Windows, versions from before 2026-12-14 locked the shop's own HTTPS files when `./shop certificate` ran a second time. The keys are still there, but the shop cannot open them. Do not delete or move the `https` folder: every PC would then need a new certificate.
+
+`./shop update` refuses while the files are locked, so get the new version by hand first. Stop sales, then run this in Git Bash from the repository folder, with the branch that `./shop status` shows in place of `develop`:
+
+```bash
+git pull --ff-only origin develop
+./shop certificate
+./shop update
+./shop start
+```
+
+`./shop certificate` gives the shop's Windows account access to the files again **(untested on the shop's server)**. It changes no key, and the other PCs need nothing new. If it stops with an error, the old certificate is kept: leave the shop running, do not restart or update it, and ask for help.
 
 ### A PC is added or replaced
 

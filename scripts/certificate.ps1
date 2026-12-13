@@ -54,8 +54,22 @@ if ($null -eq $volume -or $volume.FileSystem -ne 'NTFS') {
     throw 'The HTTPS private folder must be on NTFS so its access can be protected.'
 }
 $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-& icacls $privateDirectory /inheritance:r /grant:r "$account`:(OI)(CI)F" /T /C
-if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $privateDirectory." }
+$notReady = "The shop's HTTPS files were not changed, and no key was replaced. Do not restart or update the shop until ./shop certificate works."
+# Protect only the folder. With /T this rule would also replace the access of the files inside and lock them.
+& icacls $privateDirectory /inheritance:r /grant:r "$account`:(OI)(CI)F" /Q
+if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $privateDirectory. $notReady" }
+# Let everything inside follow the protected folder again. This also repairs files that an older version locked.
+if (@(Get-ChildItem -LiteralPath $privateDirectory -Force).Count -gt 0) {
+    & icacls (Join-Path $privateDirectory '*') /reset /T /Q
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not restore access to the files in $privateDirectory. $notReady" }
+    foreach ($file in @(Get-ChildItem -LiteralPath $privateDirectory -Recurse -Force -File)) {
+        try {
+            [System.IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete').Dispose()
+        } catch {
+            throw "$account still cannot read $($file.FullName). $notReady"
+        }
+    }
+}
 
 $dockerArgs = @(
     'run', '--rm', '--network', 'none',

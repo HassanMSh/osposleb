@@ -365,6 +365,25 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/repo:ro -w /repo rhysd/actionlint:1.7.7 -color -ignore 'unexpected key "queue" for "concurrency" section'
           echo "actionlint found no problems."
 
+  # icacls exists only on Windows, so the Linux shop command tests cannot cover
+  # who may open the HTTPS files. Uses a throwaway folder and throwaway keys.
+  windows-certificate:
+    name: Windows certificate
+    if: >-
+      !startsWith(github.head_ref, 'docs/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)))
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Windows PowerShell 5.1, the version the shop computer uses.
+      - name: Test access to the HTTPS files
+        shell: powershell
+        run: ./tests/windows-certificate-test.ps1
+
   # The one check the develop ruleset requires before a pull request can merge.
   # It always runs and passes when every needed job passed or was skipped
   # (docs/ branches), so skipped checks never block a merge. Requiring the
@@ -374,7 +393,7 @@ jobs:
   checks-passed:
     name: Checks passed
     if: always()
-    needs: [syntax, coding-standards, tests, image, workflow-lint]
+    needs: [syntax, coding-standards, tests, image, workflow-lint, windows-certificate]
     runs-on: ubuntu-22.04
 
     steps:

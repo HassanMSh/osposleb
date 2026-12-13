@@ -436,6 +436,9 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             'SELECT `sale_id`, SUM(`quantity_purchased` * `item_unit_price`) AS `line_total` FROM `' . $this->database->prefixTable('sales_items') . '` GROUP BY `sale_id` ORDER BY `sale_id`',
         )->getResultArray();
         $migration = $this->migration();
+        // Start from before the update, so employees added later without the box do not matter.
+        $migration->down();
+        $this->database->resetDataCache();
         $migration->up();
         $migration->up();
         $this->assertTrue($this->database->fieldExists('return_sale_id', 'sales_items'));

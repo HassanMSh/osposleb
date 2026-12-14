@@ -366,7 +366,8 @@ jobs:
           echo "actionlint found no problems."
 
   # icacls exists only on Windows, so the Linux shop command tests cannot cover
-  # who may open the HTTPS files. Uses a throwaway folder and throwaway keys.
+  # who may open the HTTPS files, the client folder and the secrets. Uses a
+  # throwaway folder and throwaway keys.
   windows-certificate:
     name: Windows certificate
     if: >-
@@ -383,6 +384,10 @@ jobs:
       - name: Test access to the HTTPS files
         shell: powershell
         run: ./tests/windows-certificate-test.ps1
+
+      - name: Test access to the client folder and the secrets
+        shell: powershell
+        run: ./tests/windows-client-folder-test.ps1
 
   # The one check the develop ruleset requires before a pull request can merge.
   # It always runs and passes when every needed job passed or was skipped

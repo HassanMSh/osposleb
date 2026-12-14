@@ -904,28 +904,28 @@ check_restart_policies() {
         fi
     done
 }
-# Check the Windows secrets folder ACL by SID without reading localized ACL text.
-check_secrets_permissions() {
-    local windows_path command result status=0
-    [[ $platform == windows ]] || return 0
-    if [[ ! -d $data_dir/secrets ]]; then
-        printf 'warning: no secrets folder yet; run ./shop install to create and secure it.\n'
-        return 0
-    fi
-    windows_path=$(cygpath -w "$data_dir/secrets" 2>/dev/null | tr -d '\r' || true)
+# Check that a Windows folder is closed to other users, by SID without reading localized ACL text.
+check_folder_permissions() {
+    local label=$1 folder=$2 limited_to=$3 allowed=$4 windows_path command result status=0
+    local repair="sign in to the Windows account that installed the shop and run ./shop install (see Windows accounts in docs/windows-client-install.md)."
+    windows_path=$(cygpath -w "$folder" 2>/dev/null | tr -d '\r' || true)
     if [[ -z $windows_path ]]; then
-        printf 'warning: could not check the secrets folder; run ./shop install or apply the icacls command in docs/windows-client-install.md.\n'
+        printf 'warning: could not check the %s; %s\n' "$label" "$repair"
         return 0
     fi
     windows_path=${windows_path//\'/\'\'}
-    command="\$ErrorActionPreference = 'Stop'; try { \$acl = Get-Acl -LiteralPath '$windows_path'; if (@(\$acl.Access | Where-Object { \$_.IsInherited }).Count -gt 0) { Write-Output 'inherited'; exit 0 }; foreach (\$rule in \$acl.Access) { \$sid = \$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if (\$sid -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')) { Write-Output \$sid; exit 0 } }; Write-Output 'ok' } catch { exit 2 }"
+    command="\$ErrorActionPreference = 'Stop'; try { \$acl = Get-Acl -LiteralPath '$windows_path'; if (@(\$acl.Access | Where-Object { \$_.IsInherited }).Count -gt 0) { Write-Output 'inherited'; exit 0 }; \$allowed = @($allowed, [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value); foreach (\$rule in \$acl.Access) { \$sid = \$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if (\$sid -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')) { Write-Output \$sid; exit 0 }; if (\$rule.AccessControlType -ne 'Allow') { Write-Output 'deny'; exit 0 }; if (\$sid -notin \$allowed) { Write-Output ('other:' + \$rule.IdentityReference.Value); exit 0 } }; Write-Output 'ok' } catch { exit 2 }"
     result=$(run_powershell -NoProfile -Command "$command" 2>/dev/null) || status=$?
     if (( status != 0 )); then
-        printf 'warning: could not check the secrets folder; run ./shop install or apply the icacls command in docs/windows-client-install.md.\n'
+        printf 'warning: could not check the %s; %s\n' "$label" "$repair"
     elif [[ $result == ok ]]; then
-        printf 'ok: the secrets folder is limited to the shop account.\n'
+        printf 'ok: the %s is limited to %s.\n' "$label" "$limited_to"
     elif [[ $result == inherited ]]; then
-        printf 'warning: the secrets folder has inherited access rules; rerun ./shop install or apply the icacls command in docs/windows-client-install.md.\n'
+        printf 'warning: the %s has inherited access rules; %s\n' "$label" "$repair"
+    elif [[ $result == deny ]]; then
+        printf 'warning: the %s has a deny rule, which can stop the shop from writing; %s\n' "$label" "$repair"
+    elif [[ $result == other:* ]]; then
+        printf 'warning: the %s also gives access to %s; %s\n' "$label" "${result#other:}" "$repair"
     else
         case $result in
             S-1-1-0) result='Everyone' ;;
@@ -933,8 +933,20 @@ check_secrets_permissions() {
             S-1-5-32-545) result='Users' ;;
             *) result='an unrecognized access rule' ;;
         esac
-        printf 'warning: the secrets folder grants access to %s; rerun ./shop install or apply the icacls command in docs/windows-client-install.md.\n' "$result"
+        printf 'warning: the %s grants access to %s; %s\n' "$label" "$result" "$repair"
     fi
+}
+# Check the Windows client folder and its secrets folder (#129, #324).
+check_secrets_permissions() {
+    [[ $platform == windows ]] || return 0
+    if [[ -d $data_dir ]]; then
+        check_folder_permissions 'client folder' "$data_dir" 'SYSTEM, Administrators and the shop account' "'S-1-5-18', 'S-1-5-32-544'"
+    fi
+    if [[ ! -d $data_dir/secrets ]]; then
+        printf 'warning: no secrets folder yet; run ./shop install to create and secure it.\n'
+        return 0
+    fi
+    check_folder_permissions 'secrets folder' "$data_dir/secrets" 'the shop account' "''"
 }
 # Read OSPOS_BACKUP_COPY_TO into backup_copy_to, treating a malformed setting as empty instead of stopping.
 read_backup_copy_setting() {
@@ -1206,6 +1218,9 @@ run_install() {
     fi
     if (( existing_client == 1 )); then
         printf 'Client folder already exists; skipping setup.\n'
+        if [[ $platform == windows ]] && ! run_launcher protect-client --data-directory "$data_dir"; then
+            printf 'warning: the access of the client folder was not changed or not finished. The shop is not affected. See Windows accounts in docs/windows-client-install.md.\n'
+        fi
     else
         shopt -s dotglob nullglob
         client_entries=("$data_dir"/*)

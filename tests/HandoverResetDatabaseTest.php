@@ -35,7 +35,7 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
     ];
     private const KEPT_TABLES = [
         'stock_locations', 'permissions', 'modules', 'tax_categories', 'tax_codes', 'tax_jurisdictions', 'tax_rates',
-        'customers_packages', 'dinner_tables', 'attribute_definitions', 'expense_categories', 'migrations',
+        'customers_packages', 'attribute_definitions', 'expense_categories', 'migrations',
         'shop_lockdown_grants', 'shop_lockdown_modules', 'shop_lockdown_permissions', 'barcode_generation_state',
     ];
 
@@ -112,6 +112,8 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
             $this->assertSame($before[$this->table($name)]['rows'], $after[$this->table($name)]['rows'], $name . ' must be kept.');
         }
 
+        $tables_before = array_map(static fn (array $row): array => array_replace($row, ['status' => '0']), $before[$this->table('dinner_tables')]['rows']);
+        $this->assertSame($tables_before, $after[$this->table('dinner_tables')]['rows'], 'Dinner tables are kept and none stays taken.');
         $this->assertSame($this->settingsWithoutCounters($before), $this->settingsWithoutCounters($after), 'Every setting must be kept.');
         $counters = $this->counters();
         $this->assertSame('0', $counters['last_used_invoice_number']);
@@ -186,7 +188,7 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
             $db->table('app_config')->replace(['key' => $key, 'value' => $value]);
         }
 
-        $db->table('dinner_tables')->insert(['name' => 'Handover table ' . $suffix, 'status' => 0, 'deleted' => 0]);
+        $db->table('dinner_tables')->insert(['name' => 'Handover table ' . $suffix, 'status' => 1, 'deleted' => 0]);
         $db->table('expense_categories')->insert(['category_name' => 'Handover rent ' . $suffix, 'category_description' => 'Kept category', 'deleted' => 0]);
         $category_id = (int) $db->insertID();
 

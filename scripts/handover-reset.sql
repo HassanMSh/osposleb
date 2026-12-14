@@ -25,6 +25,9 @@ DELETE FROM `ospos_customers_points`;
 DELETE FROM `ospos_sales_items`;
 DELETE FROM `ospos_sales`;
 
+-- Restaurant tables stay, but none is taken by an order any more.
+UPDATE `ospos_dinner_tables` SET `status` = 0;
+
 -- Receivings and supplier returns.
 DELETE FROM `ospos_receivings_items`;
 DELETE FROM `ospos_receivings`;

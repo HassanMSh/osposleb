@@ -71,7 +71,8 @@ To move a shop from `mislmani` back to `develop`, wait until `mislmani` has been
 Then:
 
 - In Git Bash, confirm `sha256sum`, `gzip`, and `tar` are installed; `./shop check` reports each tool.
-- The setup output should include a line starting with `Protected secrets for`.
+- The setup output should include the lines `The client folder is limited to SYSTEM, Administrators and ...` and `Protected secrets for ...`.
+- Sign in as the shop account from now on to run `./shop`. Set up the other Windows accounts in [section 7](#7-windows-accounts).
 - Copy `C:\OSPOS\Client\secrets` to a safe place that is not the backup drive. It holds the database passwords and the encryption key.
 - Check that `C:\OSPOS\Client\ospos.conf` contains `OSPOS_UPLOADS=client_uploads`. Windows setup adds it so item pictures are kept in a Docker volume.
 - If port 80 is already used, `./shop install` creates the client folder and then stops. Set `OSPOS_HTTP_PORT=8080` in `ospos.conf`, run `./shop install` again, and use `http://localhost:8080/`.
@@ -239,6 +240,49 @@ Result of the first run: pending.
 - In the issue #70 Windows run, test an update that changes `shop` itself, then run another `./shop` command.
 - Tick the passed items on the client install issue (#70) and open an issue for anything that failed.
 - Leave Docker Desktop set to start when Windows starts.
+- Set up the Windows accounts in section 7.
+
+## 7. Windows accounts
+
+Decided by the owner on 2026-12-14 (#352). **Untested on the shop's PCs**; the test is in #273.
+
+Anyone who can use the Windows account that runs Docker Desktop, and any Windows administrator, can reach all the shop's data: the database, the backups, the secrets, and the HTTPS private key. File permissions cannot stop Docker. So staff never use that account and are never administrators.
+
+| Account | Who | Rights |
+| --- | --- | --- |
+| Shop account | The account that ran `./shop install`. Its password stays with the owner | Runs Docker Desktop, the shop, `./shop` and the 23:30 backup. Owns `C:\OSPOS\Client` |
+| Owner | The owner, if the shop account is not already an administrator | Administrator. Installs software and updates |
+| Staff | Cashiers | Standard account. Not an administrator, not in `docker-users` |
+
+- **Never delete, recreate or replace the shop account.** Docker keeps the database inside that account's Windows profile, and the folders are limited to it. A new account would see an empty shop and could not open the secrets.
+- Write down the administrator password and keep it, with the copy of `secrets`, away from the PC. Without an administrator nobody can repair access to the files.
+- Give every account a password, and lock the screen after a few minutes of inactivity.
+
+### Create the staff account
+
+1. Signed in as an administrator: Settings > Accounts > Family & other users > Add someone else to this PC. Create a local account, for example `Staff`, with a password.
+2. Leave it a standard user. In PowerShell, check that `Staff` is listed in neither group:
+
+   ```powershell
+   net localgroup administrators
+   net localgroup docker-users
+   ```
+
+3. Sign in as `Staff` once. Install OSPOS Till for this account if it is not there, and choose its printers again, because each Windows account keeps its own app settings.
+
+### Every day on a PC that runs the shop
+
+1. Sign in to the shop account and wait until the shop opens.
+2. Start > account picture > **Switch user**, and sign in as `Staff`. Do not sign the shop account out: Docker Desktop, the shop and the backup keep running in its session.
+3. After a restart or a power cut, the shop stays closed until someone signs in to the shop account again. Then switch to `Staff`.
+
+A register that does not run the shop only needs the owner's account and `Staff`.
+
+### Close the client folder on a shop that is already installed
+
+Signed in to the shop account, run `./shop install`. It closes `C:\OSPOS\Client` to SYSTEM, Administrators and the shop account, closes `secrets` to the shop account, and changes nothing else. `./shop check` then shows `ok: the client folder is limited to ...` and `ok: the secrets folder is limited to the shop account.`
+
+If it says that the secrets folder does not name this Windows account, you are signed in to the wrong account; nothing was changed. If it stops with another error, the shop keeps running. Ask for help, and do not run `icacls` by hand: one wrong command can lock the shop out of its own files (#321).
 
 ## Daily use
 

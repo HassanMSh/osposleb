@@ -242,6 +242,21 @@ Result of the first run: pending.
 - Leave Docker Desktop set to start when Windows starts.
 - Set up the Windows accounts in section 7.
 
+### Handover reset (for handover only)
+
+Only when test PCs are handed over to the client, after they have been moved to `develop` (issue #354). Never on a shop that sells.
+
+```bash
+./shop handover-reset
+```
+
+1. Sign out on every register first. The command refuses while a sale or receiving is in progress.
+2. It takes a backup and prints its name. Write the name down.
+3. Type `RESET SHOP DATA` when asked.
+4. Check that it prints `Items: 0`, `Sales: 0` and `Employees: 1`, then sign in as `admin` and run `./shop check`.
+
+It removes all items, sales, receivings, customers, suppliers, expenses and every user except `admin`, and keeps the settings, taxes and `admin`'s password. If it stops part way, run the `./shop restore ARCHIVE=...` command it prints. Details are in [Backup and restore](backup-and-restore.md#handover-reset-for-handover-only).
+
 ## 7. Windows accounts
 
 Decided by the owner on 2026-12-14 (#352). **Untested on the shop's PCs**; the test is in #273.

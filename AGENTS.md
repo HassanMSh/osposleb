@@ -60,11 +60,11 @@ The owner runs several agent sessions at once in Orca, often from a phone. One s
 - Start a worker only after the owner agrees to it. Start it as a tab in the `murex` worktree, so that all tabs are on one page, and name the tab after its issue numbers:
 
 ```bash
-orca agent launch --agent claude --worktree path:/home/hassan/orca/workspaces/osposleb/murex --prompt "$(cat <brief>)" --json
+orca agent launch --agent claude --worktree "path:$HOME/orca/workspaces/osposleb/murex" --prompt "$(cat <brief>)" --json
 orca terminal rename --terminal <handle> --title "#<number> #<number>"
 ```
 
-- `murex` is shared. Never edit files, switch branches, or commit there. Each worker creates its own `../wt-<topic>` worktree from the latest base branch.
+- `murex` is shared. Never edit files, switch branches, or commit there. Each worker creates its own `wt-<topic>` worktree from the latest base branch.
 - The brief names: the issues, the worktree and branch, a free Compose project name and port, the owner's decisions so far, the earlier pull requests to read, what other sessions are changing, the tests, and how to report.
 
 **Worker session**
@@ -116,12 +116,12 @@ orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab
 ### Containers for the implementer
 
 - `gpt-6-luna` may start Docker containers to run tests, a throwaway app stack, or browser QA, but only from inside the Codex sandbox.
-- Start it with `-s workspace-write -c sandbox_workspace_write.network_access=true --add-dir /home/dev-hassanshd/hassan/pos/plans`. Files outside the worktree and the added folders stay read-only, and the network setting is what lets the Docker command reach the Docker service.
+- Start it with `-s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans`. Leave out `--add-dir` on a computer without the plans folder. Files outside the worktree and the added folders stay read-only, and the network setting is what lets the Docker command reach the Docker service.
 - Never start the implementer with `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox`.
 - The Docker service runs as root, so the sandbox does not limit what a container mounts. The rules below are therefore part of every implementer brief.
 - Use one throwaway Compose project per task, named after the issue (for example `ospos143`), with its own network, its own volumes, and its own host port bound to `127.0.0.1`.
 - Mount only the task worktree read-write. Mount anything else read-only, such as `vendor` from the main checkout.
-- Never mount `/`, the home folder, `/var/run/docker.sock`, or any path outside `/home/dev-hassanshd/hassan/pos`.
+- Never mount `/`, the home folder, `/var/run/docker.sock`, or any path outside the project folders (see "Working directory").
 - Never run privileged containers or containers with host networking.
 - Never stop, remove, or change containers, volumes, or networks the implementer did not create in this run, including the development stack (`ospos_dev`, `mysql`, port 18090) and other throwaway projects.
 - Never run `docker push`, `docker login`, `docker logout`, or `docker system prune`, and never tag an image as `hassanshamseddine/*`.
@@ -130,20 +130,28 @@ orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab
 
 ## Working directory
 
-All repositories, documentation, ADRs, scripts, and project artifacts must remain under:
+The project is developed on more than one computer, and the folders differ. Write paths in this file, in briefs, and in documentation from `~/` or `$HOME`, or relative to the checkout, never with a user name in them. `~` is not expanded inside quotes or after `path:`, so use `$HOME` there.
 
-`/home/dev-hassanshd/hassan/pos`
+| What | Older computer | Laptop with Orca |
+|---|---|---|
+| Main checkout | `~/hassan/pos/osposleb` | `~/projects/osposleb` |
+| Task worktrees (`wt-<topic>`) | `~/hassan/pos/` | `~/orca/workspaces/osposleb/` |
+| Plans folder, untracked | `~/hassan/pos/plans` | not there |
+| `docs/adr/`, untracked | in the main checkout | not there |
 
-Do not modify files outside this directory.
+All repositories, worktrees, documentation, ADRs, scripts, and project artifacts stay in the folders of the computer you are on. These are "the project folders" in the rest of this file. Do not modify files outside them, except temporary files in the session's own scratch folder.
+
+When a file named here is not on the computer you are on, carry on without it and say so in the report.
 
 ## Shell commands and RTK
 
-- Shell commands on the developer machine run through RTK (Rust Token Killer), which shortens command output to save tokens. A hook rewrites commands to `rtk <cmd>` automatically, so do not add the prefix by hand.
+- RTK (Rust Token Killer) is installed on the older computer only. Where `rtk --version` fails, skip the RTK rules and leave `rtk proxy` out of the commands below.
+- With RTK, shell commands are shortened to save tokens. A hook rewrites commands to `rtk <cmd>` automatically, so do not add the prefix by hand.
 - RTK can hide output that is needed in full. `gh issue view` printed nothing through it on 2026-09-28. When output is empty or cut short, run the command again as `rtk proxy <cmd>` to get the raw output.
 - `rtk gain` shows how much RTK saved. `rtk --version` checks that the right tool is installed.
 - The implementer and the reviewer started by `codex exec` do not need RTK.
 
-Commands used in almost every session, from `/home/dev-hassanshd/hassan/pos/osposleb`:
+Commands used in almost every session, from the main checkout or a worktree:
 
 ```bash
 # Priority labels, then every open issue with its labels
@@ -159,22 +167,23 @@ gh issue comment <number> --repo HassanMSh/osposleb --body "Being implemented no
 gh issue list --repo HassanMSh/osposleb --state all --search "<words>"
 
 # New worktree and branch for a normal task, from the latest develop
-git fetch origin && git worktree add -b feat/<topic> ../wt-<topic> origin/develop
+git fetch origin && git worktree add -b feat/<topic> <worktrees folder>/wt-<topic> origin/develop
 
 # For an issue labelled mislmani, branch from the latest mislmani
-git fetch origin && git worktree add -b feat/<topic> ../wt-<topic> origin/mislmani
+git fetch origin && git worktree add -b feat/<topic> <worktrees folder>/wt-<topic> origin/mislmani
 
 # Implementer and reviewer runs (see "Agent roles"); stdin must be closed
-codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir /home/dev-hassanshd/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
+codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
 codex exec -m gpt-6-sol -c model_reasoning_effort="high" -s read-only -C <worktree> "<prompt>" < /dev/null
 
 # PHPUnit and the style gate from a worktree (no PHP on the host).
 # The public and header_assets mounts must come from a checkout whose assets were built,
-# or AssetIntegrityTest fails for setup reasons only.
+# or AssetIntegrityTest fails for setup reasons only. Set BUILT to that checkout.
+BUILT="$HOME/<checkout with built assets and vendor>"
 docker run --rm -v "$PWD":/app \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/vendor:/app/vendor:ro \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/public:/app/public:ro \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/app/Views/partial/header_assets.php:/app/app/Views/partial/header_assets.php:ro \
+  -v "$BUILT"/vendor:/app/vendor:ro \
+  -v "$BUILT"/public:/app/public:ro \
+  -v "$BUILT"/app/Views/partial/header_assets.php:/app/app/Views/partial/header_assets.php:ro \
   -w /app --user "$(id -u):$(id -g)" --entrypoint sh osposleb-ospos \
   -c 'vendor/bin/phpunit --no-coverage --colors=never'
 # Style gate: same docker run with -e PHP_CS_FIXER_IGNORE_ENV=1 and

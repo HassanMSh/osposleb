@@ -1,8 +1,9 @@
 <?php
 /**
- * @var string $selected_printer
- * @var bool   $print_after_sale
- * @var array  $config
+ * @var string      $selected_printer
+ * @var bool        $print_after_sale
+ * @var array       $config
+ * @var string|null $return_page Page to open after an automatic print. The till when not given.
  */
 $print_kind = $selected_printer == 'receipt_printer' ? 'receipt' : 'other';
 ?>
@@ -91,7 +92,7 @@ $print_kind = $selected_printer == 'receipt_printer' ? 'receipt' : 'other';
 
     <?php if ($print_after_sale) { ?>
         $(window).on('load', (function() {
-            printdocThenReturn("<?= site_url('sales') ?>", <?= $config['print_delay_autoreturn'] * 1000 ?>);
+            printdocThenReturn("<?= site_url($return_page ?? 'sales') ?>", <?= $config['print_delay_autoreturn'] * 1000 ?>);
         }));
 
     <?php } ?>

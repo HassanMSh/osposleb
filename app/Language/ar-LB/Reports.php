@@ -4,6 +4,7 @@ return [
     'all'                                     => 'الكل',
     'authority'                               => 'السلطة',
     'canceled'                                => 'ملغى',
+    'cash_rounding'                           => 'تسوية فروقات النقد',
     'categories'                              => 'التصنيفات',
     'categories_summary_report'               => 'تقرير ملخص التصنيفات',
     'category'                                => 'تصنيف',

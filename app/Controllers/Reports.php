@@ -927,10 +927,12 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['percent'];
+            // The cash rounding row has no rate, so it is labelled by its name.
+            $label    = $row['percent'] === '' ? $row['name'] : $row['percent'];
+            $labels[] = $label;
             // A sale and its full return leave a total of zero, which has no shares.
             $share    = (float) $summary['total'] === 0.0 ? 0 : round($row['total'] / $summary['total'] * 100, 2);
-            $series[] = ['meta' => $row['percent'] . ' ' . $share . '%', 'value' => $row['total']];
+            $series[] = ['meta' => $label . ' ' . $share . '%', 'value' => $row['total']];
         }
 
         $data = [

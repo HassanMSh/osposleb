@@ -4,6 +4,7 @@ return [
     'all'                                     => 'All',
     'authority'                               => 'Authority',
     'canceled'                                => 'Canceled',
+    'cash_rounding'                           => 'Cash rounding',
     'categories'                              => 'Categories',
     'categories_summary_report'               => 'Categories Summary Report',
     'category'                                => 'Category',

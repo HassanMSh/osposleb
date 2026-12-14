@@ -427,14 +427,14 @@ final class DiscountAndSalesTaxReportsDatabaseTest extends CIUnitTestCase
         $this->saveTaxedSale(COMPLETED, SALE_TYPE_RETURN, [[$shop, '-1', '1.35', '11']]);
 
         $inputs = fn (string $saleType): array => $this->reportInputs(self::FILTER_DAY, self::FILTER_DAY, $saleType);
-        $this->assertSame([11 => 0.4], $this->taxesByRate($inputs('complete')));
+        $this->assertSame([11 => 0.39], $this->taxesByRate($inputs('complete')));
         $this->assertSame([11 => 0.54], $this->taxesByRate($inputs('sales')));
-        $this->assertSame([11 => -0.14], $this->taxesByRate($inputs('returns')));
+        $this->assertSame([11 => -0.15], $this->taxesByRate($inputs('returns')));
 
         $returns = (new Summary_taxes())->getData($inputs('returns'));
-        $this->assertSame([1, -1.35, -1.49], [(int) $returns[0]['count'], (float) $returns[0]['subtotal'], (float) $returns[0]['total']]);
+        $this->assertSame([1, -1.35, -1.50], [(int) $returns[0]['count'], (float) $returns[0]['subtotal'], (float) $returns[0]['total']]);
 
-        // Each receipt is already rounded here, so this report adds up by itself.
+        // Both tax reports use the same receipt-rounded amounts, including the linked return.
         $this->assertSame([11 => 0.39], $this->salesTaxesByRate($inputs('complete')));
         $this->assertSame([11 => 0.54], $this->salesTaxesByRate($inputs('sales')));
         $this->assertSame([11 => -0.15], $this->salesTaxesByRate($inputs('returns')));

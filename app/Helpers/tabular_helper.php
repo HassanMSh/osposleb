@@ -143,14 +143,15 @@ function get_sale_data_row(object $sale): array
  */
 function get_sale_data_last_row(ResultInterface $sales): array
 {
-    $sum_amount_due      = 0;
-    $sum_amount_tendered = 0;
-    $sum_change_due      = 0;
+    $decimals            = totals_decimals();
+    $sum_amount_due      = '0';
+    $sum_amount_tendered = '0';
+    $sum_change_due      = '0';
 
-    foreach ($sales->getResult() as $key => $sale) {
-        $sum_amount_due += $sale->amount_due;
-        $sum_amount_tendered += $sale->amount_tendered;
-        $sum_change_due += $sale->change_due;
+    foreach ($sales->getResult() as $sale) {
+        $sum_amount_due      = bcadd($sum_amount_due, (string) ($sale->amount_due ?? '0'), $decimals);
+        $sum_amount_tendered = bcadd($sum_amount_tendered, (string) ($sale->amount_tendered ?? '0'), $decimals);
+        $sum_change_due      = bcadd($sum_change_due, (string) ($sale->change_due ?? '0'), $decimals);
     }
 
     return [

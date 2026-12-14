@@ -143,7 +143,7 @@ class Tax_lib
         $item_taxes        = [];
 
         // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
-        if ($sale_id !== -1) {
+        if ($sale_id !== -1 && ! $this->config['use_destination_based_tax']) {
             $customer_id = -1;
         }
 

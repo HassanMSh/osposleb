@@ -52,7 +52,8 @@ class Sale_line
         string $where,
         int $decimals,
     ): string {
-        $partition = 'grouped.sale_id, grouped.name, grouped.percent, grouped.tax_type';
+        // The till saves one row per tax name and rate, even if a return mixes included and added lines.
+        $partition = 'grouped.sale_id, grouped.name, grouped.percent';
         $order     = 'grouped.item_location, grouped.line, grouped.item_id';
 
         return 'SELECT running.sale_id, running.item_id, running.line, running.name, running.percent, running.tax_type,
@@ -80,13 +81,12 @@ class Sale_line
                 ) AS grouped
             ) AS running
             LEFT JOIN (
-                SELECT sale_id, name, tax_rate AS percent, tax_type, SUM(sale_tax_amount) AS saved_amount
+                SELECT sale_id, name, tax_rate AS percent, SUM(sale_tax_amount) AS saved_amount
                 FROM ' . $sales_taxes_table . '
-                GROUP BY sale_id, name, tax_rate, tax_type
+                GROUP BY sale_id, name, tax_rate
             ) AS saved_tax
                 ON saved_tax.sale_id = running.sale_id
                 AND saved_tax.name = running.name
-                AND saved_tax.percent = running.percent
-                AND saved_tax.tax_type = running.tax_type';
+                AND saved_tax.percent = running.percent';
     }
 }

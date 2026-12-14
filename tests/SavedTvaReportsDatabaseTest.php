@@ -357,6 +357,24 @@ final class SavedTvaReportsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * The till saves one TVA row per rate, even when a return mixes an included linked line and a new added line.
+     * Included 2.50 at 11%: 0.2477; added 2.50 at 11%: 0.2750. Saved row: -0.53 (one row, first line's type).
+     */
+    public function testMixedIncludedAndAddedLinesShareTheSavedRateRow(): void
+    {
+        $this->saveTaxedSale([
+            ['quantity' => '-1', 'price' => '2.50', 'rate' => '11', 'line_tax' => '-0.2477', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+            ['quantity' => '-1', 'price' => '2.50', 'rate' => '11', 'line_tax' => '-0.2750', 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED],
+        ], [['rate' => '11', 'amount' => '-0.53', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED]], '-5.28', '0.00', SALE_TYPE_RETURN);
+
+        $inputs = $this->reportInputs();
+        $footer = (new Summary_taxes())->getSummaryData($inputs);
+        $this->assertSame(-0.53, round((float) $footer['tax'], 2));
+        $this->assertSame(-0.53, round(array_sum(array_column((new Summary_taxes())->getData($inputs), 'tax')), 2));
+        $this->assertSame(-0.53, round(array_sum(array_column((new Summary_sales_taxes())->getData($inputs), 'tax')), 2));
+    }
+
+    /**
      * Uses each saved receipt's included or added choice after the current setting changes.
      */
     public function testReprintedReceiptUsesSavedTaxTypeAfterSettingChanges(): void

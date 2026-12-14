@@ -74,6 +74,20 @@ orca terminal rename --terminal <handle> --title "#<number> #<number>"
 - After opening the pull request, gives the completion report in its tab and waits.
 - Reports to the planner once with `SendMessage`, when the pull request is merged or when another issue blocks it: result, pull request link, what changed, decisions the owner made, new issues, and what is left.
 
+**Codex as a worker session**
+
+A worker session may run Codex instead of Claude. Decided by the owner on 2026-12-14. Use it for small, clear fixes and documentation. Keep Claude for the planner, the shop computer guide, and larger work with many open decisions.
+
+```bash
+orca agent launch --agent codex --model gpt-6-luna --effort xhigh --worktree "path:$HOME/orca/workspaces/osposleb/murex" --prompt "$(cat <brief>)" --json
+```
+
+- The brief says in its first line: "You are a Codex worker session in an Orca tab, not a `codex exec` run." Such a session owns the whole task, like a Claude worker: issue comments, worktree, code, tests, commits, pull request, and report.
+- It writes the code itself. It does not hand the implementation to another model, but it still gets the review from a separate `gpt-6-sol` run with `codex exec` (see "Agent roles").
+- It keeps its sandbox and approval prompts on. Never start it with `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox`. When something is blocked, it asks the owner in its tab. The rules under "Containers for the implementer" also apply to it.
+- It has no `SendMessage`. It reports with `orca orchestration send --to <planner handle> --subject "#<number>" --body "<report>"`, and the brief gives the planner's handle. The planner reads those messages with `orca orchestration check`, and also looks at the tab and the pull request when the owner asks for a status.
+- Because a message may not reach it, the planner closes a finished Codex tab itself, after the same checks as under "Closing a session".
+
 **Answers passed on by the planner**
 
 - An answer that the owner gave in the planner tab, and that the planner passes on in the owner's own words, counts for ordinary decisions: starting a follow-up, choosing an option, or updating an issue.
@@ -99,7 +113,7 @@ orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab
 
 ## Agent roles
 
-- Hand implementation work to `gpt-6-luna`, run through the Codex command line: `codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh"`.
+- In a Claude session, hand implementation work to `gpt-6-luna`, run through the Codex command line: `codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh"`.
 - Hand review work to `gpt-6-sol`: `codex exec -m gpt-6-sol -c model_reasoning_effort="high"`.
 - Pass `-m` and the reasoning effort every time. The local Codex default is `gpt-6-luna` at medium effort, so leaving them out silently runs the wrong model or a weaker setting.
 - Close standard input (`< /dev/null`) or `codex exec` waits forever.
@@ -107,9 +121,9 @@ orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab
 - Forbid `ps`, `pgrep`, `pkill`, `kill` and `top` in every delegated prompt, because the implementation agent can match and kill its own process.
 - The coordinating agent keeps audit, decision records, review, Git and GitHub operations, and is responsible for checking whatever the implementation agent returns before it is committed.
 - Name the model that actually ran the work in the phase completion report. Do not record an intended model as if it had been used.
-- The rules above are for the coordinating agent only. If you are `gpt-6-luna` or `gpt-6-sol` and were started by `codex exec`, you are the worker, not the coordinator.
-- If you are `gpt-6-luna`, you are the implementer. Do the work yourself in this run. Do not start `codex exec`, another Codex session, or any sub-agent, and do not hand the task on to another model.
-- If you are `gpt-6-sol`, you are the reviewer. Review the work yourself in this run and do not edit files. Do not start `codex exec`, another Codex session, or any sub-agent, and do not run your own review rounds.
+- The rules above are for the coordinating agent only. If you are `gpt-6-luna` or `gpt-6-sol` and were started by `codex exec`, you are the worker, not the coordinator. They do not apply to a Codex worker session in an Orca tab, which coordinates its own task (see "Codex as a worker session").
+- If you are `gpt-6-luna` started by `codex exec`, you are the implementer. Do the work yourself in this run. Do not start `codex exec`, another Codex session, or any sub-agent, and do not hand the task on to another model.
+- If you are `gpt-6-sol` started by `codex exec`, you are the reviewer. Review the work yourself in this run and do not edit files. Do not start `codex exec`, another Codex session, or any sub-agent, and do not run your own review rounds.
 - One run is one round. The implementer and the reviewer each finish their run with a report and stop. The coordinating agent decides whether another round is needed and starts it.
 - Match the checks in each brief to the size of the change. A small fix round runs only the affected test files, the style gate on the changed PHP files, and at most two screenshots (Arabic desktop and phone) when the screen changed. Run the full PHPUnit suite (no database, clean database, seeded database) and the full screenshot set once, in the final round before the pull request is opened or updated. Do a fix of a few lines directly instead of starting a new implementer round. Decided by the owner on 2026-10-10, after small fix rounds took 15 to 45 minutes each.
 

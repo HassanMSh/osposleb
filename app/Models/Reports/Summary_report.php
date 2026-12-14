@@ -40,24 +40,28 @@ abstract class Summary_report extends Report
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
         $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
-        // Create a temporary table to contain all the sum of taxes per sale item
+        $tax_allocation = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            $where,
+            $decimals,
+        );
+
+        // Create a temporary table to contain the receipt-rounded tax allocated to each sale item.
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .
                 ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY
             (
-                SELECT sales_items_taxes.sale_id AS sale_id,
-                    sales_items_taxes.item_id AS item_id,
-                    sales_items_taxes.line AS line,
-                    SUM(ROUND(sales_items_taxes.item_tax_amount,' . $decimals . ')) AS tax,
-                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 0 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS internal_tax,
-                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 1 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS sales_tax
-                FROM ' . $this->db->prefixTable('sales_items_taxes') . ' AS sales_items_taxes
-                INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
-                    ON sales.sale_id = sales_items_taxes.sale_id
-                INNER JOIN ' . $this->db->prefixTable('sales_items') . ' AS sales_items
-                    ON sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.line = sales_items_taxes.line
-                WHERE ' . $where . '
-                GROUP BY sale_id, item_id, line
+                SELECT allocated.sale_id AS sale_id,
+                    allocated.item_id AS item_id,
+                    allocated.line AS line,
+                    SUM(allocated.tax_amount) AS tax,
+                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
+                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
+                FROM (' . $tax_allocation . ') AS allocated
+                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
             )',
         );
 

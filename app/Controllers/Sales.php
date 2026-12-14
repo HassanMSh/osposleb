@@ -1945,7 +1945,12 @@ class Sales extends Secure_Controller
         $data['payments']              = $this->sale_lib->get_payments();
         $data['selected_payment_type'] = $this->sale_lib->get_payment_type();
 
-        $tax_details                         = $this->tax_lib->get_taxes($data['cart'], $sale_id);
+        $tax_details = $this->tax_lib->get_taxes($data['cart'], $sale_id);
+        // A reprint shows the TVA saved when the sale was completed, so later setting or rate changes cannot alter it.
+        $saved_taxes = $this->sale->get_sales_taxes($sale_id);
+        if ($saved_taxes !== []) {
+            $tax_details[0] = $saved_taxes;
+        }
         $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
         $data['lbp_rate']                    = $lbp_values['rate'];
         $data['lbp_totals']                  = $lbp_values['lbp_totals'];

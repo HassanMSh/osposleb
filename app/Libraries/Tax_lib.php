@@ -142,6 +142,11 @@ class Tax_lib
         $taxes             = [];
         $item_taxes        = [];
 
+        // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
+        if ($sale_id !== -1) {
+            $customer_id = -1;
+        }
+
         // Charge sales tax if customer is not selected (walk-in) or customer is flagged as taxable
         if ($customer_id === -1 || $customer_info->taxable) {    // TODO: Replace -1 with constant.
             foreach ($cart as $line => $item) {
@@ -204,7 +209,7 @@ class Tax_lib
                         }
                         $tax_amount   = '0.0';
                         $tax_reason   = $tax['tax_reason'] ?? (in_array($tax['name'], ['exempt', 'zero-rated'], true) ? $tax['name'] : null);
-                        $tax_included = isset($item['return_sale_id'], $tax['tax_type'])
+                        $tax_included = $tax_source_sale_id !== -1 && isset($tax['tax_type'])
                             ? (string) $tax['tax_type'] === Tax_lib::TAX_TYPE_INCLUDED
                             : (bool) $this->config['tax_included'];
 

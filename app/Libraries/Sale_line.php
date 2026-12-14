@@ -36,4 +36,57 @@ class Sale_line
             . " THEN {$quantity} * {$price} - ROUND({$quantity} * {$price} * {$table}.discount / 100, {$decimals})"
             . " ELSE {$quantity} * ({$price} - {$table}.discount) END END) - {$table}.sale_discount_share";
     }
+
+    /**
+     * Returns saved sale TVA allocated to item lines using running currency rounding.
+     *
+     * The allocation is calculated for every line in the matching sale before callers apply stock-location
+     * filters. When a sale-level tax row exists, the last line receives its remaining saved amount so the
+     * allocated lines sum to that receipt's TVA. Older sales without that row use the rounded running amount.
+     */
+    public static function sql_saved_tax_allocation(
+        string $sales_table,
+        string $sales_items_table,
+        string $sales_items_taxes_table,
+        string $sales_taxes_table,
+        string $where,
+        int $decimals,
+    ): string {
+        $partition = 'grouped.sale_id, grouped.name, grouped.percent, grouped.tax_type';
+        $order     = 'grouped.item_location, grouped.line, grouped.item_id';
+
+        return 'SELECT running.sale_id, running.item_id, running.line, running.name, running.percent, running.tax_type,
+                CASE
+                    WHEN saved_tax.sale_id IS NULL THEN ROUND(running.running_tax, ' . $decimals . ') - ROUND(COALESCE(running.tax_before, 0), ' . $decimals . ')
+                    WHEN running.group_line = running.group_line_count THEN ROUND(saved_tax.saved_amount, ' . $decimals . ') - ROUND(COALESCE(running.tax_before, 0), ' . $decimals . ')
+                    ELSE ROUND(running.running_tax, ' . $decimals . ') - ROUND(COALESCE(running.tax_before, 0), ' . $decimals . ')
+                END AS tax_amount
+            FROM (
+                SELECT grouped.*,
+                    SUM(grouped.item_tax_amount) OVER (PARTITION BY ' . $partition . ' ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_tax,
+                    SUM(grouped.item_tax_amount) OVER (PARTITION BY ' . $partition . ' ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS tax_before,
+                    ROW_NUMBER() OVER (PARTITION BY ' . $partition . ' ORDER BY ' . $order . ') AS group_line,
+                    COUNT(*) OVER (PARTITION BY ' . $partition . ') AS group_line_count
+                FROM (
+                    SELECT item_taxes.sale_id, item_taxes.item_id, item_taxes.line, sales_items.item_location,
+                        item_taxes.name, item_taxes.percent, item_taxes.tax_type, SUM(item_taxes.item_tax_amount) AS item_tax_amount
+                    FROM ' . $sales_items_taxes_table . ' AS item_taxes
+                    INNER JOIN ' . $sales_items_table . ' AS sales_items
+                        ON sales_items.sale_id = item_taxes.sale_id AND sales_items.item_id = item_taxes.item_id AND sales_items.line = item_taxes.line
+                    INNER JOIN ' . $sales_table . ' AS sales ON sales.sale_id = item_taxes.sale_id
+                    WHERE ' . $where . '
+                    GROUP BY item_taxes.sale_id, item_taxes.item_id, item_taxes.line, sales_items.item_location,
+                        item_taxes.name, item_taxes.percent, item_taxes.tax_type
+                ) AS grouped
+            ) AS running
+            LEFT JOIN (
+                SELECT sale_id, name, tax_rate AS percent, tax_type, SUM(sale_tax_amount) AS saved_amount
+                FROM ' . $sales_taxes_table . '
+                GROUP BY sale_id, name, tax_rate, tax_type
+            ) AS saved_tax
+                ON saved_tax.sale_id = running.sale_id
+                AND saved_tax.name = running.name
+                AND saved_tax.percent = running.percent
+                AND saved_tax.tax_type = running.tax_type';
+    }
 }

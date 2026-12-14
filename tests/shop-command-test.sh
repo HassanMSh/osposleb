@@ -345,6 +345,8 @@ if [[ $command_text == *'Get-Acl'* ]]; then
         everyone) printf 'S-1-1-0\r\n' ;;
         authenticated) printf 'S-1-5-11\r\n' ;;
         users) printf 'S-1-5-32-545\r\n' ;;
+        other) printf 'other:SHOP-PC\\Staff\r\n' ;;
+        deny) printf 'deny\r\n' ;;
         unreadable) exit 1 ;;
     esac
     exit 0
@@ -2078,6 +2080,10 @@ test_windows_secrets_folder_check() {
     assert_not_contains "$output_file" 'icacls command'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=authenticated run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: the client folder grants access to Authenticated Users'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=other run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the client folder also gives access to SHOP-PC\Staff'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=deny run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the secrets folder has a deny rule'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=everyone run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: the secrets folder grants access to Everyone'
     rm -rf -- "$windows_client_dir/secrets"

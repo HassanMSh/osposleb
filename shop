@@ -906,7 +906,7 @@ check_restart_policies() {
 }
 # Check that a Windows folder is closed to other users, by SID without reading localized ACL text.
 check_folder_permissions() {
-    local label=$1 folder=$2 limited_to=$3 windows_path command result status=0
+    local label=$1 folder=$2 limited_to=$3 allowed=$4 windows_path command result status=0
     local repair="sign in to the Windows account that installed the shop and run ./shop install (see Windows accounts in docs/windows-client-install.md)."
     windows_path=$(cygpath -w "$folder" 2>/dev/null | tr -d '\r' || true)
     if [[ -z $windows_path ]]; then
@@ -914,7 +914,7 @@ check_folder_permissions() {
         return 0
     fi
     windows_path=${windows_path//\'/\'\'}
-    command="\$ErrorActionPreference = 'Stop'; try { \$acl = Get-Acl -LiteralPath '$windows_path'; if (@(\$acl.Access | Where-Object { \$_.IsInherited }).Count -gt 0) { Write-Output 'inherited'; exit 0 }; foreach (\$rule in \$acl.Access) { \$sid = \$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if (\$sid -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')) { Write-Output \$sid; exit 0 } }; Write-Output 'ok' } catch { exit 2 }"
+    command="\$ErrorActionPreference = 'Stop'; try { \$acl = Get-Acl -LiteralPath '$windows_path'; if (@(\$acl.Access | Where-Object { \$_.IsInherited }).Count -gt 0) { Write-Output 'inherited'; exit 0 }; \$allowed = @($allowed, [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value); foreach (\$rule in \$acl.Access) { \$sid = \$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if (\$sid -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')) { Write-Output \$sid; exit 0 }; if (\$rule.AccessControlType -ne 'Allow') { Write-Output 'deny'; exit 0 }; if (\$sid -notin \$allowed) { Write-Output ('other:' + \$rule.IdentityReference.Value); exit 0 } }; Write-Output 'ok' } catch { exit 2 }"
     result=$(run_powershell -NoProfile -Command "$command" 2>/dev/null) || status=$?
     if (( status != 0 )); then
         printf 'warning: could not check the %s; %s\n' "$label" "$repair"
@@ -922,6 +922,10 @@ check_folder_permissions() {
         printf 'ok: the %s is limited to %s.\n' "$label" "$limited_to"
     elif [[ $result == inherited ]]; then
         printf 'warning: the %s has inherited access rules; %s\n' "$label" "$repair"
+    elif [[ $result == deny ]]; then
+        printf 'warning: the %s has a deny rule, which can stop the shop from writing; %s\n' "$label" "$repair"
+    elif [[ $result == other:* ]]; then
+        printf 'warning: the %s also gives access to %s; %s\n' "$label" "${result#other:}" "$repair"
     else
         case $result in
             S-1-1-0) result='Everyone' ;;
@@ -936,13 +940,13 @@ check_folder_permissions() {
 check_secrets_permissions() {
     [[ $platform == windows ]] || return 0
     if [[ -d $data_dir ]]; then
-        check_folder_permissions 'client folder' "$data_dir" 'SYSTEM, Administrators and the shop account'
+        check_folder_permissions 'client folder' "$data_dir" 'SYSTEM, Administrators and the shop account' "'S-1-5-18', 'S-1-5-32-544'"
     fi
     if [[ ! -d $data_dir/secrets ]]; then
         printf 'warning: no secrets folder yet; run ./shop install to create and secure it.\n'
         return 0
     fi
-    check_folder_permissions 'secrets folder' "$data_dir/secrets" 'the shop account'
+    check_folder_permissions 'secrets folder' "$data_dir/secrets" 'the shop account' "''"
 }
 # Read OSPOS_BACKUP_COPY_TO into backup_copy_to, treating a malformed setting as empty instead of stopping.
 read_backup_copy_setting() {

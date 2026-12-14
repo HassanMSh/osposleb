@@ -83,6 +83,19 @@ function Set-FolderAccess([string]$path, [string[]]$sids, [string]$failure) {
         & icacls $path /remove "*$sid" /Q
         if ($LASTEXITCODE -ne 0) { throw "icacls could not remove another account from $path. $failure" }
     }
+    # A deny rule would keep Docker or the backup task from writing, although the grants look right.
+    foreach ($sid in @(Get-Rules $path $true | Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)) {
+        & icacls $path /remove:d "*$sid" /Q
+        if ($LASTEXITCODE -ne 0) { throw "icacls could not remove a deny rule from $path. $failure" }
+    }
+}
+
+# Stop when a file or folder gives access to anyone not listed, or denies anything.
+function Assert-Access($item, [string[]]$sids, [string]$failure) {
+    foreach ($rule in @(Get-Rules $item.FullName $true)) {
+        if ($rule.IdentityReference.Value -notin $sids) { throw "$($item.FullName) still gives access to $($rule.IdentityReference.Value). $failure" }
+        if ($rule.AccessControlType -ne 'Allow') { throw "$($item.FullName) still denies access to $($rule.IdentityReference.Value). $failure" }
+    }
 }
 
 # Stop before any change when this is not the shop's account, so the shop is never locked out of its own files.
@@ -116,11 +129,7 @@ if (Test-Path -LiteralPath $httpsDirectory -PathType Container) {
     }
 }
 foreach ($item in @(Get-Item -LiteralPath $dataDirectory) + @(Get-FollowingItems)) {
-    foreach ($rule in @(Get-Rules $item.FullName $true)) {
-        if ($rule.IdentityReference.Value -notin $clientSids) {
-            throw "$($item.FullName) still gives access to $($rule.IdentityReference.Value). $notFinished"
-        }
-    }
+    Assert-Access $item $clientSids $notFinished
 }
 Write-Output "The client folder is limited to SYSTEM, Administrators and $account."
 if ($clientOnly) { exit 0 }
@@ -132,9 +141,7 @@ if (@(Get-ChildItem -LiteralPath $secretsDirectory -Force).Count -gt 0) {
     if ($LASTEXITCODE -ne 0) { throw "icacls could not restore access to the files in $secretsDirectory. $notFinished" }
 }
 foreach ($item in @(Get-Item -LiteralPath $secretsDirectory) + @(Get-ChildItem -LiteralPath $secretsDirectory -Recurse -Force)) {
-    foreach ($rule in @(Get-Rules $item.FullName $true)) {
-        if ($rule.IdentityReference.Value -ne $accountSid) { throw "$($item.FullName) still gives access to $($rule.IdentityReference.Value). $notFinished" }
-    }
+    Assert-Access $item @($accountSid) $notFinished
     if (-not $item.PSIsContainer) {
         try {
             [System.IO.File]::Open($item.FullName, 'Open', 'Read', 'ReadWrite, Delete').Dispose()

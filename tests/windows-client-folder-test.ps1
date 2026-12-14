@@ -55,6 +55,9 @@ function New-OpenClient([bool]$secretsNameAccount) {
     & icacls $secretsDirectory /inheritance:r /grant:r "*$secretsOwner`:(OI)(CI)F" /Q | Out-Null
     New-File (Join-Path $secretsDirectory 'app.env') 'secret'
     & icacls (Join-Path $secretsDirectory 'app.env') /grant '*S-1-5-32-545:R' /Q | Out-Null
+    # A deny rule for the shop account, which would stop the shop from writing its backups.
+    & icacls (Join-Path $clientDirectory 'backups') /deny "*$accountSid`:(OI)(CI)(W)" /Q | Out-Null
+    & icacls $clientDirectory /deny "*$accountSid`:(DC)" /Q | Out-Null
     & icacls $privateDirectory /inheritance:r /grant:r "*$accountSid`:(OI)(CI)F" /Q | Out-Null
     New-File (Join-Path $privateDirectory 'server\server.key') 'key'
 }
@@ -79,7 +82,8 @@ try {
             Where-Object { -not $_.FullName.StartsWith($secretsDirectory) -and -not $_.FullName.StartsWith($privateDirectory) })
         foreach ($item in $following) {
             foreach ($sid in Get-Sids $item.FullName) { Assert-True ($sid -in $clientSids) "$sid has access to $($item.FullName)." }
-            if (-not $item.PSIsContainer) { [System.IO.File]::OpenRead($item.FullName).Dispose() }
+            Assert-True (@((Get-Acl -LiteralPath $item.FullName).Access | Where-Object { $_.AccessControlType -ne 'Allow' }).Count -eq 0) "$($item.FullName) still has a deny rule."
+            if (-not $item.PSIsContainer) { [System.IO.File]::Open($item.FullName, 'Open', 'ReadWrite', 'ReadWrite').Dispose() }
         }
         foreach ($item in @(Get-Item -LiteralPath $secretsDirectory) + @(Get-ChildItem -LiteralPath $secretsDirectory -Recurse -Force)) {
             foreach ($sid in Get-Sids $item.FullName) { Assert-True ($sid -eq $accountSid) "$sid has access to $($item.FullName)." }

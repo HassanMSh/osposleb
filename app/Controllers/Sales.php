@@ -194,16 +194,10 @@ class Sales extends Secure_Controller
             throw PageNotFoundException::forPageNotFound(lang('Sales.no_sales_to_display'));
         }
 
-        // _load_sale_data mutates the session through both Sale_lib instances used by Sales and Tax_lib.
-        $sessionData = $_SESSION ?? [];
-        $receipts    = [];
+        $receipts = [];
 
-        try {
-            foreach ($saleIds as $saleId) {
-                $receipts[] = $this->renderCustomerReceiptForPrint($saleId);
-            }
-        } finally {
-            $_SESSION = $sessionData;
+        foreach ($saleIds as $saleId) {
+            $receipts[] = $this->renderCustomerReceiptForPrint($saleId);
         }
 
         $data = $this->global_view_data;
@@ -1810,8 +1804,6 @@ class Sales extends Secure_Controller
 
         echo json_encode(['success' => $result, 'message' => $message, 'id' => $sale_id]);
 
-        $this->sale_lib->clear_all();
-
         return $result;
     }
 
@@ -1842,8 +1834,6 @@ class Sales extends Secure_Controller
         }
 
         echo json_encode(['success' => $result, 'message' => $message, 'id' => $sale_id]);
-
-        $this->sale_lib->clear_all();
 
         return $result;
     }
@@ -1911,8 +1901,10 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Loads an existing sale with rounded LBP totals for receipt views and optional day-first dates.
-     * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
+     * Loads an existing sale for a receipt, invoice, print, or email without changing the sale open on the till.
+     *
+     * The saved sale is worked out in the same session values as the open sale, through the Sale_lib
+     * instances used by Sales and Tax_lib, so the whole session is put back before anything is shown.
      *
      * @param int  $sale_id          Sale identifier.
      * @param bool $receipt_datetime Whether to use the receipt date format.
@@ -1920,6 +1912,27 @@ class Sales extends Secure_Controller
      * @return array<string, mixed> Sale data, including status and type, for the selected view.
      */
     private function _load_sale_data(int $sale_id, bool $receipt_datetime = false): array    // TODO: Hungarian notation
+    {
+        $open_session = $_SESSION ?? [];
+
+        try {
+            return $this->readSaleDataThroughSession($sale_id, $receipt_datetime);
+        } finally {
+            $_SESSION = $open_session;
+        }
+    }
+
+    /**
+     * Replaces the till's session values with a saved sale and reads its rounded LBP totals and optional day-first dates.
+     * Only _load_sale_data may call this, because it puts the open sale back.
+     * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
+     *
+     * @param int  $sale_id          Sale identifier.
+     * @param bool $receipt_datetime Whether to use the receipt date format.
+     *
+     * @return array<string, mixed> Sale data, including status and type, for the selected view.
+     */
+    private function readSaleDataThroughSession(int $sale_id, bool $receipt_datetime): array
     {
         $this->sale_lib->clear_all();
         $cash_rounding         = $this->sale_lib->reset_cash_rounding();
@@ -2154,7 +2167,6 @@ class Sales extends Secure_Controller
     {
         $data = $this->_load_sale_data($sale_id, true);
         echo view('sales/receipt', $data);
-        $this->sale_lib->clear_all();
     }
 
     public function getInvoice(int $sale_id): void
@@ -2162,7 +2174,6 @@ class Sales extends Secure_Controller
         $data = $this->_load_sale_data($sale_id);
 
         echo view('sales/' . $data['invoice_view'], $data);
-        $this->sale_lib->clear_all();
     }
 
     /**

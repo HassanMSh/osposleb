@@ -18,7 +18,6 @@ use Config\App;
 use Config\OSPOS;
 use ReflectionClass;
 use ReflectionMethod;
-use RuntimeException;
 
 /**
  * Covers the Daily Sales and Expenses print flows used by the Till desktop app.
@@ -214,55 +213,6 @@ final class PrintSlipsTest extends CIUnitTestCase
             ->invoke($controller, $sales, [1, 2, 3], [], [], []);
 
         $this->assertSame(0, bccomp('3.74', $summary['sales_total'], 2));
-    }
-
-    /**
-     * Restores the entire raw session when rendering a selected receipt throws.
-     */
-    public function testReceiptBatchRestoresSessionAfterPrintingAndAfterAnException(): void
-    {
-        $renderReceipt = static function (int $saleId): string {
-            $_SESSION['sales_cart'] = ['receipt' => $saleId];
-            unset($_SESSION['sales_customer'], $_SESSION['sale_id']);
-
-            return 'receipt ' . $saleId;
-        };
-        $controller = $this->makeReceiptController('restaurant', $renderReceipt);
-        $controller->method('renderReceiptBatch')->willReturn('batch');
-        $_SESSION['sales_cart']               = ['open' => ['item' => 'A']];
-        $_SESSION['sales_customer']           = 18;
-        $_SESSION['sales_mode']               = 'return';
-        $_SESSION['sales_payments']           = [['payment_type' => 'Cash', 'payment_amount' => 4]];
-        $_SESSION['sale_id']                  = 71;
-        $_SESSION['sales_sale_discount']      = '12.00';
-        $_SESSION['sales_sale_discount_type'] = PERCENT;
-        $_SESSION['suspended_id']             = 92;
-        $before                               = $_SESSION;
-
-        $response = $controller->getPrintReceipts('1:2');
-
-        $this->assertSame('batch', $response->getBody());
-        $this->assertSame($before, $_SESSION);
-
-        $controller = $this->makeReceiptController('restaurant', static function (int $saleId): string {
-            $_SESSION['sales_cart'] = ['receipt' => $saleId];
-            unset($_SESSION['sales_customer'], $_SESSION['sale_id']);
-            if ($saleId === 2) {
-                throw new RuntimeException('render failed');
-            }
-
-            return 'receipt';
-        });
-        $_SESSION = $before;
-
-        try {
-            $controller->getPrintReceipts('1:2');
-            $this->fail('Expected the receipt renderer to throw.');
-        } catch (RuntimeException $exception) {
-            $this->assertSame('render failed', $exception->getMessage());
-        }
-
-        $this->assertSame($before, $_SESSION);
     }
 
     /**

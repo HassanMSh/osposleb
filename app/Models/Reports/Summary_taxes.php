@@ -3,18 +3,10 @@
 namespace App\Models\Reports;
 
 use App\Libraries\Sale_line;
-use Config\OSPOS;
+use App\Libraries\Tax_lib;
 
 class Summary_taxes extends Summary_report
 {
-    private array $config;
-
-    public function __construct()
-    {
-        parent::__construct();
-        $this->config = config(OSPOS::class)->settings;
-    }
-
     /**
      * @return list<array>
      */
@@ -43,13 +35,10 @@ class Summary_taxes extends Summary_report
 
         $sale_base = '(' . Sale_line::sql_total_expression('sales_items', $decimals) . ')';
 
-        if ($this->config['tax_included']) {
-            $sale_total    = $sale_base;
-            $sale_subtotal = '(' . $sale_base . ' * (100 / (100 + sales_items_taxes.percent)))';
-        } else {
-            $sale_total    = '(' . $sale_base . ' * (1 + (sales_items_taxes.percent / 100)))';
-            $sale_subtotal = $sale_base;
-        }
+        $sale_total = '(CASE WHEN sales_items_taxes.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED
+            . ' THEN ' . $sale_base . ' ELSE (' . $sale_base . ' * (1 + (sales_items_taxes.percent / 100))) END)';
+        $sale_subtotal = '(CASE WHEN sales_items_taxes.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED
+            . ' THEN (' . $sale_base . ' * (100 / (100 + sales_items_taxes.percent))) ELSE ' . $sale_base . ' END)';
 
         $subquery_builder = $this->db->table('sales_items AS sales_items');
         $subquery_builder->select("name AS name, CONCAT(IFNULL(ROUND(percent, {$decimals}), 0), '%') AS percent, sales.sale_id AS sale_id, sales.sale_type AS sale_type, {$sale_subtotal} AS subtotal, IFNULL(sales_items_taxes.item_tax_amount, 0) AS tax, IFNULL({$sale_total}, {$sale_subtotal}) AS total", false);

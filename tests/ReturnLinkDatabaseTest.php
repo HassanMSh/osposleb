@@ -2,11 +2,16 @@
 
 namespace Tests;
 
+use App\Controllers\Sales as SalesController;
 use App\Database\Migrations\Migration_return_link;
 use App\Libraries\Sale_lib;
+use App\Libraries\Tax_lib;
 use App\Models\Employee;
 use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\Item_taxes;
+use App\Models\Reports\Summary_sales;
+use App\Models\Reports\Summary_taxes;
 use App\Models\Sale;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -525,6 +530,249 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             $this->assertNull($item['return_line']);
             $this->assertSame('5.00', number_format((float) (new Sale())->get_info($sale_id)->getRow()->amount_due, 2, '.', ''));
             $this->assertSame('9.000', $this->quantity($item_id));
+        }
+    }
+
+    public function testLinkedReturnsKeepOriginalPerLineTvaThroughPreviewSaveReceiptAndReport(): void
+    {
+        $test_days = [true => '2032-12-14', false => '2032-12-15'];
+
+        $saved_tax_included = config(OSPOS::class)->settings['tax_included'];
+
+        foreach ([true, false] as $tax_included) {
+            $layouts                                       = $tax_included ? ['shop', 'restaurant'] : ['restaurant', 'shop'];
+            config(OSPOS::class)->settings['tax_included'] = $tax_included;
+
+            $item_eleven = $this->createTaxedItem('11.0000');
+            $item_five   = $this->createTaxedItem('5.0000');
+            $item_exempt = $this->createItem('20.000');
+            $this->database->table('items')->where('item_id', $item_eleven)->update(['name' => 'Return TVA eleven fixture']);
+            $this->database->table('items')->where('item_id', $item_five)->update(['name' => 'Return TVA five fixture']);
+
+            $prices = $tax_included
+                ? ['eleven' => '1.11', 'five' => '2.10']
+                : ['eleven' => '1.00', 'five' => '2.00'];
+            $cart = [
+                1 => $this->saleLine($item_eleven, 1, '2.000', $prices['eleven']),
+                2 => $this->saleLine($item_five, 2, '1.000', $prices['five']),
+                3 => $this->saleLine($item_exempt, 3, '1.000', '3.00'),
+            ];
+
+            foreach ($cart as &$line) {
+                $line['stock_type']       = HAS_STOCK;
+                $line['discounted_total'] = bcmul($line['quantity'], $line['price'], 2);
+            }
+            unset($line);
+
+            $sale_library = new Sale_lib();
+            $sale_library->set_cart($cart);
+            $tax_lib     = new Tax_lib();
+            $tax_details = $tax_lib->get_taxes($cart);
+            $sale_totals = $sale_library->get_totals($tax_details[0]);
+            $sale_lbp    = get_lbp_cart_totals($cart, $tax_details[1], '90000')['total'];
+
+            $this->assertSame('7.32', number_format((float) $sale_totals['total'], 2, '.', ''));
+            $this->assertSame(659000, $sale_lbp);
+
+            $payments = [[
+                'payment_type'    => lang('Sales.cash'),
+                'payment_amount'  => '7.32',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+            ]];
+            $sale_status = (string) COMPLETED;
+            $sale_id     = (new Sale())->save_value(
+                NEW_ENTRY,
+                $sale_status,
+                $cart,
+                NEW_ENTRY,
+                $this->employee_id,
+                'Linked TVA return lifecycle test',
+                null,
+                null,
+                null,
+                SALE_TYPE_POS,
+                $payments,
+                null,
+                $tax_details,
+                $sale_lbp,
+                90000.0,
+            );
+            $this->assertGreaterThan(0, $sale_id);
+            $this->sale_ids[] = $sale_id;
+            $this->database->table('sales')->where('sale_id', $sale_id)->update(['sale_time' => $test_days[$tax_included] . ' 10:00:00']);
+
+            $source_tax_rows = $this->database->table('sales_items_taxes')->where('sale_id', $sale_id)->orderBy('line', 'asc')->get()->getResultArray();
+            $this->assertSame(['11.0000', '5.0000', '0.0000'], array_column($source_tax_rows, 'percent'));
+            $this->assertSame([
+                $tax_included ? Tax_lib::TAX_TYPE_INCLUDED : Tax_lib::TAX_TYPE_EXCLUDED,
+                $tax_included ? Tax_lib::TAX_TYPE_INCLUDED : Tax_lib::TAX_TYPE_EXCLUDED,
+                $tax_included ? Tax_lib::TAX_TYPE_INCLUDED : Tax_lib::TAX_TYPE_EXCLUDED,
+            ], array_column($source_tax_rows, 'tax_type'));
+
+            $this->database->table('items_taxes')->where('item_id', $item_eleven)->update(['percent' => '25.0000']);
+            $this->database->table('items_taxes')->where('item_id', $item_five)->update(['percent' => '18.0000']);
+
+            config(OSPOS::class)->settings['tax_included'] = ! $tax_included;
+            config(OSPOS::class)->settings['till_layout']  = $layouts[0];
+            $return_library                                = new Sale_lib();
+            $return_library->set_mode('return');
+            $return_library->set_sale_type(SALE_TYPE_RETURN);
+            $this->assertTrue($return_library->return_entire_sale('POS ' . $sale_id));
+            $full_cart   = $return_library->get_cart();
+            $full_taxes  = (new Tax_lib())->get_taxes($full_cart);
+            $full_totals = $return_library->get_totals($full_taxes[0]);
+            $this->assertSame('-7.32', number_format((float) $full_totals['total'], 2, '.', ''));
+            $this->assertSame(['11.0000', '5.0000', '0.0000'], array_column($full_taxes[1], 'percent'));
+
+            $partial_cart                        = [1 => $full_cart[1]];
+            $partial_cart[1]['quantity']         = '-1.000';
+            $partial_cart[1]['discounted_total'] = bcmul($partial_cart[1]['quantity'], $partial_cart[1]['price'], 2);
+            $return_library->set_cart($partial_cart);
+            $partial_cart  = $return_library->get_cart();
+            $partial_taxes = (new Tax_lib())->get_taxes($partial_cart);
+            $partial_total = $return_library->get_totals($partial_taxes[0])['total'];
+            $partial_lbp   = get_lbp_cart_totals($partial_cart, $partial_taxes[1], '90000')['total'];
+            $this->assertSame('-1.11', number_format((float) $partial_total, 2, '.', ''));
+            $this->assertSame(-100000, $partial_lbp);
+
+            $partial_id = $this->saveLinkedTvaReturn($partial_cart, $partial_taxes, $partial_lbp, '1.11');
+            $this->database->table('sales')->where('sale_id', $partial_id)->update(['sale_time' => $test_days[$tax_included] . ' 11:00:00']);
+            $return_library->clear_all();
+
+            $this->dropSalesTempTables();
+            $partial_info = (new Sale())->get_info($partial_id)->getRowArray();
+            $this->assertSame('-1.11', number_format((float) $partial_info['amount_due'], 2, '.', ''));
+            $this->assertSame('-100000', (string) $partial_info['lbp_total']);
+
+            config(OSPOS::class)->settings['till_layout'] = $layouts[1];
+            $remaining_library                            = new Sale_lib();
+            $remaining_library->set_mode('return');
+            $remaining_library->set_sale_type(SALE_TYPE_RETURN);
+            $this->assertTrue($remaining_library->return_entire_sale('POS ' . $sale_id));
+            $remaining_cart  = $remaining_library->get_cart();
+            $remaining_taxes = (new Tax_lib())->get_taxes($remaining_cart);
+            $remaining_total = $remaining_library->get_totals($remaining_taxes[0])['total'];
+            $remaining_lbp   = get_lbp_cart_totals($remaining_cart, $remaining_taxes[1], '90000')['total'];
+            $this->assertSame('-6.21', number_format((float) $remaining_total, 2, '.', ''));
+            $this->assertSame(-559000, $remaining_lbp);
+            $this->assertSame(['11.0000', '5.0000', '0.0000'], array_column($remaining_taxes[1], 'percent'));
+
+            $remaining_id = $this->saveLinkedTvaReturn($remaining_cart, $remaining_taxes, $remaining_lbp, '6.21');
+            $this->database->table('sales')->where('sale_id', $remaining_id)->update(['sale_time' => $test_days[$tax_included] . ' 12:00:00']);
+            $remaining_library->clear_all();
+            $this->sale_ids[] = $partial_id;
+            $this->sale_ids[] = $remaining_id;
+
+            $this->dropSalesTempTables();
+            $remaining_info = (new Sale())->get_info($remaining_id)->getRowArray();
+            $this->assertSame('-6.21', number_format((float) $remaining_info['amount_due'], 2, '.', ''));
+            $this->assertSame('-559000', (string) $remaining_info['lbp_total']);
+            $this->assertSame('20.000', $this->quantity($item_eleven));
+            $this->assertSame('20.000', $this->quantity($item_five));
+            $this->assertSame('20.000', $this->quantity($item_exempt));
+
+            $receipt_controller = new SalesController();
+            $receipt_controller->initController(service('request'), service('response'), service('logger'));
+            $receipt = $this->capture(static fn () => $receipt_controller->getReceipt($partial_id));
+            $this->assertStringContainsString('Return TVA eleven fixture', $receipt);
+            $this->assertStringContainsString(format_lbp(-100000), $receipt);
+
+            $tax_rows = (new Summary_taxes())->getData([
+                'start_date'  => $test_days[$tax_included],
+                'end_date'    => $test_days[$tax_included],
+                'sale_type'   => 'complete',
+                'location_id' => 'all',
+            ]);
+            $taxes_by_percent = [];
+
+            foreach ($tax_rows as $tax_row) {
+                $taxes_by_percent[(int) $tax_row['percent']] = (float) $tax_row['tax'];
+            }
+            ksort($taxes_by_percent);
+            $this->assertSame([0 => 0.0, 5 => 0.0, 11 => 0.0], $taxes_by_percent);
+
+            $report_inputs = [
+                'start_date'  => $test_days[$tax_included],
+                'end_date'    => $test_days[$tax_included],
+                'sale_type'   => 'complete',
+                'location_id' => 'all',
+            ];
+            $this->dropSalesTempTables();
+            $sales_rows = (new Summary_sales())->getData($report_inputs);
+            $this->assertSame(0.0, round(array_sum(array_column($sales_rows, 'total')), 2));
+            $return_sales_rows = (new Summary_sales())->getData(array_merge($report_inputs, ['sale_type' => 'returns']));
+            $this->assertSame(-7.32, round(array_sum(array_column($return_sales_rows, 'total')), 2));
+            $this->assertSame(-0.32, round(array_sum(array_column($return_sales_rows, 'tax')), 2));
+
+            $return_tax_rows = (new Summary_taxes())->getData(array_merge($report_inputs, ['sale_type' => 'returns']));
+            $this->assertSame(-7.32, round(array_sum(array_column($return_tax_rows, 'total')), 2));
+        }
+
+        config(OSPOS::class)->settings['tax_included'] = $saved_tax_included;
+    }
+
+    private function createTaxedItem(string $percent): int
+    {
+        $item_id = $this->createItem('20.000');
+        $this->database->table('items')->where('item_id', $item_id)->update(['taxable' => 1, 'tax_exemption_reason' => null]);
+        $taxes = [['name' => 'TVA', 'percent' => $percent]];
+        $this->assertTrue((new Item_taxes())->save_value($taxes, $item_id));
+
+        return $item_id;
+    }
+
+    private function saveLinkedTvaReturn(array $cart, array $taxes, int $lbp_total, string $refund): int
+    {
+        $sale_status = (string) COMPLETED;
+        $payments    = [[
+            'payment_type'    => lang('Sales.cash'),
+            'payment_amount'  => '0.00',
+            'cash_refund'     => $refund,
+            'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+        ]];
+        $sale_id = (new Sale())->save_value(
+            NEW_ENTRY,
+            $sale_status,
+            $cart,
+            NEW_ENTRY,
+            $this->employee_id,
+            'Linked TVA return lifecycle test',
+            null,
+            null,
+            null,
+            SALE_TYPE_RETURN,
+            $payments,
+            null,
+            $taxes,
+            $lbp_total,
+            90000.0,
+        );
+        $this->assertGreaterThan(0, $sale_id);
+
+        return $sale_id;
+    }
+
+    private function dropSalesTempTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
+        }
+    }
+
+    private function capture(callable $action): string
+    {
+        $level = ob_get_level();
+        ob_start();
+
+        try {
+            $action();
+
+            return ob_get_contents();
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
         }
     }
 

@@ -29,18 +29,16 @@ abstract class Summary_report extends Report
 
         $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
-        $sale_cost = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
-        $sales_tax = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
+        $sale_cost    = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
+        $tax          = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
+        $sales_tax    = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
+        $internal_tax = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
 
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
+        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
-        if ($config['tax_included']) {
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}";
-            $sale_subtotal = "{$sale_total} - {$sales_tax}";
-        } else {
-            $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}";
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
-        }
+        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
+        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         // Create a temporary table to contain all the sum of taxes per sale item
         $this->db->query(
@@ -50,7 +48,9 @@ abstract class Summary_report extends Report
                 SELECT sales_items_taxes.sale_id AS sale_id,
                     sales_items_taxes.item_id AS item_id,
                     sales_items_taxes.line AS line,
-                    SUM(ROUND(sales_items_taxes.item_tax_amount,' . $decimals . ')) AS tax
+                    SUM(ROUND(sales_items_taxes.item_tax_amount,' . $decimals . ')) AS tax,
+                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 0 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS internal_tax,
+                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 1 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS sales_tax
                 FROM ' . $this->db->prefixTable('sales_items_taxes') . ' AS sales_items_taxes
                 INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
                     ON sales.sale_id = sales_items_taxes.sale_id
@@ -80,7 +80,7 @@ abstract class Summary_report extends Report
 
         $builder->select("
                 IFNULL({$sale_subtotal}, {$sale_total}) AS subtotal,
-                {$sales_tax} AS tax,
+                {$tax} AS tax,
                 IFNULL({$sale_total}, {$sale_subtotal}) AS total,
                 {$sale_cost} AS cost,
                 (IFNULL({$sale_subtotal}, {$sale_total}) - {$sale_cost}) AS profit

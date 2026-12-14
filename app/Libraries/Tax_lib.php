@@ -150,7 +150,10 @@ class Tax_lib
                 if (! $this->config['use_destination_based_tax']) {
                     // Start of current Base System tax calculations
 
-                    if ($sale_id === -1) {    // TODO: Replace -1 with constant. Also, replace with ternary notation.
+                    $tax_source_sale_id = isset($item['return_sale_id']) ? (int) $item['return_sale_id'] : $sale_id;
+                    $tax_source_line    = isset($item['return_sale_id'], $item['return_line']) ? (int) $item['return_line'] : null;
+
+                    if ($tax_source_sale_id === -1) {    // TODO: Replace -1 with constant. Also, replace with ternary notation.
                         $item_info       = $this->item->get_info((int) $item['item_id']);
                         $item_is_taxable = ! property_exists($item_info, 'taxable') || (int) $item_info->taxable === 1;
 
@@ -181,7 +184,7 @@ class Tax_lib
                             }
                         }
                     } else {
-                        $tax_info = $this->sale->get_sales_item_taxes($sale_id, $item['item_id']);
+                        $tax_info = $this->sale->get_sales_item_taxes($tax_source_sale_id, (int) $item['item_id'], $tax_source_line);
 
                         // The saved rows hold one copy of each tax per sale line. A sale can hold the same item
                         // on two lines, so drop the copies or each line would be taxed once per line.
@@ -199,10 +202,13 @@ class Tax_lib
                         if (bccomp($sale_share, '0', 8) !== 0) {
                             $tax_basis = bcsub($tax_basis, $sale_share, $tax_precision);
                         }
-                        $tax_amount = '0.0';
-                        $tax_reason = $tax['tax_reason'] ?? (in_array($tax['name'], ['exempt', 'zero-rated'], true) ? $tax['name'] : null);
+                        $tax_amount   = '0.0';
+                        $tax_reason   = $tax['tax_reason'] ?? (in_array($tax['name'], ['exempt', 'zero-rated'], true) ? $tax['name'] : null);
+                        $tax_included = isset($item['return_sale_id'], $tax['tax_type'])
+                            ? (string) $tax['tax_type'] === Tax_lib::TAX_TYPE_INCLUDED
+                            : (bool) $this->config['tax_included'];
 
-                        if ($this->config['tax_included']) {
+                        if ($tax_included) {
                             $tax_type   = Tax_lib::TAX_TYPE_INCLUDED;
                             $tax_amount = $this->get_included_tax($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $tax['percent'], $tax_decimals, Rounding_mode::HALF_UP, $sale_share, $item);
                         } else {

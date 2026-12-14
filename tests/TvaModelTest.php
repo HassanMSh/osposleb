@@ -359,6 +359,98 @@ final class TvaModelTest extends CIUnitTestCase
     }
 
     /**
+     * Receipt-linked return lines use the saved rate automatically in the cart preview and completion path.
+     */
+    public function testLinkedReturnCartUsesTheSavedLineRateAfterAnItemRateChange(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '20', 'tax_included' => false],
+            [1 => ['taxable' => 1]],
+            [1 => [['name' => 'VAT', 'percent' => '25']]],
+            [1 => [['name' => 'VAT', 'percent' => '11']]],
+        );
+        $returnCart                      = [$this->makeCartLine(1, 1.00, 2, -1)];
+        $returnCart[0]['return_sale_id'] = 42;
+        $returnCart[0]['return_line']    = 2;
+
+        $tax = $this->firstTax($taxLib->get_taxes($returnCart));
+
+        $this->assertSame('11', $tax['tax_rate']);
+        $this->assertSame(-0.11, (float) $tax['sale_tax_amount']);
+    }
+
+    /**
+     * Linked lines use their own historical rates, including exempt rows, when one sale has several rates.
+     */
+    public function testLinkedReturnUsesSavedRateForEachLineAndPreservesExemptItems(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '20', 'tax_included' => false],
+            [1 => ['taxable' => 1], 2 => ['taxable' => 1]],
+            [
+                1 => [['name' => 'VAT', 'percent' => '25']],
+                2 => [['name' => 'VAT', 'percent' => '25']],
+            ],
+            [
+                1 => ['by_line' => [
+                    1 => [['name' => 'VAT', 'percent' => '11', 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED]],
+                    2 => [['name' => 'VAT', 'percent' => '5', 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED]],
+                ]],
+                2 => ['by_line' => [
+                    3 => [['name' => 'exempt', 'percent' => '0', 'tax_reason' => 'exempt', 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED]],
+                ]],
+            ],
+        );
+        $returnCart = [
+            $this->makeCartLine(1, 1.00, 1, -1),
+            $this->makeCartLine(1, 2.00, 2, -1),
+            $this->makeCartLine(2, 3.00, 3, -1),
+        ];
+
+        foreach ($returnCart as &$line) {
+            $line['return_sale_id'] = 42;
+            $line['return_line']    = $line['line'];
+        }
+        unset($line);
+
+        $details = $taxLib->get_taxes($returnCart);
+        $by_line = array_column($details[1], null, 'line');
+
+        $this->assertSame('11', $by_line[1]['percent']);
+        $this->assertSame(-0.11, (float) $by_line[1]['item_tax_amount']);
+        $this->assertSame('5', $by_line[2]['percent']);
+        $this->assertSame(-0.10, (float) $by_line[2]['item_tax_amount']);
+        $this->assertSame('exempt', $by_line[3]['name']);
+        $this->assertSame(0.0, (float) $by_line[3]['item_tax_amount']);
+    }
+
+    /**
+     * Linked inclusive TVA stays inclusive when the current item rate has changed.
+     */
+    public function testLinkedReturnKeepsTheSavedInclusiveTvaTypeAndRate(): void
+    {
+        $taxLib = $this->makeTaxLibrary(
+            ['default_tax_1_rate' => '20', 'tax_included' => false],
+            [1 => ['taxable' => 1]],
+            [1 => [['name' => 'VAT', 'percent' => '25']]],
+            [
+                1 => ['by_line' => [
+                    1 => [['name' => 'VAT', 'percent' => '11', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED]],
+                ]],
+            ],
+        );
+        $returnCart                      = [$this->makeCartLine(1, 1.11, 1, -1)];
+        $returnCart[0]['return_sale_id'] = 42;
+        $returnCart[0]['return_line']    = 1;
+
+        $tax = $this->firstTax($taxLib->get_taxes($returnCart));
+
+        $this->assertSame(Tax_lib::TAX_TYPE_INCLUDED, $tax['tax_type']);
+        $this->assertSame('11', $tax['tax_rate']);
+        $this->assertSame(-0.11, (float) $tax['sale_tax_amount']);
+    }
+
+    /**
      * A typed LL amount comes off the VAT-included total and Tax_lib recalculates TVA on the reduced base.
      */
     public function testFixedLbpDiscountReducesFinalAmountIncludingExcludedTva(): void
@@ -467,9 +559,13 @@ final class TvaModelTest extends CIUnitTestCase
         );
 
         $sale = $this->createMock(Sale::class);
-        $sale->method('get_sales_item_taxes')->willReturnCallback(
-            static fn (int $saleId, int $itemId): array => $storedTaxInfo[$itemId] ?? [],
-        );
+        $sale->method('get_sales_item_taxes')->willReturnCallback(static function (int $saleId, int $itemId, ?int $line = null) use ($storedTaxInfo): array {
+            if ($line !== null && isset($storedTaxInfo[$itemId]['by_line'][$line])) {
+                return $storedTaxInfo[$itemId]['by_line'][$line];
+            }
+
+            return $storedTaxInfo[$itemId] ?? [];
+        });
 
         $taxLib = $useApplicationConfig
             ? new Tax_lib()

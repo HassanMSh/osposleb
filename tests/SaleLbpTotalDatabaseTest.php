@@ -8,13 +8,17 @@ use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Item;
 use App\Models\Reports\Detailed_sales;
+use App\Models\Reports\Summary_categories;
+use App\Models\Reports\Summary_employees;
 use App\Models\Reports\Summary_items;
 use App\Models\Reports\Summary_payments;
 use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_taxes;
+use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
+use DateTimeImmutable;
 use RuntimeException;
 use Throwable;
 
@@ -32,8 +36,10 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     private const REPORT_DAY_TWO = '2031-03-02';
 
     private $database;
-    private ?array $fixture = null;
-    private array $sale_ids = [];
+    private ?array $fixture           = null;
+    private array $sale_ids           = [];
+    private array $extra_location_ids = [];
+    private array $extra_item_ids     = [];
 
     /**
      * Connects to the test database and applies the migration, or skips when no database is reachable.
@@ -70,11 +76,16 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
             foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
                 $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
             }
+            if ($this->extra_location_ids !== []) {
+                $this->database->table('stock_locations')->whereIn('location_id', $this->extra_location_ids)->delete();
+            }
         }
 
-        $this->database = null;
-        $this->fixture  = null;
-        $this->sale_ids = [];
+        $this->database           = null;
+        $this->fixture            = null;
+        $this->sale_ids           = [];
+        $this->extra_location_ids = [];
+        $this->extra_item_ids     = [];
         parent::tearDown();
     }
 
@@ -326,6 +337,211 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Sales search and Daily Sales inputs count one cash adjustment per sale, even when several lines match.
+     */
+    public function testSearchCountsCashAdjustmentOnceAcrossLinesAndFilters(): void
+    {
+        $fixture        = $this->getFixture();
+        $second_item_id = $this->createAdditionalItem('Cash adjustment second line');
+        $sale_id        = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1, 1]);
+        $this->moveSaleToDay($sale_id, self::REPORT_DAY_ONE);
+        $this->database->table('stock_locations')->insert(['location_name' => 'Cash adjustment filter ' . bin2hex(random_bytes(4)), 'deleted' => 0]);
+        $second_location_id         = (int) $this->database->insertID();
+        $this->extra_location_ids[] = $second_location_id;
+        $saleLine                   = $this->database->table('sales_items');
+        $saleLine->where(['sale_id' => $sale_id, 'line' => 1])->update(['item_unit_price' => '0.09', 'item_location' => $fixture['location_id']]);
+        $saleLine->where(['sale_id' => $sale_id, 'line' => 2])->update(['item_id' => $second_item_id, 'item_unit_price' => '0.06', 'item_location' => $second_location_id]);
+        $this->database->table('sales_items_taxes')->where(['sale_id' => $sale_id, 'line' => 2])->update(['item_id' => $second_item_id]);
+        $this->database->table('sales_items_taxes')->insertBatch([
+            [
+                'sale_id'         => $sale_id,
+                'item_id'         => $fixture['item_id'],
+                'line'            => 1,
+                'name'            => 'TVA',
+                'percent'         => '11.0000',
+                'tax_type'        => 1,
+                'rounding_code'   => 1,
+                'item_tax_amount' => '0.0100',
+            ],
+            [
+                'sale_id'         => $sale_id,
+                'item_id'         => $second_item_id,
+                'line'            => 2,
+                'name'            => 'TVA',
+                'percent'         => '11.0000',
+                'tax_type'        => 1,
+                'rounding_code'   => 1,
+                'item_tax_amount' => '0.0100',
+            ],
+        ]);
+        $this->database->table('sales_payments')->insertBatch([
+            [
+                'sale_id'         => $sale_id,
+                'payment_type'    => lang('Sales.cash'),
+                'payment_amount'  => '0.20',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+                'employee_id'     => 1,
+            ],
+            [
+                'sale_id'         => $sale_id,
+                'payment_type'    => lang('Sales.cash_adjustment'),
+                'payment_amount'  => '0.03',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_TRUE,
+                'employee_id'     => 1,
+            ],
+        ]);
+
+        $filters = [
+            'start_date'        => self::REPORT_DAY_ONE,
+            'end_date'          => self::REPORT_DAY_ONE,
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'is_valid_receipt'  => false,
+            'selected_customer' => false,
+            'only_invoices'     => false,
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'only_creditcard'   => false,
+        ];
+        $sale       = new Sale();
+        $storedSale = $sale->get_info($sale_id)->getRow();
+        $row        = $sale->search('', $filters)->getRow();
+
+        $this->assertSame('0.20', number_format((float) $row->total, 2, '.', ''));
+        $this->assertSame('0.20', number_format((float) $storedSale->amount_due, 2, '.', ''));
+        $paymentSummary = $sale->get_payments_summary('', $filters);
+        $paymentsByType = array_column($paymentSummary, 'payment_amount', 'payment_type');
+        $this->assertSame('0.20', number_format((float) $paymentsByType[lang('Sales.cash')], 2, '.', ''));
+
+        $inputs       = $this->reportInputs(self::REPORT_DAY_ONE, self::REPORT_DAY_ONE, 'complete');
+        $salesSummary = (new Summary_sales())->getData($inputs);
+        $itemsSummary = (new Summary_items())->getData($inputs);
+        $this->assertSame(0.20, (float) $salesSummary[0]['total']);
+        $this->assertSame(0.20, round(array_sum(array_column($itemsSummary, 'total')), 2));
+        $categorySummary = (new Summary_categories())->getData($inputs);
+        $employeeSummary = (new Summary_employees())->getData($inputs);
+        $this->assertSame(0.20, (float) $categorySummary[0]['total']);
+        $this->assertSame(0.20, (float) $employeeSummary[0]['total']);
+
+        $detailed = new Detailed_sales();
+        $detailed->create($inputs + ['definition_ids' => []]);
+        $detailedData = $detailed->getData($inputs + ['definition_ids' => []]);
+        $this->assertSame(0.20, (float) $detailedData['summary'][0]['total']);
+        $detailsByItem = array_column($detailedData['details'][0], null, 'name');
+        $this->assertSame(0.13, (float) $detailsByItem['Pound total fixture']['total']);
+        $this->assertSame(0.07, (float) $detailsByItem['Cash adjustment second line']['total']);
+        $this->assertSame(0.20, (float) $detailed->getDataBySaleId($sale_id)['total']);
+
+        $overview = (new ReportsOverview())->getOverview(new DateTimeImmutable(self::REPORT_DAY_ONE . ' 23:59:59'), true);
+        $this->assertSame(0.20, $overview['sales_today']['total']);
+        $this->assertSame(0.20, $overview['drawer_cash']['total']);
+        $this->assertSame(0.20, $overview['drawer_cash']['cash_in']['total']);
+        $this->assertSame(0.20, $overview['drawer_cash']['accounts'][0]['cash_in']);
+
+        $this->dropSalesTempTables();
+        $filters['location_id'] = (string) $fixture['location_id'];
+        $filteredRow            = $sale->search('', $filters)->getRow();
+        $this->assertSame('0.13', number_format((float) $filteredRow->total, 2, '.', ''));
+
+        $inputs['location_id'] = (string) $fixture['location_id'];
+        $filteredSummary       = (new Summary_sales())->getData($inputs);
+        $this->assertSame(0.13, (float) $filteredSummary[0]['total']);
+
+        $inputs['location_id'] = (string) $second_location_id;
+        $filteredSales         = (new Summary_sales())->getData($inputs);
+        $this->assertSame(0.07, (float) $filteredSales[0]['total']);
+        $filteredCategory = (new Summary_categories())->getData($inputs);
+        $this->assertSame(0.07, (float) $filteredCategory[0]['total']);
+        $detailed->create($inputs + ['definition_ids' => []]);
+        $filteredDetailed = $detailed->getData($inputs + ['definition_ids' => []]);
+        $this->assertSame(0.07, (float) $filteredDetailed['summary'][0]['total']);
+        $this->assertSame(0.20, (float) $filteredSummary[0]['total'] + (float) $filteredSales[0]['total']);
+    }
+
+    /**
+     * Keeps a one-line cash adjustment and ordinary split payments at their saved amounts.
+     */
+    public function testSearchPreservesSingleLineAdjustmentAndSplitPaymentTotals(): void
+    {
+        $single_line_sale = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1]);
+        $split_sale       = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [1, 1]);
+        $this->moveSaleToDay($single_line_sale, self::REPORT_DAY_TWO);
+        $this->moveSaleToDay($split_sale, self::REPORT_DAY_TWO);
+
+        $this->database->table('sales_items')->where(['sale_id' => $single_line_sale, 'line' => 1])->update(['item_unit_price' => '0.10']);
+        $this->database->table('sales_items')->where(['sale_id' => $split_sale, 'line' => 1])->update(['item_unit_price' => '0.10']);
+        $this->database->table('sales_items')->where(['sale_id' => $split_sale, 'line' => 2])->update(['item_unit_price' => '0.07']);
+        $this->database->table('sales_payments')->insertBatch([
+            [
+                'sale_id'         => $single_line_sale,
+                'payment_type'    => lang('Sales.cash'),
+                'payment_amount'  => '0.10',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+                'employee_id'     => 1,
+            ],
+            [
+                'sale_id'         => $single_line_sale,
+                'payment_type'    => lang('Sales.cash_adjustment'),
+                'payment_amount'  => '0.03',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_TRUE,
+                'employee_id'     => 1,
+            ],
+            [
+                'sale_id'         => $split_sale,
+                'payment_type'    => lang('Sales.cash'),
+                'payment_amount'  => '0.10',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+                'employee_id'     => 1,
+            ],
+            [
+                'sale_id'         => $split_sale,
+                'payment_type'    => lang('Sales.credit'),
+                'payment_amount'  => '0.07',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+                'employee_id'     => 1,
+            ],
+        ]);
+        $filters = [
+            'start_date'        => self::REPORT_DAY_TWO,
+            'end_date'          => self::REPORT_DAY_TWO,
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'is_valid_receipt'  => false,
+            'selected_customer' => false,
+            'only_invoices'     => false,
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'only_creditcard'   => false,
+        ];
+        $sale        = new Sale();
+        $single_info = $sale->get_info($single_line_sale)->getRow();
+        $this->dropSalesTempTables();
+        $split_info = $sale->get_info($split_sale)->getRow();
+        $this->dropSalesTempTables();
+        $rows         = $sale->search('', $filters)->getResult();
+        $totals_by_id = [];
+
+        foreach ($rows as $row) {
+            $totals_by_id[(int) $row->sale_id] = number_format((float) $row->total, 2, '.', '');
+        }
+
+        $this->assertSame('0.13', $totals_by_id[$single_line_sale]);
+        $this->assertSame('0.17', $totals_by_id[$split_sale]);
+        $this->assertSame('0.13', number_format((float) $single_info->amount_due, 2, '.', ''));
+        $this->assertSame('0.17', number_format((float) $split_info->amount_due, 2, '.', ''));
+        $payments = $sale->get_payments_summary('', $filters);
+        $this->assertSame('0.30', number_format(array_sum(array_column($payments, 'payment_amount')), 2, '.', ''));
+    }
+
+    /**
      * Leaves the pound total blank for a day that has a sale without a saved pound total.
      */
     public function testDayWithOlderSaleShowsBlankPoundTotal(): void
@@ -498,6 +714,16 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Drops the temporary sale tables so a new input filter set can recreate them on this DB connection.
+     */
+    private function dropSalesTempTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
+        }
+    }
+
+    /**
      * Creates one untracked-stock item in the first active stock location.
      *
      * @return array{item_id: int, location_id: int}
@@ -555,6 +781,33 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Copies the untracked item fixture so detailed sales has one row per distinct item.
+     */
+    private function createAdditionalItem(string $name): int
+    {
+        $fixture = $this->getFixture();
+        $item    = $this->database->table('items')->where('item_id', $fixture['item_id'])->get()->getRowArray();
+        if ($item === null) {
+            throw new RuntimeException('The pound total item fixture is missing.');
+        }
+
+        unset($item['item_id']);
+        $suffix              = bin2hex(random_bytes(4));
+        $item['name']        = $name;
+        $item['description'] = $name;
+        $item['item_number'] = 'lbp-total-' . $suffix;
+        $this->database->table('items')->insert($item);
+        $item_id = (int) $this->database->insertID();
+        if ($item_id < 1) {
+            throw new RuntimeException('Unable to create the second pound total item fixture.');
+        }
+
+        $this->extra_item_ids[] = $item_id;
+
+        return $item_id;
+    }
+
+    /**
      * Deletes the sales and the item created by the test.
      */
     private function removeFixture(): void
@@ -571,6 +824,13 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
             $item_id = $this->fixture['item_id'];
             $this->database->table('inventory')->where('trans_items', $item_id)->delete();
             $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
+            $this->database->table('items')->where('item_id', $item_id)->delete();
+        }
+
+        foreach ($this->extra_item_ids as $item_id) {
+            $this->database->table('inventory')->where('trans_items', $item_id)->delete();
+            $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
+            $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
             $this->database->table('items')->where('item_id', $item_id)->delete();
         }
     }

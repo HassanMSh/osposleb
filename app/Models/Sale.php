@@ -51,17 +51,14 @@ class Sale extends Model
      */
     public function get_info(int $sale_id): ResultInterface
     {
-        $config = config(OSPOS::class)->settings;
         $this->create_temp_table(['sale_id' => $sale_id]);
 
         $decimals        = totals_decimals();
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
+        $cash_adjustment = 'IFNULL(MAX(payments.sale_cash_adjustment), 0)';
         $sale_price      = Sale_line::sql_total_expression('sales_items', $decimals);
 
-        $sale_total = $config['tax_included']
-            ? "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}"
-            : "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_total = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $sql = 'sales.sale_id AS sale_id,
                 MAX(DATE(sales.sale_time)) AS sale_date,
@@ -159,7 +156,7 @@ class Sale extends Model
         $tax             = 'IFNULL(SUM(`sales_items_taxes`.`tax`), 0)';
         $sales_tax       = 'IFNULL(SUM(`sales_items_taxes`.`sales_tax`), 0)';
         $internal_tax    = 'IFNULL(SUM(`sales_items_taxes`.`internal_tax`), 0)';
-        $cash_adjustment = 'IFNULL(SUM(`payments`.`sale_cash_adjustment`), 0)';
+        $cash_adjustment = 'IFNULL(MAX(`payments`.`sale_cash_adjustment`), 0)';
 
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax}";
         $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
@@ -1089,12 +1086,15 @@ class Sale extends Model
     /**
      * Return the taxes applied to a sale for a particular item
      */
-    public function get_sales_item_taxes(int $sale_id, int $item_id): array
+    public function get_sales_item_taxes(int $sale_id, int $item_id, ?int $line = null): array
     {
         $builder = $this->db->table('sales_items_taxes');
-        $builder->select('item_id, name, percent');
+        $builder->select('item_id, name, percent, tax_type');
         $builder->where('sale_id', $sale_id);
         $builder->where('item_id', $item_id);
+        if ($line !== null) {
+            $builder->where('line', $line);
+        }
 
         // Return an array of taxes for an item
         return $builder->get()->getResultArray();
@@ -1531,15 +1531,11 @@ class Sale extends Model
         $tax             = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $internal_tax    = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
+        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
-        if ($config['tax_included']) {
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}";
-            $sale_subtotal = "{$sale_total} - {$internal_tax}";
-        } else {
-            $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
-        }
+        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
+        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         // Create a temporary table to contain all the sum of taxes per sale item
         $sql = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .

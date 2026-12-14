@@ -6,6 +6,7 @@ use App\Controllers\Items;
 use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Item;
+use App\Models\Item_offer;
 use App\Models\Item_quantity;
 use App\Models\Item_taxes;
 use App\Models\Stock_location;
@@ -25,6 +26,26 @@ use ReflectionProperty;
  */
 final class ItemsTvaVisibilityTest extends CIUnitTestCase
 {
+    /**
+     * Clears model test doubles before this test class runs.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Factories::reset('models');
+    }
+
+    /**
+     * Removes injected model test doubles after each test.
+     */
+    protected function tearDown(): void
+    {
+        Factories::reset('models');
+
+        parent::tearDown();
+    }
+
     /**
      * Shows the configured global TVA rate when loading both item form variants.
      */
@@ -108,6 +129,10 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
 
         $item_taxes = $this->createMock(Item_taxes::class);
         $item_taxes->method('get_info')->willReturn([]);
+
+        $item_offer = $this->createMock(Item_offer::class);
+        $item_offer->method('get_for_item')->willReturn([]);
+        Factories::injectMock('models', Item_offer::class, $item_offer);
 
         $item_quantity = $this->createMock(Item_quantity::class);
         $item_quantity->method('get_item_quantity')->willReturn((object) ['quantity' => 0]);

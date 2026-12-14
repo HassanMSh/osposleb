@@ -73,6 +73,8 @@ try {
 
     if ($fileSystem -eq 'NTFS') {
         $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        # Close the client folder to other Windows users before anything is written in it (#129).
+        & (Join-Path $PSScriptRoot 'protect-client.ps1') --data-directory $dataDirectory --client-only
         & icacls $secretsDirectory /inheritance:r /grant:r "$account`:(OI)(CI)F" /T /C
         if ($LASTEXITCODE -ne 0) { throw "icacls could not protect $secretsDirectory." }
         Write-Output "Protected secrets for $account on NTFS before secret creation."

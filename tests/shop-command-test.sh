@@ -331,6 +331,10 @@ if [[ $command_text == *'-File'*'backup.ps1'* ]]; then
         "${BACKUP_COPY_VALUE:-none}" >> "$OSPOS_DATA_DIR/backups/backup.log"
     exit 0
 fi
+if [[ $command_text == *'-File'*'protect-client.ps1'* ]]; then
+    printf 'PROTECT_CLIENT %s\n' "$command_text" >> "$EVENTS"
+    exit "${PS_PROTECT_STATUS:-0}"
+fi
 if [[ $command_text == *'Get-Volume'* ]]; then printf 'NTFS\r\n'; exit 0; fi
 if [[ $command_text == *'Get-NetTCPConnection'* ]]; then exit "${PS_LISTENER_STATUS:-0}"; fi
 if [[ $command_text == *'Get-NetIPAddress'* ]]; then printf '%s\r\n' "${PS_SHOP_ADDRESS:-missing}"; exit 0; fi
@@ -341,6 +345,8 @@ if [[ $command_text == *'Get-Acl'* ]]; then
         everyone) printf 'S-1-1-0\r\n' ;;
         authenticated) printf 'S-1-5-11\r\n' ;;
         users) printf 'S-1-5-32-545\r\n' ;;
+        other) printf 'other:SHOP-PC\\Staff\r\n' ;;
+        deny) printf 'deny\r\n' ;;
         unreadable) exit 1 ;;
     esac
     exit 0
@@ -376,6 +382,7 @@ case $1 in
     -w)
         case $2 in
             *backup.ps1) printf 'C:\\shop\\scripts\\backup.ps1\r\n' ;;
+            *protect-client.ps1) printf 'C:\\shop\\scripts\\protect-client.ps1\r\n' ;;
             *) printf 'C:\\OSPOS\\Client\\secrets\r\n' ;;
         esac
         ;;
@@ -2066,13 +2073,37 @@ test_windows_secrets_folder_check() {
     prepare_windows_client
     if ! WINDOWS_MODE=1 PS_ACL_MODE=ok run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'ok: the secrets folder is limited to the shop account.'
+    assert_contains "$output_file" 'ok: the client folder is limited to SYSTEM, Administrators and the shop account.'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=inherited run_shop check; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$output_file" 'warning: the secrets folder has inherited access rules'
+    assert_contains "$output_file" 'warning: the secrets folder has inherited access rules; sign in to the Windows account that installed the shop and run ./shop install'
+    assert_contains "$output_file" 'warning: the client folder has inherited access rules'
+    assert_not_contains "$output_file" 'icacls command'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=authenticated run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the client folder grants access to Authenticated Users'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=other run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the client folder also gives access to SHOP-PC\Staff'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=deny run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the secrets folder has a deny rule'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=everyone run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: the secrets folder grants access to Everyone'
     rm -rf -- "$windows_client_dir/secrets"
     if ! WINDOWS_MODE=1 run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: no secrets folder yet'
+}
+
+# Repair the access of an existing Windows client folder on install, and keep installing when the repair refuses.
+test_windows_install_protects_existing_client() {
+    make_case windows-install-protect
+    prepare_windows_client
+    if ! WINDOWS_MODE=1 run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'PROTECT_CLIENT'
+    assert_contains "$event_file" '--data-directory C:/OSPOS/Client'
+    assert_not_contains "$output_file" 'access of the client folder was not changed'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 PS_PROTECT_STATUS=1 run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'PROTECT_CLIENT'
+    assert_contains "$output_file" 'warning: the access of the client folder was not changed or not finished'
+    assert_contains "$output_file" 'Manual steps:'
 }
 
 # Check empty, present, and missing backup-copy folders without changing check status.
@@ -3183,6 +3214,7 @@ run_all_tests() {
     test_concurrent_first_installs_share_the_lock
     test_locked_first_install_setup_accepts_lock_folder
     test_windows_secrets_folder_check
+    test_windows_install_protects_existing_client
     test_backup_copy_folder_check
     test_windows_backup_copy_folder_check
     test_backup_copy_reporting

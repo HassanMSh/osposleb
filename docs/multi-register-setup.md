@@ -60,7 +60,7 @@ There is no offline mode and no remote access. If the server or the network is d
   powercfg /change hibernate-timeout-ac 0
   ```
 
-- [ ] Docker Desktop starts only after someone signs in to Windows. After a restart or a power cut, sign in on the server first.
+- [ ] Docker Desktop starts only after someone signs in to the shop's Windows account. After a restart or a power cut, sign in to that account on the server first. Staff then use **Switch user** to their own account; see [Windows accounts](windows-client-install.md#7-windows-accounts).
 
 ### Install the shop
 
@@ -136,7 +136,8 @@ There is no offline mode and no remote access. If the server or the network is d
 5. [ ] Close every Chrome window, open Chrome, and go to `https://192.168.1.10/`. The login page must open with no warning. Never click past a certificate warning; see section 6.
 6. [ ] Install the [OSPOS Till app](desktop-app.md) and enter `https://192.168.1.10/` as the shop address. Use an installer built after this guide was added; older ones stay on "Waiting for the shop" with an HTTPS address. To use the Chrome shortcuts instead, put this address in place of `http://localhost/`.
 7. [ ] Connect and install this PC's printers, then choose them in the app's Printer settings.
-8. [ ] Log in with this PC's own account, complete a small sale, and print its receipt **(untested on Windows)**. Then return the sale.
+8. [ ] Create a standard Windows account for staff, as in [Windows accounts](windows-client-install.md#7-windows-accounts), and do steps 6 and 7 again in it.
+9. [ ] Log in with this PC's own account, complete a small sale, and print its receipt **(untested on Windows)**. Then return the sale.
 
 The server PC can keep using `http://localhost/`. To use the `https://` address there too, trust the certificate on it the same way.
 
@@ -149,9 +150,9 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 
 ## 5. Daily use
 
-- **Morning:** start the server first and sign in to Windows. Wait until the shop opens there, then start the other PCs.
+- **Morning:** start the server first and sign in to the shop's Windows account. Wait until the shop opens there, switch to the staff account, then start the other PCs.
 - **During the day:** do not restart, update, or shut down the server while anyone is selling.
-- **Evening:** finish or suspend every sale, close the registers, and stop the server last. The backup runs at 23:30 only if the server is on and signed in.
+- **Evening:** finish or suspend every sale, close the registers, and stop the server last. The backup runs at 23:30 only if the server is on and the shop's Windows account is signed in. Switching to the staff account keeps it signed in.
 - **Updates:** stop sales on every PC, then run `./shop update` on the server. The other PCs need nothing.
 
 ## 6. When something goes wrong

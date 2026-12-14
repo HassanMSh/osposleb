@@ -316,7 +316,9 @@ class Receivings extends Secure_Controller
 
             if ($this->hasSavedReceivingLocationAccess([$receiving_id])) {
                 if ($this->isPlainDelivery($receiving_id)) {
-                    $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt);
+                    if (! $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt)) {
+                        $data['error'] = lang('Receivings.pack_size_non_negative');
+                    }
                 } else {
                     $data['error'] = lang('Receivings.only_deliveries_returned');
                 }
@@ -324,9 +326,16 @@ class Receivings extends Secure_Controller
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
         } elseif ($this->item_kit->is_valid_item_kit($item_id_or_number_or_item_kit_or_receipt)) {
-            $this->receiving_lib->add_item_kit($item_id_or_number_or_item_kit_or_receipt, $item_location, $discount, $discount_type);
-        } elseif (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
-            $data['error'] = lang('Receivings.unable_to_add_item');
+            if (! $this->receiving_lib->add_item_kit($item_id_or_number_or_item_kit_or_receipt, $item_location, $discount, $discount_type)) {
+                $data['error'] = lang('Receivings.pack_size_non_negative');
+            }
+        } else {
+            $item_info = $this->item->get_info_by_id_or_number($item_id_or_number_or_item_kit_or_receipt);
+            if (! empty($item_info) && (float) $item_info->receiving_quantity < 0) {
+                $data['error'] = lang('Receivings.pack_size_non_negative');
+            } elseif (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
+                $data['error'] = lang('Receivings.unable_to_add_item');
+            }
         }
 
         $this->_reload($data);    // TODO: Hungarian notation
@@ -494,6 +503,13 @@ class Receivings extends Secure_Controller
             );
 
         $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+        if (! is_numeric($receiving_quantity) || (float) $receiving_quantity < 0) {
+            $data['error'] = lang('Receivings.pack_size_non_negative');
+            $this->_reload($data);
+
+            return;
+        }
+
         $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity);
 
         $this->_reload($data);    // TODO: Hungarian notation
@@ -611,6 +627,12 @@ class Receivings extends Secure_Controller
         $cart = $this->receiving_lib->get_cart();
 
         foreach ($cart as $item) {
+            if ((float) ($item['receiving_quantity'] ?? 0) < 0) {
+                $this->_reload(['error' => lang('Receivings.pack_size_non_negative')]);
+
+                return;
+            }
+
             $quantity = (float) ($item['quantity'] ?? 0);
             if ($mode === 'receive' && $quantity < 0) {
                 $this->_reload(['error' => lang('Receivings.negative_quantity_use_return')]);
@@ -736,10 +758,19 @@ class Receivings extends Secure_Controller
         }
 
         if ($this->receiving_lib->get_stock_source() != $this->receiving_lib->get_stock_destination()) {
-            foreach ($this->receiving_lib->get_cart() as $item) {
-                $this->receiving_lib->delete_item($item['line']);
-                $this->receiving_lib->add_item($item['item_id'], $item['quantity'], (int) $this->receiving_lib->get_stock_destination(), 0, FIXED, null, null, null, null, null, false, 0, 0);
-                $this->receiving_lib->add_item($item['item_id'], -$item['quantity'], $this->receiving_lib->get_stock_source(), 0, FIXED, null, null, null, null, null, false, 0, 0);
+            $original_cart = $this->receiving_lib->get_cart();
+            $this->receiving_lib->set_cart([]);
+
+            foreach ($original_cart as $item) {
+                $destination_added = $this->receiving_lib->add_item($item['item_id'], $item['quantity'], (int) $this->receiving_lib->get_stock_destination(), 0, FIXED, null, null, null, null, null, false, 0, 0);
+                $source_added      = $destination_added && $this->receiving_lib->add_item($item['item_id'], -$item['quantity'], $this->receiving_lib->get_stock_source(), 0, FIXED, null, null, null, null, null, false, 0, 0);
+
+                if (! $source_added) {
+                    $this->receiving_lib->set_cart($original_cart);
+                    $this->_reload(['error' => lang('Receivings.pack_size_non_negative')]);
+
+                    return;
+                }
             }
 
             $this->postComplete();

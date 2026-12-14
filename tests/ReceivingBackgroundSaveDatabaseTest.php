@@ -9,6 +9,7 @@ use App\Libraries\Token_lib;
 use App\Models\Employee;
 use App\Models\Item;
 use App\Models\Item_kit;
+use App\Models\Item_kit_items;
 use App\Models\Item_quantity;
 use App\Models\Receiving;
 use App\Models\Stock_location;
@@ -39,6 +40,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     private array $receiving_ids      = [];
     private array $saved_session      = [];
     private array $saved_settings     = [];
+    private array $location_ids       = [];
     private int $location_id          = 0;
     private int $administrator_id     = 0;
 
@@ -60,7 +62,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
 
         helper(['currency', 'locale']);
 
-        foreach (['receiving_calculate_average_price', 'receiving_cost_includes_vat', 'lbp_exchange_rate', 'currency_decimals'] as $key) {
+        foreach (['receiving_calculate_average_price', 'receiving_cost_includes_vat', 'lbp_exchange_rate', 'currency_decimals', 'till_layout'] as $key) {
             $this->saved_settings[$key] = [
                 'present' => array_key_exists($key, config(OSPOS::class)->settings),
                 'value'   => config(OSPOS::class)->settings[$key] ?? null,
@@ -124,6 +126,17 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
                 $this->database->table('items')->where('item_id', $item_id)->delete();
+            }
+
+            foreach ($this->location_ids as $location_id) {
+                $permissions    = $this->database->table('permissions')->select('permission_id')->where('location_id', $location_id)->get()->getResultArray();
+                $permission_ids = array_column($permissions, 'permission_id');
+                if ($permission_ids !== []) {
+                    $this->database->table('grants')->whereIn('permission_id', $permission_ids)->delete();
+                }
+                $this->database->table('permissions')->where('location_id', $location_id)->delete();
+                $this->database->table('item_quantities')->where('location_id', $location_id)->delete();
+                $this->database->table('stock_locations')->where('location_id', $location_id)->delete();
             }
         }
 
@@ -363,6 +376,167 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString('data-op-status="error"', $refused);
         $this->assertSame($before['price'], $return_library->get_cart()[1]['price']);
         $return_library->clear_all();
+    }
+
+    /**
+     * Refuses negative pack sizes on the add and background edit paths in both till layouts and modes.
+     */
+    public function testNegativeReceivingPackSizeIsRefusedWithoutBlockingFinish(): void
+    {
+        $this->assertSame('Pack size cannot be negative. Use zero for one piece.', lang('Receivings.pack_size_non_negative', [], 'en'));
+        $this->assertSame('حجم الحزمة ما بيكون سالب. استخدم صفر لقطعة واحدة.', lang('Receivings.pack_size_non_negative', [], 'ar-LB'));
+        $item_id = $this->createItem(12, 11);
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+
+            foreach (['receive', 'return'] as $mode) {
+                $this->prepareReceiving($mode, 'USD');
+                $library  = new Receiving_lib();
+                $quantity = $mode === 'return' ? -1 : 1;
+                $this->assertTrue($library->add_item((string) $item_id, $quantity, $this->location_id));
+                $before = $library->get_cart()[1];
+
+                $html = $this->edit($library, 1, $item_id, [
+                    'op'                 => '940' . ($layout === 'shop' ? '1' : '2') . ($mode === 'receive' ? '1' : '2'),
+                    'quantity'           => (string) $quantity,
+                    'receiving_quantity' => '-12',
+                ]);
+
+                $this->assertStringContainsString('data-op-status="error"', $html);
+                $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $html);
+                $this->assertSame((float) $before['receiving_quantity'], (float) $library->get_cart()[1]['receiving_quantity']);
+                $this->assertStringContainsString('id="finish_receiving_button"', $html);
+                $this->assertStringNotContainsString('id="finish_receiving_button" class="btn btn-success receiving-finish-button" disabled', $html);
+
+                $library->clear_all();
+            }
+        }
+
+        $negative_pack_item = $this->createItem(-12, 0);
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $this->prepareReceiving('receive', 'USD');
+            $library = new Receiving_lib();
+
+            $this->assertFalse($library->add_item((string) $negative_pack_item, 1, $this->location_id));
+            $this->assertSame([], $library->get_cart());
+
+            $kit_items = $this->createMock(Item_kit_items::class);
+            $kit_items->method('get_info')->willReturn([['item_id' => $negative_pack_item, 'quantity' => '1.000']]);
+            $this->setControllerProperty($library, 'item_kit_items', $kit_items);
+            $this->assertFalse($library->add_item_kit('KIT 1', $this->location_id, 0, FIXED));
+            $this->assertSame([], $library->get_cart());
+
+            $kit_controller = $this->makeController($library, ['item' => 'KIT 1', 'op' => $layout === 'shop' ? '9421' : '9422']);
+            $item_kit       = $this->createMock(Item_kit::class);
+            $item_kit->method('is_valid_item_kit')->willReturn(true);
+            $this->setControllerProperty($kit_controller, 'item_kit', $item_kit);
+            $kit_reply = $this->captureAction($kit_controller, 'postAdd');
+            $this->assertStringContainsString('data-op-status="error"', $kit_reply);
+            $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $kit_reply);
+            $this->assertSame([], $library->get_cart());
+
+            $reply = $this->captureAction($this->makeController($library, ['item' => (string) $negative_pack_item, 'op' => $layout === 'shop' ? '9411' : '9412']), 'postAdd');
+            $this->assertStringContainsString('data-op-status="error"', $reply);
+            $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $reply);
+            $this->assertSame([], $library->get_cart());
+
+            $zero_pack_item = $this->createItem(0, 0);
+            $this->assertTrue($library->add_item((string) $zero_pack_item, 1, $this->location_id));
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+            $library->clear_all();
+        }
+    }
+
+    /**
+     * Refuses new returns with a historical negative pack while still allowing the old receipt to print.
+     */
+    public function testHistoricalNegativePackIsPrintableButCannotBeReturnedOrCompleted(): void
+    {
+        $item_id = $this->createItem(1, 0);
+        $library = new Receiving_lib();
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $reference = 'historical-pack-' . bin2hex(random_bytes(4));
+        $library->set_reference($reference);
+        $this->complete($library);
+
+        $receiving_id = (int) $this->database->table('receivings')->where('reference', $reference)->get()->getRow()->receiving_id;
+        $line         = $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $this->database->table('items')->where('item_id', $item_id)->update(['receiving_quantity' => -12]);
+        $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->update(['receiving_quantity' => -12]);
+        $quantity_before = (float) $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $this->location_id])->get()->getRow()->quantity;
+
+        $return_library = new Receiving_lib();
+        $this->prepareReceiving('return', 'USD');
+        $return_reply = $this->captureAction(
+            $this->makeController($return_library, ['item' => 'RECV ' . $receiving_id, 'op' => '9501']),
+            'postAdd',
+        );
+        $this->assertStringContainsString('data-op-status="error"', $return_reply);
+        $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $return_reply);
+        $this->assertSame([], $return_library->get_cart());
+
+        $this->assertTrue($return_library->add_item(
+            (string) $item_id,
+            -1,
+            (int) $line['item_location'],
+            (float) $line['discount'],
+            (int) $line['discount_type'],
+            (float) $line['item_unit_price'],
+            (string) $line['description'],
+            (string) $line['serialnumber'],
+            -12,
+            $receiving_id,
+            true,
+            0,
+            0,
+        ));
+        $blocked_reference = 'blocked-return-' . bin2hex(random_bytes(4));
+        $blocked_reply     = $this->captureAction(
+            $this->makeController($return_library, ['recv_reference' => $blocked_reference]),
+            'postComplete',
+        );
+        $this->assertStringContainsString(lang('Receivings.pack_size_non_negative'), $blocked_reply);
+        $this->assertSame($quantity_before, (float) $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $this->location_id])->get()->getRow()->quantity);
+        $this->assertSame(0, $this->database->table('receivings')->where('reference', $blocked_reference)->countAllResults());
+
+        $receipt = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+        $this->assertStringContainsString('Background save test', $receipt);
+        $return_library->clear_all();
+    }
+
+    /**
+     * Keeps requisition lines in the cart if the new item default prevents a safe transfer.
+     */
+    public function testRequisitionKeepsOriginalLinesWhenPackSizeBecomesNegative(): void
+    {
+        $item_id = $this->createItem(1, 0);
+        $name    = 'Background destination ' . bin2hex(random_bytes(4));
+        $data    = ['location_name' => $name];
+        $this->assertTrue((new Stock_location())->save_value($data, NEW_ENTRY));
+        $destination_id       = (int) $this->database->table('stock_locations')->where('location_name', $name)->get()->getRow()->location_id;
+        $this->location_ids[] = $destination_id;
+
+        $library = new Receiving_lib();
+        $this->prepareReceiving('requisition', 'USD');
+        $library->set_stock_source($this->location_id);
+        $library->set_stock_destination((string) $destination_id);
+        $reference = 'blocked-requisition-' . bin2hex(random_bytes(4));
+        $library->set_reference($reference);
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->database->table('items')->where('item_id', $item_id)->update(['receiving_quantity' => -12]);
+
+        $reply = $this->captureAction($this->makeController($library, []), 'postRequisitionComplete');
+        $cart  = $library->get_cart();
+        $this->assertStringContainsString(lang('Receivings.pack_size_non_negative'), $reply);
+        $this->assertCount(1, $cart);
+        $this->assertSame($item_id, (int) $cart[1]['item_id']);
+        $this->assertSame($this->location_id, (int) $cart[1]['item_location']);
+        $this->assertSame(1.0, (float) $cart[1]['quantity']);
+        $this->assertSame(0, $this->database->table('receivings')->where('reference', $reference)->countAllResults());
+        $library->clear_all();
     }
 
     /**

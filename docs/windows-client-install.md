@@ -254,6 +254,7 @@ Only when test PCs are handed over to the client, after they have been moved to 
 2. It takes a backup and prints its name. Write the name down.
 3. Type `RESET SHOP DATA` when asked.
 4. Check that it prints `Items: 0`, `Sales: 0` and `Employees: 1`, then sign in as `admin` and run `./shop check`.
+5. Throw away every receipt printed during testing. Sale numbers start again from 1.
 
 It removes all items, sales, receivings, customers, suppliers, expenses and every user except `admin`, and keeps the settings, taxes and `admin`'s password. If it stops part way, run the `./shop restore ARCHIVE=...` command it prints. Details are in [Backup and restore](backup-and-restore.md#handover-reset-for-handover-only).
 

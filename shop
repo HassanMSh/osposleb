@@ -11,7 +11,7 @@ certificate_ip='' certificate_until='' certificate_sha256=''
 installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
 install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
-backup_destination='' backup_archive='' handover_reset_problem=''
+backup_destination='' backup_archive='' handover_reset_problem='' handover_app_stopped=0
 database_name='' database_user='' database_password='' database_prefix='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
 rollback_from_commit='' rollback_from_digest='' rollback_from_image_id='' remote_image_digest='' update_source_image_id=''
@@ -668,6 +668,8 @@ recovery_advice() {
     elif [[ -e ${data_dir:-}/update.in-progress ]]; then
         command='./shop update'
     elif (( rollback_active == 1 )); then
+        command='./shop start'
+    elif (( handover_app_stopped == 1 )); then
         command='./shop start'
     elif [[ $target != status ]]; then
         return 0
@@ -1918,7 +1920,7 @@ run_database_sql() {
 }
 # Write SQL that names tables as `ospos_<name>` with this shop's table prefix.
 with_table_prefix() {
-    sed "s/\`ospos_/\`${database_prefix}/g"
+    sed -e 's/\r$//' -e "s/\`ospos_/\`${database_prefix}/g"
 }
 # Check that admin exists and that no register has a sale or receiving cart open in the last two hours.
 check_handover_reset_ready() {
@@ -1991,6 +1993,7 @@ TEXT
     [[ $answer == 'RESET SHOP DATA' ]] \
         || refuse_without_changes 'The confirmation did not match; the shop data was not changed.' './shop handover-reset'
     select_image_tag
+    handover_app_stopped=1
     run_compose stop ospos
     run_compose up -d --pull never mysql
     if ! check_handover_reset_ready; then

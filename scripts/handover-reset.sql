@@ -1,8 +1,8 @@
 -- Handover reset: removes test data and test users, keeps the shop settings (issue #354).
 -- Run only through ./shop handover-reset, which takes a backup first and asks for a typed confirmation.
 -- Every table name is written as `ospos_<name>`; ./shop replaces the prefix when the shop uses another one.
--- The deletes run in one transaction. The counter resets after COMMIT cannot be in a transaction,
--- and running this file again finishes them.
+-- The deletes run in one transaction. The counter resets after COMMIT cannot be in a transaction.
+-- If anything fails, ./shop keeps the shop stopped: restore the backup it names, then run the reset again.
 
 SET FOREIGN_KEY_CHECKS = 1;
 START TRANSACTION;

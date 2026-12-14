@@ -657,6 +657,8 @@ What it does, in order:
 
 After it finishes, sign in as `admin`, check the settings, and run `./shop check`. Every register is signed out.
 
+Throw away every receipt printed during testing. Sale numbers start again from 1, so an old test receipt would point at a new sale when it is scanned for a return.
+
 If it stops part way, it leaves `restore.unfinished`, so the shop will not start, and prints the backup to restore:
 
 ```bash

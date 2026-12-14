@@ -3282,6 +3282,9 @@ test_handover_reset_failure_and_late_cart() {
     assert_not_contains "$event_file" 'RESET_SQL'
     [[ ! -e $data_dir/restore.unfinished ]]
     [[ $(tail -n 1 "$event_file") == COMPOSE_UP ]]
+    : > "$event_file"
+    if RESET_OPEN_CARTS_AFTER_STOP=1 APP_UP_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset hid a failed restart\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Recovery command: ./shop start'
 }
 
 # Run the handover reset with the fixed Windows client folder and the PowerShell backup launcher.

@@ -84,7 +84,7 @@ orca agent launch --agent codex --model gpt-6-luna --effort xhigh --worktree "pa
 
 - The brief says in its first line: "You are a Codex worker session in an Orca tab, not a `codex exec` run." Such a session owns the whole task, like a Claude worker: issue comments, worktree, code, tests, commits, pull request, and report.
 - It writes the code itself. It does not hand the implementation to another model, but it still gets the review from a separate `gpt-6-sol` run with `codex exec` (see "Agent roles").
-- It keeps its sandbox and approval prompts on. Never start it with `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox`. When something is blocked, it asks the owner in its tab. The rules under "Containers for the implementer" also apply to it.
+- It runs with full access and without approval prompts, like the Claude sessions; `orca agent launch` starts it that way. Decided by the owner on 2026-12-14. The limits therefore come from this file and the brief: the rules on containers under "Containers for the implementer" apply to it, except the sandbox ones, and so do the approval gates, the merge rules, and the project folders. The sandbox rules for `codex exec` runs stay as they are.
 - It has no `SendMessage`. It reports with `orca orchestration send --to <planner handle> --subject "#<number>" --body "<report>"`, and the brief gives the planner's handle. The planner reads those messages with `orca orchestration check`, and also looks at the tab and the pull request when the owner asks for a status.
 - Because a message may not reach it, the planner closes a finished Codex tab itself, after the same checks as under "Closing a session".
 

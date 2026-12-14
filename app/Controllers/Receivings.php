@@ -752,6 +752,7 @@ class Receivings extends Secure_Controller
 
     /**
      * Reprints a saved receiving with its merchant, reference, pound total, and exchange rate.
+     * The receiving that is open stays as it is.
      *
      * @noinspection PhpUnused
      *
@@ -759,17 +760,14 @@ class Receivings extends Secure_Controller
      */
     public function getReceipt($receiving_id): void
     {
-        $receiving_info = $this->receiving->get_info($receiving_id)->getRowArray();
-        $this->receiving_lib->copy_entire_receiving($receiving_id);
-        $data['cart']                 = $this->receiving_lib->get_cart();
-        $data['total']                = $this->receiving_lib->get_total();
+        $receiving_info               = $this->receiving->get_info($receiving_id)->getRowArray();
+        $data                         = $this->loadSavedReceiving($receiving_id);
         $data['lbp_rate']             = lbp_rate_to_save($receiving_info['lbp_exchange_rate'] ?? null);
         $data['lbp_total']            = $receiving_info['lbp_total'] ?? null;
         $data['currency']             = $receiving_info['currency'] ?? null;
         $data['lbp_totals']           = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0, $data['currency']);
         $data['subtotal']             = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['net'] ?? 0), 0.0);
         $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
-        $data['mode']                 = $this->receiving_lib->get_mode();
         $data['transaction_time']     = to_datetime(strtotime($receiving_info['receiving_time']));
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
         $data['payment_type']         = $receiving_info['payment_type'];
@@ -783,8 +781,32 @@ class Receivings extends Secure_Controller
         $data['print_after_sale'] = false;
 
         echo view('receivings/receipt', $data);
+    }
 
-        $this->receiving_lib->clear_all();
+    /**
+     * Reads the lines, total, and mode of a saved receiving without changing the receiving that is open.
+     *
+     * The saved receiving is worked out in the same session values as the open one, so the whole session
+     * is put back before anything is shown. It starts empty, so nothing of the open receiving reaches the receipt.
+     *
+     * @return array{cart: array, total: string, mode: string}
+     */
+    private function loadSavedReceiving(int $receiving_id): array
+    {
+        $open_session = $_SESSION ?? [];
+
+        try {
+            $this->receiving_lib->clear_all();
+            $this->receiving_lib->copy_entire_receiving($receiving_id);
+
+            return [
+                'cart'  => $this->receiving_lib->get_cart(),
+                'total' => $this->receiving_lib->get_total(),
+                'mode'  => $this->receiving_lib->get_mode(),
+            ];
+        } finally {
+            $_SESSION = $open_session;
+        }
     }
 
     /**

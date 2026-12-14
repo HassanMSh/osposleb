@@ -35,6 +35,7 @@ return [
     'new_supplier'                  => 'New Merchant',
     'one_or_multiple'               => 'receiving(s)',
     'negative_quantity_use_return'  => 'Quantity cannot be below zero here. To send goods back, type it without the minus, then change Receiving Mode to Return.',
+    'pack_size_non_negative'        => 'Pack size cannot be negative. Use zero for one piece.',
     'only_deliveries_returned'      => 'This receiving is a return or a stock move, so it cannot be returned. Only deliveries can be returned by number.',
     'price_non_negative'            => 'Price cannot be negative.',
     'print_after_sale'              => 'Print After Sale',

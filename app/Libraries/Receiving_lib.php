@@ -379,6 +379,10 @@ class Receiving_lib
             $receivingQuantity = $itemInfo->receiving_quantity;
         }
 
+        if ($receivingId === null && $receivingQuantity < 0) {
+            return false;
+        }
+
         $freeQuantity ??= 0.0;
         $vatRate ??= $this->get_mode() === 'requisition' ? 0.0 : $this->get_item_vat_rate((int) $itemId);
 
@@ -455,6 +459,10 @@ class Receiving_lib
      */
     public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0): bool
     {
+        if ($receiving_quantity < 0) {
+            return false;
+        }
+
         $items = $this->get_cart();
         if (isset($items[$line])) {
             $line = &$items[$line];
@@ -611,7 +619,7 @@ class Receiving_lib
     /**
      * Adds a prior receiving to the return cart by its ID or reference with reversed quantities.
      */
-    public function return_entire_receiving(int|string $receipt_receiving_id): void
+    public function return_entire_receiving(int|string $receipt_receiving_id): bool
     {
         // RECV #
         $pieces = explode(' ', $receipt_receiving_id);
@@ -622,6 +630,15 @@ class Receiving_lib
             $receiving_id = $this->receiving->get_receiving_by_reference($receipt_receiving_id)->getRow()->receiving_id;
         }
 
+        $receiving_items = $this->receiving->get_receiving_items((int) $receiving_id)->getResult();
+
+        foreach ($receiving_items as $row) {
+            if ((float) $row->receiving_quantity < 0) {
+                return false;
+            }
+        }
+
+        $original_cart = $this->get_cart();
         $this->empty_cart();
         $this->clear_comment();
 
@@ -630,21 +647,42 @@ class Receiving_lib
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
         $this->set_exchange_rate(isset($receiving['lbp_exchange_rate']) ? (float) $receiving['lbp_exchange_rate'] : null);
 
-        foreach ($this->receiving->get_receiving_items($receiving_id)->getResult() as $row) {
+        foreach ($receiving_items as $row) {
             $discount = $row->discount_type == FIXED ? -$row->discount : $row->discount;
-            $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0));
+            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0))) {
+                $this->set_cart($original_cart);
+
+                return false;
+            }
         }
+
+        return true;
     }
 
-    public function add_item_kit(string $external_item_kit_id, int $item_location, float $discount, int $discount_type): void
+    public function add_item_kit(string $external_item_kit_id, int $item_location, float $discount, int $discount_type): bool
     {
         // KIT #
         $pieces      = explode(' ', $external_item_kit_id);
         $item_kit_id = count($pieces) > 1 ? $pieces[1] : $external_item_kit_id;
+        $kit_items   = $this->item_kit_items->get_info((int) $item_kit_id);
 
-        foreach ($this->item_kit_items->get_info($item_kit_id) as $item_kit_item) {
-            $this->add_item($item_kit_item['item_id'], $item_kit_item['quantity'], $item_location, $discount, $discount_type);
+        foreach ($kit_items as $item_kit_item) {
+            if ((float) $this->item->get_info((int) $item_kit_item['item_id'])->receiving_quantity < 0) {
+                return false;
+            }
         }
+
+        $original_cart = $this->get_cart();
+
+        foreach ($kit_items as $item_kit_item) {
+            if (! $this->add_item($item_kit_item['item_id'], $item_kit_item['quantity'], $item_location, $discount, $discount_type)) {
+                $this->set_cart($original_cart);
+
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

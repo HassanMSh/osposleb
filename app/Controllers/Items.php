@@ -429,13 +429,13 @@ class Items extends Secure_Controller
 
         $data['item_info']       = $item_info;
         $data['stock_locations'] = [];
-        $stock_locations         = $this->stock_location->get_undeleted_all()->getResultArray();
+        $stock_locations         = $this->stock_location->get_allowed_locations();
 
-        foreach ($stock_locations as $location) {
-            $quantity = $this->item_quantity->get_item_quantity($item_id, $location['location_id'])->quantity;
+        foreach ($stock_locations as $location_id => $location_name) {
+            $quantity = $this->item_quantity->get_item_quantity($item_id, (int) $location_id)->quantity;
 
-            $data['stock_locations'][$location['location_id']] = $location['location_name'];
-            $data['item_quantities'][$location['location_id']] = $quantity;
+            $data['stock_locations'][$location_id] = $location_name;
+            $data['item_quantities'][$location_id] = $quantity;
         }
 
         echo view('items/form_inventory', $data);
@@ -622,7 +622,13 @@ class Items extends Secure_Controller
         $raw_receiving_quantity = $this->request->getPost('receiving_quantity');
 
         $receiving_quantity = parse_quantity($raw_receiving_quantity);
-        $item_type          = $this->request->getPost('item_type') === null ? ITEM : (int) ($this->request->getPost('item_type'));
+        if ($receiving_quantity < 0) {
+            echo json_encode(['success' => false, 'message' => lang('Items.pack_size_non_negative'), 'id' => $item_id]);
+
+            return;
+        }
+
+        $item_type = $this->request->getPost('item_type') === null ? ITEM : (int) ($this->request->getPost('item_type'));
 
         if ($receiving_quantity === 0.0 && $item_type !== ITEM_TEMP) {
             $receiving_quantity = 1;
@@ -1419,8 +1425,14 @@ class Items extends Secure_Controller
      */
     public function postSaveInventory($item_id = NEW_ENTRY): void
     {
+        $location_id = filter_var($this->request->getPost('stock_location'), FILTER_VALIDATE_INT);
+        if ($location_id === false || $location_id < 1 || ! $this->stock_location->is_allowed_location((int) $location_id, 'items')) {
+            echo json_encode(['success' => false, 'message' => lang('Items.stock_location_not_allowed'), 'id' => NEW_ENTRY]);
+
+            return;
+        }
+
         $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
-        $location_id = (int) $this->request->getPost('stock_location');
         $change      = parse_quantity((string) $this->request->getPost('newquantity'));
         $db          = db_connect();
 

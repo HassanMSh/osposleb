@@ -459,6 +459,36 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses a negative default pack size before any item data is saved.
+     */
+    public function testItemSaveRefusesNegativeReceivingPackSize(): void
+    {
+        $controller = (new ReflectionClass(Items::class))->newInstanceWithoutConstructor();
+        $request    = new IncomingRequest(new App(), new URI('/items/save'), null, new UserAgent());
+        $post       = [
+            'name'               => 'Coffee',
+            'cost_price'         => '100000',
+            'unit_price'         => '110000',
+            'receiving_quantity' => '-12',
+        ];
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        $this->setControllerProperty($controller, 'request', $request);
+
+        ob_start();
+
+        try {
+            $controller->postSave(NEW_ENTRY);
+            $response = json_decode((string) ob_get_contents(), true);
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertFalse($response['success']);
+        $this->assertSame(lang('Items.pack_size_non_negative'), $response['message']);
+    }
+
+    /**
      * Supplies rate values that must stop item saves before any item data is written.
      */
     public static function invalidExchangeRateProvider(): array

@@ -158,6 +158,11 @@ The app runs in Chrome, so Windows and Chrome handle the hardware. Docker is not
   - The first, second and third row contents are the owner's choice. The first client chose Item Name, Barcode and Retail Price, in that order.
   - Print labels from the POS Office shortcut (below). In Chrome's print window: destination XP-365B, paper size the label size, margins None, scale Custom 100, headers and footers off.
   - Each item prints on its own label. The page drops its extra spacing only on paper 80 mm wide or narrower, so A4 label sheets print as before.
+- For the second client's Xprinter XP-365B and 40 × 25 mm labels (tested 2026-12-13, issue #317):
+  - Install the [Seagull XP-365B driver](https://www.seagullscientific.com/downloads/printer-drivers/xprinter-xp-365b). Xprinter's receipt driver (2025.10.22.01) supports only the XP-58, XP-76, XP-80 and XP-110; Windows otherwise installs a generic printer.
+  - In the driver, create a stock of type Die-Cut Labels: 1.57 × 0.98 in (40 × 25 mm), exposed liner 0.05 in on each side, gap 0.12 in (3 mm), Portrait. Select the stock and click Apply. The driver initially showed 78.7 × 101.6 mm.
+  - In Settings, Barcode tab, use Code 128, width 130, height 35, font size 11, rows Item Name, Barcode and Retail Price, number in row 1, page width 100 and cellspacing 0.
+  - Code 128 labels of this size were printed and scanned successfully. Several labels printed in a row with no blank stickers. A cellspacing of 20 made each label taller than the sticker and fed a blank sticker between labels; set it to 0.
 
 ### Chrome shortcuts for printing
 

@@ -57,6 +57,16 @@ Be concise, direct and context-driven. Assume the owner is an experienced engine
 - Introduce theory only when necessary.
 - Distinguish facts from assumptions.
 
+**Explaining complex or unfamiliar topics**
+
+- Start with what the concept solves and why it exists.
+- Anchor the explanation in a familiar system or concrete scenario.
+- Demonstrate normal behaviour and at least one meaningful failure scenario.
+- Introduce technical terminology after demonstrating the behaviour it describes.
+- Use compact diagrams when component interactions are difficult to explain in text.
+- Default to the minimum complete explanation. Leave deeper theory, edge cases and implementation details for follow-up questions.
+- Do not confuse conciseness with superficiality.
+
 **Requesting decisions**
 
 - Put pending decisions before status updates.

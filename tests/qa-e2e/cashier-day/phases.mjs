@@ -11,7 +11,7 @@ const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
 export function setup(ctx) {
     ctx.sql(`
 REPLACE INTO ospos_app_config(\`key\`,value) VALUES
- ('default_tax_1_name','TVA'),('default_tax_1_rate','11'),('tax_included','0'),('lbp_exchange_rate','89500'),
+ ('default_tax_1_name','VAT'),('default_tax_1_rate','11'),('tax_included','0'),('lbp_exchange_rate','89500'),
  ('timezone','Asia/Beirut'),('currency_symbol','$'),('currency_code','USD'),('currency_decimals','2'),
  ('language','english'),('language_code','en'),('barcode_generate_if_empty','1'),('company','Cashier Day 369'),
  ('till_layout','shop'),('receiving_calculate_average_price','1'),('receiving_cost_includes_vat','0');
@@ -86,7 +86,7 @@ async function itemForm(ctx, page, key, { expiry, reminder, offers = [] }) {
     await form.locator("#unit_price").fill(String(item.retailLL));
     await form.locator(`#tax_mode_${item.tax}`).check();
     if (item.tax === "own") {
-        await form.locator("#tax_name_1").fill("TVA");
+        await form.locator("#tax_name_1").fill("VAT");
         await form.locator("#tax_percent_name_1").fill("11");
     }
     await form.locator("#quantity_1").fill("0");
@@ -149,7 +149,7 @@ async function items(ctx) {
         ctx.ids[`${key}Barcode`] = row[1];
         const taxText = item[key].tax === "none" ? "exempt" : "11%";
         const actualTax = row[3] === "0" ? "exempt" : row[2] ? `${Number(row[2])}%` : "default 11%";
-        run.check(`Item ${key}: TVA`, taxText, actualTax, (e, a) => (e === "11%" ? /11%/.test(a) : e === a));
+        run.check(`Item ${key}: VAT`, taxText, actualTax, (e, a) => (e === "11%" ? /11%/.test(a) : e === a));
         if (key === "rice") run.check("Item rice: pack size", "10", Number(row[6]));
     }
     const offers = ctx.sql(

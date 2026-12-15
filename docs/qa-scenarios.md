@@ -4,7 +4,7 @@ This file lists the cashier journeys to check before a release: creating items, 
 
 Every scenario has an ID. The browser suite in `tests/qa-e2e/` runs the same IDs automatically, so a manual tester and the script report against the same list.
 
-The expected money values assume dollar storage with two decimals, item-form prices entered in LBP, TVA 11% added on top of the price, and an exchange rate of 89,500 LL per dollar.
+The expected money values assume dollar storage with two decimals, item-form prices entered in LBP, VAT 11% added on top of the price, and an exchange rate of 89,500 LL per dollar.
 
 ## Run the automated suite
 
@@ -29,7 +29,7 @@ The suite does these steps first. A manual tester does them once.
 | ID | Who | What to do |
 |---|---|---|
 | SETUP-1 | Admin | Set the shop language to Arabic (Lebanon), time zone to Asia/Beirut, currency `$`, two decimals. |
-| SETUP-2 | Admin | Set the default tax name to `TVA` and rate to `11`. Leave "tax included" off. Set the pound rate to 89,500. |
+| SETUP-2 | Admin | Set the default tax name to `VAT` and rate to `11`. Leave "tax included" off. Set the pound rate to 89,500. |
 | SETUP-3 | Admin | Turn on "generate a barcode if empty". |
 | SETUP-4 | Admin | Create a cashier employee with Arabic as their language and the normal cashier permissions only. |
 | SETUP-5 | Cashier | Create the test items: a $10.00 taxable item with a known barcode, a $10.00 tax-exempt item with an Arabic name, a $0.00 item, an out-of-stock item, a serialized item, and an item whose barcode starts with zeros. |
@@ -68,11 +68,11 @@ The cashier opens Items, clicks New Item, fills the form, and saves. Start each 
 | ITEM-26 | Adds a PNG picture and a JPEG picture, then removes one. | Both thumbnails show, and Remove works. |
 | ITEM-27 | Ticks "allow alternative description". | In a sale, the line description can be edited. |
 | ITEM-28 | Ticks "serialized". | In a sale, the line asks for a serial number and the quantity cannot be changed. |
-| ITEM-29 | Keeps the default TVA. | A $10.00 sale totals $11.10. |
-| ITEM-30 | Sets its own TVA of 5%. | A $10.00 sale totals $10.50. |
+| ITEM-29 | Keeps the default VAT. | A $10.00 sale totals $11.10. |
+| ITEM-30 | Sets its own VAT of 5%. | A $10.00 sale totals $10.50. |
 | ITEM-31 | Sets two taxes of its own. | Both show in the sale. |
-| ITEM-32 | Marks the item tax-exempt, then zero-rated. | No TVA is charged, and the receipt shows the right marker. |
-| ITEM-33 | Enters its own TVA as blank, -1, 101, and text. | Each one is refused. |
+| ITEM-32 | Marks the item tax-exempt, then zero-rated. | No VAT is charged, and the receipt shows the right marker. |
+| ITEM-33 | Enters its own VAT as blank, -1, 101, and text. | Each one is refused. |
 | ITEM-34 | Admin turns on destination tax, then HSN codes. | The extra field appears and is saved. |
 | ITEM-35 | Chooses each stock type and item type. | The choice is saved. The kit type is disabled. |
 | ITEM-36 | Admin turns on multi-pack. The cashier opens New Item. | The form opens and the pack fields save. |
@@ -141,14 +141,14 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 Money checks to repeat on SALE-30, SALE-44, and SALE-49:
 
 - One taxable $10.00 item and one exempt $10.00 item total $21.10 and 1,888,000 LL from the rounded line sum.
-- With "tax included" on, a $10.00 item totals $10.00, of which about $0.99 is TVA.
-- Three taxable $0.05 items total $0.17, with $0.02 TVA and 15,000 LL from the rounded line sum.
+- With "tax included" on, a $10.00 item totals $10.00, of which about $0.99 is VAT.
+- Three taxable $0.05 items total $0.17, with $0.02 VAT and 15,000 LL from the rounded line sum.
 
 ## Restaurant till
 
 These scenarios are manual. The browser suite in `tests/qa-e2e/` does not run them yet.
 
-Setup once as admin: set Till layout to Restaurant and Add-on category to `Add-ons` in Settings > General, then create these standard, non-stock, No TVA items: Burger $10.00 and Cola $2.00 in category `Food`, and No onion $0.00 and Extra cheese $1.00 in category `Add-ons`.
+Setup once as admin: set Till layout to Restaurant and Add-on category to `Add-ons` in Settings > General, then create these standard, non-stock, No VAT items: Burger $10.00 and Cola $2.00 in category `Food`, and No onion $0.00 and Extra cheese $1.00 in category `Add-ons`.
 
 Run each scenario once as the Arabic cashier and once as the English admin.
 
@@ -161,7 +161,7 @@ Run each scenario once as the Arabic cashier and once as the English admin.
 | REST-05 | Gives one line a 10% discount, then another line 5% with the + button. | There is no % or LL switch. Each line total drops by its discount and the sale total matches the sum of the lines. |
 | REST-06 | Completes REST-03 with cash. | The receipt prints, then the kitchen ticket on a new page: sale number, date and time, lines in order with add-ons indented, and no prices. The Comments box is hidden on the restaurant till (#201), so the ticket has no comment. |
 | REST-07 | Reprints the sale from the receipt page, then from the sales list. | Both the receipt and the kitchen ticket print again, in that order. |
-| REST-08 | Checks the receipt. | No zero TVA line shows. |
+| REST-08 | Checks the receipt. | No zero VAT line shows. |
 | REST-09 | Returns the sale in Return mode, and separately suspends a sale. | Neither prints a kitchen ticket. |
 | REST-10 | Admin sets Till layout back to Shop. | The item box and barcode scanning are back, repeated scans merge into one line, and no kitchen ticket prints. |
 | REST-11 | On the T80A, completes REST-03. | The printer cuts between the receipt and the kitchen ticket. Hardware check, still to run on the real printer (#154). |
@@ -170,7 +170,7 @@ Run each scenario once as the Arabic cashier and once as the English admin.
 | REST-14 | Continues REST-13: deletes the Burger line. | Extra cheese is deleted with it; Cola stays and becomes the chosen line. |
 | REST-15 | Admin lists restaurant section names in Settings > General, saves, and opens the restaurant till. | Listed sections appear in that order, unlisted sections follow in A to Z order, and the add-on section stays last unless it is listed higher up, in which case it takes its listed place. When the add-on section is on the last line, a new section appears just before it. |
 | REST-16 | With a third section and item set up, opens an empty till, taps section 3, and adds an item; repeats for separate complete, cancel, and suspend cases, then starts a sale and resumes the suspended one. | After each item reload, section 3 stays open with its tab marked `aria-selected="true"` and `active`, and other panels hidden; empty and resumed sales open on the first section. |
-| REST-17 | Opens the till and taps Burger and Cola. | The bill area shows only Total to pay ($12.00) and its pound amount. The item count, Subtotal, TVA, Payments Total, Amount Due, Amount Due in pounds, and the Comments box are hidden. On the shop till all of these still show. |
+| REST-17 | Opens the till and taps Burger and Cola. | The bill area shows only Total to pay ($12.00) and its pound amount. The item count, Subtotal, VAT, Payments Total, Amount Due, Amount Due in pounds, and the Comments box are hidden. On the shop till all of these still show. |
 | REST-18 | Opens the restaurant till in English and Arabic, uses section tabs, item buttons, bill controls, and payment buttons, then clears Click sound on the restaurant till and saves. | Each normal section and its items share a colour; colours repeat after eight sections, add-on items stay white and dashed, and the selected tab keeps a clear outline. Buttons make a short click while the setting is on and stay silent after it is cleared. The shop till has no section colours or click sound. |
 | REST-19 | At 1366x768 and 1920x1080, tap two items, open the helper, compare 50 dollars and a pound amount with the shop till, close it by Escape, its close button and an outside click, then repeat after adding an item and completing with F12 and Enter while open and closed. | The restaurant has no helper under Total to pay; its calculator button stays beside Complete without wrapping, opens above the page with the amount field focused and updated change for the current total, and every close leaves the sale unchanged. After an item reload the helper uses the new total, and F12 and Enter still complete the sale. |
 | REST-20 | Admin sets Kitchen stock category to `Kitchen stock`; cashier opens the restaurant till, searches, types, and scans an ingredient, then repeats with Shop layout and with the setting empty. | Restaurant menu and search hide the ingredient, typed and scanned adds fail, and the Shop layout and empty-setting restaurant layout still show it. |

@@ -71,6 +71,7 @@ return [
     'subtotal'                      => 'Subtotal',
     'vat'                           => 'VAT',
     'vat_short'                     => 'VAT',
+    'vat_total'                     => 'VAT',
     'transaction_failed'            => 'Receivings transaction(s) failed.',
     'unable_to_add_item'            => 'Item add to Receiving failed.',
     'queued_scans_not_submitted'    => 'The number of queued scans not submitted is {0}; scan them again.',

@@ -641,7 +641,7 @@ Use `./shop handover-reset` once, when test computers are handed over to the sho
 
 It removes every item, kit, offer, sale, return, held sale, quote, receiving, stock movement, expense, customer, supplier, gift card, cash count, audit log entry and sign-in session, and every employee except `admin`. Item categories go with the items.
 
-It keeps all settings, the TVA and tax tables, stock locations, dinner tables, expense categories, customer reward levels, custom item fields and their dropdown lists, and `admin` with its password, language and permissions. It does not touch Docker volumes, item pictures, `ospos.conf`, `secrets`, `https`, or the backups.
+It keeps all settings, the VAT and tax tables, stock locations, dinner tables, expense categories, customer reward levels, custom item fields and their dropdown lists, and `admin` with its password, language and permissions. It does not touch Docker volumes, item pictures, `ospos.conf`, `secrets`, `https`, or the backups.
 
 Sale, receiving and item numbers start again from 1, and the invoice, quote and work-order counters go back to 0.
 

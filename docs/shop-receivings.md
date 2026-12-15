@@ -34,7 +34,7 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 
 ## Add a new product
 
-1. Open Items and create the product as usual: name, category, barcode, retail price (`السعر`), and TVA.
+1. Open Items and create the product as usual: name, category, barcode, retail price (`السعر`), and VAT.
 2. Leave `Non-stock` unticked so the quantity is tracked.
 3. Set the stock quantity to 0. Do not type the delivered quantity here.
 4. The wholesale price (`سعر التكلفة`) can stay at 0. The first receiving sets it.

@@ -1207,6 +1207,11 @@ class Items extends Secure_Controller
         $tax_mode             = strtolower(trim((string) ($row['Tax Mode'] ?? '')));
         $tax_exemption_reason = strtolower(trim((string) ($row['Tax Exemption Reason'] ?? '')));
 
+        // "No VAT" is the name shown in the app; files written with the older "No TVA" still import.
+        if ($tax_mode === 'no vat') {
+            $tax_mode = 'no tva';
+        }
+
         if ($stock_type !== '') {
             if ($stock_type === 'stock') {
                 $result['stock_type'] = HAS_STOCK;

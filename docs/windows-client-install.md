@@ -109,7 +109,7 @@ git pull --ff-only origin develop
 
 In Settings > General, set Till layout to Restaurant and save. The restaurant till click sound is on by default; clear Click sound on the restaurant till to turn it off.
 Create each menu choice as a standard item on the Items page and give it a category.
-Set each restaurant item's Tax mode to No TVA and choose Non-stock.
+Set each restaurant item's Tax mode to No VAT and choose Non-stock.
 Tap a main item in the cart to choose where new add-ons go.
 New add-ons go under the chosen item, even when other cart lines follow it.
 Deleting a main item also deletes its add-ons.
@@ -140,7 +140,7 @@ Set Till layout back to Shop to restore the item search and barcode box.
 #### Load the menu from a CSV
 
 - Open Items > CSV Import and download the template first.
-- Set `Stock Type` to `Non-stock` and `Tax Mode` to `No TVA` for restaurant items.
+- Set `Stock Type` to `Non-stock` and `Tax Mode` to `No VAT` for restaurant items.
 - Enter Unit Price in dollars: divide the Lebanese pound price by the exchange rate and round to 2 decimals.
 - Save the CSV file as UTF-8 so Arabic names stay readable.
 - The Image column only names a file; copy picture files into the `client_uploads` volume at `/app/public/uploads/item_pics` first.

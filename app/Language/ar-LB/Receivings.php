@@ -71,6 +71,7 @@ return [
     'subtotal'                      => 'المجموع قبل الضريبة',
     'vat'                           => 'ضريبة القيمة المضافة',
     'vat_short'                     => 'VAT',
+    'vat_total'                     => 'VAT',
     'transaction_failed'            => 'حركات الإستلام فشلت.',
     'unable_to_add_item'            => 'غير قادر على إضافة صنف للإستلام.',
     'queued_scans_not_submitted'    => 'عدد عمليات المسح المعلّقة التي لم تُرسل هو {0}؛ امسحها مرة أخرى.',

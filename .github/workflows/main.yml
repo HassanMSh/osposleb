@@ -389,6 +389,10 @@ jobs:
         shell: powershell
         run: ./tests/windows-client-folder-test.ps1
 
+      - name: Test hourly backup scheduling and skips
+        shell: powershell
+        run: ./tests/windows-backup-schedule-test.ps1
+
   # The one check the develop ruleset requires before a pull request can merge.
   # It always runs and passes when every needed job passed or was skipped
   # (docs/ branches), so skipped checks never block a merge. Requiring the

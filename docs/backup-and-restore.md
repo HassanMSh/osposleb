@@ -291,7 +291,7 @@ For client runs, `backup.log` stays under the configured destination in `ospos.c
 
 A backup that fails deletes no old archive and removes only its own temporary or unverified files.
 
-If the backup succeeds but its log line cannot be written, for example on a full disk, the old archives may already be trimmed; the run then reports an error so the problem is noticed.
+If the backup folder or the USB copy has less than 1 MB free after the new archive is written, no old archive is deleted and the log line ends with `message=retention_skipped_low_disk_space` (or `retention_skipped_copy_low_disk_space`). Free some space or use a bigger drive.
 
 Use `./shop backups` to see which rule keeps each archive or whether it will be deleted at the next successful backup.
 

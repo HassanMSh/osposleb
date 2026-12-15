@@ -125,24 +125,19 @@ function Read-ClientBackupOptions {
     }
 }
 
-# Convert a UTC instant to Beirut time, using the Windows zone or the fixed fallback rule.
+# Convert a UTC instant to Beirut time with the same fixed rule as backup-retention.sh.
 function Get-BeirutTime {
     param([DateTimeOffset]$Utc)
 
-    try {
-        $zone = [TimeZoneInfo]::FindSystemTimeZoneById('Middle East Standard Time')
-        return [TimeZoneInfo]::ConvertTime($Utc, $zone)
-    } catch {
-        $year = $Utc.UtcDateTime.Year
-        $marchLast = ([datetime]::new($year, 4, 1)).AddDays(-1)
-        while ($marchLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $marchLast = $marchLast.AddDays(-1) }
-        $octoberLast = ([datetime]::new($year, 11, 1)).AddDays(-1)
-        while ($octoberLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $octoberLast = $octoberLast.AddDays(-1) }
-        $startUtc = [DateTimeOffset]::new($marchLast, [TimeSpan]::FromHours(2)).UtcDateTime
-        $endUtc = [DateTimeOffset]::new($octoberLast, [TimeSpan]::FromHours(3)).UtcDateTime
-        $offset = if ($Utc.UtcDateTime -ge $startUtc -and $Utc.UtcDateTime -lt $endUtc) { 3 } else { 2 }
-        return $Utc.ToOffset([TimeSpan]::FromHours($offset))
-    }
+    $year = $Utc.UtcDateTime.Year
+    $marchLast = ([datetime]::new($year, 4, 1)).AddDays(-1)
+    while ($marchLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $marchLast = $marchLast.AddDays(-1) }
+    $octoberLast = ([datetime]::new($year, 11, 1)).AddDays(-1)
+    while ($octoberLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $octoberLast = $octoberLast.AddDays(-1) }
+    $startUtc = [DateTimeOffset]::new($marchLast, [TimeSpan]::FromHours(2)).UtcDateTime
+    $endUtc = [DateTimeOffset]::new($octoberLast, [TimeSpan]::FromHours(3)).UtcDateTime
+    $offset = if ($Utc.UtcDateTime -ge $startUtc -and $Utc.UtcDateTime -lt $endUtc) { 3 } else { 2 }
+    return $Utc.ToOffset([TimeSpan]::FromHours($offset))
 }
 
 # Return the fixed test epoch when supplied, otherwise use the current UTC time.

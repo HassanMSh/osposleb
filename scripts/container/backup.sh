@@ -142,6 +142,13 @@ finish_run() {
     exit "$status"
 }
 
+# Check that a folder still has at least 1 MB free, so the result can be logged after deleting.
+has_free_space() {
+    local available
+    available=$(df -Pk -- "$1" 2>/dev/null | awk 'NR == 2 { print $4 }') || return 1
+    [[ $available =~ ^[0-9]+$ ]] && (( available >= 1024 ))
+}
+
 # Evaluate archive rules and delete only archives that have no retention reason.
 apply_retention() {
     local directory=$1 current_name=$2 rollback_name=$3
@@ -612,8 +619,7 @@ for required_member in database.sql manifest.txt uploads/; do
         fail "Archive is missing required member: $required_member"
     fi
 done
-archive_verified=1
-archive_size=$(stat -c '%s' "$archive_path")
+# Write the marker before the archive counts as verified, so a failure removes an unmarked archive.
 if [[ $kind_arg != scheduled ]]; then
     marker_tmp=$(mktemp "$destination/.${archive_name}.kind.XXXXXX") || fail 'Could not create the backup kind marker.'
     if ! printf '%s\n' "$kind_arg" > "$marker_tmp" || ! mv -- "$marker_tmp" "$archive_path.kind"; then
@@ -623,6 +629,8 @@ if [[ $kind_arg != scheduled ]]; then
     fi
     marker_tmp=''
 fi
+archive_verified=1
+archive_size=$(stat -c '%s' "$archive_path")
 
 if [[ -n $copy_to_arg ]]; then
     copy_final="$copy_to_arg/$archive_name"
@@ -674,6 +682,12 @@ if [[ $copy_status == missing ]]; then
     success_message=retention_skipped_copy_missing
 elif [[ $copy_status == failed ]]; then
     success_message=retention_skipped_copy_failed
+elif (( retention_enabled == 1 )) && ! has_free_space "$destination"; then
+    success_message=retention_skipped_low_disk_space
+    printf 'Warning: the backup folder is almost full, so no old backup was deleted.\n' >&2 || true
+elif (( retention_enabled == 1 )) && [[ $copy_status == ok ]] && ! has_free_space "$copy_to_arg"; then
+    success_message=retention_skipped_copy_low_disk_space
+    printf 'Warning: the backup copy folder is almost full, so no old backup was deleted.\n' >&2 || true
 elif (( retention_enabled == 1 )); then
     apply_retention "$destination" "$archive_name" "$rollback_protect"
     deleted=$retention_deleted

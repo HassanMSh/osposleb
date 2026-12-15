@@ -5,6 +5,7 @@ umask 077
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(dirname -- "$script_dir")
+source "$repo_root/scripts/container/backup-retention.sh"
 project_name=${COMPOSE_PROJECT_NAME:-$(basename -- "$repo_root")}
 network=${OSPOS_DOCKER_NETWORK:-${project_name}_app_net}
 db_host=${OSPOS_DB_HOST:-mysql}
@@ -17,7 +18,14 @@ config_value=''
 config_destination=''
 config_destination_name=''
 config_matches=0
-configured_keep=7
+configured_legacy_keep=1
+configured_keep_hourly=24
+configured_keep_daily=7
+configured_keep_weekly=4
+configured_keep_monthly=6
+configured_manual_days=30
+configured_first_hour=8
+configured_last_hour=23
 configured_copy_to=''
 copy_directory=''
 destination=''
@@ -28,6 +36,10 @@ uploads_option_set=0
 env_option_set=0
 backup_lock_dir=''
 backup_lock_acquired=0
+scheduled=0
+kind_arg=''
+wait_for_docker=0
+rollback_protect=''
 
 # Stop with a readable launcher error.
 fail() {
@@ -43,6 +55,7 @@ acquire_backup_lock() {
     [[ -z $data_dir || ${OSPOS_SHOP_LOCK_HELD:-0} == 1 ]] && return 0
     backup_lock_dir="$data_dir/.shop-command.lock"
     if ! mkdir -- "$backup_lock_dir" 2>/dev/null; then
+        if (( scheduled == 1 )); then append_skipped_log shop_lock_held; exit 0; fi
         local owner_pid=unknown owner_host=unknown owner_command=unknown started_epoch='' age=unknown now_epoch
         [[ ! -r $backup_lock_dir/pid ]] || owner_pid=$(<"$backup_lock_dir/pid")
         [[ ! -r $backup_lock_dir/host ]] || owner_host=$(<"$backup_lock_dir/host")
@@ -142,8 +155,23 @@ read_client_backup_options() {
     read_config_value OSPOS_BACKUP_KEEP optional
     if (( config_matches == 1 )); then
         [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP must be a non-negative integer.'
-        configured_keep=$config_value
+        configured_legacy_keep=$config_value
     fi
+
+    read_config_value OSPOS_BACKUP_KEEP_HOURLY optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP_HOURLY must be a non-negative integer.'; configured_keep_hourly=$config_value; fi
+    read_config_value OSPOS_BACKUP_KEEP_DAILY optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP_DAILY must be a non-negative integer.'; configured_keep_daily=$config_value; fi
+    read_config_value OSPOS_BACKUP_KEEP_WEEKLY optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP_WEEKLY must be a non-negative integer.'; configured_keep_weekly=$config_value; fi
+    read_config_value OSPOS_BACKUP_KEEP_MONTHLY optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP_MONTHLY must be a non-negative integer.'; configured_keep_monthly=$config_value; fi
+    read_config_value OSPOS_BACKUP_KEEP_MANUAL_DAYS optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_KEEP_MANUAL_DAYS must be a non-negative integer.'; configured_manual_days=$config_value; fi
+    read_config_value OSPOS_BACKUP_FIRST_HOUR optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail 'OSPOS_BACKUP_FIRST_HOUR must be a number from 0 to 23.'; configured_first_hour=$((10#$config_value)); fi
+    read_config_value OSPOS_BACKUP_LAST_HOUR optional
+    if (( config_matches == 1 )); then [[ $config_value =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail 'OSPOS_BACKUP_LAST_HOUR must be a number from 0 to 23.'; configured_last_hour=$((10#$config_value)); fi
 
     read_config_value OSPOS_BACKUP_COPY_TO optional
     if (( config_matches == 1 )); then
@@ -152,6 +180,44 @@ read_client_backup_options() {
             fail 'OSPOS_BACKUP_COPY_TO must be an absolute Linux path.'
         fi
     fi
+}
+
+# Append a skipped scheduled run without checking Docker or taking the shop lock.
+append_skipped_log() {
+    local reason=$1 timestamp
+    timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    printf '%s result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=%s\n' \
+        "$timestamp" "$reason" >> "$log_file" 2>/dev/null || true
+}
+
+# Read the rollback archive name that retention must protect; a damaged record pauses all deletion instead of failing the backup.
+read_rollback_protection() {
+    local rollback_file="$data_dir/rollback.conf" previous_config=$config_arg
+    [[ -e $rollback_file ]] || return 0
+    config_arg=$rollback_file
+    if [[ -f $rollback_file && -r $rollback_file ]] && (log_file=''; read_config_value ROLLBACK_ARCHIVE required) >/dev/null 2>&1; then
+        read_config_value ROLLBACK_ARCHIVE required
+        rollback_protect=$config_value
+    fi
+    config_arg=$previous_config
+    if [[ ! $rollback_protect =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]]; then
+        rollback_protect=''
+        configured_legacy_keep=0
+        printf 'Warning: the rollback record could not be read, so no old backup is deleted this time.\n' >&2
+    fi
+}
+
+# Wait for Docker only after scheduled runs pass their opening-hours and lock checks.
+wait_for_docker() {
+    local elapsed=0 pause_seconds
+    while true; do
+        if docker info >/dev/null 2>&1; then return 0; fi
+        (( elapsed >= wait_for_docker )) && return 1
+        pause_seconds=10
+        (( wait_for_docker - elapsed < pause_seconds )) && pause_seconds=$((wait_for_docker - elapsed))
+        sleep "$pause_seconds"
+        elapsed=$((elapsed + pause_seconds))
+    done
 }
 
 # Append one host-side launcher failure line to the selected backup log.
@@ -196,6 +262,24 @@ while (( $# > 0 )); do
             env_option_set=1
             shift 2
             ;;
+        --kind)
+            (( $# >= 2 )) || fail '--kind needs manual, update, or handover.'
+            [[ -z $kind_arg ]] || fail '--kind was given more than once.'
+            [[ $2 == manual || $2 == update || $2 == handover ]] || fail '--kind needs manual, update, or handover.'
+            kind_arg=$2
+            shift 2
+            ;;
+        --scheduled)
+            (( scheduled == 0 )) || fail '--scheduled was given more than once.'
+            scheduled=1
+            shift
+            ;;
+        --wait-for-docker)
+            (( $# >= 2 )) || fail '--wait-for-docker needs a non-negative number of seconds.'
+            [[ $2 =~ ^[0-9]+$ ]] || fail '--wait-for-docker needs a non-negative number of seconds.'
+            wait_for_docker=$2
+            shift 2
+            ;;
         *)
             fail "Unknown option: $1"
             ;;
@@ -238,6 +322,21 @@ else
 fi
 if [[ -n $data_dir ]]; then
     read_client_backup_options
+    read_rollback_protection
+fi
+
+if (( scheduled == 1 )); then
+    now_epoch=${OSPOS_BACKUP_NOW_EPOCH:-$(date +%s)}
+    [[ $now_epoch =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_NOW_EPOCH must be a non-negative epoch value.'
+    backup_retention_local_parts "$now_epoch"
+    if ! backup_retention_hour_is_open "$br_hour" "$configured_first_hour" "$configured_last_hour"; then
+        append_skipped_log outside_opening_hours
+        exit 0
+    fi
+    if [[ ${OSPOS_SHOP_LOCK_HELD:-0} == 1 || ( -n $data_dir && -d $data_dir/.shop-command.lock ) ]]; then
+        append_skipped_log shop_lock_held
+        exit 0
+    fi
 fi
 if [[ $uploads_arg != /* ]]; then
     uploads_arg="$repo_root/$uploads_arg"
@@ -261,6 +360,7 @@ docker_args=(
     --mount "type=bind,source=$uploads_parent,target=/uploads-parent,readonly"
     --mount "type=bind,source=$env_arg,target=/client.env,readonly"
 )
+if (( scheduled == 1 )); then docker_args+=(--cpu-shares 256); fi
 
 if [[ -n $destination_arg ]]; then
     docker_args+=(--mount "type=bind,source=$destination,target=/destination")
@@ -299,7 +399,13 @@ docker_args+=(
     --db-host "$db_host"
 )
 if [[ -n $data_dir ]]; then
-    docker_args+=(--keep "$configured_keep")
+    docker_args+=(--keep-hourly "$configured_keep_hourly" --keep-daily "$configured_keep_daily"
+        --keep-weekly "$configured_keep_weekly" --keep-monthly "$configured_keep_monthly"
+        --manual-days "$configured_manual_days" --legacy-keep "$configured_legacy_keep")
+fi
+if [[ -n $kind_arg ]]; then docker_args+=(--kind "$kind_arg"); fi
+if [[ -n $rollback_protect ]]; then docker_args+=(--protect "$rollback_protect"); fi
+if [[ -n $data_dir ]]; then
     if [[ -n $configured_copy_to ]]; then
         if [[ -n $copy_directory ]]; then
             docker_args+=(--copy-to /copy)
@@ -312,7 +418,7 @@ fi
 acquire_backup_lock
 refuse_partial_database_backup
 
-if ! docker info >/dev/null 2>&1; then
+if ! wait_for_docker; then
     append_failure_log Docker_is_not_running
     fail 'Docker is not running or cannot be reached.'
 fi

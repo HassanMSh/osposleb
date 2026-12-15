@@ -29,7 +29,7 @@ Windows blocks local PowerShell scripts by default. When you run one of the proj
 
 ## 1. Get the repository
 
-Clone the repository into a folder that will not move, because the daily backup task runs the backup script from this folder.
+Clone the repository into a folder that will not move, because the hourly backup task runs the backup script from this folder.
 
 ```bash
 git clone https://github.com/HassanMSh/osposleb.git
@@ -53,7 +53,7 @@ The command does these steps and skips any step that is already done, so it is s
 - Checks Docker Desktop, Linux containers, Git, curl, `sha256sum`, `gzip`, `tar`, the NTFS drive and app port; it warns about secrets access, USB copies, restart policies, and Docker Desktop startup.
 - Creates `C:\OSPOS\Client` with its secrets and locks the folder before setup; setup accepts the lock but stops if the folder has any other files and no `ospos.conf`.
 - Downloads the app and database images the first time, starts the app, and waits until it answers.
-- Schedules the daily backup at 23:30 (`./shop install TIME=HH:MM` picks another time).
+- Schedules the hourly backup task, which runs only during the configured Beirut opening hours (08:00–23:00 by default).
 - Prints the manual steps that are left.
 
 To install a shop that follows `mislmani`, switch the checkout first, then name that branch on the first install. The branch must have a published image:
@@ -76,7 +76,7 @@ Then:
 - Copy `C:\OSPOS\Client\secrets` to a safe place that is not the backup drive. It holds the database passwords and the encryption key.
 - Check that `C:\OSPOS\Client\ospos.conf` contains `OSPOS_UPLOADS=client_uploads`. Windows setup adds it so item pictures are kept in a Docker volume.
 - If port 80 is already used, `./shop install` creates the client folder and then stops. Set `OSPOS_HTTP_PORT=8080` in `ospos.conf`, run `./shop install` again, and use `http://localhost:8080/`.
-- `./shop status` shows the containers, code version, running image, last backup result, and daily backup task status.
+- `./shop status` shows the containers, code version, running image, last backup result, the next Beirut backup time, and hourly task status.
 
 ### Shop installed by hand before `./shop`
 
@@ -91,7 +91,7 @@ git pull --ff-only origin develop
 ```
 
 - Pull first because the `./shop` file in an older checkout may be older than the one on `develop`. After this first pull, `./shop update` is the only command that pulls code.
-- Check that `./shop status` says `Backup task: present`, or check Task Scheduler for `OSPOS daily backup`. The first client's PC had no task and no backup as of 2026-09-24. If the task is missing, run `./shop schedule-backup TIME=23:30`; without it, the shop can run with no daily backup at all.
+- After the first `./shop update` to this version, run `./shop schedule-backup` once to ensure the hourly task is installed and the old daily task is removed. The update also attempts this change. Check `./shop status`; it warns while the hourly task is missing or the old daily task remains. The task is named `OSPOS hourly backup` in Task Scheduler.
 - Then run `./shop update`. It downloads the latest app image, takes a backup, saves a rollback point, pulls code and restarts the shop. Stop sales first.
 - If `git pull` or `./shop update` reports local changes or untracked files, the manual setup left files in the checkout. Move or delete them, then run the command again.
 - The rollback point saved by this first update pairs the old app image with the new checkout, because `git pull` moved the code first. The app itself is inside the image, so a rollback still returns the old app, but it is not a full old-version rollback. From the next `./shop update` on, code and image move together.
@@ -193,7 +193,7 @@ Result of the first run: pending. Record the device models and any settings need
 
 ## 5. Backups
 
-`./shop install` already scheduled the daily backup. Take one manual backup now:
+`./shop install` schedules hourly backups. Take one manual backup now:
 
 ```bash
 ./shop backup
@@ -201,8 +201,9 @@ Result of the first run: pending. Record the device models and any settings need
 ```
 
 - `./shop backup` prints the last backup log line and the copy result; a failed configured USB copy includes a Docker Desktop File Sharing reminder.
-- To change the daily time, run `./shop schedule-backup TIME=HH:MM`. To remove the task, run `./shop schedule-backup REMOVE=1`.
-- The scheduled task runs only while the shop's Windows account is logged in.
+- `./shop backups` lists each archive and the rule that keeps it. Retention settings and opening hours are in `C:\OSPOS\Client\ospos.conf`; see [backup and restore](backup-and-restore.md#backup-settings).
+- `./shop schedule-backup TIME=HH:MM` is accepted for one release, but the time is ignored. `./shop schedule-backup REMOVE=1` removes the hourly and old daily tasks.
+- The PC must be on and the shop's Windows account must stay signed in for scheduled backups.
 - Windows backups do not include item pictures yet (issue #82).
 
 ### Backup copy to another drive
@@ -266,7 +267,7 @@ Anyone who can use the Windows account that runs Docker Desktop, and any Windows
 
 | Account | Who | Rights |
 | --- | --- | --- |
-| Shop account | The account that ran `./shop install`. Its password stays with the owner | Runs Docker Desktop, the shop, `./shop` and the 23:30 backup. Owns `C:\OSPOS\Client` |
+| Shop account | The account that ran `./shop install`. Its password stays with the owner | Runs Docker Desktop, the shop, `./shop` and the hourly backup task. Owns `C:\OSPOS\Client` |
 | Owner | The owner, if the shop account is not already an administrator | Administrator. Installs software and updates |
 | Staff | Cashiers | Standard account. Not an administrator, not in `docker-users` |
 
@@ -304,7 +305,7 @@ If it says that the secrets folder does not name this Windows account, you are s
 
 | Command | What it does |
 | --- | --- |
-| `./shop status` | Shows the containers, code version, running image, recovery markers, lock age and owner, recovery steps, last backup result, and on Windows, daily backup task status, next run and last result. |
+| `./shop status` | Shows the containers, code version, running image, recovery markers, lock age and owner, recovery steps, last backup result, next Beirut backup time, and on Windows, hourly task status, next run and last result. |
 | `./shop start` / `./shop stop` | Starts or stops the shop without downloading anything, and start refuses while update or rollback recovery is needed. |
 | `./shop update` | Refuses local changes and previews code and image changes before asking; stop sales first because it downloads the app image before the rollback backup, then saves a rollback point, pulls code, and starts the shop without changing the database image. |
 | `./shop rollback` | Checks and fully extracts the saved archive before stopping, restores through the current checkout, checks out the saved code, and starts the saved image; see the recovery steps below if a rollback retry is needed. |

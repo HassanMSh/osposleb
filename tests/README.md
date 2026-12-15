@@ -45,7 +45,15 @@ You can pass a test directory to run only the tests in that directory.
 Run the shop-command tests from the project root with `bash tests/shop-command-test.sh`.
 They use a throwaway local Git origin and stub Docker, curl, backup, and restore commands; they do not use a real shop or Docker stack.
 
-The shop-command cases cover update ordering, missing pinned-image guidance, advice across marker and lock combinations, rollback-active and update-pending states, typed lock clearing, rollback image guards, archive validation, restore exit phases, concurrent installs, partial-database backup refusals, and the handover reset (typed confirmation, refusals, order of steps, failure marker, and the Windows folder).
+Run the pure-Bash retention checks with `bash tests/backup-retention-test.sh`. They use fixed UTC times and made-up archives to check retention rules, month and week boundaries, Beirut daylight-saving transitions, marker kinds, rollback protection, and the legacy keep-all setting.
+
+Run `bash tests/backup-container-test.sh` to exercise the real container backup script with a stub `mysqldump` and verify that a missing USB copy leaves old main-folder archives untouched.
+
+`OSPOS_BACKUP_NOW_EPOCH` is a test-only override used by the retention and scheduled-launcher tests to set the current UTC time. `OSPOS_BACKUP_HOURLY_TASK_NAME` and `OSPOS_BACKUP_DAILY_TASK_NAME` give the Windows test throwaway task names. Do not set these overrides in a shop installation.
+
+The shop-command cases cover update ordering, backup kinds and retention reasons, hourly status and scheduling, scheduled skips before Docker, missing pinned-image guidance, advice across marker and lock combinations, rollback-active and update-pending states, typed lock clearing, archive validation, restore exit phases, concurrent installs, partial-database backup refusals, and the handover reset (typed confirmation, refusals, order of steps, failure marker, and the Windows folder).
+
+On Windows PowerShell 5.1, `tests/windows-backup-schedule-test.ps1` checks Task Scheduler registration and removal, old daily-task removal, and scheduled backup skips without Docker. The workflow runs it in the `windows-certificate` job.
 
 The test runner creates its temporary files under `$TMPDIR`, with the current directory as a fallback.
 

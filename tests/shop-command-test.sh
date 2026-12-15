@@ -76,13 +76,18 @@ make_case() {
 write_launcher_stubs() {
     local script_dir=$1
     mkdir -p -- "$script_dir/container"
+    cp -- "$source_root/scripts/container/backup-retention.sh" "$script_dir/container/backup-retention.sh"
     cp -- "$source_root/scripts/certificate.sh" "$script_dir/certificate.sh"
     cp -- "$source_root/scripts/container/certificate.sh" "$script_dir/container/certificate.sh"
     chmod +x "$script_dir/certificate.sh" "$script_dir/container/certificate.sh"
     cat > "$script_dir/backup.sh" <<'BACKUP'
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'BACKUP\n' >> "$EVENTS"
+kind='scheduled'
+while (( $# > 0 )); do
+    if [[ $1 == --kind ]]; then kind=$2; shift 2; else shift; fi
+done
+printf 'BACKUP\nBACKUP_KIND=%s\n' "$kind" >> "$EVENTS"
 [[ ${BACKUP_FAIL:-0} != 1 ]] || exit 1
 count_file="$OSPOS_DATA_DIR/.backup-stub-count"
 count=0
@@ -102,6 +107,7 @@ Contents: database.sql, uploads/
 Database SHA-256: $database_checksum
 MANIFEST
 tar -czf "$OSPOS_DATA_DIR/backups/$archive" -C "$stage" database.sql manifest.txt uploads
+if [[ $kind != scheduled ]]; then printf '%s\n' "$kind" > "$OSPOS_DATA_DIR/backups/$archive.kind"; fi
 printf '2026-09-24T07:17:21Z result=ok archive=%s size=1 deleted=0 copy=%s copy_deleted=0 message=ok\n' "$archive" "${BACKUP_COPY_VALUE:-none}" \
     >> "$OSPOS_DATA_DIR/backups/backup.log"
 rm -rf -- "$stage"
@@ -347,8 +353,14 @@ GIT
 #!/usr/bin/env bash
 set -euo pipefail
 command_text="$*"
-if [[ $command_text == *'-File'*'backup.ps1'* ]]; then
+if [[ $command_text == *'-File'*'backup.ps1'* && $command_text != *'schedule-backup.ps1'* ]]; then
+    kind='scheduled'
+    [[ $command_text != *'--kind manual'* ]] || kind=manual
+    [[ $command_text != *'--kind update'* ]] || kind=update
+    [[ $command_text != *'--kind handover'* ]] || kind=handover
+    printf 'BACKUP\nBACKUP_KIND=%s\n' "$kind" >> "$EVENTS"
     mkdir -p -- "$OSPOS_DATA_DIR/backups"
+    [[ $kind == scheduled ]] || printf '%s\n' "$kind" > "$OSPOS_DATA_DIR/backups/ospos-backup-20260924-010101.tar.gz.kind"
     printf '2026-09-24T07:17:21Z result=ok archive=ospos-backup-20260924-010101.tar.gz size=1 deleted=0 copy=%s copy_deleted=0 message=ok\n' \
         "${BACKUP_COPY_VALUE:-none}" >> "$OSPOS_DATA_DIR/backups/backup.log"
     exit 0
@@ -356,6 +368,10 @@ fi
 if [[ $command_text == *'-File'*'protect-client.ps1'* ]]; then
     printf 'PROTECT_CLIENT %s\n' "$command_text" >> "$EVENTS"
     exit "${PS_PROTECT_STATUS:-0}"
+fi
+if [[ $command_text == *'-File'*'schedule-backup.ps1'* ]]; then
+    printf 'SCHEDULE_BACKUP %s\n' "$command_text" >> "$EVENTS"
+    exit "${PS_SCHEDULE_STATUS:-0}"
 fi
 if [[ $command_text == *'Get-Volume'* ]]; then printf 'NTFS\r\n'; exit 0; fi
 if [[ $command_text == *'Get-NetTCPConnection'* ]]; then exit "${PS_LISTENER_STATUS:-0}"; fi
@@ -382,13 +398,32 @@ if [[ $command_text == *'ConvertFrom-Json'* ]]; then
 fi
 if [[ $command_text == *'Get-ScheduledTaskInfo'* ]]; then
     case ${PS_TASK_MODE:-present} in
-        present) printf 'present|2026-09-25 23:30:00|0\r\n' ;;
+        present) printf 'present|2026-12-15 15:00:00|0\r\n' ;;
         missing) printf 'missing\r\n' ;;
         failed) exit 1 ;;
     esac
     exit 0
 fi
+if [[ $command_text == *'OSPOS daily backup'* && $command_text == *'OSPOS hourly backup'* ]]; then
+    if [[ ${PS_DAILY_TASK_MODE:-missing} == present || ${PS_TASK_MODE:-present} != present ]]; then
+        printf 'needs-update\r\n'
+    else
+        printf 'current\r\n'
+    fi
+    exit 0
+fi
 if [[ $command_text == *'Get-ScheduledTask'* ]]; then
+    if [[ $command_text == *'OSPOS daily backup'* ]]; then
+        [[ ${PS_DAILY_TASK_MODE:-missing} == present ]] && printf 'present\r\n' || printf 'missing\r\n'
+        exit 0
+    fi
+    if [[ $command_text == *'OSPOS hourly backup'* ]]; then
+        case ${PS_TASK_MODE:-present} in
+            missing) exit 1 ;;
+            failed) exit 1 ;;
+            *) exit 0 ;;
+        esac
+    fi
     case ${PS_TASK_MODE:-present} in
         missing) printf 'missing\r\n'; exit 0 ;;
         failed) exit 1 ;;
@@ -403,6 +438,7 @@ set -euo pipefail
 case $1 in
     -w)
         case $2 in
+            *schedule-backup.ps1) printf 'C:\\shop\\scripts\\schedule-backup.ps1\r\n' ;;
             *backup.ps1) printf 'C:\\shop\\scripts\\backup.ps1\r\n' ;;
             *protect-client.ps1) printf 'C:\\shop\\scripts\\protect-client.ps1\r\n' ;;
             *) printf 'C:\\OSPOS\\Client\\secrets\r\n' ;;
@@ -693,6 +729,7 @@ test_update_backup_follows_image_pull() {
     local pull_count
     remote_digest=$digest_new
     if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'BACKUP_KIND=update'
     tar -xOzf "$data_dir/rollback/ospos-backup-20260924-010101.tar.gz" database.sql > "$case_root/saved-db.txt"
     assert_contains "$case_root/saved-db.txt" 'sale during image pull'
     if ! grep -Fq 'pull ospos' "$docker_log"; then
@@ -1920,6 +1957,32 @@ test_shared_lock_blocks_parallel_commands() {
     [[ ! -e $data_dir/.shop-command.lock ]]
 }
 
+# Skip scheduled launcher runs before Docker when outside opening hours or while the shop lock is held.
+test_scheduled_backup_launcher_skips() {
+    make_case scheduled-backup-skips
+    local launcher="$source_root/scripts/backup.sh"
+    if ! (cd "$checkout" && OSPOS_DATA_DIR="$data_dir" OSPOS_BACKUP_NOW_EPOCH=1797300000 \
+        DOCKER_LOG="$docker_log" PATH="$bin_dir:$PATH" bash "$launcher" --scheduled --wait-for-docker 300) \
+        > "$output_file" 2>&1; then
+        cat "$output_file" >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/backups/backup.log" 'result=skipped'
+    assert_contains "$data_dir/backups/backup.log" 'message=outside_opening_hours'
+    [[ ! -s $docker_log ]]
+    : > "$data_dir/backups/backup.log"
+    mkdir -p -- "$data_dir/.shop-command.lock"
+    if ! (cd "$checkout" && OSPOS_DATA_DIR="$data_dir" OSPOS_BACKUP_NOW_EPOCH=1797336900 \
+        DOCKER_LOG="$docker_log" PATH="$bin_dir:$PATH" bash "$launcher" --scheduled --wait-for-docker 300) \
+        > "$output_file" 2>&1; then
+        cat "$output_file" >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/backups/backup.log" 'result=skipped'
+    assert_contains "$data_dir/backups/backup.log" 'message=shop_lock_held'
+    [[ ! -s $docker_log ]]
+}
+
 # Check recovery advice for all marker, rollback, update, and lock state combinations.
 test_recovery_advice_commands_are_allowed() {
     make_case recovery-advice-matrix
@@ -2096,6 +2159,8 @@ test_windows_secrets_folder_check() {
     if ! WINDOWS_MODE=1 PS_ACL_MODE=ok run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'ok: the secrets folder is limited to the shop account.'
     assert_contains "$output_file" 'ok: the client folder is limited to SYSTEM, Administrators and the shop account.'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=ok PS_DAILY_TASK_MODE=present run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=inherited run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: the secrets folder has inherited access rules; sign in to the Windows account that installed the shop and run ./shop install'
     assert_contains "$output_file" 'warning: the client folder has inherited access rules'
@@ -2126,6 +2191,17 @@ test_windows_install_protects_existing_client() {
     assert_contains "$event_file" 'PROTECT_CLIENT'
     assert_contains "$output_file" 'warning: the access of the client folder was not changed or not finished'
     assert_contains "$output_file" 'Manual steps:'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'SCHEDULE_BACKUP'
+    assert_contains "$event_file" '--hourly'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 run_shop schedule-backup TIME=; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'TIME is ignored; hourly backups use the configured opening hours.'
+    assert_contains "$event_file" '--hourly'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 run_shop schedule-backup REMOVE=1; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" '--remove'
 }
 
 # Check empty, present, and missing backup-copy folders without changing check status.
@@ -2165,6 +2241,7 @@ test_backup_copy_reporting() {
     make_case backup-copy-report
     printf "OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\nOSPOS_BACKUP_COPY_TO=''\n" > "$data_dir/ospos.conf"
     if ! BACKUP_COPY_VALUE=- run_shop backup; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'BACKUP_KIND=manual'
     assert_contains "$output_file" 'Backup copy: -'
     assert_not_contains "$output_file" 'warning: the backup copy did not succeed'
     printf "OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\nOSPOS_BACKUP_COPY_TO='/media/usb'\n" > "$data_dir/ospos.conf"
@@ -2207,13 +2284,60 @@ test_restart_policy_and_docker_autostart_check() {
 test_status_backup_task() {
     make_case status-backup-task
     prepare_windows_client
-    if ! WINDOWS_MODE=1 PS_TASK_MODE=present run_shop status; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$output_file" 'Backup task: present, next run 2026-09-25 23:30:00, last result 0'
-    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing run_shop status; then cat "$output_file" >&2; exit 1; fi
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=present OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Backup task: present, next run 2026-12-15 15:00:00, last result 0'
+    assert_contains "$output_file" 'Next hourly backup: 2026-12-15 15:00 (Beirut)'
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing PS_DAILY_TASK_MODE=present OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Backup task: missing'
-    assert_contains "$output_file" 'warning: run ./shop schedule-backup'
+    assert_contains "$output_file" 'warning: run ./shop schedule-backup to create the hourly backup task.'
+    assert_contains "$output_file" 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.'
     if ! WINDOWS_MODE=1 PS_TASK_MODE=failed run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Backup task: unknown'
+}
+
+# List newest archives first with the shared retention reasons and readable settings.
+test_backups_lists_retention_reasons() {
+    make_case backups-retention-reasons
+    local archive hour newest_line oldest_line
+    for archive in \
+        ospos-backup-20261215-110000.tar.gz \
+        ospos-backup-20261214-110000.tar.gz \
+        ospos-backup-20261213-110000.tar.gz \
+        ospos-backup-20261201-060000.tar.gz \
+        ospos-backup-20261101-060000.tar.gz \
+        ospos-backup-20261001-060000.tar.gz \
+        ospos-backup-20260901-060000.tar.gz \
+        ospos-backup-20260801-060000.tar.gz \
+        ospos-backup-20260701-060000.tar.gz \
+        ospos-backup-20260101-060000.tar.gz \
+        ospos-backup-20260102-060000.tar.gz; do
+        : > "$data_dir/backups/$archive"
+    done
+    for hour in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+        archive="ospos-backup-20261214-${hour}0000.tar.gz"
+        : > "$data_dir/backups/$archive"
+    done
+    printf 'update\n' > "$data_dir/backups/ospos-backup-20261214-110000.tar.gz.kind"
+    printf 'manual\n' > "$data_dir/backups/ospos-backup-20261213-110000.tar.gz.kind"
+    printf 'handover\n' > "$data_dir/backups/ospos-backup-20260901-060000.tar.gz.kind"
+    printf 'ROLLBACK_ARCHIVE=ospos-backup-20260102-060000.tar.gz\n' > "$data_dir/rollback.conf"
+    OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop backups
+    assert_contains "$output_file" 'Opening hours: 08:00-23:00 (Beirut)'
+    assert_contains "$output_file" 'Retention in use: hourly=24 daily=7 weekly=4 monthly=6 manual-days=30'
+    assert_contains "$output_file" 'ospos-backup-20261215-110000.tar.gz'
+    assert_contains "$output_file" 'ospos-backup-20261214-210000.tar.gz'
+    assert_contains "$output_file" 'hourly, daily, weekly'
+    assert_contains "$output_file" 'update until 2027-01-13'
+    assert_contains "$output_file" 'manual until 2027-01-12'
+    assert_contains "$output_file" 'ospos-backup-20260901-060000.tar.gz'
+    assert_contains "$output_file" 'handover'
+    assert_contains "$output_file" 'ospos-backup-20260102-060000.tar.gz'
+    assert_contains "$output_file" 'rollback'
+    assert_contains "$output_file" 'ospos-backup-20260101-060000.tar.gz'
+    assert_contains "$output_file" 'will be deleted at the next backup'
+    newest_line=$(grep -n 'ospos-backup-20261215-110000.tar.gz' "$output_file" | cut -d: -f1)
+    oldest_line=$(grep -n 'ospos-backup-20260101-060000.tar.gz' "$output_file" | cut -d: -f1)
+    (( newest_line < oldest_line ))
 }
 
 # Keep Linux status output free of the Windows scheduled-task row.
@@ -2492,7 +2616,10 @@ test_branch_typo_does_not_block_recovery_or_backup_commands() {
     if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
     if ! run_shop backups; then cat "$output_file" >&2; exit 1; fi
     if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
-    if ! run_shop schedule-backup; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop schedule-backup TIME=; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "0 * * * * OSPOS_DATA_DIR=$data_dir $checkout/scripts/backup.sh --scheduled"
+    assert_contains "$output_file" 'Replace the old daily backup line; do not keep both lines.'
+    assert_contains "$output_file" 'TIME is ignored; hourly backups use the configured opening hours.'
     write_old_lock
     if ! run_shop_with_input 'UNLOCK SHOP LOCK' unlock; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Shop command lock cleared.'
@@ -3254,6 +3381,7 @@ test_handover_reset_success_order() {
     assert_contains "$output_file" 'Items: 0'
     assert_contains "$output_file" 'Employees: 1'
     assert_contains "$output_file" 'Handover reset finished.'
+    assert_contains "$event_file" 'BACKUP_KIND=handover'
     [[ ! -e $data_dir/restore.unfinished ]]
     [[ $(sed -n '1p' "$state_dir/reset_sql_input") == reset-test-secret ]]
     assert_contains "$state_dir/reset_sql_input" 'DELETE FROM `shop_sales`;'
@@ -3294,9 +3422,10 @@ test_windows_handover_reset() {
     cat > "$bin_dir/powershell.exe" <<'POWERSHELL'
 #!/usr/bin/env bash
 if [[ $* == *backup.ps1* ]]; then
-    printf 'BACKUP\n' >> "$EVENTS"
+    printf 'BACKUP\nBACKUP_KIND=handover\n' >> "$EVENTS"
     mkdir -p -- "$OSPOS_DATA_DIR/backups"
     : > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz"
+    printf 'handover\n' > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz.kind"
     printf '2026-12-14T10:10:10Z result=ok archive=ospos-backup-20261214-101010.tar.gz size=1 deleted=0 copy=none copy_deleted=0 message=ok\n' \
         >> "$OSPOS_DATA_DIR/backups/backup.log"
 fi
@@ -3382,6 +3511,7 @@ run_all_tests() {
     test_windows_client_path_ignores_environment
     test_windows_archive_validation_uses_local_tar_paths
     test_shared_lock_blocks_parallel_commands
+    test_scheduled_backup_launcher_skips
     test_recovery_advice_commands_are_allowed
     test_concurrent_first_installs_share_the_lock
     test_locked_first_install_setup_accepts_lock_folder
@@ -3393,6 +3523,7 @@ run_all_tests() {
     test_windows_backup_copy_warning
     test_restart_policy_and_docker_autostart_check
     test_status_backup_task
+    test_backups_lists_retention_reasons
     test_linux_status_has_no_backup_task_row
     test_restore_counts_and_elapsed_time
     test_network_default_and_switch

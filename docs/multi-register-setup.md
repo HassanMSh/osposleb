@@ -98,7 +98,7 @@ There is no offline mode and no remote access. If the server or the network is d
   Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow | Where-Object DisplayName -like '*Docker*' | Format-Table Name, DisplayName, Profile
   ```
 
-- [ ] Check the daily backup with `./shop backup` and `./shop backups`, and set up the copy to another drive. Back up only the server; the other PCs hold no shop data.
+- [ ] Check hourly backup status with `./shop status`, review retention with `./shop backups`, and set up the copy to another drive. Back up only the server; the other PCs hold no shop data.
 
 ### What must never be opened
 
@@ -152,7 +152,7 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 
 - **Morning:** start the server first and sign in to the shop's Windows account. Wait until the shop opens there, switch to the staff account, then start the other PCs.
 - **During the day:** do not restart, update, or shut down the server while anyone is selling.
-- **Evening:** finish or suspend every sale, close the registers, and stop the server last. The backup runs at 23:30 only if the server is on and the shop's Windows account is signed in. Switching to the staff account keeps it signed in.
+- **Evening:** finish or suspend every sale, close the registers, and stop the server last. Hourly backups run from 08:00 through 23:00 Beirut time by default, only while the server is on and the shop's Windows account is signed in. Switching to the staff account keeps it signed in.
 - **Updates:** stop sales on every PC, then run `./shop update` on the server. The other PCs need nothing.
 
 ## 6. When something goes wrong

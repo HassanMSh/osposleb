@@ -175,7 +175,7 @@ Open the local shop page in Google Chrome and sign in.
 
 On Windows, `./shop check` also reports secrets-folder access, USB backup-folder availability, container restart policies, and Docker Desktop startup warnings.
 
-On Windows, `./shop status` shows whether the daily backup task exists, its next run, and its last result.
+On every platform, `./shop status` shows the next hourly backup time in Beirut. On Windows it also shows whether the hourly task exists, its next run, and its last result. It warns if the old daily task remains or the hourly task is missing.
 
 `./shop status` also says whether the shop is open to the network. To open it for other PCs, or to create the certificate with `./shop certificate`, follow [Set up a shop with several registers](multi-register-setup.md).
 
@@ -185,7 +185,7 @@ Run `./shop backups` and check the last line from `./shop status`.
 
 The backup log is in the folder set by `OSPOS_BACKUP_DESTINATION` in `ospos.conf`, normally `<client>/backups/backup.log`.
 
-Confirm that there is one `result=ok` line for each day the shop was open.
+Check that `backup.log` has successful `result=ok` lines for the hours in which the shop was open.
 
 Check the `copy` value when a USB copy is configured.
 
@@ -337,7 +337,7 @@ Do not send `secrets/`, passwords, customer data, or a full database backup unle
 
 - Change the `admin` password at the first login.
 - Set the timezone to Beirut in OSPOS Settings.
-- Run `./shop install` to schedule a daily backup on Windows or print the Linux cron line.
+- Run `./shop install` to schedule hourly backups on Windows or print the Linux cron line. On an installed shop, run `./shop schedule-backup` after the first update if status still warns about the old daily task or a missing hourly task.
 - Copy the `secrets` folder to a safe place away from the backup drive.
 - Turn on Dependabot alerts in the GitHub repository settings.
 
@@ -369,4 +369,4 @@ MariaDB 10.5 is past end of life and remains an accepted tracked risk.
 
 Automatic backups run only while the shop account is logged in.
 
-The weekly log check is the only alert for a failed daily backup.
+Check `./shop status` and `backup.log` regularly for failed hourly runs; the task does not send a separate alert.

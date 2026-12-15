@@ -15,7 +15,14 @@ $configArg = $null
 $configValue = $null
 $configDestination = $null
 $configDestinationName = $null
-$configuredKeep = '7'
+$configuredLegacyKeep = '1'
+$configuredKeepHourly = '24'
+$configuredKeepDaily = '7'
+$configuredKeepWeekly = '4'
+$configuredKeepMonthly = '6'
+$configuredManualDays = '30'
+$configuredFirstHour = 8
+$configuredLastHour = 23
 $configuredCopyTo = ''
 $copyDirectory = $null
 $destination = $null
@@ -27,6 +34,9 @@ $envSet = $false
 $dataDirectorySet = $false
 $networkSet = $false
 $waitForDockerSet = $false
+$scheduled = $false
+$kindArg = $null
+$rollbackProtect = $null
 $shopLockDirectory = $null
 $shopLockOwned = $false
 
@@ -78,7 +88,32 @@ function Read-ClientBackupOptions {
     $setting = Read-ConfiguredValue -Path $configArg -Key 'OSPOS_BACKUP_KEEP'
     if ($setting.Found) {
         if ($setting.Value -notmatch '^[0-9]+$') { throw 'OSPOS_BACKUP_KEEP must be a non-negative integer.' }
-        $script:configuredKeep = $setting.Value
+        $script:configuredLegacyKeep = $setting.Value
+    }
+
+    $settings = @(
+        @{ Key = 'OSPOS_BACKUP_KEEP_HOURLY'; Variable = 'configuredKeepHourly' },
+        @{ Key = 'OSPOS_BACKUP_KEEP_DAILY'; Variable = 'configuredKeepDaily' },
+        @{ Key = 'OSPOS_BACKUP_KEEP_WEEKLY'; Variable = 'configuredKeepWeekly' },
+        @{ Key = 'OSPOS_BACKUP_KEEP_MONTHLY'; Variable = 'configuredKeepMonthly' },
+        @{ Key = 'OSPOS_BACKUP_KEEP_MANUAL_DAYS'; Variable = 'configuredManualDays' }
+    )
+    foreach ($entry in $settings) {
+        $setting = Read-ConfiguredValue -Path $configArg -Key $entry.Key
+        if ($setting.Found) {
+            if ($setting.Value -notmatch '^[0-9]+$') { throw "$($entry.Key) must be a non-negative integer." }
+            Set-Variable -Name $entry.Variable -Value $setting.Value -Scope Script
+        }
+    }
+    $setting = Read-ConfiguredValue -Path $configArg -Key 'OSPOS_BACKUP_FIRST_HOUR'
+    if ($setting.Found) {
+        if ($setting.Value -notmatch '^(?:[0-9]|1[0-9]|2[0-3])$') { throw 'OSPOS_BACKUP_FIRST_HOUR must be a number from 0 to 23.' }
+        $script:configuredFirstHour = [int]$setting.Value
+    }
+    $setting = Read-ConfiguredValue -Path $configArg -Key 'OSPOS_BACKUP_LAST_HOUR'
+    if ($setting.Found) {
+        if ($setting.Value -notmatch '^(?:[0-9]|1[0-9]|2[0-3])$') { throw 'OSPOS_BACKUP_LAST_HOUR must be a number from 0 to 23.' }
+        $script:configuredLastHour = [int]$setting.Value
     }
 
     $setting = Read-ConfiguredValue -Path $configArg -Key 'OSPOS_BACKUP_COPY_TO'
@@ -87,6 +122,58 @@ function Read-ClientBackupOptions {
         if ($configuredCopyTo -and $configuredCopyTo -notmatch '^[A-Za-z]:[\\/]' -and $configuredCopyTo -notmatch '^\\\\[^\\]+\\[^\\]+(?:\\.*)?$') {
             throw 'OSPOS_BACKUP_COPY_TO must be an absolute Windows path.'
         }
+    }
+}
+
+# Convert a UTC instant to Beirut time with the same fixed rule as backup-retention.sh.
+function Get-BeirutTime {
+    param([DateTimeOffset]$Utc)
+
+    $year = $Utc.UtcDateTime.Year
+    $marchLast = ([datetime]::new($year, 4, 1)).AddDays(-1)
+    while ($marchLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $marchLast = $marchLast.AddDays(-1) }
+    $octoberLast = ([datetime]::new($year, 11, 1)).AddDays(-1)
+    while ($octoberLast.DayOfWeek -ne [DayOfWeek]::Sunday) { $octoberLast = $octoberLast.AddDays(-1) }
+    $startUtc = [DateTimeOffset]::new($marchLast, [TimeSpan]::FromHours(2)).UtcDateTime
+    $endUtc = [DateTimeOffset]::new($octoberLast, [TimeSpan]::FromHours(3)).UtcDateTime
+    $offset = if ($Utc.UtcDateTime -ge $startUtc -and $Utc.UtcDateTime -lt $endUtc) { 3 } else { 2 }
+    return $Utc.ToOffset([TimeSpan]::FromHours($offset))
+}
+
+# Return the fixed test epoch when supplied, otherwise use the current UTC time.
+function Get-BackupNow {
+    if ($env:OSPOS_BACKUP_NOW_EPOCH) {
+        if ($env:OSPOS_BACKUP_NOW_EPOCH -notmatch '^[0-9]+$') { throw 'OSPOS_BACKUP_NOW_EPOCH must be a non-negative epoch value.' }
+        return [DateTimeOffset]::FromUnixTimeSeconds([long]$env:OSPOS_BACKUP_NOW_EPOCH)
+    }
+    return [DateTimeOffset]::UtcNow
+}
+
+# Append a skipped scheduled run without checking Docker or taking the shop lock.
+function Write-SkippedBackupLog {
+    param([string]$Reason)
+
+    $timestamp = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $line = "$timestamp result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=$Reason`n"
+    [System.IO.File]::AppendAllText($logFile, $line, [System.Text.UTF8Encoding]::new($false))
+}
+
+# Read the rollback archive that must be protected; a damaged record pauses all deletion instead of failing the backup.
+function Read-RollbackProtection {
+    $rollbackFile = Join-Path $dataDirectory 'rollback.conf'
+    if (-not (Test-Path -LiteralPath $rollbackFile)) { return }
+    $archiveName = $null
+    try {
+        $setting = Read-ConfiguredValue -Path $rollbackFile -Key 'ROLLBACK_ARCHIVE' -Required
+        $archiveName = $setting.Value
+    } catch {
+        $archiveName = $null
+    }
+    if ($archiveName -match '^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$') {
+        $script:rollbackProtect = $archiveName
+    } else {
+        $script:configuredLegacyKeep = '0'
+        Write-Warning 'The rollback record could not be read, so no old backup is deleted this time.'
     }
 }
 
@@ -116,6 +203,10 @@ function Enter-BackupLock {
     try {
         New-Item -ItemType Directory -Path $shopLockDirectory -ErrorAction Stop | Out-Null
     } catch {
+        if ($scheduled) {
+            Write-SkippedBackupLog -Reason 'shop_lock_held'
+            exit 0
+        }
         $ownerPid = if (Test-Path -LiteralPath (Join-Path $shopLockDirectory 'pid')) { Get-Content -LiteralPath (Join-Path $shopLockDirectory 'pid') -Raw } else { 'unknown' }
         $ownerHost = if (Test-Path -LiteralPath (Join-Path $shopLockDirectory 'host')) { Get-Content -LiteralPath (Join-Path $shopLockDirectory 'host') -Raw } else { 'unknown' }
         $ownerCommand = if (Test-Path -LiteralPath (Join-Path $shopLockDirectory 'command')) { Get-Content -LiteralPath (Join-Path $shopLockDirectory 'command') -Raw } else { 'unknown' }
@@ -231,6 +322,16 @@ for ($index = 0; $index -lt $args.Count; $index++) {
             $waitForDocker = [int]$waitValue
             $waitForDockerSet = $true
         }
+        '--scheduled' {
+            if ($scheduled) { throw '--scheduled was given more than once.' }
+            $scheduled = $true
+        }
+        '--kind' {
+            if ($index + 1 -ge $args.Count) { throw '--kind needs manual, update, or handover.' }
+            if ($null -ne $kindArg) { throw '--kind was given more than once.' }
+            $kindArg = [string]$args[++$index]
+            if ($kindArg -notin @('manual', 'update', 'handover')) { throw '--kind needs manual, update, or handover.' }
+        }
         default { throw "Unknown option: $($args[$index])" }
     }
 }
@@ -271,9 +372,29 @@ if ($null -ne $dataDirectory) {
 }
 
 try {
+    if ($null -ne $dataDirectory) {
+        Read-ClientBackupOptions
+        Read-RollbackProtection
+    }
+    if ($scheduled) {
+        $beirutNow = Get-BeirutTime -Utc (Get-BackupNow)
+        $insideHours = if ($configuredFirstHour -le $configuredLastHour) {
+            $beirutNow.Hour -ge $configuredFirstHour -and $beirutNow.Hour -le $configuredLastHour
+        } else {
+            $beirutNow.Hour -ge $configuredFirstHour -or $beirutNow.Hour -le $configuredLastHour
+        }
+        if (-not $insideHours) {
+            Write-SkippedBackupLog -Reason 'outside_opening_hours'
+            exit 0
+        }
+        $lockDirectory = if ($null -ne $dataDirectory) { Join-Path $dataDirectory '.shop-command.lock' } else { $null }
+        if ($env:OSPOS_SHOP_LOCK_HELD -eq '1' -or ($lockDirectory -and (Test-Path -LiteralPath $lockDirectory))) {
+            Write-SkippedBackupLog -Reason 'shop_lock_held'
+            exit 0
+        }
+    }
     Enter-BackupLock
     Assert-BackupDatabaseSafe
-    if ($null -ne $dataDirectory) { Read-ClientBackupOptions }
     if ($destinationSet) {
         if (-not (Test-Path -LiteralPath $destinationArg -PathType Container)) { throw "Destination directory does not exist: $destinationArg" }
         $destination = (Resolve-Path -LiteralPath $destinationArg).Path
@@ -292,6 +413,7 @@ try {
         '--mount', "type=bind,source=$uploadsParent,target=/uploads-parent,readonly",
         '--mount', "type=bind,source=$envFile,target=/client.env,readonly"
     )
+    if ($scheduled) { $dockerArgs += @('--cpu-shares', '256') }
     if ($destinationSet) { $dockerArgs += @('--mount', "type=bind,source=$destination,target=/destination") }
     if ($null -ne $dataDirectory -and -not $destinationSet) {
         $dockerArgs += @(
@@ -315,7 +437,14 @@ try {
     }
     $dockerArgs += @('--uploads', "/uploads-parent/$uploadsName", '--env', '/client.env', '--db-host', $dbHost)
     if ($null -ne $dataDirectory) {
-        $dockerArgs += @('--keep', $configuredKeep)
+        $dockerArgs += @(
+            '--keep-hourly', $configuredKeepHourly,
+            '--keep-daily', $configuredKeepDaily,
+            '--keep-weekly', $configuredKeepWeekly,
+            '--keep-monthly', $configuredKeepMonthly,
+            '--manual-days', $configuredManualDays,
+            '--legacy-keep', $configuredLegacyKeep
+        )
         if ($configuredCopyTo) {
             if ($null -ne $copyDirectory) {
                 $dockerArgs += @('--copy-to', '/copy')
@@ -324,6 +453,8 @@ try {
             }
         }
     }
+    if ($null -ne $kindArg) { $dockerArgs += @('--kind', $kindArg) }
+    if ($null -ne $rollbackProtect) { $dockerArgs += @('--protect', $rollbackProtect) }
 
     if (-not (Test-DockerAvailable -WaitSeconds $waitForDocker)) { throw 'Docker_is_not_running' }
 

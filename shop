@@ -3,6 +3,7 @@ set -euo pipefail
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 cd "$script_dir"
 repo_root=$PWD
+source "$repo_root/scripts/container/backup-retention.sh"
 repo_name=$(basename -- "$repo_root")
 project_name=${COMPOSE_PROJECT_NAME:-$repo_name}
 platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 https_port=443 network_ip='' network_enabled=0 yes_flag=0 allow_unknown_image_flag=0
@@ -12,6 +13,9 @@ installed_branch=develop wanted_branch=develop rollback_branch=develop update_br
 install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
 backup_destination='' backup_archive='' handover_reset_problem='' handover_app_stopped=0
+backup_keep_hourly=24 backup_keep_daily=7 backup_keep_weekly=4 backup_keep_monthly=6 backup_manual_days=30
+backup_legacy_keep=1 backup_first_hour=8 backup_last_hour=23
+time_ignored=0
 database_name='' database_user='' database_password='' database_prefix='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
 rollback_from_commit='' rollback_from_digest='' rollback_from_image_id='' remote_image_digest='' update_source_image_id=''
@@ -958,6 +962,78 @@ check_secrets_permissions() {
 read_backup_copy_setting() {
     backup_copy_to=$(read_config_value "$data_dir/ospos.conf" OSPOS_BACKUP_COPY_TO optional 2>/dev/null && printf '%s' "$config_value") || backup_copy_to=''
 }
+# Read and validate every backup retention and opening-hours setting.
+read_backup_retention_settings() {
+    local key variable default_value setting
+    local -a settings=(
+        'OSPOS_BACKUP_KEEP_HOURLY:backup_keep_hourly:24'
+        'OSPOS_BACKUP_KEEP_DAILY:backup_keep_daily:7'
+        'OSPOS_BACKUP_KEEP_WEEKLY:backup_keep_weekly:4'
+        'OSPOS_BACKUP_KEEP_MONTHLY:backup_keep_monthly:6'
+        'OSPOS_BACKUP_KEEP_MANUAL_DAYS:backup_manual_days:30'
+        'OSPOS_BACKUP_KEEP:backup_legacy_keep:1'
+    )
+    for setting in "${settings[@]}"; do
+        IFS=: read -r key variable default_value <<< "$setting"
+        read_config_value "$data_dir/ospos.conf" "$key" optional
+        printf -v "$variable" '%s' "$default_value"
+        if (( config_matches == 1 )); then
+            [[ $config_value =~ ^[0-9]+$ ]] || fail "$key must be a non-negative integer."
+            printf -v "$variable" '%s' "$config_value"
+        fi
+    done
+    read_config_value "$data_dir/ospos.conf" OSPOS_BACKUP_FIRST_HOUR optional
+    backup_first_hour=8
+    if (( config_matches == 1 )); then
+        [[ $config_value =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail 'OSPOS_BACKUP_FIRST_HOUR must be a number from 0 to 23.'
+        backup_first_hour=$((10#$config_value))
+    fi
+    read_config_value "$data_dir/ospos.conf" OSPOS_BACKUP_LAST_HOUR optional
+    backup_last_hour=23
+    if (( config_matches == 1 )); then
+        [[ $config_value =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail 'OSPOS_BACKUP_LAST_HOUR must be a number from 0 to 23.'
+        backup_last_hour=$((10#$config_value))
+    fi
+}
+# Use the fixed UTC epoch test override only when the caller explicitly supplies it.
+backup_now_epoch() {
+    backup_now=${OSPOS_BACKUP_NOW_EPOCH:-$(date +%s)}
+    [[ $backup_now =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_NOW_EPOCH must be a non-negative epoch value.'
+}
+# Show the next scheduled hour that falls within the configured opening hours.
+print_next_hourly_backup() {
+    backup_now_epoch
+    if backup_retention_next_hour "$backup_now" "$backup_first_hour" "$backup_last_hour"; then
+        printf 'Next hourly backup: %s (Beirut)\n' "$br_next_hour_label"
+    else
+        printf 'Next hourly backup: unavailable\n'
+    fi
+}
+# Read the rollback archive name that retention must protect; a damaged record means nothing is deleted, as in the backup launchers.
+read_backup_rollback_protection() {
+    local rollback_file="$data_dir/rollback.conf"
+    rollback_archive=''
+    [[ -e $rollback_file ]] || return 0
+    if [[ -f $rollback_file && -r $rollback_file ]] && (read_config_value "$rollback_file" ROLLBACK_ARCHIVE required) >/dev/null 2>&1; then
+        read_config_value "$rollback_file" ROLLBACK_ARCHIVE required
+        rollback_archive=$config_value
+    fi
+    if [[ ! $rollback_archive =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]]; then
+        rollback_archive=''
+        backup_legacy_keep=0
+        printf 'warning: the rollback record could not be read, so the next backup deletes nothing.\n'
+    fi
+}
+# Read the backup settings for status and check, warning instead of stopping on a bad value.
+read_backup_settings_or_warn() {
+    local problem
+    if problem=$( (read_backup_retention_settings) 2>&1 >/dev/null ); then
+        read_backup_retention_settings
+    else
+        problem=${problem%%$'\n'*}
+        printf 'warning: backup settings in ospos.conf are not valid (%s); the backup will fail until this is fixed.\n' "${problem#Error: }"
+    fi
+}
 # Check the optional host folder used for a second backup copy.
 check_backup_copy_folder() {
     local copy_to folder
@@ -988,12 +1064,24 @@ check_docker_autostart() {
         printf 'warning: could not read the Docker Desktop start setting; check Docker Desktop > Settings > General.\n'
     fi
 }
+# Warn when the previous daily Task Scheduler task remains installed.
+warn_legacy_daily_backup_task() {
+    local command result
+    [[ $platform == windows ]] || return 0
+    command="try { if (Get-ScheduledTask -TaskName 'OSPOS daily backup' -ErrorAction SilentlyContinue) { Write-Output 'present' } else { Write-Output 'missing' } } catch { exit 2 }"
+    result=$(run_powershell -NoProfile -Command "$command" 2>/dev/null || true)
+    if [[ $result == present ]]; then
+        printf 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.\n'
+    fi
+}
 # Check the optional second-copy folder and report any restart or startup warnings.
 check_optional_settings() {
+    read_backup_settings_or_warn
     check_secrets_permissions
     check_backup_copy_folder
     check_restart_policies
     check_docker_autostart
+    warn_legacy_daily_backup_task
 }
 # Check whether this project's app container owns a configured published port.
 project_uses_host_port() {
@@ -1172,10 +1260,20 @@ run_check() {
     (( port_busy == 0 )) || return 3
     return 0
 }
-# Print the Linux daily backup cron entry.
+# Print the Linux hourly backup cron entry and replacement instruction.
 print_cron_line() {
-    local hour=${time_value%:*} minute=${time_value#*:}
-    printf 'Add this line to the shop user crontab:\n%s %s * * * OSPOS_DATA_DIR=%s %s/scripts/backup.sh\n' "$((10#$minute))" "$((10#$hour))" "$data_dir" "$repo_root"
+    printf 'Add this line to the shop user crontab:\n0 * * * * OSPOS_DATA_DIR=%s %s/scripts/backup.sh --scheduled\n' "$data_dir" "$repo_root"
+    printf 'Replace the old daily backup line; do not keep both lines.\n'
+}
+# Update Windows backup scheduling after a successful update when the old task remains or the hourly task is missing.
+ensure_hourly_backup_task() {
+    local command result
+    [[ $platform == windows ]] || return 0
+    command="\$ErrorActionPreference = 'Stop'; try { \$daily = Get-ScheduledTask -TaskName 'OSPOS daily backup' -ErrorAction SilentlyContinue; \$hourly = Get-ScheduledTask -TaskName 'OSPOS hourly backup' -ErrorAction SilentlyContinue; if (\$null -ne \$daily -or \$null -eq \$hourly) { Write-Output 'needs-update' } else { Write-Output 'current' } } catch { Write-Output 'needs-update' }"
+    result=$(run_powershell -NoProfile -Command "$command" 2>/dev/null || true)
+    if [[ $result != current ]] && ! run_launcher schedule-backup --hourly; then
+        printf 'warning: could not switch the Windows backup task to hourly; run ./shop schedule-backup after the update.\n'
+    fi
 }
 # Lock setup and the full install, refusing to start after an unfinished restore.
 run_install() {
@@ -1260,13 +1358,13 @@ run_install() {
     run_compose up -d --pull never
     wait_for_app
     if [[ $platform == windows ]]; then
-        if run_powershell -NoProfile -Command "if (Get-ScheduledTask -TaskName 'OSPOS daily backup' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" >/dev/null 2>&1; then
+        if run_powershell -NoProfile -Command "if (Get-ScheduledTask -TaskName 'OSPOS hourly backup' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" >/dev/null 2>&1; then
             schedule_exists=1
         fi
         if (( schedule_exists == 1 )); then
-            printf 'The OSPOS daily backup task already exists; skipping schedule.\n'
+            printf 'The OSPOS hourly backup task already exists; skipping schedule.\n'
         else
-            run_launcher schedule-backup --time "$time_value"
+            run_launcher schedule-backup --hourly
         fi
     else
         print_cron_line
@@ -1293,7 +1391,7 @@ last_backup_line() {
 # Run the backup launcher, print its last line and copy result, and warn about a failed configured copy.
 run_backup() {
     local line status=0 copy_status=''
-    run_launcher backup || status=$?
+    run_launcher backup --kind manual || status=$?
     line=$(last_backup_line)
     printf '%s\n' "$line"
     if [[ $line =~ (^|[[:space:]])copy=([^[:space:]]+) ]]; then
@@ -1312,6 +1410,7 @@ run_backup() {
 }
 # Run a backup and check that it created a new, complete archive.
 take_update_backup() {
+    local kind=$1
     local line archive status=0 previous_file previous_name archive_path
     local files=()
     shopt -s nullglob
@@ -1321,7 +1420,7 @@ take_update_backup() {
     for previous_file in "${files[@]}"; do
         backup_archives_before+=("$(basename -- "$previous_file")")
     done
-    run_launcher backup || status=$?
+    run_launcher backup --kind "$kind" || status=$?
     if [[ -f $backup_destination/backup.log ]]; then
         line=$(awk '/ result=ok / { last = $0 } END { sub(/\r$/, "", last); print last }' "$backup_destination/backup.log")
     else
@@ -1534,6 +1633,7 @@ run_update() {
     fi
     if [[ -z $new_code && $image_changed == 0 && $switching == 0 && $rollback_active != 1 && $update_pending != 1 && $marker_exists == 0 ]]; then
         printf 'Already up to date.\n'
+        ensure_hourly_backup_task
         return 0
     fi
     if (( unknown_rollback_source == 1 )); then
@@ -1550,7 +1650,7 @@ run_update() {
             refuse_without_changes "The downloaded app image ID matches the image that was rolled back ($rollback_from_image_id). Update is blocked until the published app image changes." './shop start'
         fi
     fi
-    take_update_backup
+    take_update_backup update
     archive=$backup_archive
     if (( keep_rollback == 1 )); then
         printf 'Earlier rollback point is kept.\n'
@@ -1593,6 +1693,7 @@ run_update() {
     git log -1 --oneline
     image_id=$(docker image inspect --format '{{.Id}}' "hassanshamseddine/osposlb:$target_branch")
     if [[ $target_branch == develop ]]; then printf 'Develop image ID: %s\n' "$image_id"; else printf '%s image ID: %s\n' "$target_branch" "$image_id"; fi
+    ensure_hourly_backup_task
 }
 # Mark rollback before changing state, restore with the current checkout, and clear the marker only after the app answers.
 run_rollback() {
@@ -1709,8 +1810,9 @@ run_stop() {
 }
 # Show container and recovery state, the last backup line, and the Windows backup task.
 run_status() {
-    local container image_id image_created commit branch task_result task_command task_status=0
+    local container image_id image_created commit branch task_result task_command task_status=0 daily_result backup_line copy_status
     read_rollback_config
+    read_backup_settings_or_warn
     select_image_tag
     run_compose ps
     print_network_status
@@ -1749,45 +1851,74 @@ run_status() {
     fi
     show_shop_lock
     recovery_advice
-    printf 'Last backup: %s\n' "$(last_backup_line)"
+    backup_line=$(last_backup_line)
+    printf 'Last backup: %s\n' "$backup_line"
+    print_next_hourly_backup
+    if [[ $backup_line == *' result=ok '* && $backup_line =~ (^|[[:space:]])copy=([^[:space:]]+) ]]; then
+        copy_status=${BASH_REMATCH[2]}
+        read_backup_copy_setting
+        if [[ -n $backup_copy_to && $copy_status != ok ]]; then
+            printf 'warning: the backup copy did not succeed; check OSPOS_BACKUP_COPY_TO and the destination folder.\n'
+        fi
+    fi
     if [[ $platform == windows ]]; then
-        task_command="\$ErrorActionPreference = 'Stop'; try { \$task = Get-ScheduledTask -TaskName 'OSPOS daily backup' -ErrorAction SilentlyContinue; if (\$null -eq \$task) { Write-Output 'missing' } else { \$info = Get-ScheduledTaskInfo -TaskName 'OSPOS daily backup' -ErrorAction Stop; if (\$info.NextRunTime) { \$next = \$info.NextRunTime.ToString('yyyy-MM-dd HH:mm:ss') } else { \$next = 'none (task disabled or no trigger)' }; Write-Output ('present|' + \$next + '|' + [string]\$info.LastTaskResult) } } catch { exit 2 }"
+        task_command="\$ErrorActionPreference = 'Stop'; try { \$task = Get-ScheduledTask -TaskName 'OSPOS hourly backup' -ErrorAction SilentlyContinue; if (\$null -eq \$task) { Write-Output 'missing' } else { \$info = Get-ScheduledTaskInfo -TaskName 'OSPOS hourly backup' -ErrorAction Stop; if (\$info.NextRunTime) { \$next = \$info.NextRunTime.ToString('yyyy-MM-dd HH:mm:ss') } else { \$next = 'none (task disabled or no trigger)' }; Write-Output ('present|' + \$next + '|' + [string]\$info.LastTaskResult) } } catch { exit 2 }"
         task_result=$(run_powershell -NoProfile -Command "$task_command" 2>/dev/null) || task_status=$?
         if (( task_status != 0 )) || [[ -z $task_result ]]; then
             printf 'Backup task: unknown\n'
         elif [[ $task_result == missing ]]; then
             printf 'Backup task: missing\n'
-            printf 'warning: run ./shop schedule-backup to create the daily backup task.\n'
+            printf 'warning: run ./shop schedule-backup to create the hourly backup task.\n'
         elif [[ $task_result == present\|* ]]; then
             task_result=${task_result#present\|}
             printf 'Backup task: present, next run %s, last result %s\n' "${task_result%\|*}" "${task_result##*\|}"
         else
             printf 'Backup task: unknown\n'
         fi
+        task_status=0
+        task_command="try { if (Get-ScheduledTask -TaskName 'OSPOS daily backup' -ErrorAction SilentlyContinue) { Write-Output 'present' } else { Write-Output 'missing' } } catch { exit 2 }"
+        daily_result=$(run_powershell -NoProfile -Command "$task_command" 2>/dev/null) || task_status=$?
+        if (( task_status == 0 )) && [[ $daily_result == present ]]; then
+            printf 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.\n'
+        fi
     fi
 }
-# List backup archives with their sizes and dates.
+# List backup archives with the same retention reasons used by the container.
 run_backups() {
-    local files=() names=() file name sorted_names
+    local files=() specs=() file name kind results reason line index
+    read_backup_retention_settings
+    read_backup_rollback_protection
+    backup_now_epoch
+    printf 'Opening hours: %02d:00-%02d:00 (Beirut)\n' "$backup_first_hour" "$backup_last_hour"
+    printf 'Retention in use: hourly=%s daily=%s weekly=%s monthly=%s manual-days=%s\n' \
+        "$backup_keep_hourly" "$backup_keep_daily" "$backup_keep_weekly" "$backup_keep_monthly" "$backup_manual_days"
+    print_next_hourly_backup
     shopt -s nullglob
     files=("$backup_destination"/ospos-backup-*.tar.gz)
     shopt -u nullglob
-    if (( ${#files[@]} == 0 )); then
-        printf 'No backup archives in %s.\n' "$backup_destination"
-        return 0
-    fi
-    for file in "${files[@]}"; do
+    for ((index = ${#files[@]} - 1; index >= 0; index--)); do
+        file=${files[index]}
         name=$(basename -- "$file")
-        [[ $name =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] && names+=("$name")
+        [[ $name =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] || continue
+        kind=scheduled
+        if [[ -f $file.kind ]]; then
+            IFS= read -r kind < "$file.kind" || kind=''
+        fi
+        specs+=("$name=$kind")
     done
-    if (( ${#names[@]} == 0 )); then
+    if (( ${#specs[@]} == 0 )); then
         printf 'No backup archives in %s.\n' "$backup_destination"
         return 0
     fi
-    sorted_names=$(printf '%s\n' "${names[@]}" | LC_ALL=C sort -r)
-    while IFS= read -r name; do
-        [[ -n $name ]] && ls -lh --time-style=long-iso -- "$backup_destination/$name"
-    done <<< "$sorted_names"
+    results=$(backup_retention_evaluate "$backup_now" "$backup_keep_hourly" "$backup_keep_daily" \
+        "$backup_keep_weekly" "$backup_keep_monthly" "$backup_manual_days" "$backup_legacy_keep" \
+        "$rollback_archive" '' "${specs[@]}")
+    while IFS='|' read -r name reason; do
+        [[ -n $name ]] || continue
+        [[ -n $reason ]] || reason='will be deleted at the next backup'
+        line=$(ls -lh --time-style=long-iso -- "$backup_destination/$name")
+        printf '%s  %s\n' "$line" "$reason"
+    done <<< "$results"
 }
 # Read one app.env setting without executing the secrets file or printing its value.
 read_restore_config_value() {
@@ -1978,7 +2109,7 @@ run_handover_reset() {
     read_database_login || refuse_without_changes 'Could not read the database login from secrets/app.env.' './shop check'
     check_handover_reset_ready || refuse_without_changes "$handover_reset_problem" './shop status'
     printf 'Taking a full backup before the reset.\n'
-    take_update_backup
+    take_update_backup handover
     archive_path="$backup_destination/$backup_archive"
     printf 'Backup taken: %s\n' "$archive_path"
     cat <<'TEXT'
@@ -2015,10 +2146,10 @@ TEXT
     print_handover_counts
     printf 'Handover reset finished. Sign in as admin. The backup from before the reset is %s.\n' "$archive_path"
 }
-# Schedule daily backups on Windows or print the Linux cron entry.
+# Schedule hourly backups on Windows or print the Linux cron entry.
 run_schedule_backup() {
     if [[ $platform == windows ]] && (( remove_flag == 1 )); then run_launcher schedule-backup --remove
-    elif [[ $platform == windows ]]; then run_launcher schedule-backup --time "$time_value"
+    elif [[ $platform == windows ]]; then run_launcher schedule-backup --hourly
     else print_cron_line
     fi
 }
@@ -2037,12 +2168,12 @@ parse_arguments() {
             *=*)
                 key=${1%%=*}
                 value=${1#*=}
-                [[ -n $value ]] || fail "$key must not be empty."
+                [[ -n $value || $key == TIME ]] || fail "$key must not be empty."
                 case $key in
                     TIME)
                         [[ $target == install || $target == schedule-backup ]] || fail 'TIME is only valid for install or schedule-backup.'
-                        [[ $value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || fail 'TIME must use HH:MM.'
-                        time_value=$value ;;
+                        time_value=$value
+                        time_ignored=1 ;;
                     REMOVE) [[ $target == schedule-backup && $value == 1 ]] || fail 'REMOVE=1 is only valid for schedule-backup.'; remove_flag=1 ;;
                     BRANCH)
                         [[ $target == install ]] || fail 'BRANCH is only valid for install.'
@@ -2060,6 +2191,7 @@ parse_arguments() {
     if [[ $target == handover-reset ]] && (( yes_flag == 1 )); then
         refuse_without_changes '--yes cannot be used with handover-reset; run it in a terminal and type the confirmation.' './shop handover-reset'
     fi
+    if (( time_ignored == 1 )); then printf 'Note: TIME is ignored; hourly backups use the configured opening hours.\n'; fi
 }
 # Set the host paths, acquire the command lock, and dispatch one target.
 main() {

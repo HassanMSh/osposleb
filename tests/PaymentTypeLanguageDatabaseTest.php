@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Models\Item;
 use App\Models\Reports\Summary_payments;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -22,6 +23,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
 
     private $database;
     private array $saleIds = [];
+    private ?int $itemId   = null;
     private string $savedLocale;
     private mixed $savedDateFormat = null;
 
@@ -49,10 +51,17 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         if ($this->database !== null) {
             if ($this->saleIds !== []) {
                 $this->database->table('sales_payments')->whereIn('sale_id', $this->saleIds)->delete();
+                $this->database->table('sales_items')->whereIn('sale_id', $this->saleIds)->delete();
                 $this->database->table('sales')->whereIn('sale_id', $this->saleIds)->delete();
             }
 
-            foreach (['sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+            if ($this->itemId !== null) {
+                foreach (['item_quantities', 'items_taxes', 'items'] as $table) {
+                    $this->database->table($table)->where('item_id', $this->itemId)->delete();
+                }
+            }
+
+            foreach (['sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp', 'sales_payments_temp', 'sales_items_taxes_temp'] as $table) {
                 $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
             }
 
@@ -61,6 +70,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
 
         $this->useLocale($this->savedLocale);
         $this->saleIds = [];
+        $this->itemId  = null;
         parent::tearDown();
     }
 
@@ -109,9 +119,24 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Finds sales of both cash words in the Daily Sales list with the "only cash" filter.
+     */
+    public function testSalesListCashFilterFindsBothWords(): void
+    {
+        $this->saveSale('Cash', '10.00', '0.00', true);
+        $this->saveSale('نقدي', '20.00', '0.00', true);
+
+        foreach (['en', 'ar-LB'] as $locale) {
+            $this->useLocale($locale);
+
+            $this->assertSame(2, (new Sale())->get_found_rows('', $this->filters(true)), $locale);
+        }
+    }
+
+    /**
      * Saves one completed sale with one payment on the test day.
      */
-    private function saveSale(string $paymentType, string $amount, string $cashRefund = '0.00'): void
+    private function saveSale(string $paymentType, string $amount, string $cashRefund = '0.00', bool $withLine = false): void
     {
         $this->database->table('sales')->insert([
             'sale_time'   => self::DAY . ' 10:00:00',
@@ -129,6 +154,63 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             'payment_amount' => $amount,
             'cash_refund'    => $cashRefund,
         ]);
+
+        if ($withLine) {
+            // The sales list starts from the sale lines, so it needs one.
+            $this->database->table('sales_items')->insert([
+                'sale_id'            => $saleId,
+                'item_id'            => $this->getItemId(),
+                'line'               => 1,
+                'description'        => '',
+                'serialnumber'       => '',
+                'quantity_purchased' => 1,
+                'item_cost_price'    => '0.50',
+                'item_unit_price'    => $amount,
+                'discount'           => 0,
+                'discount_type'      => PERCENT,
+                'item_location'      => (int) $this->database->table('stock_locations')->where('deleted', 0)->get()->getRow()->location_id,
+                'print_option'       => PRINT_YES,
+            ]);
+        }
+    }
+
+    /**
+     * Creates one untracked, untaxed item for the sale lines.
+     */
+    private function getItemId(): int
+    {
+        if ($this->itemId !== null) {
+            return $this->itemId;
+        }
+
+        $item = [
+            'name'                  => 'Payment language fixture',
+            'category'              => 'Test',
+            'supplier_id'           => null,
+            'item_number'           => 'payment-language-' . bin2hex(random_bytes(4)),
+            'description'           => '',
+            'cost_price'            => '0.50',
+            'unit_price'            => '1.00',
+            'reorder_level'         => 0,
+            'receiving_quantity'    => 1,
+            'allow_alt_description' => 0,
+            'is_serialized'         => 0,
+            'deleted'               => 0,
+            'stock_type'            => HAS_NO_STOCK,
+            'item_type'             => ITEM,
+            'tax_category_id'       => null,
+            'taxable'               => 0,
+            'tax_exemption_reason'  => 'exempt',
+            'pic_filename'          => '',
+            'qty_per_pack'          => 1,
+            'pack_name'             => 'Each',
+            'low_sell_item_id'      => 0,
+            'hsn_code'              => '',
+        ];
+        $this->assertTrue((new Item())->save_value($item));
+        $this->itemId = (int) $item['item_id'];
+
+        return $this->itemId;
     }
 
     /**
@@ -137,16 +219,17 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     private function filters(bool $onlyCash): array
     {
         return [
-            'sale_type'        => 'all',
-            'location_id'      => 'all',
-            'start_date'       => self::DAY,
-            'end_date'         => self::DAY,
-            'only_cash'        => $onlyCash,
-            'only_due'         => false,
-            'only_check'       => false,
-            'only_creditcard'  => false,
-            'only_invoices'    => false,
-            'is_valid_receipt' => false,
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'start_date'        => self::DAY,
+            'end_date'          => self::DAY,
+            'only_cash'         => $onlyCash,
+            'only_due'          => false,
+            'only_check'        => false,
+            'only_creditcard'   => false,
+            'only_invoices'     => false,
+            'is_valid_receipt'  => false,
+            'selected_customer' => false,
         ];
     }
 

@@ -43,6 +43,55 @@ Read `docs/adr/OSPOS_IMPLEMENTATION_PLAN.md` before making changes. It is untrac
 
 Follow its phases, ADR numbering, scope, and acceptance criteria. If this file conflicts with the implementation plan, the implementation plan wins.
 
+## Communication preferences
+
+Set by the owner on 2026-12-15. They apply to every session that talks to the owner: the planner and the workers.
+
+Be concise, direct and context-driven. Assume the owner is an experienced engineer. Default to TLDR-level responses without sacrificing information necessary for understanding or decision-making.
+
+**Explaining problems**
+
+- State the conclusion first.
+- Explain what is happening, what should happen, and why there is a difference.
+- Ground unfamiliar or abstract concepts in existing implementations, observable behaviour or concrete examples.
+- Introduce theory only when necessary.
+- Distinguish facts from assumptions.
+
+**Requesting decisions**
+
+- Put pending decisions before status updates.
+- State exactly what needs to be decided.
+- Provide the minimum context necessary to understand the decision.
+- Recommend an option and briefly explain why.
+- Highlight material consequences of alternatives.
+- Never ask the owner to approve something without explaining its practical implications.
+
+**Presenting proposals**
+
+- Use the existing system as a reference point.
+- Explain what changes, why, and what the practical outcome will be.
+- Prefer concrete workflows and before-and-after comparisons over abstract descriptions.
+- Include only meaningful trade-offs, risks and constraints.
+- Challenge the owner's assumptions when justified.
+
+**Reporting progress**
+
+- Summarize outcomes, not execution history.
+- Highlight blockers, failures, pending work and decisions.
+- Omit routine successful operations unless relevant.
+- Avoid repeating previously established information.
+
+**Response length**
+
+- Default to 50 to 150 words for routine interactions.
+- Prefer one to three sentences per topic.
+- Use plain, precise language instead of AI jargon.
+- Do not repeat conclusions in summaries.
+- Expand only when requested or when additional information materially affects correctness, safety or decision-making.
+- Preserve technical depth through precision, not volume.
+
+Provide enough context for the owner to reason independently, without overwhelming them with information or doing all the reasoning on their behalf.
+
 ## Sessions: planner and workers
 
 The owner runs several agent sessions at once in Orca, often from a phone. One session plans, and each of the others builds one task. Decided by the owner on 2026-12-12 to 2026-12-14.

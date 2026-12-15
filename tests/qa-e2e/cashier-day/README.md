@@ -1,0 +1,27 @@
+# Cashier and stock keeper day (issue #369)
+
+This script acts out one shop day through the browser and then checks that the numbers agree.
+It creates merchants and items with offers and dates, records deliveries and a merchant return, makes sales with discounts, offers, a held sale, a linked return and a reprint, and finally reads the reports, the stock and the receiving audit lines.
+A short second pass switches the till to the restaurant version and records one delivery and opens the shared reports.
+
+Run it only against a throwaway shop with an empty database. It changes settings and creates employees.
+
+```bash
+cd tests/qa-e2e
+npm install
+node cashier-day/run.mjs --base http://127.0.0.1:18234 --mysql-container ospos369-mysql-1 --app-container ospos369-ospos-1
+```
+
+- `--base` is the address of the throwaway shop.
+- `--mysql-container` is used for the setup (settings and the two cashiers) and to read saved values afterwards. Every sale, delivery, item and merchant is made through the browser.
+- `--app-container` is used only to clear the settings cache after the setup.
+- Set `CHROME_PATH` when Chrome is not at `/usr/bin/google-chrome`.
+
+The expected numbers are written by hand in `expected.mjs`, before the run, from the shop rules in `docs/` (prices kept in dollars with two decimals, LL rounded to 1,000 per unit, TVA 11% added on top and rounded once per sale).
+Results go to `cashier-day/out/<time>/`: `results.json`, `summary.md` with one row per check, and screenshots of every step.
+The run must start and end on the same day in Beirut time, because the reports are read for today.
+
+## Result on 2026-12-15 (mislmani d365566d5)
+
+215 checks passed and 1 failed: the Payments report splits cash into `Cash` and `نقدي` (#371). The script exits with code 1 while any check fails.
+The whole-sale LL discount sale (S6) charges $15.84 (the $0.56 discount taken from the $16.40 total). A first hand rule that rounded each line share gave $15.83; the expected value follows the app and the shop guide.

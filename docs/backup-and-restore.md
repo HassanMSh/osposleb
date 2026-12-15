@@ -634,6 +634,39 @@ Take another backup before every upgrade, migration, or major configuration chan
 
 Use the automatic task and check `backup.log` once a week.
 
+## Handover reset (for handover only)
+
+Use `./shop handover-reset` once, when test computers are handed over to the shop (issue #354). Never use it on a shop that sells: it removes real sales. It works the same on Windows (in Git Bash) and Linux.
+
+It removes every item, kit, offer, sale, return, held sale, quote, receiving, stock movement, expense, customer, supplier, gift card, cash count, audit log entry and sign-in session, and every employee except `admin`. Item categories go with the items.
+
+It keeps all settings, the TVA and tax tables, stock locations, dinner tables, expense categories, customer reward levels, custom item fields and their dropdown lists, and `admin` with its password, language and permissions. It does not touch Docker volumes, item pictures, `ospos.conf`, `secrets`, `https`, or the backups.
+
+Sale, receiving and item numbers start again from 1, and the invoice, quote and work-order counters go back to 0.
+
+What it does, in order:
+
+1. It refuses, without changing anything, while another shop command holds the lock, while an update, rollback or restore is unfinished, while the shop runs a rollback version, when there is no active `admin`, or while a register has a sale or receiving in progress (finish or cancel it and sign out first).
+2. It takes a full backup with the normal backup command and prints its name. If the backup fails, it stops.
+3. It asks you to type `RESET SHOP DATA`. `--yes` is refused, and so is input that is not a terminal.
+4. It stops the app, removes the data in one database transaction, restarts the numbering, starts the app again, and prints the item, sale and employee counts (0, 0 and 1).
+
+```bash
+./shop handover-reset
+```
+
+After it finishes, sign in as `admin`, check the settings, and run `./shop check`. Every register is signed out.
+
+Throw away every receipt and every item label printed during testing. Sale and item numbers start again from 1, so an old test receipt would point at a new sale when it is scanned for a return, and an old shop barcode label (starting with `20`) would ring up a new item.
+
+If it stops part way, it leaves `restore.unfinished`, so the shop will not start, and prints the backup to restore:
+
+```bash
+./shop restore ARCHIVE=ospos-backup-YYYYMMDD-HHMMSS.tar.gz
+```
+
+The same command undoes a finished reset if it was run by mistake: restore the backup it printed.
+
 ## What the backup contains
 
 Each backup is one file named `ospos-backup-YYYYMMDD-HHMMSS.tar.gz`.
@@ -657,6 +690,7 @@ Keep the repository or deployment files available with the backup and keep the d
 - `app/Database/resetdatabase.sh` drops and recreates the database.
 - `app/Database/resetdatabase.sh` destroys data and is not a backup tool.
 - Do not use `resetdatabase.sh` to make or restore a backup.
+- To clear test data before handover and keep the settings, use `./shop handover-reset` (see above), not `resetdatabase.sh`.
 - A restore can overwrite live data, so stop the shop and confirm the database name first.
 - Real printer, scanner, hardware, and production restore validation are still pending.
 

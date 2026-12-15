@@ -12,6 +12,7 @@ use App\Models\Appconfig;
 use App\Models\Attribute;
 use App\Models\Customer_rewards;
 use App\Models\Dinner_table;
+use App\Models\Employee;
 use App\Models\Enums\Rounding_mode;
 use App\Models\Item;
 use App\Models\Module;
@@ -374,6 +375,13 @@ class Config extends Secure_Controller
      */
     public function postSaveGeneral(): void
     {
+        $idle_sign_out_minutes = Employee::validated_idle_sign_out_minutes($this->request->getPost('idle_sign_out_minutes'));
+        if ($idle_sign_out_minutes === null) {
+            echo json_encode(['success' => false, 'message' => lang('Config.idle_sign_out_minutes_invalid')]);
+
+            return;
+        }
+
         $batch_save_data = [
             'theme'                             => $this->request->getPost('theme'),
             'login_form'                        => $this->request->getPost('login_form'),
@@ -403,6 +411,7 @@ class Config extends Secure_Controller
             'include_hsn'                       => $this->request->getPost('include_hsn') !== null,
             'category_dropdown'                 => $this->request->getPost('category_dropdown') !== null,
             'till_layout'                       => Till_layout::normalize($this->request->getPost('till_layout')),
+            'idle_sign_out_minutes'             => $idle_sign_out_minutes,
             'till_click_sound'                  => $this->request->getPost('till_click_sound') !== null,
             'till_addon_category'               => trim((string) $this->request->getPost('till_addon_category')),
             'till_kitchen_stock_category'       => trim((string) $this->request->getPost('till_kitchen_stock_category')),

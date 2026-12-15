@@ -12,6 +12,7 @@ use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
 use Config\Database;
+use Config\OSPOS;
 use RuntimeException;
 use Throwable;
 
@@ -24,12 +25,15 @@ require_once APPPATH . 'Database/Migrations/20261212040000_employee_active_login
  */
 final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
 {
-    private ?BaseConnection $database     = null;
-    private ?Employee $employee           = null;
-    private int $person_id                = 0;
-    private array $original_employee      = [];
-    private array $original_session       = [];
-    private ?string $original_remote_addr = null;
+    private ?BaseConnection $database       = null;
+    private ?Employee $employee             = null;
+    private int $person_id                  = 0;
+    private int $created_second_person_id   = 0;
+    private array $original_employee        = [];
+    private array $original_second_employee = [];
+    private array $original_session         = [];
+    private array $original_settings        = [];
+    private ?string $original_remote_addr   = null;
 
     protected function setUp(): void
     {
@@ -56,6 +60,7 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
         $this->person_id            = (int) $row['person_id'];
         $this->original_employee    = $row;
         $this->original_session     = session()->get();
+        $this->original_settings    = config(OSPOS::class)->settings;
         $this->original_remote_addr = $_SERVER['REMOTE_ADDR'] ?? null;
         $this->employee             = new Employee();
         $this->database->table('employees')->where('person_id', $this->person_id)->update([
@@ -65,6 +70,15 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
             'deleted'      => 0,
             'active_login' => null,
         ]);
+        $second_employee = $this->database->table('employees')
+            ->where('deleted', 0)
+            ->where('person_id !=', $this->person_id)
+            ->orderBy('person_id', 'asc')
+            ->get()
+            ->getRowArray();
+        if ($second_employee !== null) {
+            $this->original_second_employee = $second_employee;
+        }
         $this->clearSession();
     }
 
@@ -80,6 +94,15 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
             ];
             $this->database->table('employees')->where('person_id', $this->person_id)->update($restore);
         }
+        if ($this->database !== null && $this->original_second_employee !== []) {
+            $this->database->table('employees')
+                ->where('person_id', $this->original_second_employee['person_id'])
+                ->update(['active_login' => $this->original_second_employee['active_login'] ?? null]);
+        }
+        if ($this->database !== null && $this->created_second_person_id > 0) {
+            $this->database->table('employees')->where('person_id', $this->created_second_person_id)->delete();
+            $this->database->table('people')->where('person_id', $this->created_second_person_id)->delete();
+        }
 
         $this->clearSession();
         if ($this->original_session !== []) {
@@ -90,6 +113,7 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
         } else {
             $_SERVER['REMOTE_ADDR'] = $this->original_remote_addr;
         }
+        config(OSPOS::class)->settings = $this->original_settings;
 
         $this->database  = null;
         $this->employee  = null;
@@ -122,16 +146,23 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
 
     public function testFirstLoginOpensWithoutAQuestionAndASecondLoginLeavesTheRowUntouched(): void
     {
-        session()->set(['sales_cart' => ['old' => true], 'pending_login' => ['person_id' => $this->person_id]]);
+        session()->set([
+            'sales_cart'      => ['old' => true],
+            'pending_login'   => ['person_id' => $this->person_id],
+            'signed_out_idle' => 5,
+        ]);
         session()->setFlashdata('old_flash', 'old user data');
         session()->setTempdata('old_temp', 'old user data');
         $this->assertSame('opened', $this->employee->open_login($this->person_id));
         $opened = $this->activeLogin();
         $this->assertSame($this->person_id, session()->get('person_id'));
-        $this->assertNull(session()->get('sales_cart'));
+        $this->assertSame(['old' => true], session()->get('sales_cart'));
         $this->assertNull(session()->get('pending_login'));
-        $this->assertNull(session()->getFlashdata('old_flash'));
-        $this->assertNull(session()->getTempdata('old_temp'));
+        $this->assertNull(session()->get('signed_out_idle'));
+        $this->assertSame('old user data', session()->getFlashdata('old_flash'));
+        $this->assertSame('old user data', session()->getTempdata('old_temp'));
+        $this->assertIsString(session()->get('login_cookie'));
+        $this->assertIsInt(session()->get('last_use'));
 
         $this->clearSession();
         $this->assertSame('takeover', $this->employee->open_login($this->person_id));
@@ -282,6 +313,8 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
         session()->set([
             'person_id'                 => $this->person_id,
             Employee::SESSION_TOKEN_KEY => 'old-token',
+            'login_cookie'              => 'old-browser-cookie',
+            'last_use'                  => time(),
             'sales_cart'                => ['unfinished' => true],
         ]);
         session()->setFlashdata('old_flash', 'old user data');
@@ -306,6 +339,162 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
             $this->assertStringNotContainsString('<html', $response->getBody());
             $this->assertTrue(session()->get('signed_out_elsewhere'));
         }
+    }
+
+    public function testIdlePageRequestSignsOutAndKeepsWorkForTheNextLogin(): void
+    {
+        $this->setIdleLimit(1);
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        session()->set([
+            'last_use'          => time() - 61,
+            'sales_cart'        => ['unfinished' => true],
+            'sales_mode'        => 'return',
+            'sale_id'           => 123,
+            'suspended_id'      => 456,
+            'suspended_version' => 'held-version',
+            'recv_cart'         => ['unfinished' => true],
+            'recv_mode'         => 'receive',
+            'sales_employee'    => 987,
+        ]);
+
+        $response = (new ActiveLoginFilter())->before($this->request('/sales'));
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertNull(session()->get('person_id'));
+        $this->assertNull(session()->get(Employee::SESSION_TOKEN_KEY));
+        $this->assertNull(session()->get('last_use'));
+        $this->assertNull(session()->get('login_cookie'));
+        $this->assertNull(session()->get('sales_employee'));
+        $this->assertSame(1, session()->get('signed_out_idle'));
+        $this->assertNull($this->activeLogin());
+        $this->assertSame(['unfinished' => true], session()->get('sales_cart'));
+        $this->assertSame('return', session()->get('sales_mode'));
+        $this->assertSame(123, session()->get('sale_id'));
+        $this->assertSame(456, session()->get('suspended_id'));
+        $this->assertSame('held-version', session()->get('suspended_version'));
+        $this->assertSame(['unfinished' => true], session()->get('recv_cart'));
+        $this->assertSame('receive', session()->get('recv_mode'));
+    }
+
+    public function testPageAndRecentAjaxInputRefreshLastUseButMissingHeaderDoesNot(): void
+    {
+        $this->setIdleLimit(2);
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        session()->set('last_use', time() - 30);
+
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/sales')));
+        $this->assertGreaterThanOrEqual(time() - 1, session()->get('last_use'));
+
+        session()->set('last_use', time() - 100);
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/sales/item/scan', true, 30)));
+        $updated_last_use = session()->get('last_use');
+        $this->assertGreaterThanOrEqual(time() - 32, $updated_last_use);
+        $this->assertLessThanOrEqual(time() - 28, $updated_last_use);
+
+        session()->set('last_use', time() - 30);
+        $last_use = session()->get('last_use');
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/sales/item/scan', true)));
+        $this->assertSame($last_use, session()->get('last_use'));
+    }
+
+    public function testExpiredAjaxActivityCannotReviveTheSessionAndIdleCheckCountsOnlyThroughItsHeader(): void
+    {
+        $this->setIdleLimit(1);
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        session()->set('last_use', time() - 61);
+
+        $response = (new ActiveLoginFilter())->before($this->request('/sales/item/scan', true, 0));
+        $this->assertSame(401, $response->getStatusCode());
+        $this->assertSame('1', $response->getHeaderLine(ActiveLoginFilter::RESPONSE_HEADER));
+        $this->assertNull(session()->get('person_id'));
+        $this->assertSame(1, session()->get('signed_out_idle'));
+        $this->assertNull($this->activeLogin());
+
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        session()->set('last_use', time() - 20);
+        $last_use = session()->get('last_use');
+
+        // Opened as a page, the idle check does not count as use.
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/home/idleCheck', false)));
+        $this->assertSame($last_use, session()->get('last_use'));
+
+        // A check sent while nobody touched the page leaves last_use where the input was.
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/home/idleCheck', true, 40)));
+        $this->assertSame($last_use, session()->get('last_use'));
+
+        // A check sent right after typing reports that input, so a long form is not refused on save.
+        $this->assertNull((new ActiveLoginFilter())->before($this->request('/home/idleCheck', true, 0)));
+        $this->assertGreaterThanOrEqual(time() - 1, session()->get('last_use'));
+    }
+
+    public function testMissingAndWrongBrowserCookieSignOutWithoutDroppingOpenWork(): void
+    {
+        foreach ([['missing', null, false], ['wrong', 'wrong-cookie', true]] as [$name, $cookie, $include_cookie]) {
+            $this->assertSame('opened', $this->employee->open_login($this->person_id));
+            session()->set('sales_cart', ['unfinished' => $name]);
+            $request  = $this->request('/sales', false, null, $cookie, $include_cookie);
+            $response = (new ActiveLoginFilter())->before($request);
+
+            $this->assertSame(302, $response->getStatusCode());
+            $this->assertNull(session()->get('person_id'));
+            $this->assertNull(session()->get('signed_out_idle'));
+            $this->assertNull($this->activeLogin());
+            $this->assertSame(['unfinished' => $name], session()->get('sales_cart'));
+        }
+    }
+
+    public function testNewCashierKeepsOpenSaleAndReceivingStateAndClearsSalesEmployee(): void
+    {
+        $second_person_id = $this->original_second_employee !== []
+            ? (int) $this->original_second_employee['person_id']
+            : $this->createSecondEmployee();
+        $this->database->table('employees')->where('person_id', $second_person_id)->update(['active_login' => null]);
+        $work = [
+            'sales_cart'        => ['item' => ['item_id' => 12, 'quantity' => 2]],
+            'sales_mode'        => 'return',
+            'sale_id'           => 123,
+            'suspended_id'      => 456,
+            'suspended_version' => 'held-version',
+            'recv_cart'         => ['item' => ['item_id' => 34, 'quantity' => 3]],
+            'recv_mode'         => 'receive',
+            'sales_employee'    => 999,
+        ];
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        session()->set($work);
+        $this->assertSame($work['sales_cart'], session()->get('sales_cart'));
+
+        $filter = new ActiveLoginFilter();
+        session()->set('last_use', time() - 601);
+        $this->assertSame(302, $filter->before($this->request('/sales'))->getStatusCode());
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+        $this->assertSame($this->person_id, session()->get('person_id'));
+        $this->assertSame($work['sales_cart'], session()->get('sales_cart'));
+        $this->assertSame($work['recv_cart'], session()->get('recv_cart'));
+        $this->assertNull(session()->get('sales_employee'));
+
+        session()->set('last_use', time() - 601);
+        $this->assertSame(302, $filter->before($this->request('/sales'))->getStatusCode());
+        $this->assertSame('opened', $this->employee->open_login($second_person_id));
+        $this->assertSame($second_person_id, session()->get('person_id'));
+        $this->assertSame($work['sales_cart'], session()->get('sales_cart'));
+        $this->assertSame('return', session()->get('sales_mode'));
+        $this->assertSame(123, session()->get('sale_id'));
+        $this->assertSame(456, session()->get('suspended_id'));
+        $this->assertSame('held-version', session()->get('suspended_version'));
+        $this->assertSame($work['recv_cart'], session()->get('recv_cart'));
+        $this->assertSame('receive', session()->get('recv_mode'));
+        $this->assertNull(session()->get('sales_employee'));
+    }
+
+    public function testActiveLoginTakeoverWindowFollowsIdleSetting(): void
+    {
+        $this->setIdleLimit(1);
+        $this->setActiveLogin(bin2hex(random_bytes(32)) . '|' . (time() - 122));
+        $this->assertSame('opened', $this->employee->open_login($this->person_id));
+
+        $this->clearSession();
+        $this->setActiveLogin(bin2hex(random_bytes(32)) . '|' . (time() - 90));
+        $this->assertSame('takeover', $this->employee->open_login($this->person_id));
     }
 
     public function testParallelFirstLoginsHaveOnlyOneUnaskedWinner(): void
@@ -437,13 +626,64 @@ final class EmployeeActiveLoginDatabaseTest extends CIUnitTestCase
         session()->remove($keys);
     }
 
-    private function request(string $path, bool $ajax = false): IncomingRequest
-    {
+    private function request(
+        string $path,
+        bool $ajax = false,
+        ?int $idle_seconds = null,
+        ?string $login_cookie = null,
+        bool $include_login_cookie = true,
+    ): IncomingRequest {
         $request = new IncomingRequest(new App(), new URI($path), null, new UserAgent());
+        $request->setHeader('Accept', $ajax ? 'application/json' : 'text/html');
         if ($ajax) {
             $request->setHeader('X-Requested-With', 'XMLHttpRequest');
         }
+        if ($idle_seconds !== null) {
+            $request->setHeader('X-OSPOS-Idle', (string) $idle_seconds);
+        }
+        if ($include_login_cookie) {
+            $login_cookie ??= session()->get('login_cookie');
+            if (is_string($login_cookie) && $login_cookie !== '') {
+                $request->setGlobal('cookie', ['ospos_login' => $login_cookie]);
+            }
+        } else {
+            $request->setGlobal('cookie', []);
+        }
 
         return $request;
+    }
+
+    private function setIdleLimit(int $minutes): void
+    {
+        config(OSPOS::class)->settings['idle_sign_out_minutes'] = $minutes;
+    }
+
+    private function createSecondEmployee(): int
+    {
+        $this->database->table('people')->insert([
+            'first_name'   => 'Idle',
+            'last_name'    => 'Cashier',
+            'phone_number' => '',
+            'email'        => 'idle-cashier@example.test',
+            'address_1'    => '',
+            'address_2'    => '',
+            'city'         => '',
+            'state'        => '',
+            'zip'          => '',
+            'country'      => '',
+            'comments'     => '',
+        ]);
+        $person_id = (int) $this->database->insertID();
+        $this->database->table('employees')->insert([
+            'username'     => 'idle-cashier-' . bin2hex(random_bytes(4)),
+            'password'     => password_hash('idle-cashier-password', PASSWORD_DEFAULT),
+            'person_id'    => $person_id,
+            'deleted'      => 0,
+            'hash_version' => 2,
+            'active_login' => null,
+        ]);
+        $this->created_second_person_id = $person_id;
+
+        return $person_id;
     }
 }

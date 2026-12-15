@@ -102,6 +102,22 @@ use App\Libraries\Till_layout;
             </div>
 
             <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.idle_sign_out_minutes'), 'idle_sign_out_minutes', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-2">
+                    <?= form_input([
+                        'name'  => 'idle_sign_out_minutes',
+                        'id'    => 'idle_sign_out_minutes',
+                        'class' => 'form-control input-sm required digits',
+                        'type'  => 'number',
+                        'min'   => 1,
+                        'max'   => 480,
+                        'step'  => 1,
+                        'value' => $config['idle_sign_out_minutes'] ?? 10,
+                    ]) ?>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
                 <?= form_label(lang('Config.till_click_sound'), 'till_click_sound', ['class' => 'control-label col-xs-2']) ?>
                 <div class="col-xs-1">
                     <?= form_checkbox([

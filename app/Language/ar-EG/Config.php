@@ -318,6 +318,8 @@ return [
     'tax_included'                              => 'شامل الضريبة',
     'theme'                                     => 'السمة',
     'theme_preview'                             => 'معاينة المظهر:',
+    'idle_sign_out_minutes'                     => 'تسجيل الخروج بعد (دقائق) من عدم الاستخدام',
+    'idle_sign_out_minutes_invalid'             => 'يجب أن تكون مدة تسجيل الخروج رقماً صحيحاً بين دقيقة و480 دقيقة.',
     'till_layout'                               => 'نمط نقطة البيع',
     'till_layout_restaurant'                    => 'مطعم',
     'till_layout_shop'                          => 'متجر',

@@ -196,6 +196,115 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
     }
 
+    /**
+     * Allows a shop whole-sale discount at the configured limit.
+     */
+    public function testSalePercentDiscountAtTheLimitIsAllowed(): void
+    {
+        $cart                                           = [$this->saleLine('40.00')];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => '5', 'sale_discount_type' => (string) PERCENT],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+            discountLimit: '10',
+        );
+        $sale_library->expects($this->once())->method('set_sale_discount')->with('5.00', PERCENT);
+        $sale_library->expects($this->once())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    /**
+     * Lets a held sale keep or lower a whole-sale discount above the limit, but not raise it.
+     */
+    #[DataProvider('heldOverLimitSaleDiscountProvider')]
+    public function testHeldOverLimitSaleDiscountCanBeLoweredButNotRaised(string $value, ?string $stored): void
+    {
+        $cart                                           = [$this->saleLine('40.00')];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => $value, 'sale_discount_type' => (string) PERCENT],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+            discountLimit: '10',
+        );
+        $sale_library->method('get_sale_discount')->willReturn('30.00');
+        $sale_library->method('get_sale_discount_type')->willReturn(PERCENT);
+        if ($stored === null) {
+            $sale_library->expects($this->never())->method('set_sale_discount');
+        } else {
+            $sale_library->expects($this->once())->method('set_sale_discount')->with($stored, PERCENT);
+        }
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    public static function heldOverLimitSaleDiscountProvider(): array
+    {
+        return [
+            'kept'    => ['30', '30.00'],
+            'lowered' => ['20', '20.00'],
+            'raised'  => ['35', null],
+        ];
+    }
+
+    /**
+     * Rejects over-limit percent and fixed-LL whole-sale discounts without changing the sale.
+     */
+    #[DataProvider('overLimitSaleDiscountProvider')]
+    public function testOverLimitSaleDiscountsAreRefused(array $post): void
+    {
+        $cart                                           = [$this->saleLine('40.00')];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            $post,
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+            discountLimit: '10',
+        );
+        $sale_library->expects($this->never())->method('set_sale_discount');
+        $sale_library->expects($this->never())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertStringContainsString('10%', lang('Sales.max_discount_exceeded', ['10']));
+    }
+
+    public static function overLimitSaleDiscountProvider(): array
+    {
+        return [
+            'percent'  => [['sale_discount' => '15', 'sale_discount_type' => (string) PERCENT]],
+            'fixed LL' => [['sale_discount' => '500000', 'sale_discount_type' => (string) FIXED]],
+        ];
+    }
+
+    /**
+     * Keeps large line discounts unchanged when the setting is blank or 100.
+     */
+    #[DataProvider('noLimitSaleSettingProvider')]
+    public function testNoLimitSettingKeepsWholeSaleDiscountBehavior(string $setting): void
+    {
+        $cart                                           = [$this->saleLine('40.00')];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => '90', 'sale_discount_type' => (string) PERCENT],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+            discountLimit: $setting,
+        );
+        $sale_library->expects($this->once())->method('set_sale_discount')->with('90.00', PERCENT);
+        $sale_library->expects($this->once())->method('empty_payments');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+    }
+
+    public static function noLimitSaleSettingProvider(): array
+    {
+        return ['blank' => [''], 'one hundred' => ['100']];
+    }
+
     public function testFixedLbpDiscountCanUseExcludedTvaInTheFinalTotal(): void
     {
         $cart                                           = [1 => ['item_id' => 7, 'line' => 1, 'quantity' => '1', 'price' => '10.00', 'discounted_total' => '10.00']];
@@ -790,12 +899,19 @@ final class TillPermissionControllerTest extends CIUnitTestCase
      *
      * @return array{0: SalesController, 1: Sale_lib, 2: RuntimeException}
      */
-    private function makeController(array $post, array $cart, array $grants, string $layout, string $mode = 'sale'): array
-    {
+    private function makeController(
+        array $post,
+        array $cart,
+        array $grants,
+        string $layout,
+        string $mode = 'sale',
+        ?string $discountLimit = null,
+        string $username = 'cashier',
+    ): array {
         $reload_exception = new RuntimeException('register reload reached');
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_mode', 'is_return_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'set_sale_discount', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
+            ->onlyMethods(['get_cart', 'get_mode', 'is_return_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'set_sale_discount', 'get_sale_discount', 'get_sale_discount_type', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
             ->getMock();
         $sale_library->method('get_cart')->willReturn($cart);
         $sale_library->method('get_mode')->willReturn($mode);
@@ -804,20 +920,28 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $sale_library->expects($this->never())->method('add_payment');
         $sale_library->expects($this->never())->method('get_sale_id');
 
-        return [$this->makeBareController($post, $sale_library, $grants, $layout), $sale_library, $reload_exception];
+        return [$this->makeBareController($post, $sale_library, $grants, $layout, 'post', $discountLimit, $username), $sale_library, $reload_exception];
     }
 
     /**
      * Builds a controller with request, permission, and model fixtures.
      */
-    private function makeBareController(array $post, Sale_lib $sale_library, array $grants, string $layout, string $method = 'post'): SalesController
-    {
+    private function makeBareController(
+        array $post,
+        Sale_lib $sale_library,
+        array $grants,
+        string $layout,
+        string $method = 'post',
+        ?string $discountLimit = null,
+        string $username = 'cashier',
+    ): SalesController {
         $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
         $request    = new IncomingRequest(new App(), new URI('/sales/test'), null, new UserAgent());
         $request->setGlobal($method, $post);
         $request->setGlobal('request', $post);
         $employee = $this->createMock(Employee::class);
         $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $grants[$permission_id] ?? false);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['username' => $username, 'person_id' => 1000]);
         $item = $this->createMock(Item::class);
         $item->method('get_info')->willReturn((object) ['name' => 'Test item', 'expiry_date' => null, 'reminder_date' => null]);
         $tax_lib = $this->createMock(Tax_lib::class);
@@ -839,6 +963,9 @@ final class TillPermissionControllerTest extends CIUnitTestCase
             'currency_decimals'   => 2,
             'lbp_exchange_rate'   => '90000',
         ]));
+        $config                         = $this->getControllerProperty($controller, 'config');
+        $config['max_discount_percent'] = $discountLimit ?? '';
+        $this->setControllerProperty($controller, 'config', $config);
         session()->set('person_id', 1000);
 
         return $controller;
@@ -879,5 +1006,24 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $property->setAccessible(true);
 
         return $property->getValue($controller);
+    }
+
+    /**
+     * Builds one positive, undiscounted line for whole-sale discount checks.
+     *
+     * @return array<string, int|string>
+     */
+    private function saleLine(string $total): array
+    {
+        return [
+            'line'                => 1,
+            'item_id'             => 7,
+            'quantity'            => '1',
+            'price'               => $total,
+            'discount'            => '0',
+            'discount_type'       => PERCENT,
+            'discounted_total'    => $total,
+            'sale_discount_share' => '0.00',
+        ];
     }
 }

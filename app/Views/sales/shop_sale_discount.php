@@ -9,8 +9,12 @@
  * @var int         $lbp_total
  * @var bool        $give_discount
  * @var bool        $allow_edit
+ * @var string|null $discount_limit
+ * @var bool        $discount_limit_exempt
  * @var string      $controller_name
  */
+$discount_limit ??= null;
+$discount_limit_exempt ??= false;
 $discount_is_active = $sale_discount_value !== null && $sale_discount_type !== null;
 $discount_label     = '';
 if ($discount_is_active) {
@@ -54,6 +58,9 @@ if ($discount_is_active) {
                     : '',
                 'data-whole-sale-discount-field' => '1',
             ]) ?>
+            <?php if ($discount_limit !== null && ! $discount_limit_exempt) { ?>
+                <small class="text-muted"><?= lang('Sales.max_discount_short', [App\Libraries\Discount_limit::format($discount_limit)]) ?></small>
+            <?php } ?>
             <?= form_dropdown('sale_discount_type', [PERCENT => '%', FIXED => 'LL'], $discount_is_active ? $sale_discount_type : PERCENT, [
                 'id'    => 'sale_discount_type',
                 'class' => 'form-control input-sm',

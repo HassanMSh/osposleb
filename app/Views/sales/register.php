@@ -40,9 +40,12 @@
  * @var array       $config
  */
 
+use App\Libraries\Discount_limit;
 use App\Libraries\Till_layout;
 use App\Models\Employee;
 
+$discount_limit ??= null;
+$discount_limit_exempt ??= false;
 $restaurant_till     = Till_layout::get_layout($config) === 'restaurant';
 $click_sound_enabled = $restaurant_till && Till_layout::click_sound_enabled($config);
 ?>
@@ -169,7 +172,12 @@ if ($restaurant_till) {
                 <th style="width: 30%;"><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.price') ?></th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.quantity') ?></th>
-                <th style="width: 15%;"><?= lang(ucfirst($controller_name) . '.discount') ?></th>
+                <th style="width: 15%;">
+                    <?= lang(ucfirst($controller_name) . '.discount') ?>
+                    <?php if (($give_discount ?? false) && $discount_limit !== null && ! $discount_limit_exempt) { ?>
+                        <br><small class="text-muted"><?= lang('Sales.max_discount_short', [Discount_limit::format($discount_limit)]) ?></small>
+                    <?php } ?>
+                </th>
                 <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.total') ?></th>
                 <th style="width: 5%;"><?= lang(ucfirst($controller_name) . '.update') ?></th>
             </tr>
@@ -263,7 +271,7 @@ if ($restaurant_till) {
                     ?>
                             </td>
                             <?php if ($restaurant_till) { ?>
-                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id'])]) ?>
+                                <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id']), 'discount_limit' => $discount_limit, 'discount_limit_exempt' => $discount_limit_exempt]) ?>
                             <?php } else { ?>
                                 <?php
                                 // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
@@ -360,6 +368,8 @@ if ($restaurant_till) {
                 'sale_discount_dollar_total'  => $sale_discount_dollar_total,
                 'sale_discount_lbp_reduction' => $sale_discount_lbp_reduction,
                 'sale_discount_before_total'  => $sale_discount_before_total,
+                'discount_limit'              => $discount_limit,
+                'discount_limit_exempt'       => $discount_limit_exempt,
                 'lbp_total'                   => $lbp_total,
                 'give_discount'               => $give_discount,
                 'allow_edit'                  => $mode !== 'return',

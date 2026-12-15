@@ -7,6 +7,7 @@ use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Employee;
 use App\Models\Item;
+use App\Models\Sale;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -169,6 +170,19 @@ final class TillEditItemTest extends CIUnitTestCase
         }
     }
 
+    public function testMaximumDiscountNoteShowsForNonExemptCashiersOnly(): void
+    {
+        $note         = lang('Sales.max_discount_short', ['10']);
+        $limited_html = $this->renderRegisterWithPriceLine(false, true, true, '10.00');
+        $this->assertGreaterThanOrEqual(2, substr_count($limited_html, $note));
+
+        $exempt_html = $this->renderRegisterWithPriceLine(false, true, true, '10.00', true);
+        $this->assertStringNotContainsString($note, $exempt_html);
+
+        $read_only_html = $this->renderRegisterWithPriceLine(false, true, false, '10.00');
+        $this->assertStringNotContainsString($note, $read_only_html);
+    }
+
     /**
      * Names the two register price fields that post the same LBP value to the edit endpoint.
      */
@@ -183,8 +197,13 @@ final class TillEditItemTest extends CIUnitTestCase
     /**
      * Renders a minimal shop register line with one of the price-cell permission/return states.
      */
-    private function renderRegisterWithPriceLine(bool $linkedReturn, bool $changePrice): string
-    {
+    private function renderRegisterWithPriceLine(
+        bool $linkedReturn,
+        bool $changePrice,
+        bool $giveDiscount = false,
+        ?string $discountLimit = null,
+        bool $discountLimitExempt = false,
+    ): string {
         $cart = [1 => [
             'line'                  => 1,
             'item_id'               => 7,
@@ -246,7 +265,9 @@ final class TillEditItemTest extends CIUnitTestCase
             'restaurant_menu_items'          => [],
             'items_module_allowed'           => true,
             'change_price'                   => $changePrice,
-            'give_discount'                  => false,
+            'give_discount'                  => $giveDiscount,
+            'discount_limit'                 => $discountLimit,
+            'discount_limit_exempt'          => $discountLimitExempt,
             'item_count'                     => 2,
             'total_units'                    => 2,
             'subtotal'                       => 2.46,
@@ -539,6 +560,344 @@ final class TillEditItemTest extends CIUnitTestCase
         $cart = $saleLibrary->get_cart();
         $this->assertSame('1.11', $cart[1]['discount']);
         $this->assertSame('17.78', $cart[1]['discounted_total']);
+    }
+
+    /**
+     * Enforces the configured percent limit on percent discounts in both tills.
+     */
+    #[DataProvider('maxDiscountPercentProvider')]
+    public function testPercentLineDiscountRespectsTheLimitInBothTills(string $layout, string $limit, string $discount, bool $allowed): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '100000',
+                'quantity'      => '1',
+                'discount'      => $discount,
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            expectOutOfStock: $allowed,
+            employeeGrants: ['sales_give_discount' => true],
+            layout: $layout,
+            cartLineOverrides: ['price' => '1.00', 'total' => '1.00', 'discounted_total' => '1.00'],
+            discountLimit: $limit,
+        );
+
+        if ($allowed) {
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame($discount, $saleLibrary->get_cart()[1]['discount']);
+        } else {
+            $cartBefore = $saleLibrary->get_cart();
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame($cartBefore, $saleLibrary->get_cart());
+            $this->assertStringContainsString($limit . '%', lang('Sales.max_discount_exceeded', [$limit]));
+        }
+    }
+
+    public static function maxDiscountPercentProvider(): array
+    {
+        return [
+            'shop at zero'           => ['shop', '0', '0', true],
+            'shop above zero'        => ['shop', '0', '0.01', false],
+            'shop at limit'          => ['shop', '10', '10', true],
+            'shop above limit'       => ['shop', '10', '15', false],
+            'restaurant at limit'    => ['restaurant', '10', '10', true],
+            'restaurant above limit' => ['restaurant', '10', '15', false],
+        ];
+    }
+
+    /**
+     * Allows the stock admin and explicit exemption holders to exceed the limit.
+     */
+    #[DataProvider('unlimitedDiscountEmployeeProvider')]
+    public function testUnlimitedDiscountExemptions(string $username, bool $unlimitedGrant, bool $allowed): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '100000',
+                'quantity'      => '1',
+                'discount'      => '15',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            expectOutOfStock: $allowed,
+            employeeGrants: ['sales_give_discount' => true, 'sales_unlimited_discount' => $unlimitedGrant],
+            exchangeRate: '100000',
+            cartLineOverrides: ['price' => '1.00'],
+            discountLimit: '10',
+            username: $username,
+        );
+
+        if ($allowed) {
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame('15', $saleLibrary->get_cart()[1]['discount']);
+        } else {
+            $cartBefore = $saleLibrary->get_cart();
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame($cartBefore, $saleLibrary->get_cart());
+        }
+    }
+
+    public function testUnlimitedDiscountGrantDoesNotReplaceGiveDiscountPermission(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '100000',
+                'quantity'      => '1',
+                'discount'      => '15',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            expectOutOfStock: false,
+            employeeGrants: ['sales_give_discount' => false, 'sales_unlimited_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: ['price' => '1.00'],
+            discountLimit: '10',
+        );
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    public static function unlimitedDiscountEmployeeProvider(): array
+    {
+        return [
+            'stock admin'            => ['admin', false, true],
+            'permission granted'     => ['cashier', true, true],
+            'permission not granted' => ['cashier', false, false],
+        ];
+    }
+
+    /**
+     * Keeps the previous behavior for a blank limit or the no-limit value of 100.
+     */
+    #[DataProvider('disabledDiscountLimitProvider')]
+    public function testBlankOrHundredLimitKeepsExistingHighDiscountBehavior(string $limit): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '100000',
+                'quantity'      => '1',
+                'discount'      => '90',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            employeeGrants: ['sales_give_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: ['price' => '1.00'],
+            discountLimit: $limit,
+        );
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('90', $saleLibrary->get_cart()[1]['discount']);
+    }
+
+    public static function disabledDiscountLimitProvider(): array
+    {
+        return ['blank' => [''], 'one hundred' => ['100']];
+    }
+
+    /**
+     * Converts a shop's LL fixed discount to the same rounded amount used in cart totals.
+     */
+    public function testFixedLbpLineDiscountAboveTheLimitIsRefused(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '100000',
+                'quantity'      => '1',
+                'discount'      => '20000',
+                'discount_type' => (string) FIXED,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            expectOutOfStock: false,
+            employeeGrants: ['sales_give_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: ['price' => '1.00', 'total' => '1.00', 'discounted_total' => '1.00'],
+            discountLimit: '10',
+        );
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Does not treat an item's offer price as a cashier discount.
+     */
+    public function testOfferLineDiscountIsOutsideTheCashierLimit(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '700000',
+                'quantity'      => '2',
+                'discount'      => '0',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ],
+            employeeGrants: ['sales_give_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: [
+                'price'            => '10.00',
+                'quantity'         => '1',
+                'offer_id'         => 8,
+                'offer_quantity'   => '1',
+                'offer_price'      => '7.00',
+                'offer_discount'   => '3.00',
+                'discount'         => '0',
+                'total'            => '7.00',
+                'discounted_total' => '7.00',
+            ],
+            discountLimit: '10',
+        );
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('0', $saleLibrary->get_cart()[1]['discount']);
+        $this->assertSame('1', $saleLibrary->get_cart()[1]['quantity']);
+    }
+
+    /**
+     * Lets a cashier retain or lower a held-sale discount above the limit, but not raise it.
+     */
+    #[DataProvider('overLimitLineEditProvider')]
+    public function testOverLimitLineCanStayOrDecreaseButCannotIncrease(string $discount, bool $postDiscount, bool $allowed): void
+    {
+        $post = [
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '1000000',
+            'quantity'     => '2',
+            'description'  => '',
+            'serialnumber' => '',
+        ];
+        if ($postDiscount) {
+            $post['discount']      = $discount;
+            $post['discount_type'] = (string) PERCENT;
+        }
+
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            $post,
+            expectOutOfStock: $allowed,
+            employeeGrants: ['sales_give_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: [
+                'price'            => '10.00',
+                'discount'         => '30',
+                'discount_type'    => PERCENT,
+                'total'            => '10.00',
+                'discounted_total' => '7.00',
+            ],
+            discountLimit: '10',
+        );
+
+        if ($allowed) {
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame($postDiscount ? $discount : '30', $saleLibrary->get_cart()[1]['discount']);
+        } else {
+            $cartBefore = $saleLibrary->get_cart();
+            $this->invokeEditItem($controller, $reloadException);
+            $this->assertSame($cartBefore, $saleLibrary->get_cart());
+        }
+    }
+
+    public static function overLimitLineEditProvider(): array
+    {
+        return [
+            'quantity unchanged discount' => ['30', false, true],
+            'lower discount'              => ['20', true, true],
+            'raise discount'              => ['35', true, false],
+        ];
+    }
+
+    /**
+     * Rejects a fixed discount when a lower price makes its share exceed the limit.
+     */
+    public function testPriceReductionCannotRaiseFixedDiscountShareAboveTheLimit(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'     => '1',
+                'item_id'      => '7',
+                'price'        => '500000',
+                'quantity'     => '1',
+                'description'  => '',
+                'serialnumber' => '',
+            ],
+            expectOutOfStock: false,
+            employeeGrants: ['items' => true, 'sales_change_price' => true, 'sales_give_discount' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: [
+                'price'            => '10.00',
+                'discount'         => '1.00',
+                'discount_type'    => FIXED,
+                'total'            => '10.00',
+                'discounted_total' => '9.00',
+            ],
+            discountLimit: '10',
+        );
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Allows quantity edits on linked return lines with a saved discount above the limit.
+     */
+    public function testLinkedReturnLineKeepsItsSavedDiscountAboveTheLimit(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'     => '1',
+                'item_id'      => '7',
+                'price'        => '100000',
+                'quantity'     => '-2',
+                'description'  => '',
+                'serialnumber' => '',
+            ],
+            employeeGrants: ['sales_return_items' => true],
+            exchangeRate: '100000',
+            cartLineOverrides: [
+                'price'            => '1.00',
+                'quantity'         => '-1',
+                'discount'         => '30',
+                'discount_type'    => PERCENT,
+                'return_sale_id'   => 25,
+                'return_line'      => 3,
+                'total'            => '-1.00',
+                'discounted_total' => '-0.70',
+            ],
+            discountLimit: '10',
+        );
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('-2', $saleLibrary->get_cart()[1]['quantity']);
+        $this->assertSame('30', $saleLibrary->get_cart()[1]['discount']);
     }
 
     /**
@@ -1102,6 +1461,8 @@ final class TillEditItemTest extends CIUnitTestCase
         array $employeeGrants = [],
         string $layout = 'shop',
         array $cartLineOverrides = [],
+        ?string $discountLimit = null,
+        string $username = 'cashier',
     ): array {
         $reloadException = new RuntimeException('register reload reached');
         $mocked_methods  = ['out_of_stock', 'reset_cash_rounding'];
@@ -1147,14 +1508,18 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $employee = $this->createMock(Employee::class);
         $employee->method('has_grant')->willReturnCallback(
-            static fn (string $permission_id): bool => $employeeGrants[$permission_id] ?? true,
+            static fn (string $permission_id): bool => $employeeGrants[$permission_id] ?? ($permission_id === 'sales_unlimited_discount' ? false : true),
         );
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['username' => $username, 'person_id' => 99]);
 
         $item = $this->createMock(Item::class);
         $item->method('get_info')->willReturn((object) ['name' => 'Test item', 'expiry_date' => null, 'reminder_date' => null]);
 
         $taxLibrary = $this->createMock(Tax_lib::class);
         $taxLibrary->method('get_taxes')->willReturn([[], $itemTaxes]);
+
+        $sale = $this->createMock(Sale::class);
+        $sale->method('get_returnable_line_quantity')->willReturn('100');
 
         $request = new IncomingRequest(new App(), new URI('/sales/editItem/1'), null, new UserAgent());
         $request->setGlobal('post', $post);
@@ -1190,6 +1555,7 @@ final class TillEditItemTest extends CIUnitTestCase
         } else {
             $config['lbp_exchange_rate'] = $exchangeRate;
         }
+        $config['max_discount_percent'] = $discountLimit ?? '';
         $configProperty->setValue($controller, $config);
 
         $employeeProperty = $reflection->getProperty('employee');
@@ -1199,6 +1565,10 @@ final class TillEditItemTest extends CIUnitTestCase
         $itemProperty = $reflection->getProperty('item');
         $itemProperty->setAccessible(true);
         $itemProperty->setValue($controller, $item);
+
+        $saleProperty = $reflection->getProperty('sale');
+        $saleProperty->setAccessible(true);
+        $saleProperty->setValue($controller, $sale);
 
         return [$controller, $saleLibrary, $reloadException];
     }

@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
+use App\Libraries\Discount_limit;
 use App\Libraries\Email_lib;
 use App\Libraries\Item_expiry;
 use App\Libraries\Sale_lib;
@@ -728,6 +729,7 @@ class Sales extends Secure_Controller
             } else {
                 $stored_value .= str_repeat('0', max(0, 2 - strlen(substr(strrchr($stored_value, '.'), 1))));
             }
+            $discount_percent = $stored_value;
         } else {
             $rate = $this->config['lbp_exchange_rate'] ?? null;
             if (! is_numeric($rate) || (float) $rate <= 0) {
@@ -750,7 +752,20 @@ class Sales extends Secure_Controller
 
                 return;
             }
-            $stored_value = bcadd($value, '0.00', 2);
+            $stored_value     = bcadd($value, '0.00', 2);
+            $discount_percent = bcdiv(bcmul($value, '100', 8), (string) $items_total, 8);
+        }
+
+        $discount_limit = Discount_limit::limit($this->config);
+        if (
+            $discount_limit !== null
+            && ! $this->isUnlimitedDiscountEmployee()
+            && ! Discount_limit::allows($discount_limit, $discount_percent)
+            && bccomp($discount_percent, $this->currentSaleDiscountPercent($cart) ?? '0', 8) > 0
+        ) {
+            $this->reloadWithSaleDiscountError('max_discount_exceeded', 'Sales', [Discount_limit::format($discount_limit)]);
+
+            return;
         }
 
         $this->sale_lib->set_sale_discount($stored_value, $type);
@@ -1404,6 +1419,22 @@ class Sales extends Secure_Controller
                 $this->reloadWithPermissionError('return_not_allowed');
 
                 return;
+            }
+
+            $discount_limit = Discount_limit::limit($this->config);
+            if (! $linked_return && $discount_limit !== null && ! $this->isUnlimitedDiscountEmployee()) {
+                $new_discount_percent     = Discount_limit::line_percent($result_line, $this->sale_lib);
+                $current_discount_percent = Discount_limit::line_percent($line_item, $this->sale_lib);
+
+                if (
+                    $new_discount_percent !== null
+                    && ! Discount_limit::allows($discount_limit, $new_discount_percent)
+                    && bccomp($new_discount_percent, $current_discount_percent ?? '0', 8) > 0
+                ) {
+                    $this->reloadWithPermissionError('max_discount_exceeded', null, [Discount_limit::format($discount_limit)]);
+
+                    return;
+                }
             }
 
             $this->sale_lib->edit_item($line, $description, $serialnumber, $quantity, $discount, $discount_type, $price, $discounted_total);
@@ -2142,9 +2173,11 @@ class Sales extends Secure_Controller
 
         $data['payment_options'] = get_payment_options();
 
-        $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
-        $data['change_price']         = $this->employee->has_grant('sales_change_price', $this->employee->get_logged_in_employee_info()->person_id);
-        $data['give_discount']        = $this->hasSalesPermission('sales_give_discount');
+        $data['items_module_allowed']  = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['change_price']          = $this->employee->has_grant('sales_change_price', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['give_discount']         = $this->hasSalesPermission('sales_give_discount');
+        $data['discount_limit']        = Discount_limit::limit($this->config);
+        $data['discount_limit_exempt'] = $data['discount_limit'] !== null && $this->isUnlimitedDiscountEmployee();
 
         $temp_invoice_number = $this->sale_lib->get_invoice_number();
         $invoice_format      = $this->config['sales_invoice_format'];
@@ -2520,6 +2553,48 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Returns the whole-sale discount already on the cart as a percent of the LL items total, or null when there is none.
+     * A held sale can carry a discount above the limit; the cashier may keep or lower it, but not raise it.
+     */
+    private function currentSaleDiscountPercent(array $cart): ?string
+    {
+        $value = $this->sale_lib->get_sale_discount();
+        $type  = $this->sale_lib->get_sale_discount_type();
+        if ($value === null || $type === null) {
+            return null;
+        }
+        if ($type === PERCENT) {
+            return $value;
+        }
+
+        $rate = $this->config['lbp_exchange_rate'] ?? null;
+        if (! is_numeric($rate) || (float) $rate <= 0) {
+            return null;
+        }
+        $tax_details = $this->tax_lib->get_taxes($cart);
+        $lbp_totals  = get_lbp_cart_totals($cart, $tax_details[1], $rate);
+        $items_total = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp'));
+        if ($items_total <= 0) {
+            return null;
+        }
+
+        return bcdiv(bcmul($value, '100', 8), (string) $items_total, 8);
+    }
+
+    /**
+     * Checks the stock admin account and the explicit unlimited-discount grant.
+     */
+    private function isUnlimitedDiscountEmployee(): bool
+    {
+        $employee_info = $this->employee->get_logged_in_employee_info();
+
+        return Discount_limit::is_exempt(
+            $employee_info->username ?? null,
+            $this->hasSalesPermission('sales_unlimited_discount'),
+        );
+    }
+
+    /**
      * Returns the signed whole-sale reduction including the excluded TVA it removes.
      * The baseline tax rows are resolved by Tax_lib so saved receipts keep their saved rates.
      */
@@ -2566,7 +2641,7 @@ class Sales extends Secure_Controller
     /**
      * Shows a permission error and any shop item date notices for the supplied cart.
      */
-    private function reloadWithPermissionError(string $message, ?array $cart = null): void
+    private function reloadWithPermissionError(string $message, ?array $cart = null, array $parameters = []): void
     {
         $data = [];
         Item_expiry::append_cart_warning(
@@ -2576,7 +2651,7 @@ class Sales extends Secure_Controller
             fn (int $id): object => $this->item->get_info($id),
             $this->config,
         );
-        $data['error'] = lang('Sales.' . $message);
+        $data['error'] = lang('Sales.' . $message, $parameters);
 
         $this->_reload($data);
     }
@@ -2619,10 +2694,10 @@ class Sales extends Secure_Controller
     /**
      * Reloads with an error and any active expiry notices.
      */
-    private function reloadWithSaleDiscountError(string $message, string $language = 'Sales'): void
+    private function reloadWithSaleDiscountError(string $message, string $language = 'Sales', array $parameters = []): void
     {
         $data          = $this->saleDiscountExpiryWarning();
-        $data['error'] = lang($language . '.' . $message);
+        $data['error'] = lang($language . '.' . $message, $parameters);
 
         $this->_reload($data);
     }

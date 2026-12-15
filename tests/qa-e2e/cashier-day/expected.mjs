@@ -92,7 +92,7 @@ export const RECEIVINGS = {
     },
 };
 
-// Sales. subtotal is before TVA and after discounts.
+// Sales. subtotal is before TVA and after discounts. changeLL is the change helper figure, rounded to the nearest 1,000 LL (#374).
 export const SALES = {
     S1: {
         who: "ar",
@@ -101,7 +101,7 @@ export const SALES = {
         tax: "0.11",
         total: "4.13",
         ll: 369000,
-        tender: { currency: "usd", amount: 5, changeUsd: "0.87", changeLL: 78500 },
+        tender: { currency: "usd", amount: 5, changeUsd: "0.87", changeLL: 79000 },
     },
     S2: {
         who: "ar",
@@ -128,7 +128,7 @@ export const SALES = {
         tax: "0.00",
         total: "6.51",
         ll: 583000,
-        tender: { currency: "usd", amount: 7, changeUsd: "0.49", changeLL: 43500 },
+        tender: { currency: "usd", amount: 7, changeUsd: "0.49", changeLL: 44000 },
     },
     S5: {
         who: "en",
@@ -137,7 +137,7 @@ export const SALES = {
         tax: "1.33",
         total: "22.40",
         ll: 2006000,
-        tender: { currency: "usd", amount: 25, changeUsd: "2.60", changeLL: 231500 },
+        tender: { currency: "usd", amount: 25, changeUsd: "2.60", changeLL: 232000 },
     },
     // The LL whole-sale discount comes off the final LL total exactly (docs/shop-discounts.md). In dollars the
     // 50,000 LL is $0.56, taken from the $16.40 total before discount. A first hand rule that rounded each

@@ -1040,6 +1040,7 @@ if ($restaurant_till) {
 
     /**
      * Updates both change figures from the tendered currency and rounded LBP sale total, or shows zero when the rate is invalid.
+     * The pound change is rounded to 1,000 LL because the shop gives no smaller notes.
      */
     function updateChangeHelper() {
         const rate = <?= json_encode((float) ($config['lbp_exchange_rate'] ?? 0)) ?>;
@@ -1075,7 +1076,17 @@ if ($restaurant_till) {
         const changeDollars = isPoundTender ? changePounds / rate : amount - changeHelperTotal;
 
         $('#change_helper_dollars').text(formatChangeDollars(changeDollars));
-        $('#change_helper_pounds').text(formatChangePounds(changePounds));
+        $('#change_helper_pounds').text(formatChangePounds(roundPoundsToThousand(changePounds)));
+    }
+
+    /**
+     * Rounds pounds to the nearest 1,000 LL with 500 away from zero, like round_lbp_to_thousand() in currency_helper.php.
+     */
+    function roundPoundsToThousand(amount) {
+        const magnitude = Math.round(Math.abs(amount));
+        const rounded = Math.floor((magnitude + 500) / 1000) * 1000;
+
+        return amount < 0 ? -rounded : rounded;
     }
 
     /**

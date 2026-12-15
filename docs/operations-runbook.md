@@ -40,9 +40,9 @@ The database stores prices in dollars with two decimal places, and the current S
 
 Saving an item without changing its displayed prices keeps its stored dollar prices unchanged.
 
-On the till, each customer-paid unit is rounded to the nearest 1,000 LL after discount and TVA, then multiplied by its quantity; the LBP sale total is the sum of those rounded lines.
+On the till, each customer-paid unit is rounded to the nearest 1,000 LL after discount and VAT, then multiplied by its quantity; the LBP sale total is the sum of those rounded lines.
 
-The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars.
+The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars. The change helper rounds the pound change to the nearest 1,000 LL, with 500 LL rounded up, because the shop gives no smaller notes; the saved payment and totals do not change.
 
 The amount-due line below the dollar amount due is rounded to a whole pound and shows zero when the sale is fully paid.
 
@@ -66,7 +66,7 @@ The "Total (LBP)" cell stays blank for a day that includes a sale completed befo
 
 The Detailed Transactions report also has a "Total (LBP)" column with each sale's saved total, blank for older sales, and a footer that follows the same rule.
 
-The Taxes and Sales Taxes reports follow the chosen sale type and stock location. When a receipt has items from several locations, Sales Taxes shows each location its own part, and the parts add up to the TVA on the receipt. In Taxes, Returns is the combined figure minus Sales, so it can be 1 cent away from the TVA on the return receipts.
+The Taxes and Sales Taxes reports follow the chosen sale type and stock location. When a receipt has items from several locations, Sales Taxes shows each location its own part, and the parts add up to the VAT on the receipt. In Taxes, Returns is the combined figure minus Sales, so it can be 1 cent away from the VAT on the return receipts.
 
 Held sales, quotes, and work orders save no LBP total until they are completed.
 

@@ -410,6 +410,7 @@ class Config extends Secure_Controller
             'multi_pack_enabled'                => $this->request->getPost('multi_pack_enabled') !== null,
             'include_hsn'                       => $this->request->getPost('include_hsn') !== null,
             'category_dropdown'                 => $this->request->getPost('category_dropdown') !== null,
+            'item_form_alt_description'         => $this->request->getPost('item_form_alt_description') !== null,
             'till_layout'                       => Till_layout::normalize($this->request->getPost('till_layout')),
             'idle_sign_out_minutes'             => $idle_sign_out_minutes,
             'till_click_sound'                  => $this->request->getPost('till_click_sound') !== null,

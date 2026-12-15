@@ -227,3 +227,16 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
 .bootstrap-dialog-footer-buttons .btn + .btn {
     margin-inline-start: 8px;
 }
+
+/*
+ * Item form (#367): fields the shops do not use are hidden. They stay in the form, so a saved
+ * image, serial flag, alternate-description flag or attribute value is posted back unchanged.
+ * Items that already have attribute values still show them; only "Add attribute" is hidden.
+ * "Allow alternate description" comes back when Settings > General turns it on.
+ */
+#item_form.item-form-short .form-group:has(input[name="items_image"]),
+#item_form.item-form-short .form-group:has(#is_serialized),
+#item_form.item-form-short #attributes .form-group:has(#definition_name),
+#item_form.item-form-short:not(.item-form-show-alt-description) .form-group:has(#allow_alt_description) {
+    display: none;
+}

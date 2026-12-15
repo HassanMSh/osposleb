@@ -182,27 +182,28 @@ label.required {
  * "شوكولا داكنة 70%" was shown with the number moved to the wrong end. "plaintext" gives each
  * name its own direction from its first letter; the zero-specificity rules keep the column aligned.
  */
-#register #cart_contents > tr > td:nth-child(3),
-#receipt_items tr > td:first-child,
+#register_wrapper.shop-till #register #cart_contents > tr > td:nth-child(3),
+#register_wrapper.till-restaurant #register #cart_contents > tr > td:nth-child(3),
+#receipt_items tr > td:first-child:not([colspan]),
 td.item-name,
 .fixed-table-body td {
     unicode-bidi: plaintext;
 }
 
-:where(html:not([dir="rtl"])) :where(#receipt_items tr > td:first-child, td.item-name, .fixed-table-body td) {
+:where(html:not([dir="rtl"])) :where(#receipt_items tr > td:first-child:not([colspan]), td.item-name, .fixed-table-body td) {
     text-align: left;
 }
 
-:where(html[dir="rtl"]) :where(#receipt_items tr > td:first-child, td.item-name, .fixed-table-body td) {
+:where(html[dir="rtl"]) :where(#receipt_items tr > td:first-child:not([colspan]), td.item-name, .fixed-table-body td) {
     text-align: right;
 }
 
 /* receipt.css aligns receipt cells to "start", which "plaintext" would resolve per name. */
-html:not([dir="rtl"]) #receipt_items tr > td:first-child {
+html:not([dir="rtl"]) #receipt_items tr > td:first-child:not([colspan]) {
     text-align: left;
 }
 
-html[dir="rtl"] #receipt_items tr > td:first-child {
+html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     text-align: right;
 }
 

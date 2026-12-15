@@ -69,7 +69,7 @@ if (isset($success)) {
         <span class="glyphicon glyphicon-share-alt" aria-hidden="true"></span> <?= lang('Sales.return_mode_notice') ?>
     </div>
 <?php } ?>
-<?= $restaurant_till ? '<div class="restaurant-till-layout' . ($return_mode ? ' register-return-mode' : '') . '">' : '' ?><div id="register_wrapper" class="<?= trim(($restaurant_till ? 'till-restaurant' : '') . ($return_mode ? ' register-return-mode' : '')) ?>"<?= $restaurant_till && $click_sound_enabled ? ' data-click-sound="1"' : '' ?>>
+<?= $restaurant_till ? '<div class="restaurant-till-layout' . ($return_mode ? ' register-return-mode' : '') . '">' : '' ?><div id="register_wrapper" class="<?= ($restaurant_till ? 'till-restaurant' : 'shop-till') . ($return_mode ? ' register-return-mode' : '') ?>"<?= $restaurant_till && $click_sound_enabled ? ' data-click-sound="1"' : '' ?>>
 
     <!-- Top register controls -->
     <?= form_open("{$controller_name}/changeMode", ['id' => 'mode_form', 'class' => 'form-horizontal panel panel-default']) ?>

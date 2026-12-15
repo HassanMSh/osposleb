@@ -6,6 +6,7 @@ use App\Libraries\Barcode_lib;
 use App\Libraries\Email_lib;
 use App\Libraries\Item_expiry;
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
@@ -2791,16 +2792,20 @@ class Sales extends Secure_Controller
         $customer_id             = $this->sale_lib->get_customer();
         $data['suspended_sales'] = $this->sale->get_all_suspended($customer_id);
 
-        // Show the total and the number of pieces, so held sales can be told apart (#356).
-        foreach ($data['suspended_sales'] as &$suspended_sale) {
-            $info     = $this->sale->get_info((int) $suspended_sale['sale_id'])->getRowArray() ?? [];
-            $quantity = 0.0;
+        // Show the subtotal and the number of pieces, so held sales can be told apart (#356).
+        // A held sale has no tax rows yet (tax is worked out when it is completed), so only
+        // the amount before tax can be shown.
+        $decimals = totals_decimals();
+        $builder  = db_connect()->table('sales_items AS sales_items');
 
-            foreach ($this->sale->get_sale_items((int) $suspended_sale['sale_id'])->getResultArray() as $sale_item) {
-                $quantity += (float) $sale_item['quantity_purchased'];
-            }
-            $suspended_sale['amount_due'] = $info['amount_due'] ?? null;
-            $suspended_sale['quantity']   = $quantity;
+        foreach ($data['suspended_sales'] as &$suspended_sale) {
+            $row = $builder
+                ->select('SUM(sales_items.quantity_purchased) AS quantity, ROUND(SUM(' . Sale_line::sql_total_expression('sales_items', $decimals) . '), ' . $decimals . ') AS subtotal', false)
+                ->where('sale_id', (int) $suspended_sale['sale_id'])
+                ->get()
+                ->getRowArray() ?? [];
+            $suspended_sale['quantity'] = isset($row['quantity']) ? (float) $row['quantity'] : null;
+            $suspended_sale['subtotal'] = $row['subtotal'] ?? null;
         }
         unset($suspended_sale);
 

@@ -29,7 +29,7 @@ use App\Models\Employee;
             <th><?= lang('Sales.employee') ?></th>
             <th><?= lang('Sales.comments') ?></th>
             <th><?= lang('Sales.quantity') ?></th>
-            <th><?= lang('Sales.total') ?></th>
+            <th><?= lang('Sales.sub_total') ?></th>
             <th><?= lang('Sales.unsuspend_and_delete') ?></th>
         </tr>
     </thead>
@@ -65,7 +65,7 @@ use App\Models\Employee;
                 </td>
                 <td><?= esc($suspended_sale['comment']) ?></td>
                 <td><span dir="ltr"><?= isset($suspended_sale['quantity']) ? to_quantity_decimals($suspended_sale['quantity']) : '' ?></span></td>
-                <td><strong dir="ltr"><?= isset($suspended_sale['amount_due']) ? to_currency($suspended_sale['amount_due']) : '' ?></strong></td>
+                <td><strong dir="ltr"><?= isset($suspended_sale['subtotal']) ? to_currency($suspended_sale['subtotal']) : '' ?></strong></td>
                 <td>
                     <?= form_open('sales/unsuspend') ?>
                     <?= form_hidden('suspended_sale_id', $suspended_sale['sale_id']) ?>

@@ -107,6 +107,7 @@ printf '2026-09-24T07:17:21Z result=ok archive=%s size=1 deleted=0 copy=%s copy_
 rm -rf -- "$stage"
 BACKUP
     cp -- "$source_root/scripts/restore.sh" "$script_dir/restore.sh"
+    cp -- "$source_root/scripts/handover-reset.sql" "$script_dir/handover-reset.sql"
     chmod +x "$script_dir/backup.sh" "$script_dir/restore.sh"
 }
 
@@ -252,6 +253,27 @@ fi
 if [[ $1 == compose ]]; then
     printf 'COMPOSE_IMAGE_TAG=%s\n' "${OSPOS_IMAGE_TAG:-unset}" >> "$DOCKER_LOG"
     if [[ " $* " == *' exec -T mysql sh -c '* ]]; then
+        sql_input=$(cat)
+        case $sql_input in
+            *handover-reset-check*)
+                printf 'RESET_CHECK\n' >> "$EVENTS"
+                open_carts=${RESET_OPEN_CARTS:-0}
+                if grep -qx COMPOSE_STOP "$EVENTS"; then open_carts=${RESET_OPEN_CARTS_AFTER_STOP:-$open_carts}; fi
+                printf 'handover-reset-check\t%s\t%s\n' "${RESET_ADMIN_COUNT:-1}" "$open_carts"
+                exit 0
+                ;;
+            *handover-reset-complete*)
+                printf 'RESET_SQL\n' >> "$EVENTS"
+                printf '%s\n' "$sql_input" > "$STATE_DIR/reset_sql_input"
+                if [[ ${RESET_SQL_FAIL:-0} == 1 ]]; then printf 'ERROR 1146 (42S02) at line 20\n' >&2; exit 1; fi
+                printf 'handover-reset-complete\n'
+                exit 0
+                ;;
+            *handover-reset-counts*)
+                printf 'handover-reset-counts\t0\t0\t1\n'
+                exit 0
+                ;;
+        esac
         [[ ${RESTORE_COUNTS_FAIL:-0} != 1 ]] || exit 1
         printf '%s\n' "${RESTORE_COUNTS:-12 34 56}"
         exit 0
@@ -3139,6 +3161,156 @@ STUB
 }
 
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
+# Run the shop command in a pseudo-terminal, so typed confirmations can be tested, with one typed line.
+run_shop_in_terminal() {
+    local input=$1 target=$2 command
+    shift 2
+    printf -v command '%q ' ./shop "$target" "$@"
+    (
+        cd "$checkout"
+        printf '%s\n' "$input" | REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
+            OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
+            script -qec "$command" /dev/null
+    ) > "$output_file" 2>&1
+}
+
+# Give the client a full database login with a non-default table prefix.
+write_reset_login() {
+    printf 'database.default.database=ospos\ndatabase.default.username=admin\ndatabase.default.password=reset-test-secret\ndatabase.default.DBPrefix=shop_\n' \
+        > "$data_dir/secrets/app.env"
+}
+
+# Fail when the reset changed the database or stopped the app.
+assert_reset_changed_nothing() {
+    assert_not_contains "$event_file" 'RESET_SQL'
+    assert_not_contains "$event_file" 'COMPOSE_STOP'
+    [[ ! -e $data_dir/restore.unfinished ]] || { printf 'The reset left a restore marker.\n' >&2; exit 1; }
+}
+
+# Refuse the handover reset before any backup when it cannot be confirmed by typing or the shop is not in a safe state.
+test_handover_reset_refusals_before_backup() {
+    make_case handover-reset-refusals
+    write_reset_login
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset --yes; then printf 'handover-reset accepted --yes\n' >&2; exit 1; fi
+    assert_contains "$output_file" '--yes cannot be used with handover-reset'
+    if run_shop_with_input 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran without a terminal\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'handover-reset needs a terminal'
+    : > "$data_dir/restore.unfinished"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after an unfinished restore\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'A restore did not finish'
+    rm -f -- "$data_dir/restore.unfinished"
+    : > "$data_dir/rollback.unfinished"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after an unfinished rollback\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'A rollback did not finish'
+    rm -f -- "$data_dir/rollback.unfinished"
+    printf 'UPDATE_SOURCE_IMAGE_ID=%s\n' "$old_image_id" > "$data_dir/update.in-progress"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran during an update\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'An update did not finish'
+    rm -f -- "$data_dir/update.in-progress"
+    write_old_lock
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran while the lock was held\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Another shop command or backup is running'
+    rm -rf -- "$data_dir/.shop-command.lock"
+    if RESET_ADMIN_COUNT=0 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran without admin\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'no active employee with the username admin'
+    if RESET_OPEN_CARTS=2 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran with open carts\n' >&2; exit 1; fi
+    assert_contains "$output_file" '2 register(s) have a sale or receiving in progress'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_reset_changed_nothing
+    [[ ! -d $data_dir/.shop-command.lock ]]
+}
+
+# Stop when the backup fails or the typed phrase is wrong, and name the backup before asking.
+test_handover_reset_backup_failure_and_wrong_phrase() {
+    make_case handover-reset-no-confirm
+    write_reset_login
+    if BACKUP_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after a failed backup\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The backup launcher failed'
+    assert_not_contains "$output_file" 'Type RESET SHOP DATA'
+    assert_reset_changed_nothing
+    : > "$event_file"
+    if run_shop_in_terminal 'reset shop data' handover-reset; then printf 'handover-reset accepted the wrong phrase\n' >&2; exit 1; fi
+    assert_contains "$output_file" "Backup taken: $data_dir/backups/ospos-backup-20260924-010101.tar.gz"
+    assert_contains "$output_file" 'Type RESET SHOP DATA to continue'
+    assert_contains "$output_file" 'The confirmation did not match; the shop data was not changed.'
+    assert_contains "$event_file" 'BACKUP'
+    assert_reset_changed_nothing
+}
+
+# Back up, stop the app, run the reset SQL with the shop prefix, clear the marker, and start the shop again.
+test_handover_reset_success_order() {
+    make_case handover-reset-success
+    write_reset_login
+    if ! run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then cat "$output_file" >&2; exit 1; fi
+    local backup stop reset up
+    backup=$(event_line BACKUP)
+    stop=$(event_line COMPOSE_STOP)
+    reset=$(event_line RESET_SQL)
+    up=$(awk -v after="$reset" '$0 == "COMPOSE_UP" && NR > after { print NR; exit }' "$event_file")
+    [[ -n $backup && -n $stop && -n $reset && -n $up ]] && (( backup < stop && stop < reset && reset < up )) \
+        || { printf 'Unexpected handover reset order:\n' >&2; cat "$event_file" >&2; exit 1; }
+    assert_contains "$output_file" 'Backup taken:'
+    assert_contains "$output_file" 'Items: 0'
+    assert_contains "$output_file" 'Employees: 1'
+    assert_contains "$output_file" 'Handover reset finished.'
+    [[ ! -e $data_dir/restore.unfinished ]]
+    [[ $(sed -n '1p' "$state_dir/reset_sql_input") == reset-test-secret ]]
+    assert_contains "$state_dir/reset_sql_input" 'DELETE FROM `shop_sales`;'
+    assert_not_contains "$state_dir/reset_sql_input" '`ospos_'
+    assert_not_contains "$docker_log" 'reset-test-secret'
+}
+
+# Keep the restore marker and name the backup when the reset SQL fails, and restart when a cart opened after the backup.
+test_handover_reset_failure_and_late_cart() {
+    make_case handover-reset-failure
+    write_reset_login
+    if RESET_SQL_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset hid a SQL failure\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'the reset stopped part way'
+    assert_contains "$output_file" 'Recovery command: ./shop restore ARCHIVE=ospos-backup-20260924-010101.tar.gz'
+    [[ -e $data_dir/restore.unfinished ]]
+    local reset
+    reset=$(event_line RESET_SQL)
+    if awk -v after="$reset" '$0 == "COMPOSE_UP" && NR > after { found = 1 } END { exit !found }' "$event_file"; then
+        printf 'The shop started after a failed reset.\n' >&2; exit 1
+    fi
+    if run_shop start; then printf 'The shop started with the reset marker present.\n' >&2; exit 1; fi
+    make_case handover-reset-late-cart
+    write_reset_login
+    if RESET_OPEN_CARTS_AFTER_STOP=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ignored a late cart\n' >&2; exit 1; fi
+    assert_contains "$output_file" '1 register(s) have a sale or receiving in progress'
+    assert_not_contains "$event_file" 'RESET_SQL'
+    [[ ! -e $data_dir/restore.unfinished ]]
+    [[ $(tail -n 1 "$event_file") == COMPOSE_UP ]]
+    : > "$event_file"
+    if RESET_OPEN_CARTS_AFTER_STOP=1 APP_UP_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset hid a failed restart\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Recovery command: ./shop start'
+}
+
+# Run the handover reset with the fixed Windows client folder and the PowerShell backup launcher.
+test_windows_handover_reset() {
+    make_case windows-handover-reset
+    prepare_windows_client
+    cat > "$bin_dir/powershell.exe" <<'POWERSHELL'
+#!/usr/bin/env bash
+if [[ $* == *backup.ps1* ]]; then
+    printf 'BACKUP\n' >> "$EVENTS"
+    mkdir -p -- "$OSPOS_DATA_DIR/backups"
+    : > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz"
+    printf '2026-12-14T10:10:10Z result=ok archive=ospos-backup-20261214-101010.tar.gz size=1 deleted=0 copy=none copy_deleted=0 message=ok\n' \
+        >> "$OSPOS_DATA_DIR/backups/backup.log"
+fi
+POWERSHELL
+    chmod +x "$bin_dir/powershell.exe"
+    if ! WINDOWS_MODE=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Backup taken: C:/OSPOS/Client/backups/ospos-backup-20261214-101010.tar.gz'
+    assert_contains "$output_file" 'Handover reset finished.'
+    [[ $(sed -n '1p' "$state_dir/reset_sql_input") == shop-test-secret ]]
+    assert_contains "$state_dir/reset_sql_input" 'DELETE FROM `ospos_sales`;'
+    [[ ! -e $windows_client_dir/restore.unfinished ]]
+    [[ ! -e $data_dir/restore.unfinished ]]
+}
+
 run_all_tests() {
     test_default_branch_remains_develop
     test_mislmani_ordinary_update
@@ -3230,6 +3402,11 @@ run_all_tests() {
     test_network_rollback_keeps_https
     test_certificate_generator_with_host_openssl
     test_certificate_old_name_is_renewed
+    test_handover_reset_refusals_before_backup
+    test_handover_reset_backup_failure_and_wrong_phrase
+    test_handover_reset_success_order
+    test_handover_reset_failure_and_late_cart
+    test_windows_handover_reset
     printf 'shop command tests passed\n'
 }
 

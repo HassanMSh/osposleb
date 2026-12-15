@@ -45,7 +45,7 @@ You can pass a test directory to run only the tests in that directory.
 Run the shop-command tests from the project root with `bash tests/shop-command-test.sh`.
 They use a throwaway local Git origin and stub Docker, curl, backup, and restore commands; they do not use a real shop or Docker stack.
 
-The shop-command cases cover update ordering, missing pinned-image guidance, advice across marker and lock combinations, rollback-active and update-pending states, typed lock clearing, rollback image guards, archive validation, restore exit phases, concurrent installs, and partial-database backup refusals.
+The shop-command cases cover update ordering, missing pinned-image guidance, advice across marker and lock combinations, rollback-active and update-pending states, typed lock clearing, rollback image guards, archive validation, restore exit phases, concurrent installs, partial-database backup refusals, and the handover reset (typed confirmation, refusals, order of steps, failure marker, and the Windows folder).
 
 The test runner creates its temporary files under `$TMPDIR`, with the current directory as a fallback.
 

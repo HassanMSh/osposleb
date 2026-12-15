@@ -11,7 +11,8 @@ certificate_ip='' certificate_until='' certificate_sha256=''
 installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
 install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
-backup_destination='' backup_archive='' rollback_exists=0 rollback_commit=''
+backup_destination='' backup_archive='' handover_reset_problem='' handover_app_stopped=0
+database_name='' database_user='' database_password='' database_prefix='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
 rollback_from_commit='' rollback_from_digest='' rollback_from_image_id='' remote_image_digest='' update_source_image_id=''
 shop_lock_dir='' shop_lock_acquired=0 update_checkout_ready=0 rollback_checkout_succeeded=0
@@ -52,6 +53,9 @@ Targets:
   backups          List backup archives, newest first.
   restore          Restore an archive; use ARCHIVE=<file>.
   unlock           Clear a lock after reviewing its owner and typing a confirmation phrase.
+  handover-reset   For handover only: back up, then remove all test data and every user
+                   except admin, and keep the shop settings. Needs the typed phrase
+                   RESET SHOP DATA; --yes cannot skip it.
   schedule-backup  Schedule or remove Windows backups; Linux prints the cron line.
 
 Network settings in ospos.conf:
@@ -664,6 +668,8 @@ recovery_advice() {
     elif [[ -e ${data_dir:-}/update.in-progress ]]; then
         command='./shop update'
     elif (( rollback_active == 1 )); then
+        command='./shop start'
+    elif (( handover_app_stopped == 1 )); then
         command='./shop start'
     elif [[ $target != status ]]; then
         return 0
@@ -1895,6 +1901,120 @@ run_restore() {
     print_restored_counts
     printf 'Restore took %s seconds.\n' "$((SECONDS - restore_started))"
 }
+# Read the app database login from secrets/app.env without printing the password.
+read_database_login() {
+    local file="$data_dir/secrets/app.env"
+    read_restore_config_value "$file" database.default.database || return 1
+    database_name=$restore_config_value
+    read_restore_config_value "$file" database.default.username || return 1
+    database_user=$restore_config_value
+    read_restore_config_value "$file" database.default.password || return 1
+    database_password=$restore_config_value
+    if read_restore_config_value "$file" database.default.DBPrefix; then database_prefix=$restore_config_value; else database_prefix=''; fi
+    [[ $database_name =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ && $database_user =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ \
+        && $database_prefix =~ ^[A-Za-z0-9_]*$ && -n $database_password ]]
+}
+# Run SQL from standard input in the database container; the password is sent first on standard input, never as an argument.
+run_database_sql() {
+    { printf '%s\n' "$database_password"; cat; } | run_compose exec -T mysql sh -c 'umask 077; IFS= read -r password || exit 3; defaults=$(mktemp) || exit 3; printf "[client]\npassword=%s\n" "$password" > "$defaults"; unset password; status=0; mariadb --defaults-extra-file="$defaults" --protocol=tcp --host=127.0.0.1 --user="$1" --database="$2" --batch --skip-column-names || status=$?; rm -f "$defaults"; exit "$status"' sh "$database_user" "$database_name"
+}
+# Write SQL that names tables as `ospos_<name>` with this shop's table prefix.
+with_table_prefix() {
+    sed -e 's/\r$//' -e "s/\`ospos_/\`${database_prefix}/g"
+}
+# Check that admin exists and that no register has a sale or receiving cart open in the last two hours.
+check_handover_reset_ready() {
+    local result
+    handover_reset_problem=''
+    if ! result=$(with_table_prefix <<'SQL' | run_database_sql 2>/dev/null
+SELECT 'handover-reset-check',
+    (SELECT COUNT(*) FROM `ospos_employees` WHERE `username` = 'admin' AND `deleted` = 0),
+    (SELECT COUNT(*) FROM `ospos_sessions` WHERE `timestamp` > NOW() - INTERVAL 2 HOUR
+        AND (CAST(`data` AS CHAR) REGEXP 'sales_cart\\|a:[1-9]' OR CAST(`data` AS CHAR) REGEXP 'recv_cart\\|a:[1-9]'));
+SQL
+    ); then
+        handover_reset_problem='Could not read the database. Start the shop with ./shop start and try again.'
+        return 1
+    fi
+    if [[ ! $result =~ handover-reset-check[[:space:]]+([0-9]+)[[:space:]]+([0-9]+) ]]; then
+        handover_reset_problem='The database check gave an unexpected answer.'
+        return 1
+    fi
+    if (( BASH_REMATCH[1] != 1 )); then
+        handover_reset_problem='There is no active employee with the username admin, so nobody could sign in after the reset.'
+        return 1
+    fi
+    if (( BASH_REMATCH[2] != 0 )); then
+        handover_reset_problem="${BASH_REMATCH[2]} register(s) have a sale or receiving in progress. Finish or cancel it, sign out on every register, then try again."
+        return 1
+    fi
+}
+# Print the item, sale, and employee counts after a reset.
+print_handover_counts() {
+    local counts
+    if counts=$(with_table_prefix <<'SQL' | run_database_sql 2>/dev/null
+SELECT 'handover-reset-counts', (SELECT COUNT(*) FROM `ospos_items`), (SELECT COUNT(*) FROM `ospos_sales`), (SELECT COUNT(*) FROM `ospos_employees`);
+SQL
+    ) && [[ $counts =~ handover-reset-counts[[:space:]]+([0-9]+)[[:space:]]+([0-9]+)[[:space:]]+([0-9]+) ]]; then
+        printf 'Items: %s\nSales: %s\nEmployees: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+    else
+        printf 'warning: could not count the rows after the reset; the reset finished.\n'
+    fi
+}
+# Back up, then remove test data and test users while keeping settings, after a typed confirmation.
+run_handover_reset() {
+    local answer sql_output archive_path
+    [[ -t 0 ]] || refuse_without_changes 'handover-reset needs a terminal so the confirmation can be typed; --yes cannot be used.' './shop handover-reset'
+    [[ -r $repo_root/scripts/handover-reset.sql ]] || refuse_without_changes 'scripts/handover-reset.sql is missing from this checkout.' './shop status'
+    read_rollback_config
+    [[ ! -e $data_dir/restore.unfinished ]] || refuse_without_changes 'A restore did not finish, so the database may be partial.' './shop status'
+    [[ ! -e $data_dir/rollback.unfinished ]] || refuse_without_changes 'A rollback did not finish, so the database state is unknown.' './shop status'
+    if [[ -e $data_dir/update.in-progress ]] || (( update_pending == 1 )); then
+        refuse_without_changes 'An update did not finish.' './shop status'
+    fi
+    (( rollback_active == 0 )) || refuse_without_changes 'The shop runs the version saved by a rollback. Finish with ./shop update first.' './shop status'
+    refuse_branch_mismatch
+    require_network_ready
+    read_database_login || refuse_without_changes 'Could not read the database login from secrets/app.env.' './shop check'
+    check_handover_reset_ready || refuse_without_changes "$handover_reset_problem" './shop status'
+    printf 'Taking a full backup before the reset.\n'
+    take_update_backup
+    archive_path="$backup_destination/$backup_archive"
+    printf 'Backup taken: %s\n' "$archive_path"
+    cat <<'TEXT'
+For handover only. This removes every item, kit, offer, sale, return, held sale,
+receiving, stock movement, expense, customer, supplier, gift card, cash count,
+and audit log entry, and every employee except admin. Sale and receiving numbers
+start again from 1. Settings, taxes, stock locations, dinner tables, expense
+categories, admin and its password, backups, certificates and secrets are kept.
+TEXT
+    read -r -p 'Type RESET SHOP DATA to continue: ' answer \
+        || refuse_without_changes 'No confirmation was given; the shop data was not changed.' './shop handover-reset'
+    [[ $answer == 'RESET SHOP DATA' ]] \
+        || refuse_without_changes 'The confirmation did not match; the shop data was not changed.' './shop handover-reset'
+    select_image_tag
+    handover_app_stopped=1
+    run_compose stop ospos
+    run_compose up -d --pull never mysql
+    if ! check_handover_reset_ready; then
+        run_start
+        refuse_without_changes "$handover_reset_problem" './shop handover-reset'
+    fi
+    write_restore_marker
+    if sql_output=$(with_table_prefix < "$repo_root/scripts/handover-reset.sql" | run_database_sql 2>&1) \
+        && [[ $sql_output == *handover-reset-complete* ]]; then
+        clear_restore_marker
+    else
+        printf '%s\n' "$sql_output" >&2
+        printf 'Error: the reset stopped part way. The shop will not start until the backup taken before the reset is restored.\n' >&2
+        printf 'Recovery command: ./shop restore ARCHIVE=%s\n' "$backup_archive" >&2
+        recovery_advice_printed=1
+        exit 1
+    fi
+    run_start
+    print_handover_counts
+    printf 'Handover reset finished. Sign in as admin. The backup from before the reset is %s.\n' "$archive_path"
+}
 # Schedule daily backups on Windows or print the Linux cron entry.
 run_schedule_backup() {
     if [[ $platform == windows ]] && (( remove_flag == 1 )); then run_launcher schedule-backup --remove
@@ -1937,6 +2057,9 @@ parse_arguments() {
         esac
         shift
     done
+    if [[ $target == handover-reset ]] && (( yes_flag == 1 )); then
+        refuse_without_changes '--yes cannot be used with handover-reset; run it in a terminal and type the confirmation.' './shop handover-reset'
+    fi
 }
 # Set the host paths, acquire the command lock, and dispatch one target.
 main() {
@@ -1978,6 +2101,7 @@ main() {
                 backups) run_backups ;;
                 restore) run_restore ;;
                 schedule-backup) run_schedule_backup ;;
+                handover-reset) run_handover_reset ;;
                 *) fail "Unknown target: $target" ;;
             esac
             ;;

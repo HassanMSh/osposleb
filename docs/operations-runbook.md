@@ -114,9 +114,13 @@ A PC that was signed out goes back to the login page with a message at its next 
 
 Log out at the end of a shift, so nobody is asked at the next login.
 
-An account left open without use for about two hours no longer counts as open.
+A till signs out by itself after 10 minutes without a click, tap, key press or scan. Change the minutes in Settings > General ("Sign out after (minutes) without use"); the limit is the same for every account, admin included. Background saves do not count as use.
 
-After a crash or a power cut the app may ask too; choose Continue.
+Closing OSPOS Till or the browser, or restarting the PC, also signs out. A sale, return or receiving that was not finished stays on that PC. Whoever signs in next there continues it, and it is saved under that person. Logout ends it.
+
+An account signed out this way, or left on a PC that was switched off, no longer counts as open after the same minutes plus one.
+
+After a crash or a power cut within those minutes the app may ask too; choose Continue.
 
 The Sales Dashboard and the printed daily sales show today's cash for each account, for the people who can see the drawer cash.
 

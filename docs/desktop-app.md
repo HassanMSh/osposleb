@@ -51,7 +51,9 @@ Before using the app for sales, check these items on the shop computer:
 - Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0`, also from the number pad, and with Ctrl and the mouse wheel.
 - Right-click the scan box and paste. Select text on the page, right-click it and copy. After each, scan a barcode and check that it adds the item.
 - In the restaurant layout, check that the customer receipt and kitchen ticket print in the right order.
-- Restart the PC, open OSPOS Till, and check that the login remains active and both printers are still selected.
+- Restart the PC, open OSPOS Till, and check that the login page shows and both printers are still selected. Sign in and check that a sale left open before the restart is still there.
+- Close OSPOS Till with a sale open and open it again. The login page shows; after signing in the sale is still there.
+- Set Settings > General > "Sign out after (minutes) without use" to 1. Leave the till alone for a minute: it goes to the login page with "You were signed out after 1 minutes without use." Scan an item about 50 seconds after the last touch and check that the till stays signed in. Set the minutes back to 10.
 - Stop the shop, start OSPOS Till and confirm the waiting page appears. Start the shop and confirm the app opens it by itself.
 - Test both the shop and restaurant layouts. A real-device check is required for each printer and drawer.
 

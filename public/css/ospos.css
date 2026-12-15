@@ -176,3 +176,54 @@ label.required {
 .font-monospace {
     font-family: Menlo, Monaco, Consolas, "Courier New", monospace;
 }
+
+/*
+ * Item names may be Arabic, Latin or both (#356). In the English layout an Arabic name such as
+ * "شوكولا داكنة 70%" was shown with the number moved to the wrong end. "plaintext" gives each
+ * name its own direction from its first letter; the zero-specificity rules keep the column aligned.
+ */
+#register_wrapper.shop-till #register #cart_contents > tr > td:nth-child(3),
+#register_wrapper.till-restaurant #register #cart_contents > tr > td:nth-child(3),
+#receipt_items tr > td:first-child:not([colspan]),
+td.item-name,
+.fixed-table-body td {
+    unicode-bidi: plaintext;
+}
+
+:where(html:not([dir="rtl"])) :where(#receipt_items tr > td:first-child:not([colspan]), td.item-name, .fixed-table-body td) {
+    text-align: left;
+}
+
+:where(html[dir="rtl"]) :where(#receipt_items tr > td:first-child:not([colspan]), td.item-name, .fixed-table-body td) {
+    text-align: right;
+}
+
+/* receipt.css aligns receipt cells to "start", which "plaintext" would resolve per name. */
+html:not([dir="rtl"]) #receipt_items tr > td:first-child:not([colspan]) {
+    text-align: left;
+}
+
+html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
+    text-align: right;
+}
+
+/* #356: home and office labels are larger, bold and in the theme's text colour, so they are easy
+   to read; the icon above stays a link of its own. */
+.module_item {
+    vertical-align: top;
+    margin: 0 0.4em;
+}
+
+.module_item a:last-child {
+    margin-top: 6px;
+    color: var(--ospos-text, #2c3e50);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+/* #356: Save and New in item dialogs no longer touch. */
+.modal-footer .btn + .btn,
+.bootstrap-dialog-footer-buttons .btn + .btn {
+    margin-inline-start: 8px;
+}

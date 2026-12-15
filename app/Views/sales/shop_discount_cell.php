@@ -6,6 +6,7 @@
  * @var int        $tabindex
  * @var bool       $give_discount
  * @var bool       $locked
+ * @var string     $unit_hint
  */
 $discount_type  = (int) ($item['discount_type'] ?? PERCENT);
 $discount       = (string) ($item['discount'] ?? '0');
@@ -14,7 +15,7 @@ $discount_value = $discount_type === FIXED ? format_lbp_input($discount_lbp) : t
 $discount_label = $discount_type === FIXED ? format_lbp($discount_lbp) : to_decimals($discount) . '%';
 ?>
 <?php if (! $give_discount || ! empty($locked)) { ?>
-    <?= view('sales/discount_readonly_cell', ['line' => $line, 'discount_value' => $discount_value, 'discount_type' => $discount_type, 'discount_label' => $discount_label]) ?>
+    <?= view('sales/discount_readonly_cell', ['line' => $line, 'discount_value' => $discount_value, 'discount_type' => $discount_type, 'discount_label' => $discount_label, 'after' => $unit_hint ?? '']) ?>
 <?php return; ?>
 <?php } ?>
 <td>
@@ -34,4 +35,5 @@ $discount_label = $discount_type === FIXED ? format_lbp($discount_lbp) : to_deci
             'form'       => "cart_{$line}",
         ]) ?>
     </div>
+    <?= $unit_hint ?? '' ?>
 </td>

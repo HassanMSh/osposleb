@@ -6,6 +6,7 @@ use App\Libraries\Barcode_lib;
 use App\Libraries\Email_lib;
 use App\Libraries\Item_expiry;
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
@@ -1006,6 +1007,7 @@ class Sales extends Secure_Controller
         }
 
         $item_id_or_number_or_item_kit_or_receipt = $this->request->getPost('item', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $scanned_text                             = mb_substr(trim((string) $this->request->getPost('item')), 0, 60);
         $mode                                     = $this->sale_lib->get_mode();
         $shop_layout                              = Till_layout::get_layout($this->config) !== 'restaurant';
         $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number(trim((string) $item_id_or_number_or_item_kit_or_receipt)) : null;
@@ -1124,6 +1126,9 @@ class Sales extends Secure_Controller
             if ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
                 if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
                     $data['error'] = lang('Items.offer_removed');
+                } elseif ($scanned_text !== '') {
+                    // Name what was scanned and what to do next (#356).
+                    $data['error'] = lang('Sales.item_not_found', [$scanned_text]);
                 } else {
                     $data['error'] = lang('Sales.unable_to_add_item');
                 }
@@ -2786,6 +2791,24 @@ class Sales extends Secure_Controller
         $data                    = [];
         $customer_id             = $this->sale_lib->get_customer();
         $data['suspended_sales'] = $this->sale->get_all_suspended($customer_id);
+
+        // Show the subtotal and the number of pieces, so held sales can be told apart (#356).
+        // A held sale has no tax rows yet (tax is worked out when it is completed), so only
+        // the amount before tax can be shown.
+        $decimals = totals_decimals();
+        $builder  = db_connect()->table('sales_items AS sales_items');
+
+        foreach ($data['suspended_sales'] as &$suspended_sale) {
+            $row = $builder
+                ->select('SUM(sales_items.quantity_purchased) AS quantity, ROUND(SUM(' . Sale_line::sql_total_expression('sales_items', $decimals) . '), ' . $decimals . ') AS subtotal', false)
+                ->where('sale_id', (int) $suspended_sale['sale_id'])
+                ->get()
+                ->getRowArray() ?? [];
+            $suspended_sale['quantity'] = isset($row['quantity']) ? (float) $row['quantity'] : null;
+            $suspended_sale['subtotal'] = $row['subtotal'] ?? null;
+        }
+        unset($suspended_sale);
+
         echo view('sales/suspended', $data);
     }
 

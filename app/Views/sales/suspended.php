@@ -4,8 +4,8 @@
  * @var array $config
  */
 
-use App\Models\Employee;
 use App\Models\Customer;
+use App\Models\Employee;
 
 ?>
 
@@ -19,7 +19,7 @@ use App\Models\Customer;
 
 <table id="suspended_sales_table" class="table table-striped table-hover">
     <thead>
-        <tr style="background-color: #ccc;">
+        <tr>
             <th><?= lang('Sales.suspended_doc_id') ?></th>
             <th><?= lang('Sales.date') ?></th>
             <?php if ($config['dinner_table_enable']) { ?>
@@ -28,6 +28,8 @@ use App\Models\Customer;
             <th><?= lang('Sales.customer') ?></th>
             <th><?= lang('Sales.employee') ?></th>
             <th><?= lang('Sales.comments') ?></th>
+            <th><?= lang('Sales.quantity') ?></th>
+            <th><?= lang('Sales.total') ?></th>
             <th><?= lang('Sales.unsuspend_and_delete') ?></th>
         </tr>
     </thead>
@@ -35,37 +37,39 @@ use App\Models\Customer;
         <?php foreach ($suspended_sales as $suspended_sale) { ?>
             <tr>
                 <td><?= $suspended_sale['doc_id'] ?></td>
-                <td><?= date($config['dateformat'], strtotime($suspended_sale['sale_time'])) ?></td>
+                <td><span dir="ltr"><?= date($config['dateformat'] . ' ' . $config['timeformat'], strtotime($suspended_sale['sale_time'])) ?></span></td>
                 <?php if ($config['dinner_table_enable']) { ?>
                     <td><?= esc($this->Dinner_table->get_name($suspended_sale['dinner_table_id'])) ?></td>
                 <?php } ?>
                 <td>
                     <?php
                     if (isset($suspended_sale['customer_id'])) {
-                        $customer = model(Customer::class);    // TODO: Should we be accessing a model in a view rather than passing this data to the view via the controller?
+                        $customer      = model(Customer::class);    // TODO: Should we be accessing a model in a view rather than passing this data to the view via the controller?
                         $customer_data = $customer->get_info($suspended_sale['customer_id']);
-                        echo esc("$customer_data->first_name $customer_data->last_name");
+                        echo esc("{$customer_data->first_name} {$customer_data->last_name}");
                     } else {
-                    ?>
+                        ?>
                         &nbsp;
                     <?php } ?>
                 </td>
                 <td>
                     <?php
                     if (isset($suspended_sale['employee_id'])) {
-                        $employee = model(Employee::class);
+                        $employee      = model(Employee::class);
                         $employee_data = $employee->get_info($suspended_sale['employee_id']);
-                        echo esc("$employee_data->first_name $employee_data->last_name");
+                        echo esc("{$employee_data->first_name} {$employee_data->last_name}");
                     } else {
-                    ?>
+                        ?>
                         &nbsp;
                     <?php } ?>
                 </td>
                 <td><?= esc($suspended_sale['comment']) ?></td>
+                <td><span dir="ltr"><?= isset($suspended_sale['quantity']) ? to_quantity_decimals($suspended_sale['quantity']) : '' ?></span></td>
+                <td><strong dir="ltr"><?= isset($suspended_sale['amount_due']) ? to_currency($suspended_sale['amount_due']) : '' ?></strong></td>
                 <td>
                     <?= form_open('sales/unsuspend') ?>
                     <?= form_hidden('suspended_sale_id', $suspended_sale['sale_id']) ?>
-                    <input type="submit" name="submit" value="<?= lang('Sales.unsuspend') ?>" id="submit" class="btn btn-primary btn-xs pull-right">
+                    <input type="submit" name="submit" value="<?= lang('Sales.unsuspend') ?>" id="submit" class="btn btn-primary btn-sm pull-right">
                     <?= form_close() ?>
                 </td>
             </tr>

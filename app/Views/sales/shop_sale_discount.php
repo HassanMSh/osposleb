@@ -40,7 +40,7 @@ if ($discount_is_active) {
 <?php if ($give_discount && $allow_edit) { ?>
     <?= form_open("{$controller_name}/setSaleDiscount", ['id' => 'sale_discount_form', 'class' => 'form-inline sale-discount-form']) ?>
         <div class="form-group">
-            <?= form_label(lang('Sales.sale_discount'), 'sale_discount_input', ['class' => 'sr-only']) ?>
+            <?= form_label(lang('Sales.sale_discount'), 'sale_discount_input', ['class' => 'control-label sale-discount-label']) ?>
             <?= form_input([
                 'name'      => 'sale_discount',
                 'id'        => 'sale_discount_input',

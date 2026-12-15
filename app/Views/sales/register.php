@@ -63,7 +63,13 @@ if (isset($success)) {
 }
 ?>
 
-<?= $restaurant_till ? '<div class="restaurant-till-layout">' : '' ?><div id="register_wrapper"<?= $restaurant_till ? ' class="till-restaurant"' . ($click_sound_enabled ? ' data-click-sound="1"' : '') : '' ?>>
+<?php $return_mode = $mode === 'return'; ?>
+<?php if ($return_mode) { ?>
+    <div class="alert alert-warning register-return-notice" role="status">
+        <span class="glyphicon glyphicon-share-alt" aria-hidden="true"></span> <?= lang('Sales.return_mode_notice') ?>
+    </div>
+<?php } ?>
+<?= $restaurant_till ? '<div class="restaurant-till-layout' . ($return_mode ? ' register-return-mode' : '') . '">' : '' ?><div id="register_wrapper" class="<?= trim(($restaurant_till ? 'till-restaurant' : '') . ($return_mode ? ' register-return-mode' : '')) ?>"<?= $restaurant_till && $click_sound_enabled ? ' data-click-sound="1"' : '' ?>>
 
     <!-- Top register controls -->
     <?= form_open("{$controller_name}/changeMode", ['id' => 'mode_form', 'class' => 'form-horizontal panel panel-default']) ?>
@@ -219,7 +225,7 @@ if ($restaurant_till) {
                                     }
                                 ?> <?= implode(' ', [$item['attribute_values'], $item['attribute_dtvalues']]) ?>
                                     <br>
-                                    <?php if ((string) $item['stock_type'] === '0'): echo '[' . to_quantity_decimals($item['in_stock']) . ' in ' . $item['stock_name'] . ']';
+                                    <?php if ((string) $item['stock_type'] === '0'): echo '<span class="cart-stock-hint">[' . esc(lang('Receivings.stock_in_location', [to_quantity_decimals($item['in_stock']), $item['stock_name']])) . ']</span>';
                                     endif; ?>
                                     <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $config['lbp_exchange_rate'] ?? 0]) : '' ?>
                                 </td>
@@ -238,11 +244,6 @@ if ($restaurant_till) {
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                     echo form_input(['type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'form' => "cart_{$line}"]);
                                 }
-                    // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
-                    if ($customer_paid_unit_differs && ! $restaurant_till) {
-                        echo '<div class="small text-muted">' . esc(lang('Sales.customer_paid_unit')) . ': <span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . '</span></div>';
-                        echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['customer_unit_usd']) . '</small>';
-                    }
                     ?>
                             </td>
 
@@ -264,7 +265,13 @@ if ($restaurant_till) {
                             <?php if ($restaurant_till) { ?>
                                 <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id'])]) ?>
                             <?php } else { ?>
-                                <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id'])]) ?>
+                                <?php
+                                // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
+                                $unit_hint = $customer_paid_unit_differs
+                                    ? '<div class="small text-muted cart-unit-hint">' . esc(lang('Sales.customer_paid_unit')) . ': <span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . ' · ' . to_currency($lbp_line['customer_unit_usd']) . '</span></div>'
+                                    : '';
+                                ?>
+                                <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id']), 'unit_hint' => $unit_hint]) ?>
                             <?php } ?>
                             <td>
                                 <?php
@@ -342,7 +349,7 @@ if ($restaurant_till) {
 
 <!-- Overall Sale -->
 
-<div id="overall_sale" class="panel panel-default" data-change-helper-total="<?= esc((string) (float) $total, 'attr') ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
+<div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-total="<?= esc((string) (float) $total, 'attr') ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
     <div class="panel-body">
         <?php if (! $restaurant_till) { ?>
             <?= view('sales/shop_sale_discount', [

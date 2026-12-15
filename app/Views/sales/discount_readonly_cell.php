@@ -3,6 +3,7 @@
 /** @var string $discount_value */
 /** @var int $discount_type */
 /** @var string $discount_label */
+/** @var string|null $after Extra markup shown under the discount, already escaped. */
 ?>
 <td>
     <span dir="ltr"><?= esc($discount_label) ?></span>
@@ -18,4 +19,5 @@
         'value' => (string) $discount_type,
         'form'  => "cart_{$line}",
     ]) ?>
+    <?= $after ?? '' ?>
 </td>

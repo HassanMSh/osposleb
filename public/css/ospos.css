@@ -176,3 +176,32 @@ label.required {
 .font-monospace {
     font-family: Menlo, Monaco, Consolas, "Courier New", monospace;
 }
+
+/*
+ * Item names may be Arabic, Latin or both (#356). In the English layout an Arabic name such as
+ * "شوكولا داكنة 70%" was shown with the number moved to the wrong end. "plaintext" gives each
+ * name its own direction from its first letter; the zero-specificity rules keep the column aligned.
+ */
+#register #cart_contents > tr > td:nth-child(3),
+#receipt_items tr > td:first-child,
+td.item-name,
+.fixed-table-body td {
+    unicode-bidi: plaintext;
+}
+
+:where(html:not([dir="rtl"])) :where(#receipt_items tr > td:first-child, td.item-name, .fixed-table-body td) {
+    text-align: left;
+}
+
+:where(html[dir="rtl"]) :where(#receipt_items tr > td:first-child, td.item-name, .fixed-table-body td) {
+    text-align: right;
+}
+
+/* receipt.css aligns receipt cells to "start", which "plaintext" would resolve per name. */
+html:not([dir="rtl"]) #receipt_items tr > td:first-child {
+    text-align: left;
+}
+
+html[dir="rtl"] #receipt_items tr > td:first-child {
+    text-align: right;
+}

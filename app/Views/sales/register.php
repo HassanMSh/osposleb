@@ -225,7 +225,7 @@ if ($restaurant_till) {
                                     }
                                 ?> <?= implode(' ', [$item['attribute_values'], $item['attribute_dtvalues']]) ?>
                                     <br>
-                                    <?php if ((string) $item['stock_type'] === '0'): echo '<span class="cart-stock-hint">[' . esc(lang('Receivings.stock_in_location', [to_quantity_decimals($item['in_stock']), $item['stock_name']])) . ']</span>';
+                                    <?php if ((string) $item['stock_type'] === '0'): echo '<span class="cart-stock-hint">[' . lang('Receivings.stock_in_location', ['<bdi dir="ltr">' . esc(to_quantity_decimals($item['in_stock'])) . '</bdi>', esc($item['stock_name'])]) . ']</span>';
                                     endif; ?>
                                     <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $config['lbp_exchange_rate'] ?? 0]) : '' ?>
                                 </td>

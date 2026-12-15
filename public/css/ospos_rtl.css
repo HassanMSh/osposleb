@@ -403,3 +403,26 @@
     direction: rtl;
     text-align: right;
 }
+
+/*
+ * #356: list cells take their direction from their first letter (see ospos.css). A cell with no
+ * letters, such as "-$1.39", falls back to left to right here, so the minus sign stays in front
+ * of the number. Arabic text cells still read right to left, and the cells stay right-aligned.
+ */
+[dir="rtl"] .fixed-table-body tbody > tr > td {
+    direction: ltr;
+    text-align: right;
+}
+
+/* #356: in Arabic the dialog's close button sat on top of the title. Keep it at the far end. */
+[dir="rtl"] .bootstrap-dialog-header {
+    display: flex;
+    align-items: center;
+}
+
+[dir="rtl"] .bootstrap-dialog-header .bootstrap-dialog-close-button {
+    order: 2;
+    float: none;
+    margin-inline-start: auto;
+    padding-inline-start: 12px;
+}

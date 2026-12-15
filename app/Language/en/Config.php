@@ -177,6 +177,7 @@ return [
     'is_readable'                               => 'is readable, but the permissions are incorrectly set. Please set it to 640 or 660 and refresh.',
     'is_writable'                               => 'is writable, but the permissions are incorrectly set. Please set it to 750 and refresh.',
     'item_markup'                               => '',
+    'item_form_alt_description'                 => 'Show "Allow alternate description" in the item form',
     'jsprintsetup_required'                     => 'Warning: This functionality will only work if you have the FireFox jsPrintSetup addon installed. Save anyway?',
     'language'                                  => 'Language',
     'last_used_invoice_number'                  => 'Last used Invoice Number',

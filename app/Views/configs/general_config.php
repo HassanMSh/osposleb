@@ -551,6 +551,18 @@ use App\Libraries\Till_layout;
                 </div>
             </div>
 
+            <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.item_form_alt_description'), 'item_form_alt_description', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-1">
+                    <?= form_checkbox([
+                        'name'    => 'item_form_alt_description',
+                        'id'      => 'item_form_alt_description',
+                        'value'   => 1,
+                        'checked' => in_array($config['item_form_alt_description'] ?? '0', [true, 1, '1'], true),
+                    ]) ?>
+                </div>
+            </div>
+
             <?= form_submit([
                 'name'  => 'submit_general',
                 'id'    => 'submit_general',

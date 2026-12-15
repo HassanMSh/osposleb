@@ -44,7 +44,11 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
 <div id="required_fields_message"><?= lang('Common.fields_required_message') ?></div>
 <ul id="error_message_box" class="error_message_box"></ul>
 
-<?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => 'form-horizontal']) ?>
+<?php
+// Unused fields are hidden, not removed, so their saved values are posted back unchanged (#367).
+$item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_form_alt_description'] ?? '0', [true, 1, '1'], true) ? ' item-form-show-alt-description' : '');
+?>
+<?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => $item_form_class]) ?>
     <?= form_hidden('original_cost_price', (string) ($is_new_item ? 0 : $cost_price_lbp)) ?>
     <fieldset id="item_basic_info">
 

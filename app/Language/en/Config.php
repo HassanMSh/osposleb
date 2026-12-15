@@ -88,6 +88,8 @@ return [
     'default_sales_discount'                    => 'Default Sales Discount',
     'default_sales_discount_number'             => 'Default Sales Discount must be a number.',
     'default_sales_discount_required'           => 'Default Sales Discount is a required field.',
+    'max_discount_percent'                      => 'Maximum discount (%)',
+    'max_discount_percent_invalid'              => 'Enter a number from 0 to 100 with up to 2 decimal places.',
     'default_tax_category'                      => 'Default Tax Category',
     'default_tax_code'                          => 'Default Tax Code',
     'default_tax_jurisdiction'                  => 'Default Tax Jurisdiction',

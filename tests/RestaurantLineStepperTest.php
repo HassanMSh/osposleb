@@ -71,6 +71,22 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
         $this->assertStringContainsString('data-step-value="100.00"', $near_full_html);
     }
 
+    public function testConfiguredLimitCapsAndDisablesTheIncreaseStep(): void
+    {
+        $below_limit = $this->renderCell('sales/restaurant_discount_cell', ['discount' => '5', 'discount_type' => PERCENT], '10.00');
+        $this->assertStringContainsString('data-step-value="10.00"', $below_limit);
+
+        $at_limit = $this->renderCell('sales/restaurant_discount_cell', ['discount' => '10', 'discount_type' => PERCENT], '10.00');
+        $this->assertMatchesRegularExpression(
+            '/<button\b(?=[^>]*data-step-target="discount")(?=[^>]*data-step-value="10\.00")(?=[^>]*disabled)[^>]*>\+<\/button>/',
+            $at_limit,
+        );
+
+        $exempt = $this->renderCell('sales/restaurant_discount_cell', ['discount' => '10', 'discount_type' => PERCENT], '10.00', true);
+        $this->assertStringContainsString('data-step-value="15.00"', $exempt);
+        $this->assertDoesNotMatchRegularExpression('/data-step-value="15\.00"[^>]*disabled/', $exempt);
+    }
+
     /**
      * Renders a percent-only discount cell with no switch to an LL amount.
      */
@@ -101,7 +117,7 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
      *
      * @param array<string, mixed> $item
      */
-    private function renderCell(string $view_name, array $item): string
+    private function renderCell(string $view_name, array $item, ?string $discount_limit = null, bool $discount_limit_exempt = false): string
     {
         $settings_cache    = cache();
         $previous_settings = $settings_cache->get('settings');
@@ -114,11 +130,13 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
 
         try {
             return view($view_name, [
-                'config'        => ['till_layout' => 'restaurant', 'lbp_exchange_rate' => 89_500],
-                'item'          => $item,
-                'line'          => 1,
-                'tabindex'      => 1,
-                'give_discount' => true,
+                'config'                => ['till_layout' => 'restaurant', 'lbp_exchange_rate' => 89_500],
+                'item'                  => $item,
+                'line'                  => 1,
+                'tabindex'              => 1,
+                'give_discount'         => true,
+                'discount_limit'        => $discount_limit,
+                'discount_limit_exempt' => $discount_limit_exempt,
             ]);
         } finally {
             if ($previous_settings === false) {

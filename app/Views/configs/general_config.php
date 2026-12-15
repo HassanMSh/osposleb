@@ -87,6 +87,22 @@ use App\Libraries\Till_layout;
             </div>
 
             <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.max_discount_percent'), 'max_discount_percent', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-2">
+                    <?= form_input([
+                        'name'  => 'max_discount_percent',
+                        'id'    => 'max_discount_percent',
+                        'class' => 'form-control input-sm',
+                        'type'  => 'number',
+                        'min'   => 0,
+                        'max'   => 100,
+                        'step'  => '0.01',
+                        'value' => $config['max_discount_percent'] ?? '',
+                    ]) ?>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
                 <?= form_label(lang('Config.till_layout'), 'till_layout', ['class' => 'control-label col-xs-2']) ?>
                 <div class="col-xs-2">
                     <?= form_dropdown(
@@ -605,6 +621,12 @@ use App\Libraries\Till_layout;
                     required: true,
                     remote: "<?= "{$controller_name}/checkNumeric" ?>"
                 },
+                max_discount_percent: {
+                    number: true,
+                    min: 0,
+                    max: 100,
+                    step: 0.01
+                },
                 gcaptcha_site_key: {
                     required: "#gcaptcha_enable:checked"
                 },
@@ -617,6 +639,12 @@ use App\Libraries\Till_layout;
                 default_sales_discount: {
                     required: "<?= lang('Config.default_sales_discount_required') ?>",
                     number: "<?= lang('Config.default_sales_discount_number') ?>"
+                },
+                max_discount_percent: {
+                    number: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    min: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    max: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    step: "<?= lang('Config.max_discount_percent_invalid') ?>"
                 },
                 lines_per_page: {
                     required: "<?= lang('Config.lines_per_page_required') ?>",

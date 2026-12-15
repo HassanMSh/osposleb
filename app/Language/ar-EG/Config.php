@@ -88,6 +88,8 @@ return [
     'default_sales_discount'                    => 'نسبة الخصم الافتراضية',
     'default_sales_discount_number'             => 'نسبة الخصم الافتراضية لابد ان تكون رقم.',
     'default_sales_discount_required'           => 'نسبة الخصم الافتراضية مطلوبة.',
+    'max_discount_percent'                      => 'الحد الأقصى للخصم (%)',
+    'max_discount_percent_invalid'              => 'أدخل رقمًا من 0 إلى 100، وبحد أقصى منزلتين عشريتين.',
     'default_tax_category'                      => 'فئة الضرائب الافتراضية',
     'default_tax_code'                          => 'قانون الضرائب الافتراضي',
     'default_tax_jurisdiction'                  => 'الاختصاص الضريبي الافتراضي',

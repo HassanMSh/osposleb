@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
+use App\Libraries\Discount_limit;
 use App\Libraries\Mailchimp_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Sale_lib;
@@ -375,6 +376,13 @@ class Config extends Secure_Controller
      */
     public function postSaveGeneral(): void
     {
+        $max_discount_percent = $this->request->getPost('max_discount_percent');
+        if (! Discount_limit::is_valid_setting($max_discount_percent)) {
+            echo json_encode(['success' => false, 'message' => lang('Config.max_discount_percent_invalid')]);
+
+            return;
+        }
+
         $idle_sign_out_minutes = Employee::validated_idle_sign_out_minutes($this->request->getPost('idle_sign_out_minutes'));
         if ($idle_sign_out_minutes === null) {
             echo json_encode(['success' => false, 'message' => lang('Config.idle_sign_out_minutes_invalid')]);
@@ -387,6 +395,7 @@ class Config extends Secure_Controller
             'login_form'                        => $this->request->getPost('login_form'),
             'default_sales_discount_type'       => $this->request->getPost('default_sales_discount_type') !== null,
             'default_sales_discount'            => parse_decimals($this->request->getPost('default_sales_discount')),
+            'max_discount_percent'              => Discount_limit::normalize_setting($max_discount_percent),
             'default_receivings_discount_type'  => $this->request->getPost('default_receivings_discount_type') !== null,
             'default_receivings_discount'       => parse_decimals($this->request->getPost('default_receivings_discount')),
             'enforce_privacy'                   => $this->request->getPost('enforce_privacy') !== null,

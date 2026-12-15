@@ -273,24 +273,24 @@ class Sale extends Model
         }
 
         if ($filters['only_cash']) {
-            $builder->like('payment_type', lang('Sales.cash'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.cash');
         }
 
         if ($filters['only_due']) {
-            $builder->like('payment_type', lang('Sales.due'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.due');
         }
 
         if ($filters['only_check']) {
-            $builder->like('payment_type', lang('Sales.check'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.check');
         }
 
         if ($filters['only_creditcard']) {
-            $builder->like('payment_type', lang('Sales.credit'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.credit');
         }
 
         $builder->groupBy('payment_type');
 
-        $payments = $builder->get()->getResultArray();
+        $payments = $this->mergePaymentTypeLanguages($builder->get()->getResultArray());
 
         // Consider Gift Card as only one type of payment and do not show "Gift Card: 1, Gift Card: 2, etc." in the total
         $gift_card_count  = 0;
@@ -925,6 +925,47 @@ class Sale extends Model
 
             return -1;
         }
+    }
+
+    /**
+     * Adds a "contains" filter for a payment type, matching its label in every installed language.
+     */
+    private function likePaymentType(BaseBuilder $builder, string $column, string $line): void
+    {
+        $builder->groupStart();
+
+        foreach (get_translated_payment_labels($line) as $label) {
+            $builder->orLike($column, $label);
+        }
+
+        $builder->groupEnd();
+    }
+
+    /**
+     * Merges payment summary rows whose types are the same payment saved in different languages.
+     *
+     * @param list<array<string, mixed>> $payments Rows with payment_type, count and payment_amount.
+     *
+     * @return list<array<string, mixed>> One row per payment type, labelled in the current language.
+     */
+    private function mergePaymentTypeLanguages(array $payments): array
+    {
+        $merged = [];
+
+        foreach ($payments as $payment) {
+            $type = localize_payment_type((string) $payment['payment_type']);
+
+            if (! isset($merged[$type])) {
+                $merged[$type] = ['payment_type' => $type] + $payment;
+
+                continue;
+            }
+
+            $merged[$type]['count'] += $payment['count'];
+            $merged[$type]['payment_amount'] += $payment['payment_amount'];
+        }
+
+        return array_values($merged);
     }
 
     /**
@@ -1978,21 +2019,21 @@ class Sale extends Model
 
         if ($filters['only_cash']) {
             $builder->groupStart();
-            $builder->like('payments.payment_type', lang('Sales.cash'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.cash');
             $builder->orWhere('payments.payment_type IS NULL');
             $builder->groupEnd();
         }
 
         if ($filters['only_creditcard']) {
-            $builder->like('payments.payment_type', lang('Sales.credit'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.credit');
         }
 
         if ($filters['only_due']) {
-            $builder->like('payments.payment_type', lang('Sales.due'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.due');
         }
 
         if ($filters['only_check']) {
-            $builder->like('payments.payment_type', lang('Sales.check'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.check');
         }
     }
 }

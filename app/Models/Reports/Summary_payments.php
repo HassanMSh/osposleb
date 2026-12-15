@@ -96,7 +96,7 @@ class Summary_payments extends Summary_report
 
         $builder->groupBy('sales_payments.payment_type');
 
-        $payments = $builder->get()->getResultArray();
+        $payments = $this->mergePaymentTypeLanguages($builder->get()->getResultArray());
 
         // Consider Gift Card as only one type of payment and do not show "Gift Card: 1, Gift Card: 2, etc." in the total
         $gift_card_count  = 0;
@@ -125,6 +125,37 @@ class Summary_payments extends Summary_report
         }
 
         return array_merge($sales, $separator, $payments);
+    }
+
+    /**
+     * Merges payment rows whose types are the same payment saved in different languages.
+     *
+     * The till saves the payment type in the cashier's language, so cash appears as Cash and نقدي.
+     *
+     * @param list<array<string, mixed>> $payments Payment rows grouped by the saved payment type.
+     *
+     * @return list<array<string, mixed>> One row per payment type, labelled in the current language.
+     */
+    private function mergePaymentTypeLanguages(array $payments): array
+    {
+        $merged = [];
+
+        foreach ($payments as $payment) {
+            $type = localize_payment_type((string) $payment['trans_type']);
+
+            if (! isset($merged[$type])) {
+                // A sale without payments has no type; keep it as it was.
+                $merged[$type] = ['trans_type' => $payment['trans_type'] === null ? null : $type] + $payment;
+
+                continue;
+            }
+
+            foreach (['trans_sales', 'trans_amount', 'trans_payments', 'trans_refunded'] as $column) {
+                $merged[$type][$column] += $payment[$column];
+            }
+        }
+
+        return array_values($merged);
     }
 
     protected function create_summary_payments_temp_tables(string $where): void

@@ -1,0 +1,158 @@
+<?php
+
+namespace Tests;
+
+use App\Models\Reports\Summary_payments;
+use App\Models\Sale;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\Database;
+use Config\OSPOS;
+use Throwable;
+
+/**
+ * Covers saved sales whose cash was taken in Arabic and in English (#371).
+ *
+ * Sales saved before the fix keep the cashier's word, so the reports must read both words.
+ *
+ * @internal
+ */
+final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
+{
+    private const DAY = '2032-07-01';
+
+    private $database;
+    private array $saleIds = [];
+    private string $savedLocale;
+    private mixed $savedDateFormat = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        helper('locale');
+        $this->savedLocale = service('language')->getLocale();
+
+        try {
+            $this->database = Database::connect('tests');
+            $this->database->initialize();
+            $this->database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->database = null;
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
+        $this->savedDateFormat                                = config(OSPOS::class)->settings['date_or_time_format'] ?? null;
+        config(OSPOS::class)->settings['date_or_time_format'] = '';
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->database !== null) {
+            if ($this->saleIds !== []) {
+                $this->database->table('sales_payments')->whereIn('sale_id', $this->saleIds)->delete();
+                $this->database->table('sales')->whereIn('sale_id', $this->saleIds)->delete();
+            }
+
+            foreach (['sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+                $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
+            }
+
+            config(OSPOS::class)->settings['date_or_time_format'] = $this->savedDateFormat;
+        }
+
+        $this->useLocale($this->savedLocale);
+        $this->saleIds = [];
+        parent::tearDown();
+    }
+
+    /**
+     * Shows one cash row in the Payments report, which the cash-up also reads, for an English and an Arabic viewer.
+     */
+    public function testPaymentsReportCountsBothCashWordsAsOneRow(): void
+    {
+        $this->saveSale('Cash', '10.00', '1.25');
+        $this->saveSale('نقدي', '20.00', '0.50');
+        $this->saveSale('نقدي', '5.00');
+
+        foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cash) {
+            $this->useLocale($locale);
+            $rows = array_values(array_filter(
+                (new Summary_payments())->getData(['start_date' => self::DAY, 'end_date' => self::DAY, 'sale_type' => 'complete', 'location_id' => 'all']),
+                static fn (array $row): bool => $row['trans_group'] === lang('Reports.trans_payments'),
+            ));
+
+            $this->assertSame([$cash], array_column($rows, 'trans_type'), "Payments rows for {$locale}");
+            $this->assertSame(3, (int) $rows[0]['trans_sales']);
+            $this->assertEqualsWithDelta(33.25, (float) $rows[0]['trans_amount'], 0.001);
+            $this->assertEqualsWithDelta(1.75, (float) $rows[0]['trans_refunded'], 0.001);
+        }
+    }
+
+    /**
+     * Shows one cash line in the Daily Sales footer, and the "only cash" filter keeps both words.
+     */
+    public function testDailySalesFooterAndCashFilterIncludeBothWords(): void
+    {
+        $this->saveSale('Cash', '10.00');
+        $this->saveSale('نقدي', '20.00');
+
+        foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cash) {
+            $this->useLocale($locale);
+
+            foreach ([false, true] as $onlyCash) {
+                $rows = (new Sale())->get_payments_summary('', $this->filters($onlyCash));
+
+                $this->assertSame([$cash], array_column($rows, 'payment_type'), "{$locale}, only cash: " . var_export($onlyCash, true));
+                $this->assertSame(2, (int) $rows[0]['count']);
+                $this->assertEqualsWithDelta(30.00, (float) $rows[0]['payment_amount'], 0.001);
+            }
+        }
+    }
+
+    /**
+     * Saves one completed sale with one payment on the test day.
+     */
+    private function saveSale(string $paymentType, string $amount, string $cashRefund = '0.00'): void
+    {
+        $this->database->table('sales')->insert([
+            'sale_time'   => self::DAY . ' 10:00:00',
+            'employee_id' => 1,
+            'comment'     => 'Payment language fixture',
+            'sale_status' => COMPLETED,
+            'sale_type'   => SALE_TYPE_POS,
+        ]);
+        $saleId          = (int) $this->database->insertID();
+        $this->saleIds[] = $saleId;
+
+        $this->database->table('sales_payments')->insert([
+            'sale_id'        => $saleId,
+            'payment_type'   => $paymentType,
+            'payment_amount' => $amount,
+            'cash_refund'    => $cashRefund,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed> Daily Sales filters for the test day.
+     */
+    private function filters(bool $onlyCash): array
+    {
+        return [
+            'sale_type'        => 'all',
+            'location_id'      => 'all',
+            'start_date'       => self::DAY,
+            'end_date'         => self::DAY,
+            'only_cash'        => $onlyCash,
+            'only_due'         => false,
+            'only_check'       => false,
+            'only_creditcard'  => false,
+            'only_invoices'    => false,
+            'is_valid_receipt' => false,
+        ];
+    }
+
+    private function useLocale(string $locale): void
+    {
+        service('request')->setLocale($locale);
+        service('language')->setLocale($locale);
+    }
+}

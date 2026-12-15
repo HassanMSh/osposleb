@@ -304,6 +304,70 @@ function get_translated_payment_labels(string $line): array
 }
 
 /**
+ * Returns the language lines of the fixed payment types that a sale can save.
+ *
+ * Gift card payments are not listed because they are saved with the card number after the label.
+ *
+ * @return list<string>
+ */
+function get_payment_type_lines(): array
+{
+    return [
+        'Sales.cash',
+        'Sales.cash_adjustment',
+        'Sales.cash_deposit',
+        'Sales.credit_deposit',
+        'Sales.due',
+        'Sales.debit',
+        'Sales.credit',
+        'Sales.check',
+        'Sales.rewards',
+    ];
+}
+
+/**
+ * Returns a saved payment type in the current language.
+ *
+ * The till saves the payment type in the cashier's language, so cash taken by an Arabic cashier
+ * is saved as نقدي and cash taken in English as Cash. Reports, filters and the cash-up must treat
+ * both as one type, so any installed language's label for a fixed payment type becomes the current
+ * language's label. Any other value, such as a gift card payment, is returned unchanged.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ */
+function localize_payment_type(string $payment_type): string
+{
+    $trimmed = trim($payment_type);
+
+    foreach (get_payment_type_lines() as $line) {
+        if (in_array($trimmed, get_translated_payment_labels($line), true)) {
+            return lang($line);
+        }
+    }
+
+    return $payment_type;
+}
+
+/**
+ * Checks whether a saved payment type contains the label of a payment type in any installed language.
+ *
+ * This keeps the upstream "contains" match of the payment filters, which compared only the viewer's label.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ * @param string $line         Language line of the payment type, such as 'Sales.cash'.
+ */
+function payment_type_contains(string $payment_type, string $line): bool
+{
+    foreach (get_translated_payment_labels($line) as $label) {
+        if ($label !== '' && mb_stripos($payment_type, $label) !== false) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * Determines if the current currency symbol is on the right side of the amount
  *
  * @return bool true is returned when the symbol should be displayed to the right of the amount. False otherwise.

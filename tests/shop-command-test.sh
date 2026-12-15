@@ -2340,6 +2340,52 @@ test_backups_lists_retention_reasons() {
     (( newest_line < oldest_line ))
 }
 
+# Show the newest saved archive as Last backup, and a skipped or failed latest run on its own line.
+test_status_last_backup_and_last_run() {
+    make_case status-last-backup
+    local log="$data_dir/backups/backup.log"
+    local ok_old='2026-12-15T19:00:01Z result=ok archive=ospos-backup-20261215-210001.tar.gz size=1000 deleted=0 copy=none copy_deleted=0 message=-'
+    local ok_new='2026-12-15T21:00:01Z result=ok archive=ospos-backup-20261215-230001.tar.gz size=1200 deleted=0 copy=none copy_deleted=0 message=-'
+    local skip_hours='2026-12-15T23:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=outside_opening_hours'
+    local skip_lock='2026-12-16T08:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=shop_lock_held'
+    local failed='2026-12-16T09:00:00Z result=failed archive=- size=- deleted=0 copy=- copy_deleted=0 message=docker_not_running'
+    mkdir -p -- "$data_dir/backups"
+    rm -f -- "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Last backup: No backup log.'
+    assert_not_contains "$output_file" 'Last run:'
+
+    printf '%s\n' "$skip_hours" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Last backup: none saved yet'
+    assert_contains "$output_file" "Last run: $skip_hours"
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\n%s\n' "$ok_old" "$ok_new" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_not_contains "$output_file" 'Last run:'
+
+    printf '%s\n%s\n%s\n' "$ok_old" "$ok_new" "$skip_hours" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $skip_hours"
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\r\n%s\r\n' "$ok_new" "$skip_lock" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $skip_lock"
+    assert_not_contains "$output_file" $'\r'
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\r\n%s\r\n\r\n' "$ok_new" "$failed" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $failed"
+    assert_contains "$output_file" 'warning: the last backup run failed'
+}
+
 # Keep Linux status output free of the Windows scheduled-task row.
 test_linux_status_has_no_backup_task_row() {
     make_case linux-status-backup-task
@@ -3524,6 +3570,7 @@ run_all_tests() {
     test_restart_policy_and_docker_autostart_check
     test_status_backup_task
     test_backups_lists_retention_reasons
+    test_status_last_backup_and_last_run
     test_linux_status_has_no_backup_task_row
     test_restore_counts_and_elapsed_time
     test_network_default_and_switch

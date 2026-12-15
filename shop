@@ -1388,6 +1388,24 @@ last_backup_line() {
         printf 'No backup log.\n'
     fi
 }
+# Print the newest saved archive line (kept in the caller's backup_line for the copy check), then the latest run when it was skipped or failed.
+print_backup_status() {
+    local log_file="$backup_destination/backup.log" last_run
+    backup_line='' last_run=''
+    if [[ ! -f $log_file ]]; then
+        printf 'Last backup: No backup log.\n'
+        return 0
+    fi
+    backup_line=$(awk '/ result=ok / { last = $0 } END { sub(/\r$/, "", last); print last }' "$log_file")
+    last_run=$(awk '{ sub(/\r$/, "") } NF { last = $0 } END { print last }' "$log_file")
+    printf 'Last backup: %s\n' "${backup_line:-none saved yet}"
+    if [[ -n $last_run && $last_run != "$backup_line" ]]; then
+        printf 'Last run: %s\n' "$last_run"
+        if [[ $last_run == *' result=failed '* ]]; then
+            printf 'warning: the last backup run failed; see the message in backup.log.\n'
+        fi
+    fi
+}
 # Run the backup launcher, print its last line and copy result, and warn about a failed configured copy.
 run_backup() {
     local line status=0 copy_status=''
@@ -1851,8 +1869,7 @@ run_status() {
     fi
     show_shop_lock
     recovery_advice
-    backup_line=$(last_backup_line)
-    printf 'Last backup: %s\n' "$backup_line"
+    print_backup_status
     print_next_hourly_backup
     if [[ $backup_line == *' result=ok '* && $backup_line =~ (^|[[:space:]])copy=([^[:space:]]+) ]]; then
         copy_status=${BASH_REMATCH[2]}

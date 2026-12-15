@@ -183,6 +183,8 @@ On every platform, `./shop status` shows the next hourly backup time in Beirut. 
 
 Run `./shop backups` and check the last line from `./shop status`.
 
+`./shop status` shows the newest saved archive as "Last backup". When the latest hourly run did not save one, it also shows that run as "Last run": a run skipped outside opening hours (`outside_opening_hours`) or while another shop command held the lock (`shop_lock_held`) is normal; a failed run also prints a warning.
+
 The backup log is in the folder set by `OSPOS_BACKUP_DESTINATION` in `ospos.conf`, normally `<client>/backups/backup.log`.
 
 Check that `backup.log` has successful `result=ok` lines for the hours in which the shop was open.

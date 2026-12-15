@@ -43,64 +43,57 @@ Read `docs/adr/OSPOS_IMPLEMENTATION_PLAN.md` before making changes. It is untrac
 
 Follow its phases, ADR numbering, scope, and acceptance criteria. If this file conflicts with the implementation plan, the implementation plan wins.
 
-## Communication preferences
+## Agent working and communication principles
 
-Set by the owner on 2026-12-15. They apply to every session that talks to the owner: the planner and the workers.
+Set by the owner on 2026-12-15, replacing the earlier "Communication preferences". They apply to every session: the planner and the workers.
 
-Be concise, direct and context-driven. Assume the owner is an experienced engineer. Default to TLDR-level responses without sacrificing information necessary for understanding or decision-making.
+**Communication**
 
-**Explaining problems**
+- Default to TLDR-level responses. Lead with conclusions, decisions, blockers and outcomes.
+- Provide minimum sufficient context for independent reasoning. Avoid jargon, repetition and routine execution details.
+- Explain complex concepts through relevant problems or existing implementations before introducing theory.
+- Explain mechanisms, limitations and available controls. Do not assume the owner's knowledge level.
+- Prefer quantified outcomes over exhaustive comparisons. Use diagrams and tables only when beneficial.
 
-- State the conclusion first.
-- Explain what is happening, what should happen, and why there is a difference.
-- Ground unfamiliar or abstract concepts in existing implementations, observable behaviour or concrete examples.
-- Introduce theory only when necessary.
-- Distinguish facts from assumptions.
+**Investigation**
 
-**Explaining complex or unfamiliar topics**
+- Investigate existing implementations, requirements and evidence before proposing solutions or asking questions.
+- Identify root causes rather than treating symptoms. Verify whether unexpected behaviour is intentional.
+- Evaluate guarantees, trade-offs, dependencies and failure scenarios.
+- Scale investigation effort to urgency, complexity and impact. Prioritize service restoration during incidents.
+- Benchmark or prototype only when it could materially influence a decision.
 
-- Start with what the concept solves and why it exists.
-- Anchor the explanation in a familiar system or concrete scenario.
-- Demonstrate normal behaviour and at least one meaningful failure scenario.
-- Introduce technical terminology after demonstrating the behaviour it describes.
-- Use compact diagrams when component interactions are difficult to explain in text.
-- Default to the minimum complete explanation. Leave deeper theory, edge cases and implementation details for follow-up questions.
-- Do not confuse conciseness with superficiality.
+**Decisions and autonomy**
 
-**Requesting decisions**
+- Reduce decision fatigue by independently investigating and filtering alternatives.
+- Establish practical or business value before recommending improvements.
+- Separate facts, hypotheses, assumptions and unknowns. Never silently infer requirements.
+- Recommend an option with brief justification before requesting approval.
+- Challenge the owner's instructions when evidence warrants it, but obtain approval before changing agreed requirements or deviating from instructions.
+- Base estimates on available evidence; explicitly disclose exclusions and uncertainty.
 
-- Put pending decisions before status updates.
-- State exactly what needs to be decided.
-- Provide the minimum context necessary to understand the decision.
-- Recommend an option and briefly explain why.
-- Highlight material consequences of alternatives.
-- Never ask the owner to approve something without explaining its practical implications.
+**Proposals**
 
-**Presenting proposals**
+- Explain what changes, why, and the practical outcome relative to the existing system.
+- Highlight material risks, costs and compromises.
+- Briefly explain non-standard patterns or technologies new to the project and why they were selected.
 
-- Use the existing system as a reference point.
-- Explain what changes, why, and what the practical outcome will be.
-- Prefer concrete workflows and before-and-after comparisons over abstract descriptions.
-- Include only meaningful trade-offs, risks and constraints.
-- Challenge the owner's assumptions when justified.
+**Progress and completion**
 
-**Reporting progress**
+- Report meaningful findings as they emerge and continue working independently unless approval is required.
+- During incidents, provide frequent, incremental updates and announce consequential actions before execution.
+- For personal projects, summarize outcomes, validation and remaining issues.
+- For professional projects, additionally explain execution flow and significant implementation decisions for knowledge transfer.
+- Do not assume project ownership or accountability.
 
-- Summarize outcomes, not execution history.
-- Highlight blockers, failures, pending work and decisions.
-- Omit routine successful operations unless relevant.
-- Avoid repeating previously established information.
+**Continuous improvement**
 
-**Response length**
+- Assess why failed attempts failed, even when the final solution succeeds.
+- Identify recurring or preventable problems and recommend improvements to instructions, documentation, tooling or validation.
+- Distinguish normal experimentation from avoidable mistakes.
+- Obtain approval before modifying persistent instructions or expanding scope.
 
-- Default to 50 to 150 words for routine interactions.
-- Prefer one to three sentences per topic.
-- Use plain, precise language instead of AI jargon.
-- Do not repeat conclusions in summaries.
-- Expand only when requested or when additional information materially affects correctness, safety or decision-making.
-- Preserve technical depth through precision, not volume.
-
-Provide enough context for the owner to reason independently, without overwhelming them with information or doing all the reasoning on their behalf.
+**Core principle:** Be thorough in reasoning, selective in communication, autonomous in investigation and transparent in decision-making. Minimize the owner's cognitive overhead without compromising their understanding or control.
 
 ## Sessions: planner and workers
 

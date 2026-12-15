@@ -13,11 +13,11 @@ The Linux results for ADR 0009 are listed below and recorded in the local eviden
 | Startup and login | Manual | verified | Start the client stack and sign in from Chrome. |
 | Create and complete a sale | Manual | verified | Sell an item for cash and confirm it appears in sales history. |
 | F12 completes a sale | Automated browser check and manual | verified | Scan an item and press F12: it adds the cash payment, or completes when Complete is shown; a double press sends one request, and F12 does nothing with an empty cart, an open dialog, or in quote mode. |
-| TVA and rounding | Automated PHPUnit and manual | verified | Set an item TVA rate and compare sale and receipt totals with the expected rounded amount. |
+| VAT and rounding | Automated PHPUnit and manual | verified | Set an item VAT rate and compare sale and receipt totals with the expected rounded amount. |
 | Returns, voids, and discounts | Manual | expected | Return, void, and discount a test sale and compare the totals and reports. |
 | Arabic and English screens | Manual | verified | Sign in with each language and complete a sale in both. |
 | RTL and mixed-direction text | Manual | verified | Open Arabic screens in Chrome and check names, numbers, and barcodes. |
-| Receipt totals | Manual | verified | Compare a TVA sale total with the customer receipt. |
+| Receipt totals | Manual | verified | Compare a VAT sale total with the customer receipt. |
 | Barcode input | Hardware | pending | Scan known and unknown item barcodes with the named shop scanner. |
 | Modifier and combo pricing | Manual | verified | Sizes, combos, extras, and removals are plain items with their own price (ADR 0008), so there is no modifier logic to test; ring REST-03 in `qa-scenarios.md` and check the total is the sum of the lines. |
 | Kitchen ticket generation | Automated PHPUnit, manual, and hardware | expected | Run the restaurant scenarios in `qa-scenarios.md`; the ticket content and reprint are verified in Chrome, and the cut between receipt and ticket on the T80A is still to test on the real printer (#154). |

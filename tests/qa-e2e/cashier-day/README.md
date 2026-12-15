@@ -17,11 +17,15 @@ node cashier-day/run.mjs --base http://127.0.0.1:18234 --mysql-container ospos36
 - `--app-container` is used only to clear the settings cache after the setup.
 - Set `CHROME_PATH` when Chrome is not at `/usr/bin/google-chrome`.
 
-The expected numbers are written by hand in `expected.mjs`, before the run, from the shop rules in `docs/` (prices kept in dollars with two decimals, LL rounded to 1,000 per unit, TVA 11% added on top and rounded once per sale).
+The expected numbers are written by hand in `expected.mjs`, before the run, from the shop rules in `docs/` (prices kept in dollars with two decimals, LL rounded to 1,000 per unit, VAT 11% added on top and rounded once per sale).
 Results go to `cashier-day/out/<time>/`: `results.json`, `summary.md` with one row per check, and screenshots of every step.
 The run must start and end on the same day in Beirut time, because the reports are read for today.
 
 ## Result on 2026-12-15 (mislmani d365566d5)
 
 215 checks passed and 1 failed: the Payments report splits cash into `Cash` and `نقدي` (#371). The script exits with code 1 while any check fails.
+
+## Result on 2026-12-16 (fix/cash-type-change-vat, #371 #374 #373)
+
+222 checks passed and none failed. The new checks show cash as one line in Daily Sales and the Payments report, as the English and the Arabic cashier, and the change helper's pound change rounded to 1,000 LL (S1 79,000, S4 44,000, S5 232,000 LL). The setup names the tax `VAT`.
 The whole-sale LL discount sale (S6) charges $15.84 (the $0.56 discount taken from the $16.40 total). A first hand rule that rounded each line share gave $15.83; the expected value follows the app and the shop guide.

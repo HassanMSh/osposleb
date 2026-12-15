@@ -318,7 +318,7 @@ class Sales extends Secure_Controller
 
         foreach ($paymentRows as $row) {
             $storedPaymentType = (string) ($row['payment_type'] ?? '');
-            $paymentType       = trim($storedPaymentType);
+            $paymentType       = trim(localize_payment_type($storedPaymentType));
             if ($paymentType === '') {
                 $paymentType = lang('Sales.cash');
             }
@@ -329,16 +329,16 @@ class Sales extends Secure_Controller
                 'amount' => (string) $row['payment_amount'],
             ];
 
-            if (($filters['only_cash'] ?? false) && ($storedPaymentType === '' || stripos($storedPaymentType, lang('Sales.cash')) === false)) {
+            if (($filters['only_cash'] ?? false) && ($storedPaymentType === '' || ! payment_type_contains($storedPaymentType, 'Sales.cash'))) {
                 continue;
             }
-            if (($filters['only_due'] ?? false) && stripos($storedPaymentType, lang('Sales.due')) === false) {
+            if (($filters['only_due'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.due')) {
                 continue;
             }
-            if (($filters['only_check'] ?? false) && stripos($storedPaymentType, lang('Sales.check')) === false) {
+            if (($filters['only_check'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.check')) {
                 continue;
             }
-            if (($filters['only_creditcard'] ?? false) && stripos($storedPaymentType, lang('Sales.credit')) === false) {
+            if (($filters['only_creditcard'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.credit')) {
                 continue;
             }
 

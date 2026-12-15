@@ -7,6 +7,43 @@ const digits = (text) =>
         .replace(/٬/g, ",")
         .replace(/٫/g, ".");
 
+/** Returns the payment lines under the Daily Sales table, such as "Cash: $36.73". */
+async function dailySalesFooter(page) {
+    return (await page.locator("#payment_summary .summary_row").allInnerTexts()).map(digits);
+}
+
+/** Splits report text into non-empty lines. */
+function tableLines(text) {
+    return text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+
+/**
+ * Checks that cash shows as one line in the viewer's language, whatever language each cashier used (#371).
+ * With a total, the cash line must hold the whole day's cash.
+ */
+async function checkCashLines(ctx, page, where, lines, label, otherLabel, total = null) {
+    const own = lines.filter((line) => line.includes(label) && !/adjust|تعديل/i.test(line));
+    const other = lines.filter((line) => line.includes(otherLabel));
+    ctx.run.check(
+        `${where}: cash is one line labelled ${label}, none labelled ${otherLabel}`,
+        `1 ${label} line, 0 ${otherLabel}`,
+        `${own.length} ${label} line, ${other.length} ${otherLabel} (${lines.join(" | ").slice(0, 200)})`,
+        (e, a) => a.startsWith(e),
+    );
+    if (total !== null) {
+        const amounts = own.length === 1 ? [...own[0].matchAll(/\$\s?(-?[\d,]+\.\d{2})/g)].map((m) => money(m[1])) : [];
+        ctx.run.check(
+            `${where}: the cash line holds the whole day's cash`,
+            total,
+            amounts.find((v) => Math.abs(v - Number(total)) <= 0.011) ?? amounts.join(" / "),
+            (e, a) => Math.abs(Number(e) - Number(a)) <= 0.011,
+        );
+    }
+}
+
 /** Opens a report the way a person does: the report's input page, today's default range, Submit. */
 export async function openReport(ctx, page, slug, { type, supplier } = {}) {
     ctx.current = page;
@@ -65,11 +102,19 @@ export async function reports(ctx) {
         (e, a) => Number(a) >= Number(e),
     );
 
+    await checkCashLines(ctx, en, "Daily Sales (English)", await dailySalesFooter(en), "Cash", "نقدي");
+    ctx.current = ar;
+    await ar.goto(`${ctx.base}/sales/manage`, { waitUntil: "domcontentloaded" });
+    await settle(ar, 1500);
+    await run.screenshot(ar, "daily-sales-ar");
+    await checkCashLines(ctx, ar, "Daily Sales (Arabic)", await dailySalesFooter(ar), "نقدي", "Cash");
+    ctx.current = en;
+
     // Summary Sales (Transactions).
     let r = await openReport(ctx, en, "summary_sales");
     run.note("report", `Summary Sales: ${r.summary.join(" | ")}`);
     run.check("Summary Sales: subtotal", D.subtotal, summaryValue(r.summary, ["Subtotal"]), near(D.usdTolerance));
-    run.check("Summary Sales: TVA", D.tax, summaryValue(r.summary, ["Tax", "TVA"]), near(0));
+    run.check("Summary Sales: VAT", D.tax, summaryValue(r.summary, ["Tax", "VAT"]), near(0));
     run.check("Summary Sales: total", D.total, summaryValue(r.summary, ["Total:", "Total"]), near(D.usdTolerance));
     const llRow = r.summary.find((row) => / LL/.test(row));
     run.check(
@@ -82,7 +127,7 @@ export async function reports(ctx) {
     // Taxes report.
     r = await openReport(ctx, en, "summary_taxes");
     run.note("report", `Taxes: ${r.summary.join(" | ")} || ${r.table.replace(/\s+/g, " ").slice(0, 300)}`);
-    run.check("Taxes report: TVA total", D.tax, summaryValue(r.summary, ["Tax", "TVA"]), near(0));
+    run.check("Taxes report: VAT total", D.tax, summaryValue(r.summary, ["Tax", "VAT"]), near(0));
     run.check("Taxes report: total", D.total, summaryValue(r.summary, ["Total"]), near(D.usdTolerance));
 
     // Payments report: the cash in the drawer.
@@ -95,6 +140,9 @@ export async function reports(ctx) {
         cashMatch ? money(cashMatch[1]) : null,
         near(D.usdTolerance),
     );
+    await checkCashLines(ctx, en, "Payments report (English)", tableLines(r.table), "Cash", "نقدي", D.total);
+    r = await openReport(ctx, ar, "summary_payments");
+    await checkCashLines(ctx, ar, "Payments report (Arabic)", tableLines(r.table), "نقدي", "Cash", D.total);
 
     // Same Summary Sales in Arabic, to check the Arabic screen shows the same numbers.
     r = await openReport(ctx, ar, "summary_sales");

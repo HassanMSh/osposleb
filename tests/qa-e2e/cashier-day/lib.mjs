@@ -119,12 +119,17 @@ export async function signIn(browser, base, username, password, run) {
     await page.goto(`${base}/login`, { waitUntil: "domcontentloaded" });
     await page.fill("input[name=username]", username);
     await page.fill("input[name=password]", password);
-    await Promise.all([
-        page.waitForLoadState("domcontentloaded"),
-        page.click("button[type=submit],input[type=submit]"),
-    ]);
+    // Wait for the page after sign-in to load, or for the "open on another PC" question.
+    // The login page is already loaded when the button is clicked, so waiting for a load state alone returns at once.
     const resume = page.locator("button[name=login_action][value=continue]");
-    if (await resume.count()) await Promise.all([page.waitForLoadState("domcontentloaded"), resume.click()]);
+    const leftLogin = () =>
+        page.waitForURL((url) => !url.pathname.endsWith("/login"), { waitUntil: "load", timeout: 20000 });
+    await page.click("button[type=submit],input[type=submit]");
+    await Promise.race([leftLogin(), resume.waitFor({ timeout: 20000 })]).catch(() => {});
+    if (await resume.count()) {
+        await resume.click();
+        await leftLogin().catch(() => {});
+    }
     if (page.url().includes("/login")) throw new Error(`${username} could not sign in`);
     return page;
 }

@@ -24,6 +24,9 @@ final class LanguageCoverageTest extends CIUnitTestCase
         'Common.php::software_short',
         'Common.php::website',
         'Receivings.php::vat_short',
+        'Receivings.php::vat_total',
+        'Reports.php::vat',
+        'Taxes.php::vat_tax',
     ];
 
     private const LANGUAGE_PATH = APPPATH . 'Language';

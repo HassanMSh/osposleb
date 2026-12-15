@@ -2090,7 +2090,9 @@ class Sale_lib
             $cash_types_only = true;
 
             foreach ($this->sale->get_sale_payments($sale_id)->getResult() as $row) {
-                if ($row->payment_type != lang('Sales.cash') && $row->payment_type != lang('Sales.cash_adjustment')) {
+                $payment_type = localize_payment_type((string) $row->payment_type);
+
+                if ($payment_type != lang('Sales.cash') && $payment_type != lang('Sales.cash_adjustment')) {
                     $cash_types_only = false;
                 }
             }
@@ -2105,9 +2107,9 @@ class Sale_lib
             }
         }
 
-        // Now load payments
+        // Now load payments, in the current language so the cart's cash checks match a sale taken in another language
         foreach ($this->sale->get_sale_payments($sale_id)->getResult() as $row) {
-            $this->add_payment($row->payment_type, $row->payment_amount, $row->cash_adjustment);
+            $this->add_payment(localize_payment_type((string) $row->payment_type), $row->payment_amount, $row->cash_adjustment);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);

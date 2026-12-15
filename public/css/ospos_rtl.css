@@ -426,3 +426,11 @@
     margin-inline-start: auto;
     padding-inline-start: 12px;
 }
+
+/* The same for the amounts on the sale panel, which turn negative in return mode (#356). */
+[dir="rtl"] #overall_sale #sale_totals th:last-child,
+[dir="rtl"] #overall_sale #payment_totals th:last-child,
+[dir="rtl"] #overall_sale #whole_sale_discount_summary th:last-child {
+    direction: ltr;
+    unicode-bidi: plaintext;
+}

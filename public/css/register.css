@@ -348,9 +348,15 @@ input#amount_tendered:disabled {
 /* Return mode (#356): a banner and an orange frame, so a return never looks like a normal sale.
    Both the shop and the restaurant till. Orange reads on all four themes. */
 .register-return-notice {
+    margin-bottom: 8px;
+    padding: 10px 14px;
+    border: 1px solid #e67e22;
+    border-inline-start-width: 6px;
+    border-radius: 4px;
+    background-color: color-mix(in srgb, #e67e22 18%, var(--ospos-surface, #ffffff));
+    color: var(--ospos-text, #2c3e50);
     font-size: 15px;
     font-weight: bold;
-    border-inline-start: 6px solid #e67e22;
 }
 
 #register_wrapper.register-return-mode #register,

@@ -1099,7 +1099,8 @@ final class ItemOfferTest extends CIUnitTestCase
 
         $this->invokeUntilRegisterReload($controller, $reload_exception, 'postAdd');
 
-        $this->assertSame(lang('Sales.unable_to_add_item'), $reload_data['error']);
+        // The message names what was scanned (#356).
+        $this->assertSame(lang('Sales.item_not_found', [$barcode]), $reload_data['error']);
         $this->assertSame([], $sale_lib->get_cart());
     }
 

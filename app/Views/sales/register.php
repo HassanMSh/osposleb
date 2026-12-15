@@ -65,7 +65,7 @@ if (isset($success)) {
 
 <?php $return_mode = $mode === 'return'; ?>
 <?php if ($return_mode) { ?>
-    <div class="alert alert-warning register-return-notice" role="status">
+    <div class="register-return-notice" role="status">
         <span class="glyphicon glyphicon-share-alt" aria-hidden="true"></span> <?= lang('Sales.return_mode_notice') ?>
     </div>
 <?php } ?>

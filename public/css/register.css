@@ -362,3 +362,46 @@ input#amount_tendered:disabled {
 #register_wrapper.register-return-mode #register > thead th {
     background-color: rgba(230, 126, 34, 0.18);
 }
+
+/* Categories window (#356): light tiles with dark text in the default theme (white on grey was
+   about 2.6:1), more tiles per row, and a scroll bar that is always visible so the categories
+   further down are not missed. The other themes keep their own tile colours. */
+html:not([data-ospos-theme]) .quick-category-item.btn-default,
+html[data-ospos-theme="default"] .quick-category-item.btn-default {
+    background-color: #ecf0f1;
+    border: 1px solid #bdc3c7;
+    color: #2c3e50;
+}
+
+html:not([data-ospos-theme]) .quick-category-item.btn-default:hover,
+html:not([data-ospos-theme]) .quick-category-item.btn-default:focus,
+html[data-ospos-theme="default"] .quick-category-item.btn-default:hover,
+html[data-ospos-theme="default"] .quick-category-item.btn-default:focus {
+    background-color: #d5dbdd;
+    color: #2c3e50;
+}
+
+@media (min-width: 992px) {
+    .quick-category-modal .modal-lg {
+        width: 1100px;
+        max-width: calc(100vw - 40px);
+    }
+}
+
+.quick-category-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+.quick-category-modal .modal-body {
+    overflow-y: scroll;
+    scrollbar-gutter: stable;
+}
+
+.quick-category-section h4 {
+    position: sticky;
+    top: -15px;
+    z-index: 1;
+    margin-top: 0;
+    padding-top: 7px;
+    background-color: var(--ospos-surface, #ffffff);
+}

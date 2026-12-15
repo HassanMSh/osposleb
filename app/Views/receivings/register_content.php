@@ -291,6 +291,9 @@ $client_config = [
                                     <div class="receiving-line-status" data-line-status="<?= esc((string) $line) ?>" role="status" aria-live="polite"></div>
                                 </td>
                                 <td class="receiving-actions-cell">
+                                    <?php if ($items_module_allowed && $mode !== 'requisition') { ?>
+                                        <a class="receiving-icon-button modal-dlg receiving-item-edit" href="<?= esc(site_url('items/view/' . $item['item_id'])) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>" data-btn-submit="<?= esc(lang('Common.submit')) ?>" title="<?= esc(lang('Receivings.edit_item')) ?>" aria-label="<?= esc(lang('Receivings.edit_item') . ' - ' . $line_name) ?>"><span class="glyphicon glyphicon-edit" aria-hidden="true"></span></a>
+                                    <?php } ?>
                                     <button type="button" class="receiving-icon-button receiving-line-more-toggle" data-line="<?= esc((string) $line) ?>" aria-expanded="false" aria-controls="line_more_<?= esc((string) $line) ?>" aria-label="<?= esc(lang('Receivings.more_for_item') . ' - ' . $line_name) ?>" title="<?= esc(lang('Receivings.more_for_item')) ?>"><span class="glyphicon glyphicon-option-horizontal" aria-hidden="true"></span></button>
                                     <a class="receiving-icon-button receiving-delete" href="<?= esc(site_url($controller_name . '/deleteItem/' . $line)) ?>" data-line="<?= esc((string) $line) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>" aria-label="<?= esc(lang('Receivings.delete_item') . ' - ' . $line_name) ?>" title="<?= esc(lang('Receivings.delete_item')) ?>"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></a>
                                 </td>
@@ -331,7 +334,7 @@ $client_config = [
                                                 <?= form_input(['type' => 'hidden', 'name' => 'discount_type', 'value' => (string) $item['discount_type'], 'form' => 'cart_' . $line]) ?>
                                             </div>
                                         <?php } ?>
-                                        <div class="receiving-field receiving-description-field">
+                                        <div class="receiving-field receiving-description-field<?= $item['allow_alt_description'] != 1 && (string) $item['description'] === '' ? ' receiving-description-empty' : '' ?>">
                                             <label for="description_<?= esc((string) $line) ?>"><?= lang('Sales.description_abbrv') ?></label>
                                             <?php if ($item['allow_alt_description'] == 1) { ?>
                                                 <?= form_input([
@@ -346,9 +349,6 @@ $client_config = [
                                             <?= form_input(['type' => 'hidden', 'name' => 'serialnumber', 'value' => $item['serialnumber'], 'form' => 'cart_' . $line]) ?>
                                             <?= form_input(['type' => 'hidden', 'name' => 'currency', 'value' => $currency, 'form' => 'cart_' . $line]) ?>
                                         </div>
-                                        <?php if ($items_module_allowed && $mode !== 'requisition') { ?>
-                                            <a class="btn btn-default btn-sm modal-dlg receiving-item-edit" href="<?= esc(site_url('items/view/' . $item['item_id'])) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>" data-btn-submit="<?= esc(lang('Common.submit')) ?>" title="<?= esc(lang('Receivings.edit_item')) ?>" aria-label="<?= esc(lang('Receivings.edit_item') . ' - ' . $line_name) ?>"><span class="glyphicon glyphicon-edit" aria-hidden="true"></span> <?= lang('Receivings.edit_item') ?></a>
-                                        <?php } ?>
                                         <div class="receiving-line-save-status" data-save-status="<?= esc((string) $line) ?>" role="status" aria-live="polite"></div>
                                     </div>
                                 </td>

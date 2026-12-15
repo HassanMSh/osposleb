@@ -617,3 +617,67 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
         min-width: 760px;
     }
 }
+
+/* #356: the item edit button sits beside the delete button, the empty description label is not
+   shown, the grey second amounts are smaller and firmer, and on 1024-pixel screens the side
+   panel and columns narrow so the total and the line buttons stay in view. */
+.receivings-page .receiving-description-empty {
+    display: none;
+}
+
+.receivings-page .receiving-actions-cell {
+    min-width: 112px;
+}
+
+.receivings-page .receiving-secondary,
+.receivings-page .receiving-vat-line {
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+    .receivings-page {
+        grid-template-columns: minmax(0, 1fr) 250px;
+    }
+
+    .receivings-page #register {
+        min-width: 600px;
+    }
+
+    .receivings-page #register th,
+    .receivings-page #register td {
+        padding-inline: 4px;
+    }
+
+    .receivings-page #register .receiving-item-cell {
+        min-width: 140px;
+    }
+
+    .receivings-page .receiving-qty-cell,
+    .receivings-page .receiving-free-cell {
+        min-width: 0;
+    }
+
+    .receivings-page .receiving-cost-cell {
+        min-width: 90px;
+    }
+
+    .receivings-page #register .receiving-number-input {
+        width: 72px;
+    }
+
+    .receivings-page .receiving-total-heading,
+    .receivings-page .receiving-total-cell {
+        min-width: 96px;
+    }
+
+    .receivings-page .receiving-actions-cell {
+        min-width: 104px;
+    }
+}
+
+.receivings-page a.receiving-icon-button.receiving-item-edit:not(:hover):not(:focus) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--receiving-text);
+}

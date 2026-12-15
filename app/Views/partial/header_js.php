@@ -50,6 +50,7 @@
 
         if (!loginRedirectStarted) {
             loginRedirectStarted = true;
+            window.loginRedirectStarted = true;
             window.location.assign('<?= site_url('login') ?>');
         }
 

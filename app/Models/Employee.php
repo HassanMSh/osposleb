@@ -13,7 +13,15 @@ use Config\ShopLockdown;
  */
 class Employee extends Person
 {
-    public const SESSION_TOKEN_KEY = 'active_login_token';
+    public const SESSION_TOKEN_KEY  = 'active_login_token';
+    public const LOGIN_SESSION_KEYS = [
+        'person_id',
+        self::SESSION_TOKEN_KEY,
+        'last_use',
+        'login_cookie',
+        'pending_login',
+        'sales_employee',
+    ];
 
     public Session $session;
     private ?string $save_failure_reason = null;
@@ -787,6 +795,16 @@ class Employee extends Person
      */
     public function clear_active_login(): void
     {
+        $this->release_active_login();
+        $this->expire_login_cookie();
+        $this->session->destroy();
+    }
+
+    /**
+     * Releases this session's active login token without destroying its open work.
+     */
+    public function release_active_login(): void
+    {
         $person_id = (int) $this->session->get('person_id');
         $token     = $this->session->get(self::SESSION_TOKEN_KEY);
 
@@ -801,8 +819,6 @@ class Employee extends Person
                     ->update(['active_login' => null]);
             }
         }
-
-        $this->session->destroy();
     }
 
     /**
@@ -836,12 +852,7 @@ class Employee extends Person
             return false;
         }
 
-        $lifetime = config('Session')->expiration;
-        if ($lifetime === 0) {
-            $lifetime = 7200;
-        }
-
-        return time() - $parts['last_seen'] <= $lifetime + 60;
+        return time() - $parts['last_seen'] <= self::idle_sign_out_minutes() * 60 + 60;
     }
 
     /**
@@ -867,17 +878,58 @@ class Employee extends Person
             array_keys($this->session->get()),
             array_keys($this->session->getFlashdata()),
             array_keys($this->session->getTempdata()),
-            ['__ci_vars'],
         ));
+        $keys = array_values(array_filter($keys, static fn ($key): bool => in_array($key, self::LOGIN_SESSION_KEYS, true) || str_starts_with((string) $key, 'signed_out_')));
         if ($keys !== []) {
             $this->session->remove($keys);
         }
 
         $this->session->regenerate(true);
+        $login_cookie = bin2hex(random_bytes(32));
         $this->session->set([
             'person_id'             => $person_id,
             self::SESSION_TOKEN_KEY => $token,
+            'last_use'              => time(),
+            'login_cookie'          => $login_cookie,
         ]);
+        $cookie = config('Cookie');
+        service('response')->setCookie('ospos_login', $login_cookie, 0, $cookie->domain, $cookie->path, '', $cookie->secure, true, 'Lax');
+    }
+
+    /**
+     * Returns the validated shared idle sign-out limit in minutes.
+     */
+    public static function idle_sign_out_minutes(): int
+    {
+        $settings = config(\Config\OSPOS::class)->settings;
+        $minutes  = self::validated_idle_sign_out_minutes($settings['idle_sign_out_minutes'] ?? null);
+
+        return $minutes ?? 10;
+    }
+
+    /**
+     * Accepts only whole minute values within the supported setting range.
+     *
+     * @param mixed $value
+     */
+    public static function validated_idle_sign_out_minutes($value): ?int
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            return null;
+        }
+
+        $minutes = filter_var((string) $value, FILTER_VALIDATE_INT);
+
+        return $minutes !== false && $minutes >= 1 && $minutes <= 480 ? $minutes : null;
+    }
+
+    /**
+     * Expires the browser-session cookie used to validate the active login.
+     */
+    public function expire_login_cookie(): void
+    {
+        $cookie = config('Cookie');
+        service('response')->deleteCookie('ospos_login', $cookie->domain, $cookie->path);
     }
 
     /**

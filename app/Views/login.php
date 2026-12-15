@@ -7,6 +7,7 @@
  * @var array       $config
  * @var array|null  $pending_login
  * @var bool        $signed_out
+ * @var int|null    $signed_out_idle
  * @var string|null $login_error
  * @var $validation
  */
@@ -54,6 +55,11 @@
                 <?php if ($signed_out): ?>
                     <div class="alert bg-warning-subtle text-warning-emphasis border border-warning-subtle mt-3" role="status">
                         <?= lang('Login.signed_out_elsewhere') ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($signed_out_idle !== null): ?>
+                    <div class="alert bg-warning-subtle text-warning-emphasis border border-warning-subtle mt-3" role="status">
+                        <?= lang('Login.signed_out_idle', [$signed_out_idle]) ?>
                     </div>
                 <?php endif; ?>
                 <?php if ($login_error !== null): ?>
@@ -150,6 +156,14 @@
             <?= view('partial/support_line') ?>
         </div>
     </footer>
+    <script>
+        // Tells the other OSPOS windows of this browser that the login ended, so they leave their pages too.
+        try {
+            window.localStorage.setItem('ospos_signed_out', String(Date.now()));
+        } catch (error) {
+            // Storage can be disabled; the other windows then reach this page at their next action.
+        }
+    </script>
 </body>
 
 </html>

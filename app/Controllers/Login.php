@@ -40,8 +40,10 @@ class Login extends BaseController
                 'validation'       => $validation,
                 'pending_login'    => $this->valid_pending_login(),
                 'signed_out'       => session()->get('signed_out_elsewhere') === true,
+                'signed_out_idle'  => session()->get('signed_out_idle'),
                 'login_error'      => null,
             ];
+            session()->remove('signed_out_idle');
 
             if ($this->request->getMethod() !== 'POST') {
                 return view('login', $data);
@@ -61,7 +63,7 @@ class Login extends BaseController
                 $data['pending_login'] = null;
 
                 if ($pending !== null && $this->employee->take_over_login((int) $pending['person_id'])) {
-                    return redirect()->to('home');
+                    return $this->redirect_after_login();
                 }
 
                 return view('login', $data);
@@ -102,7 +104,7 @@ class Login extends BaseController
 
             $result = $this->employee->open_login($person_id);
             if ($result === 'opened') {
-                return redirect()->to('home');
+                return $this->redirect_after_login();
             }
 
             if ($result === 'takeover') {
@@ -121,6 +123,26 @@ class Login extends BaseController
         }
 
         return redirect()->to('home');
+    }
+
+    /**
+     * Adds the browser-session login cookie to the redirect that starts the authenticated session.
+     */
+    private function redirect_after_login(): RedirectResponse
+    {
+        $cookie = config('Cookie');
+
+        return redirect()->to('home')->setCookie(
+            'ospos_login',
+            (string) session()->get('login_cookie'),
+            0,
+            $cookie->domain,
+            $cookie->path,
+            '',
+            $cookie->secure,
+            true,
+            'Lax',
+        );
     }
 
     /**

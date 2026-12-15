@@ -318,6 +318,8 @@ return [
     'tax_included'                              => 'Tax Included',
     'theme'                                     => 'Theme',
     'theme_preview'                             => 'Preview Theme:',
+    'idle_sign_out_minutes'                     => 'Sign out after (minutes) without use',
+    'idle_sign_out_minutes_invalid'             => 'Sign out time must be a whole number from 1 to 480 minutes.',
     'till_layout'                               => 'Till layout',
     'till_layout_restaurant'                    => 'Restaurant',
     'till_layout_shop'                          => 'Shop',

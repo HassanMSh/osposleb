@@ -15,6 +15,7 @@ return [
     'password'                      => 'Password',
     'required_username'             => 'The username field is required.',
     'signed_out_elsewhere'          => 'You were signed out because this account was opened on another PC.',
+    'signed_out_idle'               => 'You were signed out after {0} minutes without use.',
     'username'                      => 'Username',
     'welcome'                       => 'Welcome to {0}!',
 ];

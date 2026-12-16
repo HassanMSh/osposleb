@@ -463,9 +463,17 @@ jobs:
   # "Merge pull request #99 from HassanMSh/docs/agents-phase4-status".
   # Publishes run one at a time.
   # The pushed branch supplies both image tags; its newest published commit moves its branch tag.
+  # The status is tested by hand: the default success() would also see the
+  # image job, which never runs on a push, as skipped behind Checks passed
+  # and skip publishing every time (actions/runner#491).
   publish:
     name: Publish shop image
     if: >-
+      !cancelled() &&
+      needs.checks-passed.result == 'success' &&
+      needs.syntax.result == 'success' &&
+      needs.coding-standards.result == 'success' &&
+      needs.tests.result == 'success' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/mislmani') &&
       !contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)) &&

@@ -97,6 +97,30 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     }
 
     /**
+     * Shows VAT handling as one dropdown with the three saved values, the default selected (#365).
+     */
+    public function testItemFormShowsVatHandlingAsOneDropdown(): void
+    {
+        $this->injectSettings();
+        $controller = $this->makeItemsController();
+
+        ob_start();
+
+        try {
+            $controller->getView(NEW_ENTRY);
+            $item_form = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertMatchesRegularExpression('/<select name="tax_mode"[^>]*id="tax_mode"/', $item_form);
+        $this->assertMatchesRegularExpression('/<option value="inherit" selected="selected">[^<]*TVA 11%/', $item_form);
+        $this->assertStringContainsString('<option value="own">' . lang('Items.tax_mode_own') . '</option>', $item_form);
+        $this->assertStringContainsString('<option value="none">' . lang('Items.tax_mode_none') . '</option>', $item_form);
+        $this->assertStringNotContainsString('type="radio" name="tax_mode"', $item_form);
+    }
+
+    /**
      * Builds an item controller with the minimum collaborators needed by getView().
      *
      * @param string $globalRate Global TVA rate shown by the inherit option.

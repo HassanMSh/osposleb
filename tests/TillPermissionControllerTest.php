@@ -674,7 +674,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $cart             = [1 => ['item_id' => 7, 'quantity' => '-1', 'discounted_total' => '-5']];
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'convert_fixed_discounts_for_resume', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
             ->getMock();
         $sale_library->expects($this->exactly(2))->method('clear_all');
         $sale_library->expects($this->once())->method('copy_entire_sale')->with(12);
@@ -703,7 +703,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $cart             = [1 => ['item_id' => 7, 'quantity' => '-1', 'return_sale_id' => 9, 'return_line' => 1]];
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'reset_cash_rounding'])
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'convert_fixed_discounts_for_resume', 'get_cart', 'get_sale_type', 'set_mode', 'reset_cash_rounding'])
             ->getMock();
         $sale_library->expects($this->once())->method('clear_all');
         $sale_library->expects($this->once())->method('copy_entire_sale')->with(12);

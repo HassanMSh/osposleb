@@ -2872,9 +2872,7 @@ class Sales extends Secure_Controller
                 return;
             }
             $this->sale_lib->copy_entire_sale($sale_id);
-            if ($this->sale_lib->get_sale_type() !== SALE_TYPE_RETURN) {
-                $this->sale_lib->convert_fixed_discounts_for_resume();
-            }
+            $this->sale_lib->convert_fixed_discounts_for_resume();
         }
 
         $cart = $this->sale_lib->get_cart();

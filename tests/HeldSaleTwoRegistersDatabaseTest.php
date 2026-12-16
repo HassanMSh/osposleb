@@ -481,6 +481,37 @@ final class HeldSaleTwoRegistersDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * A resumed held return converts its unlinked fixed lines but keeps lines linked to a receipt.
+     */
+    public function testResumedHeldReturnConvertsOnlyUnlinkedFixedLines(): void
+    {
+        $previous_bcscale = bcscale();
+        bcscale(8);
+        $sale_library = new Sale_lib();
+
+        try {
+            $sale_library->set_sale_type(SALE_TYPE_RETURN);
+            $sale_library->set_cart([
+                1 => ['item_id' => 1, 'line' => 1, 'quantity' => '-2', 'price' => '5.00', 'discount' => '1.00', 'discount_type' => FIXED, 'sale_discount_share' => '0.00'],
+                2 => ['item_id' => 2, 'line' => 2, 'quantity' => '-1', 'price' => '4.00', 'discount' => '1.00', 'discount_type' => FIXED, 'sale_discount_share' => '0.00', 'return_sale_id' => 7, 'return_line' => 1],
+            ]);
+
+            $sale_library->convert_fixed_discounts_for_resume();
+
+            $cart = $sale_library->get_cart();
+            $this->assertSame('20.00', $cart[1]['discount']);
+            $this->assertSame(PERCENT, (int) $cart[1]['discount_type']);
+            $this->assertSame('-8.00000000', $cart[1]['discounted_total']);
+            $this->assertSame('1.00', $cart[2]['discount']);
+            $this->assertSame(FIXED, (int) $cart[2]['discount_type']);
+            $this->assertNull($sale_library->get_sale_discount());
+        } finally {
+            $sale_library->clear_all();
+            bcscale($previous_bcscale);
+        }
+    }
+
+    /**
      * Refuses stale controller finishes before recording payment or rendering a quote number.
      */
     public function testControllerRefusedFinishKeepsCartAndUsesNoQuoteNumber(): void

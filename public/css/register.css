@@ -269,7 +269,7 @@ input#amount_tendered:disabled {
     text-align: start;
 }
 
-#register_wrapper.shop-till ~ #overall_sale .sale-discount-form #sale_discount_input {
+#register_wrapper.shop-till ~ #overall_sale .sale-discount-form .sale-discount-percent {
     flex: 1 1 6em;
     width: auto;
 }

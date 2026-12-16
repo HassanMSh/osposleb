@@ -2126,13 +2126,10 @@ class Sale_lib
      * Changes legacy fixed discounts to percentages only after a held sale or quote is loaded for continuing.
      *
      * This is intentionally separate from copy_entire_sale(), which also loads saved sales for receipts and reports.
+     * Lines linked to a receipt keep their saved discount, so a return refunds what was paid.
      */
     public function convert_fixed_discounts_for_resume(): void
     {
-        if ($this->get_sale_type() === SALE_TYPE_RETURN) {
-            return;
-        }
-
         $sale_discount_value   = $this->get_sale_discount();
         $sale_discount_type    = $this->get_sale_discount_type();
         $convert_sale_discount = $sale_discount_value !== null && $sale_discount_type === FIXED;

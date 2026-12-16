@@ -29,6 +29,7 @@ $discount_label = $discount_type === FIXED ? format_lbp($discount_lbp) : to_deci
             'onClick'   => 'this.select();',
             'form'      => "cart_{$line}",
         ]) ?>
+        <span class="input-group-addon">%</span>
         <?= form_input([
             'type'  => 'hidden',
             'name'  => 'discount_type',

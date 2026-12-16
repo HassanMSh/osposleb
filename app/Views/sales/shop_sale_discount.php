@@ -45,17 +45,20 @@ if ($discount_is_active) {
     <?= form_open("{$controller_name}/setSaleDiscount", ['id' => 'sale_discount_form', 'class' => 'form-inline sale-discount-form']) ?>
         <div class="form-group">
             <?= form_label(lang('Sales.sale_discount'), 'sale_discount_input', ['class' => 'control-label sale-discount-label']) ?>
-            <?= form_input([
-                'name'                           => 'sale_discount',
-                'id'                             => 'sale_discount_input',
-                'class'                          => 'form-control input-sm',
-                'type'                           => 'number',
-                'min'                            => '0',
-                'step'                           => 'any',
-                'inputmode'                      => 'decimal',
-                'value'                          => $discount_is_active ? to_decimals($sale_discount_value) : '',
-                'data-whole-sale-discount-field' => '1',
-            ]) ?>
+            <div class="input-group input-group-sm sale-discount-percent" dir="ltr">
+                <?= form_input([
+                    'name'                           => 'sale_discount',
+                    'id'                             => 'sale_discount_input',
+                    'class'                          => 'form-control input-sm',
+                    'type'                           => 'number',
+                    'min'                            => '0',
+                    'step'                           => 'any',
+                    'inputmode'                      => 'decimal',
+                    'value'                          => $discount_is_active ? to_decimals($sale_discount_value) : '',
+                    'data-whole-sale-discount-field' => '1',
+                ]) ?>
+                <span class="input-group-addon">%</span>
+            </div>
             <?php if ($discount_limit !== null && ! $discount_limit_exempt) { ?>
                 <small class="text-muted"><?= lang('Sales.max_discount_short', [App\Libraries\Discount_limit::format($discount_limit)]) ?></small>
             <?php } ?>

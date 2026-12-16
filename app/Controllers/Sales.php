@@ -81,51 +81,66 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Load the sale edit modal. Used in app/Views/sales/register.php.
+     * Loads the Daily Sales list. Used in app/Views/sales/register.php.
+     * Needs Sales Reports (`reports_sales`); without it the employee is sent to the "no access" page.
      *
      * @noinspection PhpUnused
      */
-    public function getManage(): void
+    public function getManage(): ?ResponseInterface
     {
-        $person_id = $this->session->get('person_id');
-
-        if (! $this->employee->has_grant('reports_sales', $person_id)) {
-            redirect('no_access/sales/reports_sales');
-        } else {
-            $data['table_headers'] = get_sales_manage_table_headers();
-
-            $data['filters'] = [
-                'only_cash'         => lang('Sales.cash_filter'),
-                'only_due'          => lang('Sales.due_filter'),
-                'only_check'        => lang('Sales.check_filter'),
-                'only_creditcard'   => lang('Sales.credit_filter'),
-                'only_invoices'     => lang('Sales.invoice_filter'),
-                'selected_customer' => lang('Sales.selected_customer'),
-            ];
-
-            if ($this->sale_lib->get_customer() != -1) {
-                $selected_filters          = ['selected_customer'];
-                $data['customer_selected'] = true;
-            } else {
-                $data['customer_selected'] = false;
-                $selected_filters          = [];
-            }
-            $data['selected_filters'] = $selected_filters;
-
-            echo view('sales/manage', $data);
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
         }
+
+        $data['table_headers'] = get_sales_manage_table_headers();
+
+        $data['filters'] = [
+            'only_cash'         => lang('Sales.cash_filter'),
+            'only_due'          => lang('Sales.due_filter'),
+            'only_check'        => lang('Sales.check_filter'),
+            'only_creditcard'   => lang('Sales.credit_filter'),
+            'only_invoices'     => lang('Sales.invoice_filter'),
+            'selected_customer' => lang('Sales.selected_customer'),
+        ];
+
+        if ($this->sale_lib->get_customer() != -1) {
+            $selected_filters          = ['selected_customer'];
+            $data['customer_selected'] = true;
+        } else {
+            $data['customer_selected'] = false;
+            $selected_filters          = [];
+        }
+        $data['selected_filters'] = $selected_filters;
+
+        echo view('sales/manage', $data);
+
+        return null;
     }
 
+    /**
+     * Returns one Daily Sales row. Needs Sales Reports (`reports_sales`).
+     */
     public function getRow(int $row_id): void
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return;
+        }
+
         $sale_info = $this->sale->get_info($row_id)->getRow();
         $data_row  = get_sale_data_row($sale_info);
 
         echo json_encode($data_row);
     }
 
+    /**
+     * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
+     */
     public function getSearch(): void
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return;
+        }
+
         $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
         $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
         $query           = $this->getSalesSearchParameters();
@@ -1767,11 +1782,16 @@ class Sales extends Secure_Controller
     /**
      * Emails a sales document PDF to a customer, using day-first dates for receipt output.
      * The document number is HTML-escaped before it goes into the HTML email message, because it is stored as typed.
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendPdf(int $sale_id, string $type = 'invoice'): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, $type === 'receipt');
 
         $result  = false;
@@ -1812,11 +1832,16 @@ class Sales extends Secure_Controller
 
     /**
      * Emails sales receipt to customer. Used in app/Views/sales/receipt.php
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendReceipt(int $sale_id): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, true);
 
         $result  = false;
@@ -2169,28 +2194,50 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Load the sales receipt for a sale. Used in app/Views/sales/form.php
+     * Loads the receipt of a saved sale, from Daily Sales or the sale edit form.
+     * Needs Sales Reports (`reports_sales`), so a till-only cashier cannot reprint old receipts (#387).
+     * The receipt shown right after a sale is rendered by postComplete() and is not affected.
      *
      * @noinspection PhpUnused
      */
-    public function getReceipt(int $sale_id): void
+    public function getReceipt(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
+        }
+
         $data = $this->_load_sale_data($sale_id, true);
         echo view('sales/receipt', $data);
+
+        return null;
     }
 
-    public function getInvoice(int $sale_id): void
+    /**
+     * Loads the invoice of a saved sale from Daily Sales. Needs Sales Reports (`reports_sales`).
+     */
+    public function getInvoice(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
+        }
+
         $data = $this->_load_sale_data($sale_id);
 
         echo view('sales/' . $data['invoice_view'], $data);
+
+        return null;
     }
 
     /**
      * Loads an existing sale edit form with cash-only payment choices.
+     * Changing a completed sale needs `sales_delete`, the same grant as deleting it (#387).
      */
-    public function getEdit(int $sale_id): void
+    public function getEdit(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('sales_delete')) !== null) {
+            return $refusal;
+        }
+
         $data = [];
 
         $sale_info                      = $this->sale->get_info($sale_id)->getRowArray();
@@ -2232,6 +2279,8 @@ class Sales extends Secure_Controller
         $data['new_payment_options'] = $payment_options;
 
         echo view('sales/form', $data);
+
+        return null;
     }
 
     /**
@@ -2289,12 +2338,17 @@ class Sales extends Secure_Controller
      * Saves an existing sale edit and accepts only cash payment changes.
      * It updates the sales table and payment rows after validating all posted payment types.
      * The invoice number is stored as typed, so views escape it only once.
+     * Needs `sales_delete`, the same grant as deleting a sale (#387).
      *
      * @throws PageNotFoundException When a non-cash payment type is posted.
      * @throws ReflectionException
      */
     public function postSave(int $sale_id = NEW_ENTRY): void
     {
+        if ($this->refuseJsonUnlessGranted('sales_delete')) {
+            return;
+        }
+
         $newdate        = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $employee_id    = $this->employee->get_logged_in_employee_info()->person_id;
         $inventory      = model(Inventory::class);
@@ -2517,6 +2571,67 @@ class Sales extends Secure_Controller
     private function hasSalesPermission(string $permission_id): bool
     {
         return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Returns a redirect to the "no access" page when the employee lacks the grant, or null when they hold it.
+     */
+    private function noAccessUnlessGranted(string $permission_id): ?ResponseInterface
+    {
+        if ($this->hasSalesPermission($permission_id)) {
+            return null;
+        }
+
+        return redirect()->to(site_url("no_access/sales/{$permission_id}"));
+    }
+
+    /**
+     * Echoes a JSON refusal with status 403 and returns true when the employee lacks the grant.
+     */
+    private function refuseJsonUnlessGranted(string $permission_id): bool
+    {
+        if ($this->hasSalesPermission($permission_id)) {
+            return false;
+        }
+
+        $this->response->setStatusCode(403);
+        echo json_encode(['success' => false, 'message' => lang('Sales.not_authorized')]);
+
+        return true;
+    }
+
+    /**
+     * Returns the cart key of a temporary item in the current cart, or null.
+     * The till lets an employee with the Items grant change only these lines (#388).
+     */
+    private function temporaryCartLineKey(int $item_id): int|string|null
+    {
+        foreach ($this->sale_lib->get_cart() as $key => $line) {
+            if ((int) ($line['item_id'] ?? 0) === $item_id && (int) ($line['item_type'] ?? 0) === ITEM_TEMP) {
+                return $key;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Echoes a JSON refusal and returns true unless the employee has the Items grant and the item is a temporary item in the cart.
+     */
+    private function refuseItemChangeFromTill(int $item_id): bool
+    {
+        if ($this->refuseJsonUnlessGranted('items')) {
+            return true;
+        }
+
+        if ($this->temporaryCartLineKey($item_id) === null) {
+            $this->response->setStatusCode(403);
+            echo json_encode(['success' => false, 'message' => lang('Sales.not_authorized')]);
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -2910,11 +3025,16 @@ class Sales extends Secure_Controller
     /**
      * Check the validity of an invoice number. Used in app/Views/sales/form.php.
      * Compares the invoice number as typed, matching how the sale edit save stores it.
+     * Part of the sale edit form, so it needs `sales_delete` as well.
      *
      * @noinspection PhpUnused
      */
     public function postCheckInvoiceNumber(): void
     {
+        if ($this->refuseJsonUnlessGranted('sales_delete')) {
+            return;
+        }
+
         $sale_id        = $this->request->getPost('sale_id', FILTER_SANITIZE_NUMBER_INT);
         $invoice_number = $this->postedInvoiceNumber();
         $exists         = ! empty($invoice_number) && $this->sale->check_invoice_number_exists($invoice_number, $sale_id);
@@ -2938,7 +3058,8 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Checks that the register item exists, updates its barcode, and returns localized JSON.
+     * Updates the barcode of a temporary item in the cart and returns localized JSON.
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
@@ -2947,6 +3068,10 @@ class Sales extends Secure_Controller
         $item_id     = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
         $item_number = $this->request->getPost('item_number');
         $item_data   = ['item_number' => $item_number];
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         if (! $this->item->exists_by_item_id($item_id)) {
             echo json_encode(['success' => false, 'message' => lang('Items.cannot_find_item')]);
@@ -2979,7 +3104,7 @@ class Sales extends Secure_Controller
 
         $item_number = $item_data['item_number'];
         $cart        = $this->sale_lib->get_cart();
-        $x           = $this->search_cart_for_item_id($item_id, $cart);
+        $x           = $this->temporaryCartLineKey($item_id);
         if ($x !== null) {
             $cart[$x]['item_number'] = $item_number;
         }
@@ -2988,14 +3113,19 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Changes a register item name unless the sanitized stored name is longer than 255 characters.
+     * Changes the name of a temporary item in the cart unless the sanitized stored name is longer than 255 characters.
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
     public function postChangeItemName(): void
     {
-        $item_id = $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_id = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
         $name    = $this->request->getPost('item_name', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         $validation_error = Items::getItemNameValidationError((string) $name);
 
@@ -3008,9 +3138,9 @@ class Sales extends Secure_Controller
         $this->item->update_item_name($item_id, $name);
 
         $cart = $this->sale_lib->get_cart();
-        $x    = $this->search_cart_for_item_id($item_id, $cart);
+        $x    = $this->temporaryCartLineKey($item_id);
 
-        if ($x != null) {
+        if ($x !== null) {
             $cart[$x]['name'] = $name;
         }
 
@@ -3019,21 +3149,26 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Update the given item description.  Used in app/Views/sales/register.php
+     * Updates the description of a temporary item in the cart. Used in app/Views/sales/register.php
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
     public function postChangeItemDescription(): void
     {
-        $item_id     = $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_id     = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
         $description = $this->request->getPost('item_description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         $this->item->update_item_description($item_id, $description);
 
         $cart = $this->sale_lib->get_cart();
-        $x    = $this->search_cart_for_item_id($item_id, $cart);
+        $x    = $this->temporaryCartLineKey($item_id);
 
-        if ($x != null) {
+        if ($x !== null) {
             $cart[$x]['description'] = $description;
         }
 

@@ -1337,10 +1337,12 @@ final class ItemOfferTest extends CIUnitTestCase
         $target_barcode = $this->database->table('items')->where('item_id', $target_item_id)->get()->getRow('item_number');
         $sale_library   = new Sale_lib();
         $sale_library->empty_cart();
+        // The till changes only a temporary item in the cart, and only with the Items grant (#388).
+        $sale_library->set_cart([1 => ['item_id' => $target_item_id, 'item_number' => $target_barcode, 'item_type' => ITEM_TEMP]]);
         $sales_controller = $this->makeSalesController([
             'item_id'     => (string) $target_item_id,
             'item_number' => $barcode,
-        ], $sale_library, 'shop', []);
+        ], $sale_library, 'shop', ['items' => true]);
         ob_start();
         $sales_controller->postChangeItemNumber();
         $change_result = json_decode((string) ob_get_clean(), true);

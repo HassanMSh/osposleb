@@ -85,7 +85,15 @@ function get_sales_manage_table_headers(): string
 
     $headers[] = ['receipt' => '', 'sortable' => false, 'escape' => false];
 
-    return transform_headers($headers);
+    return transform_headers($headers, false, can_edit_completed_sales());
+}
+
+/**
+ * Tells whether the logged-in employee may change a completed sale: `sales_delete`, the grant the server checks (#387).
+ */
+function can_edit_completed_sales(): bool
+{
+    return model(Employee::class)->has_grant('sales_delete', session('person_id'));
 }
 
 /**
@@ -124,7 +132,7 @@ function get_sale_data_row(object $sale): array
         '<span class="glyphicon glyphicon-usd"></span>',
         ['title' => lang('Sales.show_receipt')],
     );
-    $row['edit'] = anchor(
+    $row['edit'] = ! can_edit_completed_sales() ? '' : anchor(
         "{$controller}/edit/{$sale->sale_id}",
         '<span class="glyphicon glyphicon-edit"></span>',
         [

@@ -106,9 +106,11 @@
 
 <div id="toolbar">
     <div class="pull-left form-inline" role="toolbar">
-        <button id="delete" class="btn btn-default btn-sm print_hide">
-            <span class="glyphicon glyphicon-trash">&nbsp;</span><?= lang('Common.delete') ?>
-        </button>
+        <?php if (can_edit_completed_sales()) { ?>
+            <button id="delete" class="btn btn-default btn-sm print_hide">
+                <span class="glyphicon glyphicon-trash">&nbsp;</span><?= lang('Common.delete') ?>
+            </button>
+        <?php } ?>
 
         <?= form_input(['name' => 'daterangepicker', 'class' => 'form-control input-sm', 'id' => 'daterangepicker']) ?>
         <?= form_multiselect('filters[]', $filters, $selected_filters, [

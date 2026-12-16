@@ -393,6 +393,49 @@ jobs:
         shell: powershell
         run: ./tests/windows-backup-schedule-test.ps1
 
+  # The desktop app needs a Windows runner, so look for desktop changes on Linux
+  # first and start it only when they exist.
+  desktop-changes:
+    name: Desktop app changes
+    if: >-
+      !startsWith(github.head_ref, 'docs/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)))
+    runs-on: ubuntu-22.04
+    outputs:
+      desktop: ${{ steps.changes.outputs.desktop }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for desktop app changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # When the base cannot be compared (a new branch), test the app anyway.
+          if ! changed_files="$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- desktop/ .github/workflows/desktop-app.yml 2>/dev/null)"; then
+            echo "Could not compare with $BASE_SHA; testing the desktop app."
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$changed_files" ]; then
+            echo "Desktop app files changed:"
+            echo "$changed_files"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No desktop app files changed."
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # npm test and the installer build from desktop-app.yml (#343).
+  desktop-app:
+    name: Desktop app
+    needs: desktop-changes
+    if: needs.desktop-changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-app.yml
+
   # The one check the develop ruleset requires before a pull request can merge.
   # It always runs and passes when every needed job passed or was skipped
   # (docs/ branches), so skipped checks never block a merge. Requiring the
@@ -402,7 +445,7 @@ jobs:
   checks-passed:
     name: Checks passed
     if: always()
-    needs: [syntax, coding-standards, tests, image, workflow-lint, windows-certificate]
+    needs: [syntax, coding-standards, tests, image, workflow-lint, windows-certificate, desktop-changes, desktop-app]
     runs-on: ubuntu-22.04
 
     steps:
@@ -412,20 +455,30 @@ jobs:
           echo "Results: ${{ join(needs.*.result, ', ') }}"
           exit 1
 
-  # Publish on pushes to develop or mislmani after every check has passed.
+  # Publish on pushes to develop or mislmani after every check has passed:
+  # Checks passed covers every check job (#344), and syntax, coding standards
+  # and tests must also have run, not been skipped.
   # Merges of docs/ and chore/ branches are skipped: they do not change the shop.
   # The merge commit subject names the branch, e.g.
   # "Merge pull request #99 from HassanMSh/docs/agents-phase4-status".
   # Publishes run one at a time.
   # The pushed branch supplies both image tags; its newest published commit moves its branch tag.
+  # The status is tested by hand: the default success() would also see the
+  # image job, which never runs on a push, as skipped behind Checks passed
+  # and skip publishing every time (actions/runner#491).
   publish:
     name: Publish shop image
     if: >-
+      !cancelled() &&
+      needs.checks-passed.result == 'success' &&
+      needs.syntax.result == 'success' &&
+      needs.coding-standards.result == 'success' &&
+      needs.tests.result == 'success' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/mislmani') &&
       !contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)) &&
       !contains(github.event.head_commit.message, format('from {0}/chore/', github.repository_owner))
-    needs: [syntax, coding-standards, tests]
+    needs: [checks-passed, syntax, coding-standards, tests]
     runs-on: ubuntu-22.04
     permissions:
       contents: read

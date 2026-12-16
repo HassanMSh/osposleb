@@ -58,6 +58,8 @@ archive_verified=0
 archive_created=0
 failure_message='backup_command_failed'
 success_message='-'
+first_hour=''
+last_hour=''
 
 # Print the command-line help for the backup tool.
 show_help() {
@@ -81,6 +83,10 @@ Options:
   --manual-days <N>          Keep manual and update backups this many days (default 30).
   --legacy-keep <N>          Set to 0 to disable all deletion for older configs.
   --protect <archive>        Protect the rollback archive from retention.
+  --first-hour <0-23>        First Beirut opening hour of the hourly schedule.
+  --last-hour <0-23>         Last Beirut opening hour. With both hours, the app is told
+                             when this backup was saved and when a missing next backup
+                             should show a warning to admin.
   --copy-to <directory>      Copy the verified archive to an existing directory.
   --copy-missing <text>      Record that a configured copy directory is missing.
   --log <file>               Append one result line to this file.
@@ -340,6 +346,23 @@ run_dump() {
         --default-character-set=utf8mb4 "$db_name"
 }
 
+# Tell the app when this verified backup was saved and when a missing next backup should warn admin (#381).
+# A failure only prints a warning: the archive is already safe.
+record_backup_in_app() {
+    local saved_epoch table_name query
+    [[ -n $first_hour && -n $last_hour ]] || return 0
+    [[ $db_prefix =~ ^[A-Za-z0-9_]*$ ]] || return 0
+    backup_retention_archive_epoch "$archive_name"
+    (( br_archive_valid == 1 )) || return 0
+    saved_epoch=$br_archive_epoch
+    backup_retention_warn_after "$saved_epoch" "$first_hour" "$last_hour" || return 0
+    table_name="${db_prefix}app_config"
+    query="INSERT INTO \`${table_name}\` (\`key\`, \`value\`) VALUES ('backup_last_saved', '${saved_epoch}'), ('backup_warn_after', '${br_warn_after_epoch}') ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`);"
+    if ! mysql --defaults-extra-file="$defaults_file" "$db_name" -e "$query" >/dev/null 2>&1; then
+        printf 'Warning: the backup was saved, but the app could not be told; the home page may show an old backup time.\n' >&2 || true
+    fi
+}
+
 # Read the latest migration version when the database connection permits it.
 read_migration_version() {
     migration_version='unavailable'
@@ -476,6 +499,12 @@ parse_args() {
                 [[ -n $2 ]] || fail "--copy-missing needs a path."
                 copy_missing_arg=$2
                 copy_option_set=1
+                shift 2
+                ;;
+            --first-hour|--last-hour)
+                (( $# >= 2 )) || fail "$option needs a number from 0 to 23."
+                [[ $2 =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail "$option needs a number from 0 to 23."
+                if [[ $option == --first-hour ]]; then first_hour=$((10#$2)); else last_hour=$((10#$2)); fi
                 shift 2
                 ;;
             --log)
@@ -697,4 +726,5 @@ elif (( retention_enabled == 1 )); then
     fi
 fi
 
+record_backup_in_app
 printf '%s (%s bytes)\n' "$archive_path" "$archive_size" || true

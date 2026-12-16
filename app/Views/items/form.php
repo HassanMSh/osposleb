@@ -248,30 +248,11 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
             <div class="form-group form-group-sm">
                 <?= form_label(lang('Items.tax_mode'), 'tax_mode', ['class' => 'control-label col-xs-3']) ?>
                 <div class="col-xs-8">
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_inherit',
-                            'value'   => 'inherit',
-                            'checked' => $tax_mode === 'inherit',
-                        ]) ?> <?= esc($tax_mode_inherit_label) ?>
-                    </label>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_own',
-                            'value'   => 'own',
-                            'checked' => $tax_mode === 'own',
-                        ]) ?> <?= lang('Items.tax_mode_own') ?>
-                    </label>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_none',
-                            'value'   => 'none',
-                            'checked' => $tax_mode === 'none',
-                        ]) ?> <?= lang('Items.tax_mode_none') ?>
-                    </label>
+                    <?= form_dropdown('tax_mode', [
+                        'inherit' => esc($tax_mode_inherit_label),
+                        'own'     => esc(lang('Items.tax_mode_own')),
+                        'none'    => esc(lang('Items.tax_mode_none')),
+                    ], $tax_mode, ['id' => 'tax_mode', 'class' => 'form-control input-sm']) ?>
                     <div class="help-block"><?= esc(lang('Items.tax_mode_help')) ?></div>
                 </div>
             </div>
@@ -540,12 +521,12 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
         });
 
         var update_tax_mode_fields = function() {
-            var tax_mode = $("input[name='tax_mode']:checked").val();
+            var tax_mode = $('#tax_mode').val();
             $('#tax_own_rate_fields').toggle(tax_mode === 'own');
             $('#tax_exemption_reason_fields').toggle(tax_mode === 'none');
         };
 
-        $("input[name='tax_mode']").change(update_tax_mode_fields);
+        $('#tax_mode').change(update_tax_mode_fields);
         update_tax_mode_fields();
 
         var fill_tax_category_value = function(event, ui) {

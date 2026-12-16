@@ -142,11 +142,13 @@ if ($restaurant_till) {
                     <?= form_input(['name' => 'item', 'id' => 'item', 'class' => 'form-control input-sm', 'size' => '50', 'tabindex' => ++$tabindex, 'placeholder' => lang(ucfirst($controller_name) . '.start_typing_item_name')]) ?>
                     <span class="ui-helper-hidden-accessible" role="status"></span>
                 </li>
-                <li class="pull-right">
-                    <button id="new_item_button" class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="<?= lang('Common.new') ?>" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= 'items/view' ?>" title="<?= lang(ucfirst($controller_name) . '.new_item') ?>">
-                        <span class="glyphicon glyphicon-tag">&nbsp;</span><?= lang(ucfirst($controller_name) . '.new_item') ?>
-                    </button>
-                </li>
+                <?php if ($items_module_allowed) { ?>
+                    <li class="pull-right">
+                        <button id="new_item_button" class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="<?= lang('Common.new') ?>" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= 'items/view' ?>" title="<?= lang(ucfirst($controller_name) . '.new_item') ?>">
+                            <span class="glyphicon glyphicon-tag">&nbsp;</span><?= lang(ucfirst($controller_name) . '.new_item') ?>
+                        </button>
+                    </li>
+                <?php } ?>
                 <li class="pull-right">
                     <button id="quick_categories_button" type="button" class="btn btn-default btn-sm" data-toggle="modal" data-target="#quick_categories_modal">
                         <span class="glyphicon glyphicon-th">&nbsp;</span><?= lang('Sales.quick_categories') ?>
@@ -275,8 +277,9 @@ if ($restaurant_till) {
                             <?php } else { ?>
                                 <?php
                                 // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
+                                // The shop shows only the amount (#384); the label stays as a tooltip and for screen readers.
                                 $unit_hint = $customer_paid_unit_differs
-                                    ? '<div class="small text-muted cart-unit-hint">' . esc(lang('Sales.customer_paid_unit')) . ': <span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . ' · ' . to_currency($lbp_line['customer_unit_usd']) . '</span></div>'
+                                    ? '<div class="small text-muted cart-unit-hint" title="' . esc(lang('Sales.customer_paid_unit'), 'attr') . '"><span class="sr-only">' . esc(lang('Sales.customer_paid_unit')) . ': </span><span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . ' · ' . to_currency($lbp_line['customer_unit_usd']) . '</span></div>'
                                     : '';
                                 ?>
                                 <?= view('sales/shop_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id']), 'unit_hint' => $unit_hint]) ?>

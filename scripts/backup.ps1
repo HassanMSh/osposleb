@@ -443,7 +443,9 @@ try {
             '--keep-weekly', $configuredKeepWeekly,
             '--keep-monthly', $configuredKeepMonthly,
             '--manual-days', $configuredManualDays,
-            '--legacy-keep', $configuredLegacyKeep
+            '--legacy-keep', $configuredLegacyKeep,
+            '--first-hour', $configuredFirstHour,
+            '--last-hour', $configuredLastHour
         )
         if ($configuredCopyTo) {
             if ($null -ne $copyDirectory) {

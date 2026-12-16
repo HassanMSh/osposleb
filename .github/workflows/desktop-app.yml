@@ -1,10 +1,11 @@
 name: Desktop app
 
+# Pull requests and pushes run this through the "Desktop app" job in main.yml
+# when desktop/ or this file changed, so a failed test or build turns the
+# required "Checks passed" check red (#343). Run it by hand to build an
+# installer from any branch.
 on:
-  pull_request:
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop-app.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:

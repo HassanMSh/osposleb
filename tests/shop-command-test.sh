@@ -2386,6 +2386,41 @@ test_status_last_backup_and_last_run() {
     assert_contains "$output_file" 'warning: the last backup run failed'
 }
 
+# Warn in status and check once two scheduled hourly runs in a row saved nothing; closed hours never count (#381).
+test_status_and_check_warn_stale_backup() {
+    make_case stale-backup-warning
+    local log="$data_dir/backups/backup.log"
+    # Saved 23:00:30 Beirut on 15 Dec; 08:00 and 09:00 must both miss, so the warning starts at 09:30 (epoch 1797406200).
+    local ok='2026-12-15T21:00:40Z result=ok archive=ospos-backup-20261215-210030.tar.gz size=1000 deleted=0 copy=none copy_deleted=0 message=-'
+    local closed='2026-12-16T03:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=outside_opening_hours'
+    local warning='warning: no backup saved since 2026-12-15 23:00 (Beirut)'
+    mkdir -p -- "$data_dir/backups"
+    rm -f -- "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: no backup has been saved yet'
+
+    printf '%s\n%s\n' "$ok" "$closed" > "$log"
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406199 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" "$warning"
+    assert_not_contains "$output_file" 'no backup has been saved yet'
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "$warning"
+    assert_contains "$output_file" 'cron line from ./shop schedule-backup'
+
+    OSPOS_BACKUP_NOW_EPOCH=1797406199 run_shop check || true
+    assert_contains "$output_file" 'ok: last backup saved 2026-12-15 23:00 (Beirut).'
+    assert_not_contains "$output_file" "$warning"
+    OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop check || true
+    assert_contains "$output_file" "$warning"
+
+    # Later opening hours move the deadline: with 10 to 23, 10:00 and 11:00 must miss first.
+    printf 'OSPOS_BACKUP_FIRST_HOUR=10\n' >> "$data_dir/ospos.conf"
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" "$warning"
+    if ! OSPOS_BACKUP_NOW_EPOCH=$((1797406200 + 2 * 3600)) run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "$warning"
+}
+
 # Keep Linux status output free of the Windows scheduled-task row.
 test_linux_status_has_no_backup_task_row() {
     make_case linux-status-backup-task
@@ -3583,6 +3618,7 @@ run_all_tests() {
     test_status_backup_task
     test_backups_lists_retention_reasons
     test_status_last_backup_and_last_run
+    test_status_and_check_warn_stale_backup
     test_linux_status_has_no_backup_task_row
     test_restore_counts_and_elapsed_time
     test_network_default_and_switch

@@ -58,7 +58,7 @@ try {
     Set-Content -LiteralPath (Join-Path $client 'secrets\app.env') -Value 'database.default.database=ospos' -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $fakeBin 'docker.cmd') -Value @(
         '@echo off',
-        'echo called>>"%OSPOS_TEST_DOCKER_LOG%"',
+        'echo called %*>>"%OSPOS_TEST_DOCKER_LOG%"',
         'exit /b 0'
     ) -Encoding ASCII
 
@@ -102,6 +102,13 @@ try {
     $lockLine = Get-Content -LiteralPath (Join-Path $client 'backups\backup.log') -Tail 1
     if ($lockLine -notmatch 'result=skipped .*message=shop_lock_held$') { throw "Held-lock run did not log the expected skip: $lockLine" }
     if (Test-Path -LiteralPath $dockerCalled) { throw 'Held-lock run invoked Docker.' }
+
+    # An in-hours run passes the opening hours to the container, which tells the app when to warn (#381).
+    Remove-Item -LiteralPath (Join-Path $client '.shop-command.lock') -Recurse -Force
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $backupScript --data-directory $client --scheduled --wait-for-docker 300
+    if (-not (Test-Path -LiteralPath $dockerCalled)) { throw 'In-hours run did not invoke Docker.' }
+    $runLine = Get-Content -LiteralPath $dockerCalled | Where-Object { $_ -match ' run ' } | Select-Object -Last 1
+    if ($runLine -notmatch '--first-hour 8 --last-hour 23') { throw "In-hours run did not pass the opening hours: $runLine" }
 
     Write-Output 'Windows backup schedule tests passed.'
 } finally {

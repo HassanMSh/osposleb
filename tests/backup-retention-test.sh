@@ -219,4 +219,19 @@ for name in "${!actual[@]}"; do
     [[ ${expected[$name]-} == 1 ]] || fail "unexpected retained archive $name"
 done
 
+# A stale-backup warning starts 30 minutes after the second opening hour that follows the saved archive.
+assert_warn_after() {
+    local saved_date=$1 saved_hour=$2 first=$3 last=$4 due_date=$5 due_hour=$6 saved expected
+    saved=$(( $(epoch_for "$(archive_for_local "$saved_date" "$saved_hour")") + 30 ))
+    expected=$(( $(epoch_for "$(archive_for_local "$due_date" "$due_hour")") + 1800 ))
+    backup_retention_warn_after "$saved" "$first" "$last" || fail "no warning time for $saved_date $saved_hour"
+    assert_equal "$expected" "$br_warn_after_epoch" "warning time after $saved_date $saved_hour:00 with hours $first-$last"
+}
+assert_warn_after 2026-12-15 15 8 23 2026-12-15 17
+assert_warn_after 2026-12-15 22 8 23 2026-12-16 8
+assert_warn_after 2026-12-15 23 8 23 2026-12-16 9
+assert_warn_after 2026-12-16 3 8 23 2026-12-16 9
+assert_warn_after 2026-12-15 1 18 2 2026-12-15 18
+assert_warn_after 2026-12-15 2 18 2 2026-12-15 19
+
 printf 'backup retention tests passed (%s assertions)\n' "$assertions"

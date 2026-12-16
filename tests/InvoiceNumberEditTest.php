@@ -135,10 +135,13 @@ final class InvoiceNumberEditTest extends CIUnitTestCase
 
         $employee = $this->createMock(Employee::class);
         $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 1]);
+        // Editing a completed sale needs sales_delete (#387).
+        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $permission_id === 'sales_delete');
 
         $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
         $properties = [
             'request'  => $request,
+            'session'  => session(),
             'sale'     => $sale,
             'employee' => $employee,
             'config'   => ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i:s'],

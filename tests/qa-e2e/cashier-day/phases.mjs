@@ -84,7 +84,7 @@ async function itemForm(ctx, page, key, { expiry, reminder, offers = [] }) {
     }
     await form.locator("#cost_price").fill("0");
     await form.locator("#unit_price").fill(String(item.retailLL));
-    await form.locator(`#tax_mode_${item.tax}`).check();
+    await form.locator("#tax_mode").selectOption(item.tax);
     if (item.tax === "own") {
         await form.locator("#tax_name_1").fill("VAT");
         await form.locator("#tax_percent_name_1").fill("11");

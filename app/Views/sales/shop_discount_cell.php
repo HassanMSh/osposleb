@@ -29,10 +29,11 @@ $discount_label = $discount_type === FIXED ? format_lbp($discount_lbp) : to_deci
             'onClick'   => 'this.select();',
             'form'      => "cart_{$line}",
         ]) ?>
-        <?= form_dropdown('discount_type', [PERCENT => '%', FIXED => 'LL'], $discount_type, [
-            'class'      => 'form-control',
-            'aria-label' => lang('Sales.discount'),
-            'form'       => "cart_{$line}",
+        <?= form_input([
+            'type'  => 'hidden',
+            'name'  => 'discount_type',
+            'value' => (string) PERCENT,
+            'form'  => "cart_{$line}",
         ]) ?>
     </div>
     <?= $unit_hint ?? '' ?>

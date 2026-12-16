@@ -100,16 +100,17 @@ final class RestaurantLineStepperTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps an existing fixed discount in LL, without percentage steps or a switch.
+     * Editable restaurant controls always post a percentage discount.
      */
-    public function testFixedDiscountHasNoStepButtons(): void
+    public function testEditableCellPostsPercentEvenWhenGivenLegacyFixedData(): void
     {
         $html = $this->renderCell('sales/restaurant_discount_cell', ['discount' => '10', 'discount_type' => FIXED]);
 
-        $this->assertStringNotContainsString('restaurant-line-step', $html);
+        $this->assertStringContainsString('restaurant-line-step', $html);
         $this->assertStringNotContainsString('discount_toggle', $html);
-        $this->assertStringContainsString('value="895000"', $html);
-        $this->assertMatchesRegularExpression('/name="discount_type"[^>]*value="1"|value="1"[^>]*name="discount_type"/', $html);
+        $this->assertStringContainsString('name="discount"', $html);
+        $this->assertMatchesRegularExpression('/name="discount_type"[^>]*value="0"|value="0"[^>]*name="discount_type"/', $html);
+        $this->assertDoesNotMatchRegularExpression('/name="discount_type"[^>]*value="1"|value="1"[^>]*name="discount_type"/', $html);
     }
 
     /**

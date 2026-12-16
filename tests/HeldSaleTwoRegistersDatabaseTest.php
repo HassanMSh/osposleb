@@ -75,6 +75,7 @@ final class HeldSaleTwoRegistersDatabaseTest extends CIUnitTestCase
             'currency_decimals'         => 2,
             'lbp_exchange_rate'         => '90000',
             'till_layout'               => 'shop',
+            'max_discount_percent'      => '10.00',
             'dinner_table_enable'       => false,
             'use_destination_based_tax' => false,
             'barcode_generate_if_empty' => '0',
@@ -441,6 +442,42 @@ final class HeldSaleTwoRegistersDatabaseTest extends CIUnitTestCase
         $sale_library->clear_all();
         $this->assertNull($sale_library->get_held_version());
         $this->assertSame($version, $sale_library->get_suspended_version());
+    }
+
+    /**
+     * Converts fixed line and whole-sale discounts only when held POS and quote sales are resumed.
+     */
+    public function testResumedHeldSalesAndQuotesConvertFixedDiscountsToPercent(): void
+    {
+        $previous_bcscale = bcscale();
+        bcscale(8);
+
+        try {
+            foreach ([SALE_TYPE_POS, SALE_TYPE_QUOTE] as $sale_type) {
+                $item_id               = $this->createItem(10);
+                $line                  = $this->line($item_id);
+                $line['discount']      = '1.00';
+                $line['discount_type'] = FIXED;
+                [$sale_id]             = $this->createHeldSale([$line], $sale_type, '90000.00', FIXED);
+
+                $sale_library = new Sale_lib();
+                $sale_library->copy_entire_sale($sale_id);
+                $sale_library->convert_fixed_discounts_for_resume();
+
+                $cart = $sale_library->get_cart();
+                $this->assertSame('20.00', $cart[1]['discount']);
+                $this->assertSame(PERCENT, (int) $cart[1]['discount_type']);
+                $this->assertSame('25.00', $sale_library->get_sale_discount());
+                $this->assertSame(PERCENT, $sale_library->get_sale_discount_type());
+                $this->assertFalse(\App\Libraries\Discount_limit::allows('10.00', $cart[1]['discount']));
+                $this->assertFalse(\App\Libraries\Discount_limit::allows('10.00', $sale_library->get_sale_discount()));
+                $this->assertSame('4.00000000', $cart[1]['discounted_total']);
+                $this->assertSame('1.00', $cart[1]['sale_discount_share']);
+                $this->assertSame('3.00000000', $sale_library->get_total(false));
+            }
+        } finally {
+            bcscale($previous_bcscale);
+        }
     }
 
     /**

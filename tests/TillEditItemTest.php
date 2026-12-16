@@ -527,39 +527,39 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps the stored dollar discount when the shop form posts its rounded LL display value.
+     * Refuses a fixed line discount on either till, including for the admin account.
      */
-    #[DataProvider('fixedDiscountPermissionProvider')]
-    public function testUnchangedShopFixedDiscountKeepsStoredDollars(bool $may_discount): void
+    #[DataProvider('fixedDiscountRequestProvider')]
+    public function testFixedLineDiscountIsRefusedWithoutChangingCart(string $layout, string $username): void
     {
         [$controller, $saleLibrary, $reloadException] = $this->makeController(
             [
                 'location'      => '1',
                 'item_id'       => '7',
-                'price'         => '895000',
-                'quantity'      => '2',
+                'price'         => '900000',
+                'quantity'      => '1',
                 'description'   => '',
                 'serialnumber'  => '',
-                'discount'      => '99000',
+                'discount'      => '1',
                 'discount_type' => (string) FIXED,
             ],
-            exchangeRate: '89500',
-            employeeGrants: ['items' => false, 'sales_change_price' => false, 'sales_give_discount' => $may_discount],
-            layout: 'shop',
+            expectOutOfStock: false,
+            employeeGrants: ['items' => false, 'sales_change_price' => false, 'sales_give_discount' => true],
+            layout: $layout,
             cartLineOverrides: [
                 'price'            => '10',
-                'discount'         => '1.11',
-                'discount_type'    => FIXED,
-                'total'            => '20',
-                'discounted_total' => '17.78',
+                'discount'         => '0',
+                'discount_type'    => PERCENT,
+                'total'            => '10',
+                'discounted_total' => '10',
             ],
+            username: $username,
         );
+        $cartBefore = $saleLibrary->get_cart();
 
         $this->invokeEditItem($controller, $reloadException);
 
-        $cart = $saleLibrary->get_cart();
-        $this->assertSame('1.11', $cart[1]['discount']);
-        $this->assertSame('17.78', $cart[1]['discounted_total']);
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
     }
 
     /**
@@ -901,21 +901,24 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
-     * Provides percent and fixed discount quantity edits in both till layouts.
+     * Provides percent discount quantity edits in both till layouts.
      */
     public static function discountedQuantityLayoutProvider(): array
     {
         return [
             'shop percent'       => ['shop', '10', PERCENT, null],
-            'shop fixed'         => ['shop', '1', FIXED, null],
             'restaurant percent' => ['restaurant', '10', PERCENT, '10'],
-            'restaurant fixed'   => ['restaurant', '1', FIXED, '90000'],
         ];
     }
 
-    public static function fixedDiscountPermissionProvider(): array
+    public static function fixedDiscountRequestProvider(): array
     {
-        return ['with permission' => [true], 'read-only' => [false]];
+        return [
+            'shop cashier'       => ['shop', 'cashier'],
+            'shop admin'         => ['shop', 'admin'],
+            'restaurant cashier' => ['restaurant', 'cashier'],
+            'restaurant admin'   => ['restaurant', 'admin'],
+        ];
     }
 
     /**
@@ -1169,8 +1172,8 @@ final class TillEditItemTest extends CIUnitTestCase
             'item_id'       => '7',
             'price'         => '1080000',
             'quantity'      => '2.00',
-            'discount'      => '135000',
-            'discount_type' => (string) FIXED,
+            'discount'      => '10',
+            'discount_type' => (string) PERCENT,
             'description'   => '',
             'serialnumber'  => '',
         ]);
@@ -1179,9 +1182,9 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $cart = $saleLibrary->get_cart();
 
-        $this->assertSame('1.50', $cart[1]['discount']);
-        $this->assertSame((string) FIXED, $cart[1]['discount_type']);
-        $this->assertSame(21.0, (float) $cart[1]['discounted_total']);
+        $this->assertSame('10', $cart[1]['discount']);
+        $this->assertSame((string) PERCENT, $cart[1]['discount_type']);
+        $this->assertSame(21.6, (float) $cart[1]['discounted_total']);
     }
 
     /**

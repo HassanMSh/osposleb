@@ -394,6 +394,43 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $library->clear_all();
     }
 
+    /**
+     * A linked return keeps both fixed discounts and refunds the full amount paid for the saved sale.
+     */
+    public function testFixedLineAndWholeSaleDiscountsArePreservedOnLinkedReturn(): void
+    {
+        $item_id = $this->createItem('20.000');
+        $sale_id = $this->createSale([[
+            'item_id'             => $item_id,
+            'line'                => 1,
+            'quantity'            => '2.000',
+            'price'               => '5.00',
+            'discount'            => '1.00',
+            'discount_type'       => FIXED,
+            'sale_discount_share' => '0.50',
+        ]], '45000.00', FIXED);
+
+        $sale_info = (new Sale())->get_info($sale_id)->getRowArray();
+        $library   = new Sale_lib();
+        $library->set_mode('return');
+        $library->set_sale_type(SALE_TYPE_RETURN);
+
+        try {
+            $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+            $cart = $library->get_cart();
+            $this->assertSame(FIXED, (int) $cart[1]['discount_type']);
+            $this->assertSame('1.00', (string) $cart[1]['discount']);
+            $this->assertSame('45000.00', (string) $library->get_sale_discount_details('90000')['value']);
+
+            $taxes = (new Tax_lib())->get_taxes($cart);
+            $this->assertSame('-7.50', number_format((float) $library->get_totals($taxes[0])['total'], 2, '.', ''));
+            $this->assertSame(-675000, get_lbp_cart_totals($cart, $taxes[1], '90000')['total']);
+            $this->assertSame('7.50', number_format((float) $sale_info['amount_due'], 2, '.', ''));
+        } finally {
+            $library->clear_all();
+        }
+    }
+
     public function testConcurrentReturnsHaveOneWinner(): void
     {
         $item_id = $this->createItem('10.000');

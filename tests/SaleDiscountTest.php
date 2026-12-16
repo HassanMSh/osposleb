@@ -185,6 +185,19 @@ final class SaleDiscountTest extends CIUnitTestCase
         $this->assertSame([], $this->sale_lib->get_cart());
     }
 
+    /**
+     * Ignores an old fixed customer default instead of applying it to new lines.
+     */
+    public function testFixedCustomerDiscountIsIgnored(): void
+    {
+        $this->sale_lib->set_cart([1 => $this->line(1, '10.00')]);
+        $cart_before = $this->sale_lib->get_cart();
+
+        $this->sale_lib->apply_customer_discount('2.00', FIXED);
+
+        $this->assertSame($cart_before, $this->sale_lib->get_cart());
+    }
+
     public function testFullPercentDiscountZerosSubtotalAndFixedDiscountCapsAfterLineRemoval(): void
     {
         $this->sale_lib->set_sale_discount('100', PERCENT);

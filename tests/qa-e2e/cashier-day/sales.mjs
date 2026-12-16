@@ -36,17 +36,14 @@ async function lineForm(page, name, nth = 0) {
     return input.getAttribute("form");
 }
 
-async function lineDiscount(page, name, value, type) {
+async function lineDiscount(page, name, value) {
     const form = await lineForm(page, name);
-    await page.locator(`select[form=${form}][name=discount_type]`).selectOption({ label: type });
-    await settle(page, 300);
     await page.locator(`input[form=${form}][name=discount]`).fill(String(value));
     await page.locator(`input[form=${form}][name=discount]`).press("Tab");
     await settle(page, 700);
 }
 
-async function saleDiscount(page, value, type) {
-    await page.locator("#sale_discount_type").selectOption({ label: type });
+async function saleDiscount(page, value) {
     await page.locator("#sale_discount_input").fill(String(value));
     await page.locator("#apply_sale_discount_button").click();
     await settle(page, 700);
@@ -176,7 +173,7 @@ export async function sales(ctx) {
         (e, a) => a.startsWith("notice"),
     );
     await scan(ar, I.detergent.barcode);
-    await lineDiscount(ar, I.detergent.name, 10, "%");
+    await lineDiscount(ar, I.detergent.name, 10);
     change = await changeHelper(ar, S.S2.tender);
     text = await panelText(ar);
     await run.screenshot(ar, "S2-before-complete");
@@ -193,7 +190,7 @@ export async function sales(ctx) {
         .locator(`#cart_contents tr:has-text(${JSON.stringify(I.cola.name)}) input[name=discount]`)
         .count();
     run.check("S3: the offer and the single colas stay on separate lines", 2, colaLines);
-    await saleDiscount(ar, 10, "%");
+    await saleDiscount(ar, 10);
     text = await panelText(ar);
     change = await changeHelper(ar, S.S3.tender);
     await run.screenshot(ar, "S3-before-complete");
@@ -217,14 +214,19 @@ export async function sales(ctx) {
         await ar.locator("#cart_contents input[name=quantity]").count(),
     );
 
-    // S5 (English cashier): two cola offers, the chips offer, rice x2 with 45,000 LL off each.
+    // S5 (English cashier): two cola offers, the chips offer, rice x2 with 10% off.
     await openTill(ctx, en);
     await scan(en, ctx.ids.cola6Barcode);
     await scan(en, ctx.ids.cola6Barcode);
     await scan(en, ctx.ids.chips3Barcode);
     await scan(en, I.rice.barcode);
     await scan(en, I.rice.barcode);
-    await lineDiscount(en, I.rice.name, 45000, "LL");
+    run.check(
+        "S5: LL discount selectors are gone",
+        0,
+        await en.locator('#cart_contents select[name="discount_type"], #sale_discount_form select[name="sale_discount_type"]').count(),
+    );
+    await lineDiscount(en, I.rice.name, 10);
     change = await changeHelper(en, S.S5.tender);
     text = await panelText(en);
     await run.screenshot(en, "S5-before-complete");
@@ -261,11 +263,11 @@ export async function sales(ctx) {
     run.check("S4: no held sale is left", "0", ctx.one("SELECT COUNT(*) FROM ospos_sales WHERE sale_status=1"));
     checkStock(ctx, "S4");
 
-    // S6: detergent and milk, 50,000 LL off the whole sale, paid 1,500,000 LL.
+    // S6: detergent and milk, 10% off the whole sale, paid 1,500,000 LL.
     await openTill(ctx, en);
     await scan(en, I.detergent.barcode);
     await scan(en, I.milk.barcode);
-    await saleDiscount(en, 50000, "LL");
+    await saleDiscount(en, 10);
     change = await changeHelper(en, S.S6.tender);
     text = await panelText(en);
     await run.screenshot(en, "S6-before-complete");

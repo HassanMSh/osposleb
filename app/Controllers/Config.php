@@ -393,7 +393,7 @@ class Config extends Secure_Controller
         $batch_save_data = [
             'theme'                             => $this->request->getPost('theme'),
             'login_form'                        => $this->request->getPost('login_form'),
-            'default_sales_discount_type'       => $this->request->getPost('default_sales_discount_type') !== null,
+            'default_sales_discount_type'       => PERCENT,
             'default_sales_discount'            => parse_decimals($this->request->getPost('default_sales_discount')),
             'max_discount_percent'              => Discount_limit::normalize_setting($max_discount_percent),
             'default_receivings_discount_type'  => $this->request->getPost('default_receivings_discount_type') !== null,

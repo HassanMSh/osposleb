@@ -214,29 +214,7 @@ input#amount_tendered:disabled {
     margin-bottom: 5px;
 }
 
-/* Shop till: keep the line discount and its % / LL switch on one row on wide screens. */
-@media (min-width: 992px) {
-	.shop-discount-control.input-group {
-		display: flex;
-		flex-wrap: wrap;
-		min-width: 0;
-	}
-
-	.shop-discount-control.input-group .form-control {
-		float: none;
-		flex: 1 1 3.5em;
-		width: auto;
-		min-width: 3.5em;
-	}
-
-	.shop-discount-control.input-group select.form-control {
-		flex: 0 1 4em;
-		padding-left: 4px;
-		padding-right: 4px;
-	}
-}
-
-/* Shop till cart (#356): give the price room so a full LL price fits, keep the line discount small,
+/* Shop till cart (#356): give the price room, keep the percent discount small,
    and keep amounts on one line so each cart line stays short. */
 #register_wrapper.shop-till #register > thead th:nth-child(1) { width: 4% !important; }
 #register_wrapper.shop-till #register > thead th:nth-child(2) { width: 12% !important; }
@@ -256,7 +234,7 @@ input#amount_tendered:disabled {
 }
 
 #register_wrapper.shop-till .shop-discount-control.input-group {
-    max-width: 9em;
+    max-width: 6.5em;
     margin-inline: auto;
 }
 

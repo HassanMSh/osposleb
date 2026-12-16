@@ -2123,6 +2123,77 @@ class Sale_lib
     }
 
     /**
+     * Changes legacy fixed discounts to percentages only after a held sale or quote is loaded for continuing.
+     *
+     * This is intentionally separate from copy_entire_sale(), which also loads saved sales for receipts and reports.
+     */
+    public function convert_fixed_discounts_for_resume(): void
+    {
+        if ($this->get_sale_type() === SALE_TYPE_RETURN) {
+            return;
+        }
+
+        $sale_discount_value   = $this->get_sale_discount();
+        $sale_discount_type    = $this->get_sale_discount_type();
+        $convert_sale_discount = $sale_discount_value !== null && $sale_discount_type === FIXED;
+
+        if ($convert_sale_discount) {
+            $this->set_sale_discount(null, null);
+        }
+
+        $cart = $this->get_cart();
+
+        foreach ($cart as &$item) {
+            if ((int) ($item['discount_type'] ?? PERCENT) !== FIXED || isset($item['return_sale_id'], $item['return_line'])) {
+                continue;
+            }
+
+            $base = ($item['offer_id'] ?? null) !== null
+                ? (string) ($item['offer_price'] ?? '0')
+                : (string) ($item['price'] ?? '0');
+            $percent = '0.00';
+
+            if (bccomp($base, '0', 8) > 0) {
+                $percent = bcadd(bcdiv(bcmul((string) ($item['discount'] ?? '0'), '100', 8), $base, 8), '0.005', 2);
+                if (bccomp($percent, '100', 2) > 0) {
+                    $percent = '100.00';
+                }
+            }
+
+            $item['discount']         = $percent;
+            $item['discount_type']    = PERCENT;
+            $item['total']            = $this->get_cart_item_total($item);
+            $item['discounted_total'] = $this->get_cart_item_total($item, true);
+        }
+        unset($item);
+
+        $this->set_cart($cart);
+
+        if (! $convert_sale_discount || $sale_discount_value === null) {
+            return;
+        }
+
+        $rate = $this->config['lbp_exchange_rate'] ?? null;
+        if (! is_numeric($rate) || (float) $rate <= 0) {
+            return;
+        }
+
+        $cart        = $this->get_cart();
+        $tax_details = (new Tax_lib())->get_taxes($cart);
+        $lbp_totals  = get_lbp_cart_totals($cart, $tax_details[1], $rate);
+        $items_total = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp'));
+        if ($items_total <= 0) {
+            return;
+        }
+
+        $percent = bcadd(bcdiv(bcmul($sale_discount_value, '100', 8), (string) $items_total, 8), '0.005', 2);
+        if (bccomp($percent, '100', 2) > 0) {
+            $percent = '100.00';
+        }
+        $this->set_sale_discount($percent, PERCENT);
+    }
+
+    /**
      * Rebuilds offer terms from the immutable saved sales_items row.
      */
     private function get_saved_offer_data(object $row): ?array
@@ -2218,6 +2289,10 @@ class Sale_lib
 
     public function apply_customer_discount(string $discount, int $discount_type): void
     {
+        if ($discount_type === FIXED) {
+            return;
+        }
+
         // Get all items in the cart so far...
         $items = $this->get_cart();
 

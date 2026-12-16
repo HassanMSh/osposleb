@@ -103,11 +103,11 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-14 | Changes a line quantity to 0, then -1. | Record what happens. |
 | SALE-15 | A normal cashier looks at the taxable line price. | The base price shows 895000 LL with muted $10.00; the customer-paid unit shows 993000 LL with muted $11.10, and the price cannot be edited. |
 | SALE-16 | A cashier with the price-change permission sets the price to 1790000 LL. | The stored base price is $20.00, the total is $22.20, and the customer-paid unit shows 1987000 LL. |
-| SALE-17 | Looks for a percent discount on a line. | There is no line discount in this shop. |
-| SALE-18 | Looks for a fixed discount on a line. | There is no line discount in this shop. |
-| SALE-19 | Looks for a discount on the whole sale. | There is no sale discount in this shop. |
+| SALE-17 | A cashier with Give Discount enters 10% on a line. | The line and sale total update; the input has no LL option. |
+| SALE-18 | Looks for a fixed LL discount on a line. | The input has no LL option. A fixed request is refused without changing the cart. |
+| SALE-19 | A cashier with Give Discount enters 10% on the whole sale in the shop till. | The sale discount is applied; the input has no LL option. |
 | SALE-20 | Admin sets a default 10% discount. The cashier scans the item. | Total $9.99. |
-| SALE-21 | Admin sets a default $1 discount. The cashier scans the item. | Total $9.99. |
+| SALE-21 | Admin sets a default 1% discount. The cashier scans the item. | Total $10.99. |
 | SALE-22 | Adds two items and removes the first. | Only the second remains. |
 | SALE-23 | Scans the out-of-stock item. | A warning shows. Record whether the sale can finish. |
 | SALE-24 | Sells the $0.00 item. | Total $0.00. The sale finishes without payment. |

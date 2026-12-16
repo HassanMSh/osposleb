@@ -46,24 +46,24 @@ if ($discount_is_active) {
         <div class="form-group">
             <?= form_label(lang('Sales.sale_discount'), 'sale_discount_input', ['class' => 'control-label sale-discount-label']) ?>
             <?= form_input([
-                'name'      => 'sale_discount',
-                'id'        => 'sale_discount_input',
-                'class'     => 'form-control input-sm',
-                'type'      => 'number',
-                'min'       => '0',
-                'step'      => 'any',
-                'inputmode' => 'decimal',
-                'value'     => $discount_is_active
-                    ? ($sale_discount_type === FIXED ? format_lbp_input($sale_discount_value) : to_decimals($sale_discount_value))
-                    : '',
+                'name'                           => 'sale_discount',
+                'id'                             => 'sale_discount_input',
+                'class'                          => 'form-control input-sm',
+                'type'                           => 'number',
+                'min'                            => '0',
+                'step'                           => 'any',
+                'inputmode'                      => 'decimal',
+                'value'                          => $discount_is_active ? to_decimals($sale_discount_value) : '',
                 'data-whole-sale-discount-field' => '1',
             ]) ?>
             <?php if ($discount_limit !== null && ! $discount_limit_exempt) { ?>
                 <small class="text-muted"><?= lang('Sales.max_discount_short', [App\Libraries\Discount_limit::format($discount_limit)]) ?></small>
             <?php } ?>
-            <?= form_dropdown('sale_discount_type', [PERCENT => '%', FIXED => 'LL'], $discount_is_active ? $sale_discount_type : PERCENT, [
+            <?= form_input([
+                'type'  => 'hidden',
+                'name'  => 'sale_discount_type',
                 'id'    => 'sale_discount_type',
-                'class' => 'form-control input-sm',
+                'value' => (string) PERCENT,
             ]) ?>
             <button type="submit" class="btn btn-default btn-sm" id="apply_sale_discount_button"><?= lang('Sales.sale_discount_apply') ?></button>
         </div>

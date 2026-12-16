@@ -4,7 +4,7 @@ Offers are available on the shop till. They can be added to normal, non-serializ
 
 Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, or another live offer. Numeric barcodes need at least eight digits. The item form explains which barcode already uses a rejected number.
 
-Scan an offer barcode to add the whole offer. Scan it again to add another offer to the same line. Scan the regular item barcode to sell single pieces. The offer price stays the same when the single item price changes. Offers do not receive the automatic discount from Settings. A cashier with the discount permission can apply a percent or LL discount; an LL discount is taken off each whole offer. The whole-sale discount also applies.
+Scan an offer barcode to add the whole offer. Scan it again to add another offer to the same line. Scan the regular item barcode to sell single pieces. The offer price stays the same when the single item price changes. Offers do not receive the automatic discount from Settings. A cashier with the discount permission can apply a percent discount to an offer. The whole-sale percent discount also applies.
 
 Offer lines cannot be changed to a different price or quantity. Scan the barcode again or delete the line. An offer can cost more than buying its pieces separately; the till charges the offer price as entered.
 

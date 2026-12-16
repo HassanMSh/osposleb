@@ -138,7 +138,7 @@ export async function saleScenario(ctx, number) {
                         : "Milk";
     let discountRestore = null;
     if (number === 20 || number === 21)
-        discountRestore = await setDiscount(ctx, number === 20 ? "10" : "1", number === 21);
+        discountRestore = await setDiscount(ctx, number === 20 ? "10" : "1");
     const item = await findItem(ctx, itemName);
     if (!item)
         return blocked(
@@ -309,7 +309,7 @@ export async function saleScenario(ctx, number) {
     if ([24, 25, 26, 27, 29, 30, 31, 32, 33, 34, 38, 39, 40, 44, 45, 46, 48, 49, 50].includes(number)) {
         if ([24, 25, 26, 29, 30, 31, 32, 33, 34, 44, 45].includes(number)) {
             const completed = await completeSale(ctx, number, displayed, item);
-            if (discountRestore) await setDiscount(ctx, discountRestore.value, discountRestore.fixed);
+            if (discountRestore) await setDiscount(ctx, discountRestore.value);
             return completed;
         }
         return {
@@ -330,14 +330,14 @@ export async function saleScenario(ctx, number) {
                   ? "5.55"
                   : number === 30
                     ? "21.10"
-                    : [20, 21].includes(number)
+                    : number === 20
                       ? "9.99"
                       : "11.10";
     const currentTotal = (await page.locator("#sale_total").count())
         ? await page.locator("#sale_total").innerText()
         : "";
     const plausible = currentTotal.replaceAll(",", "").includes(expected);
-    if (discountRestore) await setDiscount(ctx, discountRestore.value, discountRestore.fixed);
+    if (discountRestore) await setDiscount(ctx, discountRestore.value);
     return {
         status: plausible ? "pass" : "fail",
         expected: `Register total $${expected}`,
@@ -646,7 +646,7 @@ function finding(expected, actual) {
     return { status: "finding", expected, actual, note: "" };
 }
 
-async function setDiscount(ctx, value, fixed) {
+async function setDiscount(ctx, value) {
     const previous = sql(
         ctx.mysqlContainer,
         `SELECT \`key\`, \`value\` FROM ospos_app_config
@@ -658,8 +658,6 @@ async function setDiscount(ctx, value, fixed) {
     await ctx.ui.click(adminPage.locator('a[href="#general_tab"]'));
     const form = adminPage.locator("#general_config_form");
     await form.locator("#default_sales_discount").fill(value);
-    const type = form.locator("#default_sales_discount_type");
-    if ((await type.isChecked()) !== fixed) await type.evaluate((element) => element.closest(".toggle")?.click());
     await Promise.all([
         adminPage
             .waitForResponse((response) => response.url().includes("/config/saveGeneral") && response.status() < 500, {
@@ -671,7 +669,7 @@ async function setDiscount(ctx, value, fixed) {
     await ctx.login("qacashier", "QACashier2026");
     await ctx.ui.goto(`${ctx.base}/sales`);
     const values = Object.fromEntries((previous.rows || []).map((row) => row.split("\t")));
-    return { value: values.default_sales_discount || "0", fixed: values.default_sales_discount_type === "1" };
+    return { value: values.default_sales_discount || "0" };
 }
 
 /** Create a temporary line from the register item modal and check the cart. */

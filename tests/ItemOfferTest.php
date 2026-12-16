@@ -892,7 +892,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString('items/printOfferLabel/5', $html);
     }
 
-    public function testSalesPostEditItemIgnoresForgedOfferTermsAndAppliesBothDiscountTypesPerOffer(): void
+    public function testSalesPostEditItemIgnoresForgedOfferTermsAndAppliesPercentPerOffer(): void
     {
         [$item_id, $location_id]  = $this->createStockItem();
         $line                     = $this->offerLine('6.000', '0.45', '3.000', '1.12');
@@ -907,7 +907,6 @@ final class ItemOfferTest extends CIUnitTestCase
 
         foreach ([
             'percent' => ['10', PERCENT],
-            'pounds'  => ['10000', FIXED],
         ] as $case => [$discount, $discount_type]) {
             $this->sale_lib->empty_cart();
             $this->sale_lib->set_cart([1 => $line]);
@@ -949,8 +948,8 @@ final class ItemOfferTest extends CIUnitTestCase
         $line['serialnumber']     = '';
 
         foreach ([
-            'without grant' => ['10000', FIXED, []],
-            'above price'   => ['110000', FIXED, ['sales_give_discount' => true]],
+            'without grant'     => ['10', PERCENT, []],
+            'above 100 percent' => ['101', PERCENT, ['sales_give_discount' => true]],
         ] as $case => [$discount, $discount_type, $grants]) {
             [$sale_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload();
             $sale_lib->set_cart([1 => $line]);

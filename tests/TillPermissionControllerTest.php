@@ -197,6 +197,55 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses fixed whole-sale discount requests for both a cashier and the admin account.
+     */
+    #[DataProvider('fixedSaleDiscountUserProvider')]
+    public function testFixedSaleDiscountIsRefusedForEveryUser(string $username): void
+    {
+        $cart                                           = [$this->saleLine('10.00')];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['sale_discount' => '1000', 'sale_discount_type' => (string) FIXED],
+            $cart,
+            ['sales_give_discount' => true],
+            'shop',
+            username: $username,
+        );
+        $sale_library->expects($this->never())->method('set_sale_discount');
+        $sale_library->expects($this->never())->method('empty_payments');
+        $payments = ['Cash' => ['payment_type' => 'Cash', 'payment_amount' => '2', 'cash_adjustment' => 0]];
+        session()->set('sales_payments', $payments);
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
+
+        $this->assertSame($cart, $sale_library->get_cart());
+        $this->assertSame($payments, session()->get('sales_payments'));
+    }
+
+    /**
+     * Runs fixed-discount conversion only after a held sale is copied into the till.
+     */
+    public function testUnsuspendConvertsFixedDiscountsAfterCopyingHeldSale(): void
+    {
+        $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discount' => '1', 'discount_type' => FIXED]];
+        [$controller, $sale_library, $reload_exception] = $this->makeController(
+            ['suspended_sale_id' => '42'],
+            $cart,
+            ['sales_return_items' => true, 'sales_return_no_receipt' => true],
+            'shop',
+        );
+        $sale_library->method('get_sale_type')->willReturn(SALE_TYPE_POS);
+        $sale_library->expects($this->once())->method('copy_entire_sale')->with(42);
+        $sale_library->expects($this->once())->method('convert_fixed_discounts_for_resume');
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postUnsuspend');
+    }
+
+    public static function fixedSaleDiscountUserProvider(): array
+    {
+        return ['cashier' => ['cashier'], 'admin' => ['admin']];
+    }
+
+    /**
      * Allows a shop whole-sale discount at the configured limit.
      */
     public function testSalePercentDiscountAtTheLimitIsAllowed(): void
@@ -250,7 +299,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
-     * Rejects over-limit percent and fixed-LL whole-sale discounts without changing the sale.
+     * Rejects over-limit percent whole-sale discounts without changing the sale.
      */
     #[DataProvider('overLimitSaleDiscountProvider')]
     public function testOverLimitSaleDiscountsAreRefused(array $post): void
@@ -275,8 +324,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     public static function overLimitSaleDiscountProvider(): array
     {
         return [
-            'percent'  => [['sale_discount' => '15', 'sale_discount_type' => (string) PERCENT]],
-            'fixed LL' => [['sale_discount' => '500000', 'sale_discount_type' => (string) FIXED]],
+            'percent' => [['sale_discount' => '15', 'sale_discount_type' => (string) PERCENT]],
         ];
     }
 
@@ -305,27 +353,6 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         return ['blank' => [''], 'one hundred' => ['100']];
     }
 
-    public function testFixedLbpDiscountCanUseExcludedTvaInTheFinalTotal(): void
-    {
-        $cart                                           = [1 => ['item_id' => 7, 'line' => 1, 'quantity' => '1', 'price' => '10.00', 'discounted_total' => '10.00']];
-        [$controller, $sale_library, $reload_exception] = $this->makeController(
-            ['sale_discount' => '950000', 'sale_discount_type' => (string) FIXED],
-            $cart,
-            ['sales_give_discount' => true],
-            'shop',
-        );
-        $tax_lib = $this->createMock(Tax_lib::class);
-        $tax_lib->method('get_taxes')->willReturn([
-            [['tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'sale_tax_amount' => '1.10']],
-            [['line' => 1, 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'item_tax_amount' => '1.10', 'name' => 'VAT', 'percent' => '11']],
-        ]);
-        $this->setControllerProperty($controller, 'tax_lib', $tax_lib);
-        $sale_library->expects($this->once())->method('set_sale_discount')->with('950000.00', FIXED);
-        $sale_library->expects($this->once())->method('empty_payments');
-
-        $this->invokeUntilReload($controller, $reload_exception, 'postSetSaleDiscount');
-    }
-
     /**
      * Clears a whole-sale discount when the cashier submits a blank or zero value.
      */
@@ -334,7 +361,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     {
         $cart                                           = [1 => ['item_id' => 7, 'quantity' => '1', 'discounted_total' => '10.00']];
         [$controller, $sale_library, $reload_exception] = $this->makeController(
-            ['sale_discount' => $value, 'sale_discount_type' => (string) FIXED],
+            ['sale_discount' => $value, 'sale_discount_type' => (string) PERCENT],
             $cart,
             ['sales_give_discount' => true],
             'shop',
@@ -359,18 +386,14 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $valid_percent = ['sale_discount' => '10', 'sale_discount_type' => (string) PERCENT];
 
         return [
-            'missing permission'    => [$valid_percent, $items, ['sales_give_discount' => false], 'shop', 'sale', false],
-            'restaurant layout'     => [$valid_percent, $items, ['sales_give_discount' => true], 'restaurant', 'sale', false],
-            'return mode'           => [$valid_percent, $items, ['sales_give_discount' => true], 'shop', 'return', false],
-            'empty cart'            => [$valid_percent, [], ['sales_give_discount' => true], 'shop', 'sale', false],
-            'not numeric'           => [['sale_discount' => 'abc', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'negative value'        => [['sale_discount' => '-1', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'invalid type'          => [['sale_discount' => '10', 'sale_discount_type' => '2'], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'percent above 100'     => [['sale_discount' => '101', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'LL not multiple 1000'  => [['sale_discount' => '1001', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'fractional LL amount'  => [['sale_discount' => '1000.001', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'LL exceeds item total' => [['sale_discount' => '99000', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
-            'LL rate missing'       => [['sale_discount' => '1000', 'sale_discount_type' => (string) FIXED], $items, ['sales_give_discount' => true], 'shop', 'sale', true],
+            'missing permission' => [$valid_percent, $items, ['sales_give_discount' => false], 'shop', 'sale', false],
+            'restaurant layout'  => [$valid_percent, $items, ['sales_give_discount' => true], 'restaurant', 'sale', false],
+            'return mode'        => [$valid_percent, $items, ['sales_give_discount' => true], 'shop', 'return', false],
+            'empty cart'         => [$valid_percent, [], ['sales_give_discount' => true], 'shop', 'sale', false],
+            'not numeric'        => [['sale_discount' => 'abc', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'negative value'     => [['sale_discount' => '-1', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'invalid type'       => [['sale_discount' => '10', 'sale_discount_type' => '2'], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
+            'percent above 100'  => [['sale_discount' => '101', 'sale_discount_type' => (string) PERCENT], $items, ['sales_give_discount' => true], 'shop', 'sale', false],
         ];
     }
 
@@ -618,7 +641,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $cart_state       = [];
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['clear_all', 'copy_entire_sale', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
+            ->onlyMethods(['clear_all', 'copy_entire_sale', 'convert_fixed_discounts_for_resume', 'get_cart', 'get_sale_type', 'set_mode', 'set_sale_type', 'reset_cash_rounding'])
             ->getMock();
         $sale_library->expects($this->exactly(2))->method('clear_all')->willReturnCallback(static function () use (&$cart_state): void {
             $cart_state = [];
@@ -767,10 +790,17 @@ final class TillPermissionControllerTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps the configured default discount while refusing a crafted customer's larger discount.
+     * Applies percent preferences and ignores fixed customer and global defaults.
      */
-    public function testAddingItemWithoutDiscountGrantUsesConfiguredDefault(): void
-    {
+    #[DataProvider('postAddDiscountProvider')]
+    public function testAddingItemUsesPercentPreferencesOnly(
+        string $default_discount,
+        int $default_type,
+        string $customer_discount,
+        int $customer_type,
+        bool $give_discount,
+        string $expected_discount,
+    ): void {
         $reload_exception = new RuntimeException('register reload reached');
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
@@ -783,18 +813,20 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $sale_library->expects($this->once())->method('out_of_stock')->with(7, 1)->willReturn('');
         $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
         $posted_discount = null;
+        $posted_type     = null;
         $sale_library->expects($this->once())->method('add_item')->willReturnCallback(
-            static function (string &$item_id, int $item_location, string $quantity, string &$discount) use (&$posted_discount): bool {
+            static function (string &$item_id, int $item_location, string $quantity, string &$discount, int $discount_type) use (&$posted_discount, &$posted_type): bool {
                 $posted_discount = $discount;
+                $posted_type     = $discount_type;
 
                 return true;
             },
         );
 
-        $controller = $this->makeBareController(['item' => '7'], $sale_library, ['sales_give_discount' => false], 'shop');
+        $controller = $this->makeBareController(['item' => '7'], $sale_library, ['sales_give_discount' => $give_discount], 'shop');
         $config     = array_merge(config(OSPOS::class)->settings, [
-            'default_sales_discount'      => '2',
-            'default_sales_discount_type' => PERCENT,
+            'default_sales_discount'      => $default_discount,
+            'default_sales_discount_type' => $default_type,
             'barcode_formats'             => null,
             'till_layout'                 => 'shop',
             'till_kitchen_stock_category' => 'Kitchen stock',
@@ -802,7 +834,7 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'config', $config);
 
         $customer = $this->createMock(Customer::class);
-        $customer->method('get_info')->with(44)->willReturn((object) ['discount' => '25', 'discount_type' => PERCENT]);
+        $customer->method('get_info')->with(44)->willReturn((object) ['discount' => $customer_discount, 'discount_type' => $customer_type]);
         $this->setControllerProperty($controller, 'customer', $customer);
         $item = $this->createMock(Item::class);
         $item->method('get_info_by_id_or_number')->with('7', false)->willReturn(false);
@@ -814,7 +846,76 @@ final class TillPermissionControllerTest extends CIUnitTestCase
 
         $this->invokeUntilReload($controller, $reload_exception, 'postAdd');
 
-        $this->assertSame('2', $posted_discount);
+        $this->assertSame($expected_discount, $posted_discount);
+        $this->assertSame(PERCENT, $posted_type);
+    }
+
+    public static function postAddDiscountProvider(): array
+    {
+        return [
+            'percent global default when customer cannot discount' => ['2', PERCENT, '25', PERCENT, false, '2'],
+            'fixed global default is ignored'                      => ['25', FIXED, '', PERCENT, true, '0'],
+            'fixed customer default is ignored'                    => ['2', PERCENT, '25', FIXED, true, '0'],
+        ];
+    }
+
+    /**
+     * Adds a kit with an old fixed preference without putting that amount into the cart.
+     */
+    public function testAddingKitWithFixedDiscountUsesZeroPercent(): void
+    {
+        $reload_exception = new RuntimeException('register reload reached');
+        $sale_library     = $this->getMockBuilder(Sale_lib::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['get_cart', 'get_mode', 'get_customer', 'get_sale_location', 'add_item_kit', 'reset_cash_rounding'])
+            ->getMock();
+        $sale_library->method('get_cart')->willReturn([]);
+        $sale_library->method('get_mode')->willReturn('sale');
+        $sale_library->method('get_customer')->willReturn(NEW_ENTRY);
+        $sale_library->method('get_sale_location')->willReturn(1);
+        $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
+        $posted_discount = null;
+        $posted_type     = null;
+        $sale_library->expects($this->once())->method('add_item_kit')->willReturnCallback(
+            static function (string $kit_id, int $location, float $discount, string $discount_type, bool $price_option, bool $print_option, ?string &$warning) use (&$posted_discount, &$posted_type): bool {
+                $posted_discount = $discount;
+                $posted_type     = $discount_type;
+                $warning         = null;
+
+                return true;
+            },
+        );
+
+        $controller = $this->makeBareController(['item' => '7'], $sale_library, ['sales_give_discount' => true], 'shop');
+        $config     = array_merge(config(OSPOS::class)->settings, [
+            'default_sales_discount'      => '0',
+            'default_sales_discount_type' => PERCENT,
+            'barcode_formats'             => null,
+            'till_layout'                 => 'shop',
+            'till_kitchen_stock_category' => 'Kitchen stock',
+        ]);
+        $this->setControllerProperty($controller, 'config', $config);
+
+        $item = $this->createMock(Item::class);
+        $item->method('get_info_by_id_or_number')->with('7', false)->willReturn(false);
+        $this->setControllerProperty($controller, 'item', $item);
+
+        $item_kit = $this->createMock(Item_kit::class);
+        $item_kit->method('is_valid_item_kit')->with('7')->willReturn(true);
+        $item_kit->method('get_info')->with('7')->willReturn((object) [
+            'kit_item_id'       => '',
+            'price_option'      => PRICE_ALL,
+            'print_option'      => PRINT_ALL,
+            'kit_discount'      => '25',
+            'kit_discount_type' => FIXED,
+        ]);
+        $this->setControllerProperty($controller, 'item_kit', $item_kit);
+        $this->setControllerProperty($controller, 'token_lib', new Token_lib());
+
+        $this->invokeUntilReload($controller, $reload_exception, 'postAdd');
+
+        $this->assertSame(0.0, (float) $posted_discount);
+        $this->assertSame((string) PERCENT, $posted_type);
     }
 
     /**
@@ -911,10 +1012,11 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $reload_exception = new RuntimeException('register reload reached');
         $sale_library     = $this->getMockBuilder(Sale_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_mode', 'is_return_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'set_sale_discount', 'get_sale_discount', 'get_sale_discount_type', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id'])
+            ->onlyMethods(['clear_all', 'get_cart', 'get_mode', 'get_sale_type', 'is_return_mode', 'reset_cash_rounding', 'add_payment', 'add_item', 'set_mode', 'set_sale_type', 'set_sale_discount', 'get_sale_discount', 'get_sale_discount_type', 'empty_payments', 'clear_restaurant_target_line', 'get_sale_id', 'copy_entire_sale', 'convert_fixed_discounts_for_resume'])
             ->getMock();
         $sale_library->method('get_cart')->willReturn($cart);
         $sale_library->method('get_mode')->willReturn($mode);
+        $sale_library->method('get_sale_type')->willReturn(SALE_TYPE_POS);
         $sale_library->method('is_return_mode')->willReturn($mode === 'return');
         $sale_library->method('reset_cash_rounding')->willThrowException($reload_exception);
         $sale_library->expects($this->never())->method('add_payment');

@@ -29,3 +29,7 @@ The run must start and end on the same day in Beirut time, because the reports a
 
 222 checks passed and none failed. The new checks show cash as one line in Daily Sales and the Payments report, as the English and the Arabic cashier, and the change helper's pound change rounded to 1,000 LL (S1 79,000, S4 44,000, S5 232,000 LL). The setup names the tax `VAT`.
 The whole-sale LL discount sale (S6) charges $15.84 (the $0.56 discount taken from the $16.40 total). A first hand rule that rounded each line share gave $15.83; the expected value follows the app and the shop guide.
+
+## Result on 2026-12-16 (#382)
+
+223 checks passed and none failed. S5 now enters a 10% rice line discount, S6 enters a 10% whole-sale discount, and the browser check confirms the LL discount selectors are gone. S6 starts at $14.92 before the whole-sale discount; 10% is $1.492, rounded to $1.49, leaving $13.43 before TVA. The detergent line carries $1.33 TVA after its 10% discount, so the sale total is $14.76. The LL line totals are 1,332,000 + 135,000 = 1,467,000 LL; the 10% discount rounds to 147,000 LL, leaving 1,320,000 LL.

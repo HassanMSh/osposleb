@@ -1099,7 +1099,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->invokeUntilRegisterReload($controller, $reload_exception, 'postAdd');
 
         // The message names what was scanned (#356).
-        $this->assertSame(lang('Sales.item_not_found', [$barcode]), $reload_data['error']);
+        $this->assertSame(lang('Sales.item_not_found', [isolate_direction($barcode)]), $reload_data['error']);
         $this->assertSame([], $sale_lib->get_cart());
     }
 
@@ -1347,7 +1347,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $sales_controller->postChangeItemNumber();
         $change_result = json_decode((string) ob_get_clean(), true);
         $this->assertFalse($change_result['success']);
-        $this->assertSame(lang('Items.offer_barcode_taken', ['Offer sale fixture']), $change_result['message']);
+        $this->assertSame(lang('Items.offer_barcode_taken', [isolate_direction('Offer sale fixture')]), $change_result['message']);
         $this->assertSame($target_barcode, $this->database->table('items')->where('item_id', $target_item_id)->get()->getRow('item_number'));
 
         $this->assertOfferBarcodeRejectedByCsvImport($barcode, $employee_id);

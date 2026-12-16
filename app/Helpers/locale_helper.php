@@ -57,6 +57,18 @@ function is_right_to_left(?string $language_code = null): bool
     return text_direction($language_code) === 'rtl';
 }
 
+/**
+ * Isolates a value, such as an item name, from the direction of the sentence around it.
+ *
+ * Wraps it in the Unicode first-strong isolate marks (U+2068 ... U+2069), the plain-text
+ * form of <bdi>, so a name that mixes Arabic and Latin keeps its order inside an English
+ * or Arabic notice. The marks are invisible and survive esc().
+ */
+function isolate_direction(string $text): string
+{
+    return $text === '' ? '' : "\u{2068}{$text}\u{2069}";
+}
+
 function current_language(bool $load_system_language = false): string
 {
     $employee = model(Employee::class);

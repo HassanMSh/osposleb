@@ -1782,11 +1782,16 @@ class Sales extends Secure_Controller
     /**
      * Emails a sales document PDF to a customer, using day-first dates for receipt output.
      * The document number is HTML-escaped before it goes into the HTML email message, because it is stored as typed.
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendPdf(int $sale_id, string $type = 'invoice'): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, $type === 'receipt');
 
         $result  = false;
@@ -1827,11 +1832,16 @@ class Sales extends Secure_Controller
 
     /**
      * Emails sales receipt to customer. Used in app/Views/sales/receipt.php
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendReceipt(int $sale_id): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, true);
 
         $result  = false;

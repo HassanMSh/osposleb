@@ -45,7 +45,7 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
     /**
      * Each guarded action, its arguments, the grant it needs, and how it refuses.
      *
-     * @return array<string, array{string, list<int>, string, string}>
+     * @return array<string, array{string, list<int|string>, string, string}>
      */
     public static function guardedActionProvider(): array
     {
@@ -55,6 +55,8 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
             'Daily Sales search'   => ['getSearch', [], 'reports_sales', 'json'],
             'old receipt'          => ['getReceipt', [3], 'reports_sales', 'redirect'],
             'old invoice'          => ['getInvoice', [3], 'reports_sales', 'redirect'],
+            'email receipt'        => ['getSendReceipt', [3], 'reports_sales', 'json'],
+            'email document'       => ['getSendPdf', [3, 'receipt'], 'reports_sales', 'json'],
             'sale edit form'       => ['getEdit', [3], 'sales_delete', 'redirect'],
             'sale edit save'       => ['postSave', [3], 'sales_delete', 'json'],
             'invoice number check' => ['postCheckInvoiceNumber', [], 'sales_delete', 'json'],

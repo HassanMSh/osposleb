@@ -16,7 +16,7 @@ For a shop with one PC, use only the [Windows client install](windows-client-ins
        |               |                |              |
        +---------------+-------+--------+--------------+
                                |
-                      HTTPS, port 443 only
+          HTTPS on one port only: 443, or OSPOS_HTTPS_PORT
                                |
                   SERVER PC (fixed IP, Docker)
                   +--------------------------+
@@ -30,7 +30,7 @@ For a shop with one PC, use only the [Windows client install](windows-client-ins
 | --- | --- | --- |
 | Runs | Docker, the app, the database, backups | Only Chrome or the OSPOS Till app |
 | Address | Fixed IP, for example `192.168.1.10` | Any IP on the same network |
-| Open port | 443, from the shop network only | None |
+| Open port | The HTTPS port (443 unless `OSPOS_HTTPS_PORT` is set), from the shop network only | None |
 | Certificate | Keeps the private keys | Trusts our root certificate, once |
 | Login | Its own account, if it is also used for work | One account per PC |
 | Printers | Its own, if any | Connected to that PC, because the PC that shows the receipt prints it |
@@ -74,6 +74,8 @@ There is no offline mode and no remote access. If the server or the network is d
   OSPOS_NETWORK_IP='192.168.1.10'
   ```
 
+  The shop answers on HTTPS port 443. Only if another program on the server already uses 443, also add a free port, for example `OSPOS_HTTPS_PORT=8443`. Every port number in the rest of this guide is then 8443 instead of 443, and every address gets it after the IP: `https://192.168.1.10:8443/`.
+
 - [ ] In Git Bash, from the repository folder, create the certificate, then restart the shop:
 
   ```bash
@@ -84,9 +86,9 @@ There is no offline mode and no remote access. If the server or the network is d
   ```
 
   `./shop certificate` prints the certificate file to copy, its thumbprint, and the address for the other PCs. Write down the thumbprint.
-  `./shop status` must say `Network: open to the shop network at https://192.168.1.10/`.
+  `./shop status` must say `Network: open to the shop network at https://192.168.1.10/` (with `:8443` before the last `/` when `OSPOS_HTTPS_PORT=8443`). Use that address on the other PCs.
 
-- [ ] Allow port 443 from the shop network. In PowerShell as administrator **(untested on Windows)**:
+- [ ] Allow the HTTPS port from the shop network. In PowerShell as administrator **(untested on Windows)**, with `443` replaced by your `OSPOS_HTTPS_PORT` if you set one:
 
   ```powershell
   New-NetFirewallRule -DisplayName 'OSPOS shop HTTPS' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443 -RemoteAddress LocalSubnet -Profile Private
@@ -104,7 +106,7 @@ There is no offline mode and no remote access. If the server or the network is d
 
 - The database. It has no port outside Docker.
 - The plain HTTP port (80, or `OSPOS_HTTP_PORT`). It answers only on the server itself.
-- From another PC, check all three in PowerShell **(untested on Windows)**. Only 443 may say `True`:
+- From another PC, check all three in PowerShell **(untested on Windows)**, with `443` replaced by your `OSPOS_HTTPS_PORT` if you set one. Only that port may say `True`:
 
   ```powershell
   443, 80, 3306 | ForEach-Object { Test-NetConnection 192.168.1.10 -Port $_ | Select-Object RemotePort, TcpTestSucceeded }
@@ -133,8 +135,8 @@ There is no offline mode and no remote access. If the server or the network is d
    Import-Certificate -FilePath 'E:\ospos-shop-root.crt' -CertStoreLocation Cert:\LocalMachine\Root
    ```
 
-5. [ ] Close every Chrome window, open Chrome, and go to `https://192.168.1.10/`. The login page must open with no warning. Never click past a certificate warning; see section 6.
-6. [ ] Install the [OSPOS Till app](desktop-app.md) and enter `https://192.168.1.10/` as the shop address. Use an installer built after this guide was added; older ones stay on "Waiting for the shop" with an HTTPS address. To use the Chrome shortcuts instead, put this address in place of `http://localhost/`.
+5. [ ] Close every Chrome window, open Chrome, and go to the address `./shop status` shows, for example `https://192.168.1.10/`. The login page must open with no warning. Never click past a certificate warning; see section 6.
+6. [ ] Install the [OSPOS Till app](desktop-app.md) and enter the same address, for example `https://192.168.1.10/`, as the shop address. Use an installer built after this guide was added; older ones stay on "Waiting for the shop" with an HTTPS address. To use the Chrome shortcuts instead, put this address in place of `http://localhost/`.
 7. [ ] Connect and install this PC's printers, then choose them in the app's Printer settings.
 8. [ ] Create a standard Windows account for staff, as in [Windows accounts](windows-client-install.md#7-windows-accounts), and do steps 6 and 7 again in it.
 9. [ ] Log in with this PC's own account, complete a small sale, and print its receipt **(untested on Windows)**. Then return the sale.
@@ -225,7 +227,7 @@ If `./shop rollback` returns to a version from before this feature, the shop wor
 
 ## 7. About the certificate
 
-- It is valid for 10 years. `./shop status` shows the end date, and `./shop check` warns 60 days before it. To replace it then, stop sales, move `C:\OSPOS\Client\https` aside, run `./shop certificate` and `./shop start`, and repeat steps 2 to 5 of section 3 on every PC.
+- It is valid for 10 years. `./shop status` shows the end date, and `./shop check` warns 60 days before it. Once it has ended, `./shop start`, `./shop update` and the other commands that start the app refuse to run, without changing anything, until it is replaced. To replace it then, stop sales, move `C:\OSPOS\Client\https` aside, run `./shop certificate` and `./shop start`, and repeat steps 2 to 5 of section 3 on every PC.
 - Chrome's limit on certificate lifetime applies only to public certificate authorities, not to [a certificate you install yourself](https://chromium.googlesource.com/chromium/src/+/main/net/docs/certificate_lifetimes.md). Chrome on Windows accepts roots added to the [Windows Trusted Root store](https://chromium.googlesource.com/chromium/src/+/main/net/data/ssl/chrome_root_store/faq.md).
 - It can only vouch for private shop addresses, not for websites.
 - Phones, tablets, and Macs are not covered. Apple devices do not accept server certificates this long.

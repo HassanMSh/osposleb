@@ -18,6 +18,7 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
+require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
 
 /**
  * Covers receiving audit snapshots and transaction rollback behavior.
@@ -59,6 +60,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
         }
 
         (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
+        (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
         $this->saved_settings                                               = config(OSPOS::class)->settings;
         config(OSPOS::class)->settings['receiving_calculate_average_price'] = false;
         config(OSPOS::class)->settings['receiving_cost_includes_vat']       = false;
@@ -137,6 +139,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
             }
 
             (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
+            (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
             $this->resetTransactionState();
         }
 
@@ -166,6 +169,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
         )->getRow()->table_count);
         $migration->up();
         $migration->up();
+        (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
         $this->assertTrue($this->database->tableExists('audit_log'));
         $this->assertSame('InnoDB', $this->database->query(
             'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',

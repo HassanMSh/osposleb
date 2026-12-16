@@ -30,3 +30,4 @@ INSERT INTO ospos_items(name,category,item_number,description,cost_price,unit_pr
 INSERT INTO ospos_item_quantities(item_id,location_id,quantity) SELECT item_id,1,100 FROM ospos_items WHERE item_number IN ('1111','2222','3333');
 INSERT INTO ospos_people(first_name,last_name,email,phone_number,address_1,address_2,city,state,zip,country,comments) VALUES ('Real','Supplier','','','','','','','','','');
 INSERT INTO ospos_suppliers(person_id,company_name,agency_name,account_number,category,deleted) SELECT person_id,'Real Supplier','',NULL,0,0 FROM ospos_people WHERE last_name='Supplier';
+INSERT INTO ospos_expense_categories(category_name,category_description,deleted) VALUES ('Shop','',0);

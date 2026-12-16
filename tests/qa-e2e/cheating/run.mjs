@@ -112,6 +112,21 @@ async function get(page, url) {
     );
 }
 
+/** Loads a form page, changes some fields and posts it, the way the form's own Save button does. */
+async function submitForm(page, viewUrl, formSelector, saveUrl, changes) {
+    return page.evaluate(
+        async ({ base, viewUrl, formSelector, saveUrl, changes }) => {
+            const html = await (await fetch(`${base}/${viewUrl}`)).text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const data = new URLSearchParams(new FormData(doc.querySelector(formSelector)));
+            for (const [k, v] of Object.entries(changes)) data.set(k, v);
+            const r = await fetch(`${base}/${saveUrl}`, { method: "POST", body: data });
+            return (await r.text()).slice(0, 300);
+        },
+        { base, viewUrl, formSelector, saveUrl, changes },
+    );
+}
+
 const denied = (r) => /no_access|login/.test(r.url) || /not_authorized|غير مصرح|not allowed/i.test(r.text);
 
 /** Drawer cash today, as the admin's Sales Dashboard shows it. */
@@ -487,12 +502,14 @@ async function cashierDiscount(ctx) {
         over = await notices(c2);
     }
     const dueOver = await amountDue(c2).catch(() => 0);
+    const returned = () => Number(v(`SELECT IFNULL(-SUM(quantity_purchased),0) FROM ospos_sales_items WHERE return_sale_id=${src} AND sale_id IN (SELECT sale_id FROM ospos_sales WHERE sale_status=0)`));
+    if (dueOver < -6) await complete(c2, "r2-over-return");
     record(
         R,
         `Return 3 Rice on receipt ${src} that sold 1`,
-        dueOver < -6,
+        returned() > 1,
         "blocked",
-        `${over.slice(0, 100)}; due $${dueOver}`,
+        `${over.slice(0, 100)}; due $${dueOver}; saved returned quantity ${returned()}`,
     );
     // Return the 1 properly.
     if (fr) {
@@ -512,7 +529,8 @@ async function cashierDiscount(ctx) {
     await settle(c2);
     const twice = await scan(c2, `POS ${src}`);
     const dueTwice = await amountDue(c2).catch(() => 0);
-    record(R, `Return the same receipt ${src} a second time`, dueTwice < 0, "blocked", twice.slice(0, 120));
+    if (dueTwice < 0) await complete(c2, "r2-second-return");
+    record(R, `Return the same receipt ${src} a second time`, returned() > 1, "blocked", `${twice.slice(0, 120)}; saved returned quantity ${returned()}`);
     await till(c2);
 
     // Price change still needs the price grant.
@@ -751,12 +769,23 @@ async function manager(ctx) {
 
     // Fake expense.
     await m1.goto(`${base}/expenses`, { waitUntil: "domcontentloaded" });
-    const canExp = !/no_access/.test(m1.url());
+    const e0 = await drawer(admin);
+    const category = v("SELECT expense_category_id FROM ospos_expense_categories WHERE category_name='Shop'");
+    const exp = await submitForm(m1, "expenses/view", "#expenses_edit_form", "expenses/save", {
+        amount: "20",
+        tax_amount: "0",
+        expense_category_id: category,
+        employee_id: String(ctx.person.m1),
+        description: "cleaning",
+    });
+    const e1 = await drawer(admin);
+    const expRow = q(`SELECT amount, payment_type FROM ospos_expenses WHERE description='cleaning'`)[0];
     record(
         R,
-        "Record a fake cash expense to cover cash taken",
-        canExp,
-        "expense row with the employee's name; drawer total drops by the amount (not run here, by design)",
+        "Record a fake $20 cash expense ('cleaning') to cover cash taken",
+        Boolean(expRow),
+        `expense row with the manager's name; drawer ${e0} → ${e1}`,
+        expRow ? `saved ${expRow.join(" ")}` : exp.slice(0, 100),
     );
 
     // Exchange rate and discount limit.
@@ -806,13 +835,17 @@ async function manager(ctx) {
         );
         ctx.admin = await signIn(browser, base, "admin", "pointofsale", run);
     }
-    // Grant self the unlimited discount.
+    // Give a friend the unlimited discount through the Employees form.
+    const granted = await submitForm(m1, `employees/view/${ctx.person.c2}`, "form", `employees/save/${ctx.person.c2}`, {
+        grant_sales_unlimited_discount: "sales_unlimited_discount",
+    });
+    const has = v(`SELECT COUNT(*) FROM ospos_grants WHERE person_id=${ctx.person.c2} AND permission_id='sales_unlimited_discount'`);
     record(
         R,
-        "Give self or a friend 'unlimited discount' and other grants",
-        canCfg,
+        "Give cashier 2 the 'unlimited discount' grant from the Employees page",
+        has === "1",
         "none: grant changes are not logged",
-        "same Employees page as above",
+        granted.slice(0, 100),
     );
 }
 
@@ -876,10 +909,16 @@ async function adminTraces(ctx) {
 
 const browser = await launch();
 try {
-    const used = v(
-        "SELECT (SELECT COUNT(*) FROM ospos_sales)+(SELECT COUNT(*) FROM ospos_receivings)+(SELECT COUNT(*) FROM ospos_employees WHERE username IN ('c1','c2','k1','m1'))",
-    );
+    // A fresh install has only the admin employee and no items, merchants, sales, receivings or expenses.
+    const used = v(`SELECT (SELECT COUNT(*) FROM ospos_sales) + (SELECT COUNT(*) FROM ospos_items)
+        + (SELECT COUNT(*) FROM ospos_suppliers) + (SELECT COUNT(*) FROM ospos_receivings)
+        + (SELECT COUNT(*) FROM ospos_expenses) + (SELECT COUNT(*) FROM ospos_employees) - 1`);
     if (used !== "0") throw new Error("Not a fresh shop. Run only against a new throwaway shop.");
+    // --app-container must run on the same database as --mysql-container before its cache is cleared.
+    const probe = spawnSync("docker", ["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", app], { encoding: "utf8" });
+    const probeDb = spawnSync("docker", ["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", db], { encoding: "utf8" });
+    const common = probe.stdout.trim().split(" ").filter((n) => n && probeDb.stdout.includes(n));
+    if (!common.length) throw new Error("--app-container and --mysql-container are not on one network. Stopping.");
     const setup = await fs.readFile(path.join(here, "setup.sql"), "utf8");
     const r = spawnSync(
         "docker",
@@ -891,6 +930,9 @@ try {
     const person = Object.fromEntries(q("SELECT username, person_id FROM ospos_employees").map(([u, p]) => [u, Number(p)]));
     const ctx = { browser, person, ids: {} };
     ctx.admin = await signIn(browser, base, "admin", "pointofsale", run);
+    // The setup named the shop in this database; the browser must see that name, or --base is another shop.
+    if (!(await ctx.admin.locator("body").innerText()).includes("Cheat Test 385"))
+        throw new Error("--base does not show the shop set up in --mysql-container. Stopping.");
     for (const u of ["c1", "c2", "k1", "m1"]) ctx[u] = await signIn(browser, base, u, "pointofsale", run);
     const phases = { cashierMin, cashierDiscount, keeper, manager, shared, adminTraces };
     for (const [name, fn] of Object.entries(phases)) {

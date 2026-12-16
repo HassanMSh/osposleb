@@ -187,7 +187,9 @@ Run `./shop backups` and check the last line from `./shop status`.
 
 `./shop status` and `./shop check` also warn when backups have stopped: "no backup saved since …" appears once two scheduled hourly runs in a row saved nothing, 30 minutes after the second missed hour. Closed hours (outside `OSPOS_BACKUP_FIRST_HOUR` to `OSPOS_BACKUP_LAST_HOUR`) never count, so a backup saved at 23:00 warns only at 09:30 the next morning. When the newest backup is recent, `./shop check` prints "ok: last backup saved …". Check that Docker Desktop is running and the hourly task exists (`./shop schedule-backup`), then run `./shop backup`.
 
-The same warning shows to the `admin` account at the top of the home page: "No backup saved since …. Call support." Each backup tells the app its time, so the warning clears within a minute of the next saved backup. After `./shop restore` the home page shows no warning until the next backup, because the restored database holds older backup times.
+The same warning shows to the `admin` account at the top of the home page: "No backup saved since …. Call support." Each backup tells the app its time, so the warning clears within a minute of the next saved backup. After `./shop restore` the home page shows no warning until the next backup, because the restored database holds older backup times; run `./shop backup` after a restore so the warning works again at once.
+
+Set `OSPOS_BACKUP_FIRST_HOUR` to the hour the server PC is really on. With the default 8, a PC switched on at 09:45 shows the warning until its 10:00 backup. A change of the opening hours reaches the home page after the next backup; `./shop status` uses the new hours at once.
 
 The backup log is in the folder set by `OSPOS_BACKUP_DESTINATION` in `ospos.conf`, normally `<client>/backups/backup.log`.
 

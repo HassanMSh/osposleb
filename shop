@@ -1078,6 +1078,7 @@ warn_legacy_daily_backup_task() {
 check_optional_settings() {
     read_backup_settings_or_warn
     check_secrets_permissions
+    warn_stale_backup ok
     check_backup_copy_folder
     check_restart_policies
     check_docker_autostart
@@ -1404,6 +1405,34 @@ print_backup_status() {
         if [[ $last_run == *' result=failed '* ]]; then
             printf 'warning: the last backup run failed; see the message in backup.log.\n'
         fi
+    fi
+}
+# Warn when two scheduled hourly runs in a row saved nothing; closed hours never count (#381).
+# Pass "ok" to also print a line when the newest backup is recent enough.
+warn_stale_backup() {
+    local show_ok=${1:-} log_file="$backup_destination/backup.log" line='' archive label
+    if [[ -f $log_file ]]; then
+        line=$(awk '/ result=ok / { last = $0 } END { sub(/\r$/, "", last); print last }' "$log_file")
+    fi
+    if [[ ! $line =~ (^|[[:space:]])archive=(ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz)([[:space:]]|$) ]]; then
+        printf 'warning: no backup has been saved yet; run ./shop backup and check the backup task (./shop schedule-backup).\n'
+        return 0
+    fi
+    archive=${BASH_REMATCH[2]}
+    backup_retention_archive_epoch "$archive"
+    (( br_archive_valid == 1 )) || return 0
+    backup_retention_local_parts "$br_archive_epoch"
+    printf -v label '%s %02d:%02d' "$br_local_date" "$br_hour" "$br_minute"
+    backup_now_epoch
+    backup_retention_warn_after "$br_archive_epoch" "$backup_first_hour" "$backup_last_hour" || return 0
+    if (( backup_now >= br_warn_after_epoch )); then
+        if [[ $platform == windows ]]; then
+            printf 'warning: no backup saved since %s (Beirut); the last two hourly backups were missed. Check that Docker Desktop is running and the backup task exists (./shop schedule-backup), then run ./shop backup.\n' "$label"
+        else
+            printf 'warning: no backup saved since %s (Beirut); the last two hourly backups were missed. Check that Docker is running and the cron line from ./shop schedule-backup is installed, then run ./shop backup.\n' "$label"
+        fi
+    elif [[ $show_ok == ok ]]; then
+        printf 'ok: last backup saved %s (Beirut).\n' "$label"
     fi
 }
 # Run the backup launcher, print its last line and copy result, and warn about a failed configured copy.
@@ -1870,6 +1899,7 @@ run_status() {
     show_shop_lock
     recovery_advice
     print_backup_status
+    warn_stale_backup
     print_next_hourly_backup
     if [[ $backup_line == *' result=ok '* && $backup_line =~ (^|[[:space:]])copy=([^[:space:]]+) ]]; then
         copy_status=${BASH_REMATCH[2]}

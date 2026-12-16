@@ -22,6 +22,7 @@ db_host=''
 db_port='3306'
 db_user=''
 db_password=''
+db_prefix=''
 configured_database=''
 target_database=''
 stage_dir=''
@@ -323,6 +324,13 @@ SQL
     } | run_mysql
 }
 
+# Forget the backup times the restored database carries: they describe the backup before this archive.
+# The home page then shows no backup warning until the next backup records new times (#381).
+forget_backup_times() {
+    [[ $db_prefix =~ ^[A-Za-z0-9_]*$ ]] || return 0
+    run_mysql -e "DELETE FROM \`${db_prefix}app_config\` WHERE \`key\` IN ('backup_last_saved', 'backup_warn_after');" >/dev/null 2>&1 || true
+}
+
 # Ask for the destructive confirmation unless --yes was supplied.
 confirm_restore() {
     printf 'Database to overwrite: %s\n' "$target_database"
@@ -503,6 +511,8 @@ read_env_value 'database.default.username'
 db_user=$env_value
 read_env_value 'database.default.password'
 db_password=$env_value
+read_env_value 'database.default.DBPrefix' optional
+db_prefix=$env_value
 validate_port "$db_port"
 [[ -n $db_host ]] || fail 'The database host must not be empty.'
 [[ -n $db_user ]] || fail 'database.default.username must not be empty.'
@@ -557,6 +567,7 @@ if ! restore_database 2> "$stage_dir/mysql-restore-error"; then
 fi
 restore_uploads
 restore_success=1
+forget_backup_times
 if [[ -n $old_uploads_dir && -d $old_uploads_dir ]]; then
     if ! rm -rf -- "$old_uploads_dir"; then
         printf 'Restore succeeded, but the old uploads copy could not be removed. Delete this hidden sibling folder by hand. It is next to the uploads directory in its host parent, at hidden path "%s/%s".\n' \

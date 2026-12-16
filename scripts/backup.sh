@@ -401,7 +401,8 @@ docker_args+=(
 if [[ -n $data_dir ]]; then
     docker_args+=(--keep-hourly "$configured_keep_hourly" --keep-daily "$configured_keep_daily"
         --keep-weekly "$configured_keep_weekly" --keep-monthly "$configured_keep_monthly"
-        --manual-days "$configured_manual_days" --legacy-keep "$configured_legacy_keep")
+        --manual-days "$configured_manual_days" --legacy-keep "$configured_legacy_keep"
+        --first-hour "$configured_first_hour" --last-hour "$configured_last_hour")
 fi
 if [[ -n $kind_arg ]]; then docker_args+=(--kind "$kind_arg"); fi
 if [[ -n $rollback_protect ]]; then docker_args+=(--protect "$rollback_protect"); fi

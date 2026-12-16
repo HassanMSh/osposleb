@@ -24,7 +24,7 @@ final class ItemExpiryTest extends CIUnitTestCase
         ];
 
         $this->assertNull(Item_expiry::message($item, '2031-03-09', 'd/m/Y'));
-        $expected = lang('Sales.item_expiry_reminder', ['Milk', '20/03/2031']);
+        $expected = lang('Sales.item_expiry_reminder', [isolate_direction('Milk'), '20/03/2031']);
         $this->assertSame($expected, Item_expiry::message($item, '2031-03-10', 'd/m/Y'));
         $this->assertSame($expected, Item_expiry::message($item, '2031-03-11', 'd/m/Y'));
     }
@@ -37,7 +37,7 @@ final class ItemExpiryTest extends CIUnitTestCase
         $item = ['name' => 'Yogurt', 'expiry_date' => '2031-03-10', 'reminder_date' => null];
 
         $this->assertNull(Item_expiry::message($item, '2031-03-10', 'd/m/Y'));
-        $this->assertSame(lang('Sales.item_expired', ['Yogurt', '10/03/2031']), Item_expiry::message($item, '2031-03-11', 'd/m/Y'));
+        $this->assertSame(lang('Sales.item_expired', [isolate_direction('Yogurt'), '10/03/2031']), Item_expiry::message($item, '2031-03-11', 'd/m/Y'));
     }
 
     /**
@@ -46,7 +46,7 @@ final class ItemExpiryTest extends CIUnitTestCase
     public function testExpiredNoticeWinsAndNoDatesHaveNoNotice(): void
     {
         $this->assertSame(
-            lang('Sales.item_expired', ['Cheese', '10/03/2031']),
+            lang('Sales.item_expired', [isolate_direction('Cheese'), '10/03/2031']),
             Item_expiry::message([
                 'name'          => 'Cheese',
                 'expiry_date'   => '2031-03-10',
@@ -67,8 +67,25 @@ final class ItemExpiryTest extends CIUnitTestCase
             'reminder_date' => '2031-03-10',
         ], '2031-03-10', 'd/m/Y');
 
-        $this->assertSame(lang('Sales.item_reminder_no_expiry', ['<img src=x onerror=alert(1)>']), $message);
+        $this->assertSame(lang('Sales.item_reminder_no_expiry', [isolate_direction('<img src=x onerror=alert(1)>')]), $message);
         $this->assertStringContainsString('&lt;img', esc($message));
+    }
+
+    /**
+     * Isolates a name that mixes Arabic and Latin so it keeps its order inside an English or Arabic notice (#372).
+     */
+    public function testMixedDirectionNameIsIsolatedInTheNotice(): void
+    {
+        $message = Item_expiry::message([
+            'name'          => 'حليب طازج 1L',
+            'expiry_date'   => '2031-03-20',
+            'reminder_date' => '2031-03-10',
+        ], '2031-03-10', 'd/m/Y');
+
+        $this->assertIsString($message);
+        $this->assertStringContainsString("\u{2068}حليب طازج 1L\u{2069}", $message);
+        $this->assertStringContainsString("\u{2068}حليب طازج 1L\u{2069}", esc($message));
+        $this->assertSame('', isolate_direction(''));
     }
 
     /**
@@ -157,7 +174,7 @@ final class ItemExpiryTest extends CIUnitTestCase
         $data['error'] = lang('Sales.return_not_allowed');
 
         $this->assertSame(lang('Sales.return_not_allowed'), $data['error']);
-        $this->assertSame(lang('Sales.item_expired', ['Milk', '01/01/2000']), $data['warning']);
+        $this->assertSame(lang('Sales.item_expired', [isolate_direction('Milk'), '01/01/2000']), $data['warning']);
 
         $register = file_get_contents(APPPATH . 'Views/sales/register.php');
         $this->assertIsString($register);

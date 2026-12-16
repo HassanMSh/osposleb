@@ -1150,7 +1150,7 @@ class Sales extends Secure_Controller
                     $data['error'] = lang('Items.offer_removed');
                 } elseif ($scanned_text !== '') {
                     // Name what was scanned and what to do next (#356).
-                    $data['error'] = lang('Sales.item_not_found', [$scanned_text]);
+                    $data['error'] = lang('Sales.item_not_found', [isolate_direction((string) $scanned_text)]);
                 } else {
                     $data['error'] = lang('Sales.unable_to_add_item');
                 }
@@ -3092,10 +3092,10 @@ class Sales extends Secure_Controller
                 : $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
             $existing_offer = $duplicate_number === null || $duplicate_number === '' ? null : $this->itemOfferModel()->get_live_offer((string) $duplicate_number);
             $message        = $existing_offer !== null
-                ? lang('Items.offer_barcode_taken', [$existing_offer->name])
+                ? lang('Items.offer_barcode_taken', [isolate_direction((string) $existing_offer->name)])
                 : ($existing_item === null
                     ? lang('Items.error_adding_updating')
-                    : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
+                    : lang('Items.item_number_duplicate', [isolate_direction((string) $existing_item->name), $existing_item->item_id]));
 
             echo json_encode(['success' => false, 'message' => $message]);
 

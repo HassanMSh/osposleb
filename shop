@@ -247,7 +247,7 @@ require_network_ready() {
     network_certificate_is_valid \
         || refuse_without_changes 'The HTTPS certificate is missing or is for another IP. Run ./shop certificate.' './shop certificate'
     ! network_certificate_has_ended \
-        || refuse_without_changes "The HTTPS certificate ended on $certificate_until, so other PCs could not connect. Run ./shop certificate to renew it, then run this command again; if that fails, see \"About the certificate\" in docs/multi-register-setup.md." './shop certificate'
+        || refuse_without_changes "The HTTPS certificate ended on $certificate_until, so other PCs could not connect. Replace it: stop sales, move $data_dir/https aside, run ./shop certificate, then trust the new certificate on every PC (see \"About the certificate\" in docs/multi-register-setup.md). To keep selling on this PC only meanwhile, set OSPOS_NETWORK_IP='' in ospos.conf." 'replace the certificate as described above'
 }
 # Read the requested branch, installed branch, HTTP port, network settings, and backup folder.
 read_client_settings() {
@@ -1136,7 +1136,7 @@ print_network_status() {
         if [[ $until == unknown ]]; then
             printf 'warning: the HTTPS certificate is missing or is for another IP; run ./shop certificate.\n'
         elif network_certificate_has_ended; then
-            printf 'warning: the HTTPS certificate ended on %s; run ./shop certificate to renew it.\n' "$until"
+            printf 'warning: the HTTPS certificate ended on %s; replace it as described in "About the certificate" in docs/multi-register-setup.md.\n' "$until"
         fi
     fi
     container=$(project_ospos_container || true)
@@ -1176,7 +1176,7 @@ check_network_settings() {
     (( network_enabled == 1 )) || return 0
     if network_certificate_is_valid; then
         if network_certificate_has_ended; then
-            printf 'missing: the HTTPS certificate ended on %s, so other PCs cannot connect; run ./shop certificate to renew it (see "About the certificate" in docs/multi-register-setup.md).\n' "$certificate_until"
+            printf 'missing: the HTTPS certificate ended on %s, so other PCs cannot connect; replace it as described in "About the certificate" in docs/multi-register-setup.md.\n' "$certificate_until"
             failed=1
         else
             printf 'ok: HTTPS certificate is present for %s until %s.\n' "$network_ip" "$certificate_until"

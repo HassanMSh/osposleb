@@ -74,7 +74,7 @@ There is no offline mode and no remote access. If the server or the network is d
   OSPOS_NETWORK_IP='192.168.1.10'
   ```
 
-  The shop answers on HTTPS port 443. Only if another program on the server already uses 443, also add a free port, for example `OSPOS_HTTPS_PORT=8443`. Every port number in the rest of this guide is then 8443 instead of 443, and every address gets it after the IP: `https://192.168.1.10:8443/`.
+  The shop answers on HTTPS port 443. Only if another program on the server already uses 443, also add a free port, for example `OSPOS_HTTPS_PORT=8443`. Every 443 in the rest of this guide is then 8443, and every address gets it after the IP: `https://192.168.1.10:8443/`.
 
 - [ ] In Git Bash, from the repository folder, create the certificate, then restart the shop:
 
@@ -169,6 +169,7 @@ The server PC can keep using `http://localhost/`. To use the `https://` address 
 | The Till app stays on "Waiting for the shop" | Open the same address in Chrome on that PC. Chrome shows whether it is the network or the certificate. |
 | `./shop start` on Windows warns that HTTPS did not answer, but the other PCs open the shop | The certificate may have the old name. See "A certificate with the old name". |
 | `./shop start` asks for `./shop certificate` | The certificate is missing or is for another IP. Run `./shop certificate`, then `./shop start`. |
+| `./shop start` says the HTTPS certificate ended | Replace it as described in section 7. Until then, `OSPOS_NETWORK_IP=''` in `ospos.conf` keeps the server selling on its own. |
 | On Windows, `./shop certificate` fails with `Permission denied` or says it cannot read a file | The files may be locked by an older version. See "The HTTPS files are locked". |
 | `./shop certificate` refuses because a key is missing | It never replaces a key by itself. If the folder cannot be put back, move `C:\OSPOS\Client\https` aside and run it again. Every PC must then trust the new certificate. |
 
@@ -178,7 +179,7 @@ Give the server its old IP back if you can. Then nothing else changes. To keep t
 
 1. On Windows, run `./shop update` before changing the setting. Versions from before 2026-12-14 lock the HTTPS files when `./shop certificate` runs a second time.
 2. Set the new IP in `OSPOS_NETWORK_IP` and run `./shop certificate`, then `./shop start`.
-3. On each PC, change the shop address in the Till app or shortcut. Do not install a certificate again; the PCs already trust the shop.
+3. On each PC, change the shop address in the Till app or shortcut, keeping `:` and the port after the IP if you set `OSPOS_HTTPS_PORT`. Do not install a certificate again; the PCs already trust the shop.
 
 ### A certificate with the old name
 
@@ -227,7 +228,7 @@ If `./shop rollback` returns to a version from before this feature, the shop wor
 
 ## 7. About the certificate
 
-- It is valid for 10 years. `./shop status` shows the end date, and `./shop check` warns 60 days before it. Once it has ended, `./shop start`, `./shop update` and the other commands that start the app refuse to run, without changing anything, until it is replaced. To replace it then, stop sales, move `C:\OSPOS\Client\https` aside, run `./shop certificate` and `./shop start`, and repeat steps 2 to 5 of section 3 on every PC.
+- It is valid for 10 years. `./shop status` shows the end date, and `./shop check` warns 60 days before it. Once it has ended, `./shop start`, `./shop update` and the other commands that start the app refuse to run, without changing anything, until it is replaced (from 00:00 UTC on the end date). Until then, `OSPOS_NETWORK_IP=''` keeps the server selling on its own. To replace it then, stop sales, move `C:\OSPOS\Client\https` aside, run `./shop certificate` and `./shop start`, and repeat steps 2 to 5 of section 3 on every PC.
 - Chrome's limit on certificate lifetime applies only to public certificate authorities, not to [a certificate you install yourself](https://chromium.googlesource.com/chromium/src/+/main/net/docs/certificate_lifetimes.md). Chrome on Windows accepts roots added to the [Windows Trusted Root store](https://chromium.googlesource.com/chromium/src/+/main/net/data/ssl/chrome_root_store/faq.md).
 - It can only vouch for private shop addresses, not for websites.
 - Phones, tablets, and Macs are not covered. Apple devices do not accept server certificates this long.

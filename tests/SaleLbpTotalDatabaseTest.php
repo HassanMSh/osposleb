@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Controllers\Sales as SalesController;
 use App\Database\Migrations\Migration_sale_discount;
 use App\Database\Migrations\Migration_sale_lbp_total;
 use App\Libraries\Sale_lib;
@@ -18,6 +19,7 @@ use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
+use Config\OSPOS;
 use DateTimeImmutable;
 use RuntimeException;
 use Throwable;
@@ -257,6 +259,69 @@ final class SaleLbpTotalDatabaseTest extends CIUnitTestCase
         $tax_row  = array_values(array_filter($tax_rows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
 
         $this->assertSame([2.5, 0.25, 2.75], [(float) $tax_row['subtotal'], (float) $tax_row['tax'], (float) $tax_row['total']]);
+    }
+
+    /**
+     * Reprinting an old sale with fixed line and whole-sale discounts keeps its saved totals and pound total.
+     */
+    public function testFixedDiscountReceiptAndSalesReportKeepSavedTotals(): void
+    {
+        $sale_id    = $this->saveSale(NEW_ENTRY, COMPLETED, SALE_TYPE_POS, [3], 225000, 90000.0, '18000.00', FIXED, ['0.20'], '0.10', FIXED);
+        $report_day = (new DateTimeImmutable('2037-01-01'))->modify('+' . ($sale_id % 300) . ' days')->format('Y-m-d');
+        $this->moveSaleToDay($sale_id, $report_day);
+
+        $saved_sale_row = $this->getSaleRow($sale_id);
+        $sale_before    = (new Sale())->get_info($sale_id)->getRowArray();
+        $item_before    = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+        $saved_settings = config(OSPOS::class)->settings;
+        $saved_session  = $_SESSION ?? [];
+        $saved_bcscale  = bcscale();
+        bcscale(8);
+        config(OSPOS::class)->settings = array_replace($saved_settings, [
+            'date_or_time_format'         => '',
+            'currency_decimals'           => 2,
+            'lbp_exchange_rate'           => '90000',
+            'receipt_template'            => 'receipt_default',
+            'receipt_show_total_discount' => true,
+        ]);
+        $employee = $this->database->table('grants')->where('permission_id', 'config')->orderBy('person_id')->get()->getRowArray();
+        $_SESSION = ['person_id' => (int) $employee['person_id']];
+
+        try {
+            $controller = new SalesController();
+            $controller->initController(service('request'), service('response'), service('logger'));
+            $level = ob_get_level();
+            ob_start();
+
+            try {
+                $controller->getReceipt($sale_id);
+                $receipt = ob_get_contents();
+            } finally {
+                while (ob_get_level() > $level) {
+                    ob_end_clean();
+                }
+            }
+
+            $this->assertStringContainsString(to_currency($sale_before['amount_due']), $receipt);
+            $this->assertStringContainsString(to_currency('0.10'), $receipt);
+            $this->assertStringContainsString(format_lbp(18000), $receipt);
+            $this->assertStringContainsString(format_lbp(225000), $receipt);
+
+            $this->dropSalesTempTables();
+            $report = (new Summary_sales())->getData($this->reportInputs($report_day, $report_day, 'complete'))[0];
+            $this->assertSame((float) $sale_before['amount_due'], (float) $report['total']);
+            $this->assertSame((int) $sale_before['lbp_total'], (int) $report['lbp_total']);
+            $this->assertSame($saved_sale_row['sale_discount'], $this->getSaleRow($sale_id)['sale_discount']);
+            $this->assertSame($saved_sale_row['sale_discount_type'], $this->getSaleRow($sale_id)['sale_discount_type']);
+
+            $item_after = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+            $this->assertSame($item_before['discount'], $item_after['discount']);
+            $this->assertSame($item_before['discount_type'], $item_after['discount_type']);
+        } finally {
+            config(OSPOS::class)->settings = $saved_settings;
+            $_SESSION                      = $saved_session;
+            bcscale($saved_bcscale);
+        }
     }
 
     /**

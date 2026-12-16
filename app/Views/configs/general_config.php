@@ -67,21 +67,9 @@ use App\Libraries\Till_layout;
                             'type'  => 'number',
                             'min'   => 0,
                             'max'   => 100,
-                            'value' => $config['default_sales_discount'],
+                            'value' => (int) ($config['default_sales_discount_type'] ?? PERCENT) === FIXED ? '' : $config['default_sales_discount'],
                         ]) ?>
-                        <span class="input-group-btn">
-                            <?= form_checkbox([
-                                'id'           => 'default_sales_discount_type',
-                                'name'         => 'default_sales_discount_type',
-                                'value'        => 1,
-                                'data-toggle'  => 'toggle',
-                                'data-size'    => 'normal',
-                                'data-onstyle' => 'success',
-                                'data-on'      => '<b>' . $config['currency_symbol'] . '</b>',
-                                'data-off'     => '<b>%</b>',
-                                'checked'      => $config['default_sales_discount_type'] == 1,
-                            ]) ?>
-                        </span>
+                        <span class="input-group-addon">%</span>
                     </div>
                 </div>
             </div>

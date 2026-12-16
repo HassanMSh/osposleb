@@ -132,24 +132,24 @@ export const SALES = {
     },
     S5: {
         who: "en",
-        what: "cola 6-pack offer x2, chips 3-pack offer, rice x2 less 45,000 LL each",
+        what: "cola 6-pack offer x2, chips 3-pack offer, rice x2 less 10%",
         subtotal: "21.07",
         tax: "1.33",
         total: "22.40",
         ll: 2006000,
         tender: { currency: "usd", amount: 25, changeUsd: "2.60", changeLL: 232000 },
     },
-    // The LL whole-sale discount comes off the final LL total exactly (docs/shop-discounts.md). In dollars the
-    // 50,000 LL is $0.56, taken from the $16.40 total before discount. A first hand rule that rounded each
-    // line's share gave $15.83; the app keeps the rounded discount and charges $15.84 everywhere.
+    // 10% of the $14.92 pre-tax subtotal is $1.49 after line-share rounding. VAT is $1.33, so the total is
+    // $14.76. The line totals before the whole-sale discount are 1,467,000 LL; 10% rounds to 147,000 LL,
+    // leaving 1,320,000 LL due.
     S6: {
         who: "en",
-        what: "detergent x1, milk x1, whole-sale 50,000 LL",
-        subtotal: "14.42",
-        tax: "1.42",
-        total: "15.84",
-        ll: 1417000,
-        tender: { currency: "lbp", amount: 1500000, changeUsd: "0.93", changeLL: 83000 },
+        what: "detergent x1, milk x1, whole-sale 10%",
+        subtotal: "13.43",
+        tax: "1.33",
+        total: "14.76",
+        ll: 1320000,
+        tender: { currency: "lbp", amount: 1500000, changeUsd: "2.01", changeLL: 180000 },
     },
     S7: {
         who: "en",
@@ -162,7 +162,7 @@ export const SALES = {
 };
 
 // Day totals of the shop pass (S1 to S7).
-export const DAY = { count: 7, subtotal: "63.66", tax: "4.97", total: "68.63", ll: 6142000 };
+export const DAY = { count: 7, subtotal: "62.67", tax: "4.88", total: "67.55", ll: 6045000 };
 
 // Stock after each step. Order: R1, R2, R3, RR, S1, S2, S3, S4 held, S5, S4 completed, S6, S7, R4.
 export const STOCK_STEPS = [

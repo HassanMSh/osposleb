@@ -45,6 +45,7 @@ final class MaxDiscountConfigControllerTest extends CIUnitTestCase
         $response = $this->saveSetting($setting, $appconfig);
         $this->assertTrue($response['success']);
         $this->assertSame($expected, $saved_data['max_discount_percent']);
+        $this->assertSame(PERCENT, $saved_data['default_sales_discount_type']);
     }
 
     public static function acceptedSettingProvider(): array
@@ -96,6 +97,7 @@ final class MaxDiscountConfigControllerTest extends CIUnitTestCase
             'theme'                       => 'default',
             'login_form'                  => 'floating_labels',
             'default_sales_discount'      => '0',
+            'default_sales_discount_type' => '1',
             'default_receivings_discount' => '0',
             'lines_per_page'              => '10',
             'image_max_width'             => '800',

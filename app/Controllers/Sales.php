@@ -669,6 +669,19 @@ class Sales extends Secure_Controller
             return;
         }
 
+        $raw_type = $this->request->getPost('sale_discount_type');
+        $type     = $raw_type === null ? PERCENT : filter_var($raw_type, FILTER_VALIDATE_INT);
+        if ($type === FIXED) {
+            $this->reloadWithSaleDiscountError('discount_percent_only');
+
+            return;
+        }
+        if ($type !== PERCENT) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+
         $raw_value = $this->request->getPost('sale_discount');
         if (! is_string($raw_value)) {
             $this->reloadWithSaleDiscountError('sale_discount_invalid');
@@ -705,56 +718,23 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $raw_type = $this->request->getPost('sale_discount_type');
-        $type     = filter_var($raw_type, FILTER_VALIDATE_INT);
-        if ($type === false || ! in_array($type, [PERCENT, FIXED], true)) {
-            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+        if (bccomp($value, '100', 8) > 0) {
+            $this->reloadWithSaleDiscountError('sale_discount_percent_invalid');
 
             return;
         }
 
-        if ($type === PERCENT) {
-            if (bccomp($value, '100', 8) > 0) {
-                $this->reloadWithSaleDiscountError('sale_discount_percent_invalid');
-
-                return;
-            }
-            $currency_decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
-            $rounding_increment = $currency_decimals === 0
-                ? '0.5'
-                : '0.' . str_repeat('0', $currency_decimals) . '5';
-            $stored_value = bcadd($value, $rounding_increment, $currency_decimals);
-            if (! str_contains($stored_value, '.')) {
-                $stored_value .= '.00';
-            } else {
-                $stored_value .= str_repeat('0', max(0, 2 - strlen(substr(strrchr($stored_value, '.'), 1))));
-            }
-            $discount_percent = $stored_value;
+        $currency_decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        $rounding_increment = $currency_decimals === 0
+            ? '0.5'
+            : '0.' . str_repeat('0', $currency_decimals) . '5';
+        $stored_value = bcadd($value, $rounding_increment, $currency_decimals);
+        if (! str_contains($stored_value, '.')) {
+            $stored_value .= '.00';
         } else {
-            $rate = $this->config['lbp_exchange_rate'] ?? null;
-            if (! is_numeric($rate) || (float) $rate <= 0) {
-                $this->reloadWithSaleDiscountError('lbp_rate_missing', 'Common');
-
-                return;
-            }
-
-            if (bccomp($value, bcdiv($value, '1', 0), 8) !== 0 || bccomp(bcmod($value, '1000', 8), '0', 8) !== 0) {
-                $this->reloadWithSaleDiscountError('sale_discount_lbp_invalid');
-
-                return;
-            }
-
-            $tax_details = $this->tax_lib->get_taxes($cart);
-            $lbp_totals  = get_lbp_cart_totals($cart, $tax_details[1], $rate);
-            $items_total = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp'));
-            if (bccomp($value, (string) max(0, $items_total), 0) > 0) {
-                $this->reloadWithSaleDiscountError('sale_discount_lbp_invalid');
-
-                return;
-            }
-            $stored_value     = bcadd($value, '0.00', 2);
-            $discount_percent = bcdiv(bcmul($value, '100', 8), (string) $items_total, 8);
+            $stored_value .= str_repeat('0', max(0, 2 - strlen(substr(strrchr($stored_value, '.'), 1))));
         }
+        $discount_percent = $stored_value;
 
         $discount_limit = Discount_limit::limit($this->config);
         if (
@@ -1008,6 +988,10 @@ class Sales extends Secure_Controller
 
         $discount      = $this->config['default_sales_discount'];
         $discount_type = $this->config['default_sales_discount_type'];
+        if ((int) $discount_type === FIXED) {
+            $discount      = '0';
+            $discount_type = PERCENT;
+        }
 
         // Check if any discount is assigned to the selected customer
         $customer_id = $this->sale_lib->get_customer();
@@ -1016,8 +1000,13 @@ class Sales extends Secure_Controller
             $customer_discount      = $this->customer->get_info($customer_id)->discount;
             $customer_discount_type = $this->customer->get_info($customer_id)->discount_type;
             if ($customer_discount != '' && $this->hasSalesPermission('sales_give_discount')) {
-                $discount      = $customer_discount;
-                $discount_type = $customer_discount_type;
+                if ((int) $customer_discount_type === FIXED) {
+                    $discount      = '0';
+                    $discount_type = PERCENT;
+                } else {
+                    $discount      = $customer_discount;
+                    $discount_type = $customer_discount_type;
+                }
             }
         }
 
@@ -1111,7 +1100,10 @@ class Sales extends Secure_Controller
             $kit_price_option = $item_kit_info->price_option;
             $kit_print_option = $item_kit_info->print_option; // 0-all, 1-priced, 2-kit-only
 
-            if ($discount_type == $item_kit_info->kit_discount_type) {
+            if ((int) $item_kit_info->kit_discount_type === FIXED) {
+                $discount      = '0';
+                $discount_type = PERCENT;
+            } elseif ($discount_type == $item_kit_info->kit_discount_type) {
                 if ($item_kit_info->kit_discount > $discount) {
                     $discount = $item_kit_info->kit_discount;
                 }
@@ -1179,8 +1171,14 @@ class Sales extends Secure_Controller
         $line_item     = $cart[$line] ?? [];
         $linked_return = isset($line_item['return_sale_id'], $line_item['return_line']);
         $offer_line    = ($line_item['offer_id'] ?? null) !== null;
-        $price         = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
-        $quantity      = $offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity');
+        $posted_fields = $this->request->getPost();
+        if (! $linked_return && is_array($posted_fields) && isset($posted_fields['discount_type']) && filter_var($posted_fields['discount_type'], FILTER_VALIDATE_INT) === FIXED) {
+            $this->_reload(['error' => lang('Sales.discount_percent_only')]);
+
+            return;
+        }
+        $price    = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $quantity = $offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity');
 
         if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
@@ -1201,7 +1199,7 @@ class Sales extends Secure_Controller
         $rules = $offer_line
             ? [
                 'discount'      => 'trim|permit_empty|decimal_locale',
-                'discount_type' => 'required|in_list[' . PERCENT . ',' . FIXED . ']',
+                'discount_type' => 'required|in_list[' . PERCENT . ']',
             ]
             : ['quantity' => 'trim|required|decimal_locale'];
         if (! $linked_return && ! $offer_line) {
@@ -1218,8 +1216,6 @@ class Sales extends Secure_Controller
             $price_lbp         = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
             $quantity          = $offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity'));
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
-            $restaurant_till   = Till_layout::get_layout($this->config) === 'restaurant';
-            $posted_fields     = $this->request->getPost();
             $discount_posted   = is_array($posted_fields) && array_key_exists('discount', $posted_fields);
             $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $discount_input    = $this->request->getPost('discount');
@@ -1235,30 +1231,9 @@ class Sales extends Secure_Controller
                     $discount_input = '0';
                 }
 
-                if (
-                    ! $restaurant_till
-                    && ! $this->hasSalesPermission('sales_give_discount')
-                    && (int) $discount_type === FIXED
-                    && (int) ($line_item['discount_type'] ?? PERCENT) === FIXED
-                ) {
-                    // The shop read-only control submits the displayed LL amount; keep the stored dollars untouched.
-                    $discount = (string) ($line_item['discount'] ?? '0');
-                } elseif ((int) $discount_type === FIXED) {
-                    $discount_lbp       = parse_decimals($discount_input);
-                    $shown_discount_lbp = round_lbp_to_thousand((float) ($line_item['discount'] ?? 0) * (float) $lbp_rate);
-                    $discount           = lbp_to_dollar_string(
-                        (string) $discount_lbp,
-                        $lbp_rate,
-                        $line_item['discount'] ?? null,
-                        false,
-                        $currency_decimals,
-                        $shown_discount_lbp,
-                    );
-                } else {
-                    $discount = $discount_type
-                        ? parse_quantity($discount_input)
-                        : parse_decimals($discount_input);
-                }
+                $discount = $discount_type
+                    ? parse_quantity($discount_input)
+                    : parse_decimals($discount_input);
             }
 
             if ((int) $discount_type === PERCENT && (float) $discount > 100) {
@@ -1283,14 +1258,6 @@ class Sales extends Secure_Controller
                     true,
                     $currency_decimals,
                 );
-            }
-
-            $fixed_discount_limit = $offer_line ? (string) $line_item['offer_price'] : (string) $price;
-            if (! $restaurant_till && (int) ($discount_type ?? $line_item['discount_type'] ?? PERCENT) === FIXED && bccomp((string) $discount, $fixed_discount_limit, 8) > 0) {
-                $data['error'] = lang('Sales.error_editing_item');
-                $this->_reload($data);
-
-                return;
             }
 
             $posted_discounted_total = $linked_return || $offer_line ? null : $this->request->getPost('discounted_total');
@@ -2905,6 +2872,7 @@ class Sales extends Secure_Controller
                 return;
             }
             $this->sale_lib->copy_entire_sale($sale_id);
+            $this->sale_lib->convert_fixed_discounts_for_resume();
         }
 
         $cart = $this->sale_lib->get_cart();

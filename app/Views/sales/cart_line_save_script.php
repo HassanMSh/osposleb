@@ -3,7 +3,6 @@
 ?>
         const restaurantTill = <?= $restaurant_till ? 'true' : 'false' ?>;
         const cartLineUpdatedMessage = <?= json_encode(lang('Sales.cart_line_updated')) ?>;
-        const discountTypeNeedsAmountMessage = <?= json_encode(lang('Sales.discount_type_needs_amount')) ?>;
         const wholeSaleDiscountNotAppliedMessage = <?= json_encode(lang('Sales.whole_sale_discount_not_applied')) ?>;
         const cartLineSaveErrorMessage = <?= json_encode(lang('Sales.error_editing_item')) ?>;
         const cartLineSuccessNoticeKey = 'ospos_cart_line_success_notice';
@@ -15,28 +14,13 @@
         const cartForms = () => Array.from(document.querySelectorAll('form[id^="cart_"]'));
         /** Finds a field of a cart line. The browser moves these forms out of the table, so their fields are linked by the form attribute only. */
         const formField = (form, name) => form ? Array.from(form.elements).find((field) => field.name === name) || null : null;
-        const discountControlFor = (form) => {
-            const amount = formField(form, 'discount');
-            return amount && amount.type !== 'hidden' ? amount.closest('.shop-discount-control, .restaurant-discount-control') : null;
-        };
-        const discountTypeFor = (control) => control?.querySelector('[name="discount_type"]') || null;
-        const savedDiscountType = (type) => type instanceof HTMLSelectElement
-            ? Array.from(type.options).find((option) => option.defaultSelected)?.value ?? type.value
-            : type?.defaultValue ?? '';
         const discountIsUnsaved = (form) => {
-            const amount = formField(form, 'discount'), type = discountTypeFor(discountControlFor(form));
-            return Boolean(amount && type && (amount.value !== amount.defaultValue || (amount.dataset.amountTyped === 'true'
-                && type.value !== savedDiscountType(type))));
+            const amount = formField(form, 'discount');
+            return Boolean(amount && amount.value !== amount.defaultValue);
         };
         const formIsUnsaved = (form) => Array.from(form.elements).some((field) => field.type !== 'hidden'
             && cartLineFieldNames.includes(field.name) && field.value !== field.defaultValue) || discountIsUnsaved(form);
         const unsavedForm = () => cartForms().find(formIsUnsaved) || null;
-        /** Finds a discount where % or LL was picked but no amount was typed. Nothing is saved for it. */
-        const typeOnlyControl = () => cartForms().map((form) => {
-            const amount = formField(form, 'discount'), control = discountControlFor(form), type = discountTypeFor(control);
-            return amount && type && type.value !== savedDiscountType(type) && amount.dataset.amountTyped !== 'true'
-                && amount.value === amount.defaultValue ? control : null;
-        }).find(Boolean) || null;
         const showTillNotice = (message, type) => { $.notify({ message }, { type }); lastFinishingNoticeAt = Date.now(); };
         const stopEvent = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
         const requestPendingLineSave = (form) => {
@@ -44,20 +28,11 @@
             else if (saving) savingNotify = true;
             else if (waitingSave) waitingSave.notify = true;
         };
-        const showDiscountTypeWarning = () => showTillNotice(discountTypeNeedsAmountMessage, 'warning');
-        const resetTypeOnly = () => {
-            const control = typeOnlyControl();
-            if (!control) return false;
-            const type = discountTypeFor(control);
-            if (type) type.value = savedDiscountType(type);
-            showDiscountTypeWarning(); return true;
-        };
         const wholeSaleDiscountIsPending = () => {
             if (restaurantTill) return false;
-            const amount = document.getElementById('sale_discount_input'), type = document.getElementById('sale_discount_type');
+            const amount = document.getElementById('sale_discount_input');
             if (!amount) return false;
-            return amount.value !== amount.defaultValue
-                || (type && type.value !== savedDiscountType(type) && amount.value.trim() !== '') || amount.validity.badInput;
+            return amount.value !== amount.defaultValue || amount.validity.badInput;
         };
         const showWholeSaleDiscountWarning = () => {
             showTillNotice(wholeSaleDiscountNotAppliedMessage, 'warning');
@@ -84,17 +59,14 @@
                         fields.push({ formId: form.id, name: field.name, value: field.value });
                     }
                 });
-                const amount = formField(form, 'discount'), type = discountTypeFor(discountControlFor(form));
-                if (discountIsUnsaved(form) && (changedSinceSent(amount) || changedSinceSent(type))) {
-                    fields.push(
-                        { formId: form.id, name: 'discount', value: amount.value, amountTyped: amount.dataset.amountTyped === 'true' },
-                        { formId: form.id, name: 'discount_type', value: type.value },
-                    );
+                const amount = formField(form, 'discount');
+                if (discountIsUnsaved(form) && changedSinceSent(amount)) {
+                    fields.push({ formId: form.id, name: 'discount', value: amount.value, amountTyped: amount.dataset.amountTyped === 'true' });
                 }
             }
-            const amount = document.getElementById('sale_discount_input'), type = document.getElementById('sale_discount_type');
+            const amount = document.getElementById('sale_discount_input');
             const wholeSale = wholeSaleDiscountIsPending() && amount
-                ? { amount: amount.value, type: type?.value, hadFocus: amount === document.activeElement || type === document.activeElement } : null;
+                ? { amount: amount.value, hadFocus: amount === document.activeElement } : null;
             return { fields, wholeSale };
         };
         const restorePendingRegisterValues = (saved) => {
@@ -105,10 +77,9 @@
                 if (entry.name === 'discount' && entry.amountTyped) field.dataset.amountTyped = 'true';
             }
             if (!saved.wholeSale) return;
-            const amount = document.getElementById('sale_discount_input'), type = document.getElementById('sale_discount_type');
+            const amount = document.getElementById('sale_discount_input');
             if (amount) amount.value = saved.wholeSale.amount;
-            if (type && saved.wholeSale.type !== undefined) type.value = saved.wholeSale.type;
-            if (saved.wholeSale.hadFocus) (amount || type)?.focus();
+            if (saved.wholeSale.hadFocus) amount?.focus();
         };
 
         /** Saves one cart line once. The shop till keeps the page, so a scan made meanwhile is queued; the restaurant till loads a new page. */
@@ -120,7 +91,7 @@
                 return;
             }
             if (addItemInFlight) { waitingSave = { notify: Boolean(waitingSave?.notify || notify) }; return; }
-            if (resetTypeOnly() || (!force && !formIsUnsaved(form))) return;
+            if (!force && !formIsUnsaved(form)) return;
             savingNotify = Boolean(notify);
             if (restaurantTill) {
                 if (notify) {
@@ -187,37 +158,25 @@
             if (field.name === 'discount' && field.form?.id.startsWith('cart_') && field.type !== 'hidden') field.dataset.amountTyped = 'true';
         });
         document.addEventListener('change', function(event) {
-            const field = event.target, control = field.closest('.shop-discount-control, .restaurant-discount-control');
+            const field = event.target;
             if (field.name === 'discount' && field.type !== 'hidden') {
                 event.stopImmediatePropagation();
                 return;
             }
-            if (field.name === 'discount_type' && control) {
-                const amount = control.querySelector('input[name="discount"]:not([type="hidden"])');
-                // A typed amount stays unselected, so a stray scan cannot overwrite it.
-                if (amount && amount.dataset.amountTyped !== 'true') { amount.focus(); amount.select(); }
-            } else if (cartLineFieldNames.includes(field.name) && field.value !== field.defaultValue) {
+            if (cartLineFieldNames.includes(field.name) && field.value !== field.defaultValue) {
                 saveLine(field.form, pointerActionPending);
             }
         }, true);
         document.addEventListener('focusout', function(event) {
             const field = event.target, control = field.closest('.shop-discount-control, .restaurant-discount-control');
             if (control) {
-                if ((event.relatedTarget && control.contains(event.relatedTarget)) || document.activeElement === field || resetTypeOnly()) return;
+                if ((event.relatedTarget && control.contains(event.relatedTarget)) || document.activeElement === field) return;
                 if (field.form && discountIsUnsaved(field.form)) saveLine(field.form, pointerActionPending);
             } else if (cartLineFieldNames.includes(field.name) && field.value !== field.defaultValue) {
                 saveLine(field.form, pointerActionPending);
             }
         });
         document.addEventListener('keydown', function(event) {
-            if (event.key === 'Tab' && !event.shiftKey && event.target.name === 'discount') {
-                const type = event.target.closest('.shop-discount-control')?.querySelector('select[name="discount_type"]');
-                if (type) {
-                    event.preventDefault();
-                    type.focus();
-                    return;
-                }
-            }
             if (event.key !== 'Enter' || !event.target.form?.id.startsWith('cart_')) return;
             stopEvent(event);
             saveLine(event.target.form, false, true);
@@ -230,7 +189,7 @@
                 pointerActionPending = false;
                 return;
             }
-            pointerActionPending = Boolean(unsavedForm() || typeOnlyControl());
+            pointerActionPending = Boolean(unsavedForm());
         }, true);
         // A press on any button while a line change is unsaved saves the change and stops; the cashier presses again.
         document.addEventListener('click', function(event) {
@@ -244,10 +203,10 @@
             const dirtyForm = unsavedForm();
             // + and − save their own line. A change typed on another line is saved first.
             if (action.matches('.restaurant-line-step') && (!dirtyForm || dirtyForm === action.closest('td')?.querySelector('input')?.form)) return;
-            if (pointerActionPending || dirtyForm || typeOnlyControl() || saving || waitingSave) {
+            if (pointerActionPending || dirtyForm || saving || waitingSave) {
                 pointerActionPending = false;
                 stopEvent(event);
-                if (!resetTypeOnly()) requestPendingLineSave(dirtyForm);
+                requestPendingLineSave(dirtyForm);
                 return;
             }
             if (isFinishingAction(action) && Date.now() - lastFinishingNoticeAt < 500) {
@@ -272,7 +231,6 @@
             }
             if (!f12ShortcutEnabled || registerRecoveryInProgress) return;
             const dirtyForm = unsavedForm();
-            if (resetTypeOnly()) return;
             if (dirtyForm || saving || addItemInFlight || pendingItemScans.length) {
                 requestPendingLineSave(dirtyForm);
                 return;

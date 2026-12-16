@@ -76,7 +76,7 @@ if (isset($error_message)) {
 
 <div id="page-wrap">
     <div id="header"><?= lang('Sales.invoice') ?></div>
-    <?= view('sales/receipt_copy_mark', ['reprint_time' => $reprint_time ?? null]) ?>
+    <?= view('sales/receipt_reprint_mark', ['reprint_time' => $reprint_time ?? null]) ?>
     <div id="block1">
         <div id="customer-title">
             <?php if (isset($customer)) { ?>

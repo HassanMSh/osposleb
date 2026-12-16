@@ -9,14 +9,14 @@ use CodeIgniter\Test\CIUnitTestCase;
  *
  * @internal
  */
-final class ReceiptReprintCopyTest extends CIUnitTestCase
+final class ReceiptReprintMarkTest extends CIUnitTestCase
 {
     /**
      * A reprint shows the copy mark in English and Arabic, with the time it was printed again.
      */
     public function testReprintShowsCopyInBothLanguages(): void
     {
-        $html = view('sales/receipt_copy_mark', ['reprint_time' => '16/12/2026 18:05']);
+        $html = view('sales/receipt_reprint_mark', ['reprint_time' => '16/12/2026 18:05']);
 
         $this->assertStringContainsString('COPY', $html);
         $this->assertStringContainsString('نسخة', $html);
@@ -29,7 +29,7 @@ final class ReceiptReprintCopyTest extends CIUnitTestCase
      */
     public function testFirstPrintShowsNoMark(): void
     {
-        $html = view('sales/receipt_copy_mark', ['reprint_time' => null]);
+        $html = view('sales/receipt_reprint_mark', ['reprint_time' => null]);
 
         $this->assertSame('', trim((string) preg_replace('/<!-- DEBUG-VIEW [^>]*-->/', '', $html)));
     }
@@ -39,7 +39,7 @@ final class ReceiptReprintCopyTest extends CIUnitTestCase
      */
     public function testMarkSetsNoColour(): void
     {
-        $source = (string) file_get_contents(APPPATH . 'Views/sales/receipt_copy_mark.php');
+        $source = (string) file_get_contents(APPPATH . 'Views/sales/receipt_reprint_mark.php');
 
         $this->assertStringContainsString('currentColor', $source);
         $this->assertDoesNotMatchRegularExpression('/(?<![-\w])(color|background(-color)?)\s*:/i', $source);
@@ -53,8 +53,11 @@ final class ReceiptReprintCopyTest extends CIUnitTestCase
     {
         foreach (['receipt_default', 'receipt_short', 'invoice', 'tax_invoice', 'kitchen_ticket'] as $template) {
             $source = (string) file_get_contents(APPPATH . "Views/sales/{$template}.php");
-            $this->assertStringContainsString("view('sales/receipt_copy_mark', ['reprint_time' => \$reprint_time ?? null])", $source, $template);
+            $this->assertStringContainsString("view('sales/receipt_reprint_mark', ['reprint_time' => \$reprint_time ?? null", $source, $template);
         }
+
+        // A file name with "copy" in it is ignored by .gitignore, which once left this view out of the commit.
+        $this->assertFileExists(APPPATH . 'Views/sales/receipt_reprint_mark.php');
 
         $receipt = (string) file_get_contents(APPPATH . 'Views/sales/receipt.php');
         $this->assertStringContainsString("'reprint_time'     => \$reprint_time ?? null", $receipt);

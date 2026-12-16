@@ -184,7 +184,7 @@ export async function itemScenario(ctx, number) {
     if (number === 27) await form.locator("#allow_alt_description").check();
     if (number === 28) await form.locator("#is_serialized").check();
     if (number === 30 || number === 31) {
-        await form.locator("#tax_mode_own").check();
+        await form.locator("#tax_mode").selectOption("own");
         await form.locator("#tax_name_1").fill("TVA");
         await form.locator("#tax_percent_name_1").fill("5");
         if (number === 31) {
@@ -193,7 +193,7 @@ export async function itemScenario(ctx, number) {
         }
     }
     if (number === 32) {
-        await form.locator("#tax_mode_none").check();
+        await form.locator("#tax_mode").selectOption("none");
         await form
             .locator("[name=tax_exemption_reason]")
             .selectOption({ label: /exempt/i })
@@ -750,7 +750,7 @@ async function validationScenario(ctx, number) {
         await form.locator("#cost_price").fill(dollarsToLbpInput("1"));
         await form.locator("#unit_price").fill(dollarsToLbpInput("2"));
         await form.locator('input[id^="quantity_"]').first().fill("5");
-        await form.locator("#tax_mode_own").check();
+        await form.locator("#tax_mode").selectOption("own");
         await form.locator("#tax_name_1").fill("TVA");
         const observations = [];
         for (const rate of ["", "-1", "101", "text"]) {
@@ -763,7 +763,7 @@ async function validationScenario(ctx, number) {
                 await activeForm.locator("#cost_price").fill(dollarsToLbpInput("1"));
                 await activeForm.locator("#unit_price").fill(dollarsToLbpInput("2"));
                 await activeForm.locator('input[id^="quantity_"]').first().fill("5");
-                await activeForm.locator("#tax_mode_own").check();
+                await activeForm.locator("#tax_mode").selectOption("own");
                 await activeForm.locator("#tax_name_1").fill("TVA");
             }
             await activeForm.locator("#tax_percent_name_1").fill(rate);

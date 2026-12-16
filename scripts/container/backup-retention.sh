@@ -87,6 +87,15 @@ backup_retention_next_hour() {
     return 1
 }
 
+# Set br_warn_after_epoch: 30 minutes after the second opening hour that follows a saved backup,
+# so a warning means two scheduled hourly runs in a row saved nothing. Closed hours never count.
+backup_retention_warn_after() {
+    br_warn_after_epoch=0
+    backup_retention_next_hour "$1" "$2" "$3" || return 1
+    backup_retention_next_hour "$br_next_epoch" "$2" "$3" || return 1
+    br_warn_after_epoch=$((br_next_epoch + 1800))
+}
+
 # Parse a backup name into its UTC epoch and reject impossible calendar dates.
 backup_retention_archive_epoch() {
     local name=$1 year month day hour minute second next_month next_year month_days first_day

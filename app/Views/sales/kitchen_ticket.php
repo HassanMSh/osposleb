@@ -8,6 +8,7 @@
  * @var int|string|null $sale_type
  * @var array           $ticket_lines
  * @var string          $transaction_time
+ * @var string|null     $reprint_time     Set when a saved sale is printed again (#390).
  */
 $ticket_lines = array_values(array_filter(
     $ticket_lines,
@@ -21,6 +22,7 @@ if (! App\Libraries\Kitchen_ticket::is_eligible($config, $sale_status, $sale_typ
 
 <div id="kitchen_ticket" class="kitchen-ticket" lang="<?= esc($language_code) ?>" dir="<?= esc(text_direction($language_code)) ?>">
     <h2 class="kitchen-ticket-title"><?= esc(lang('Sales.kitchen_ticket', [], $language_code)) ?></h2>
+    <?= view('sales/receipt_copy_mark', ['reprint_time' => $reprint_time ?? null]) ?>
     <div class="kitchen-ticket-meta">
         <div><span class="kitchen-ticket-label"><?= esc(lang('Sales.kitchen_ticket_sale_number', [], $language_code)) ?>:</span> <span dir="ltr"><?= esc($sale_id_num) ?></span></div>
         <div><span class="kitchen-ticket-label"><?= esc(lang('Sales.kitchen_ticket_date', [], $language_code)) ?>:</span> <span dir="ltr"><?= esc($transaction_time) ?></span></div>

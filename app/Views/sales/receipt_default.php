@@ -39,6 +39,7 @@ use App\Libraries\Till_layout;
         <div id="company_phone"><?= esc($config['phone']) ?></div>
         <div id="sale_receipt"><?= lang('Sales.receipt') ?></div>
         <div id="sale_time"><?= esc($transaction_time) ?></div>
+        <?= view('sales/receipt_copy_mark', ['reprint_time' => $reprint_time ?? null]) ?>
     </div>
 
     <div id="receipt_general_info">

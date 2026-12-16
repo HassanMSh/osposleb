@@ -11,6 +11,7 @@ use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
+use App\Models\Audit_log;
 use App\Models\Customer;
 use App\Models\Customer_rewards;
 use App\Models\Dinner_table;
@@ -426,7 +427,8 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Renders a customer receipt without the separate restaurant kitchen ticket.
+     * Renders a customer receipt, marked as a copy, without the separate restaurant kitchen ticket.
+     * Each receipt printed from Daily Sales is a reprint and gets its own audit line (#390).
      */
     protected function renderCustomerReceiptForPrint(int $saleId): string
     {
@@ -434,6 +436,12 @@ class Sales extends Secure_Controller
 
         try {
             $saleData = $this->_load_sale_data($saleId, true);
+
+            if (! $this->recordReprint($saleId, 'receipt')) {
+                return $this->reprintNotRecordedMessage();
+            }
+
+            $saleData['reprint_time'] = to_receipt_datetime(time());
 
             return view('sales/' . $this->config['receipt_template'], $saleData);
         } finally {
@@ -2197,6 +2205,7 @@ class Sales extends Secure_Controller
      * Loads the receipt of a saved sale, from Daily Sales or the sale edit form.
      * Needs Sales Reports (`reports_sales`), so a till-only cashier cannot reprint old receipts (#387).
      * The receipt shown right after a sale is rendered by postComplete() and is not affected.
+     * Any receipt opened here is a reprint: it is marked as a copy and gets an audit line (#390).
      *
      * @noinspection PhpUnused
      */
@@ -2207,6 +2216,14 @@ class Sales extends Secure_Controller
         }
 
         $data = $this->_load_sale_data($sale_id, true);
+
+        if (! $this->recordReprint($sale_id, 'receipt')) {
+            echo $this->reprintNotRecordedMessage();
+
+            return null;
+        }
+
+        $data['reprint_time'] = to_receipt_datetime(time());
         echo view('sales/receipt', $data);
 
         return null;
@@ -2214,6 +2231,7 @@ class Sales extends Secure_Controller
 
     /**
      * Loads the invoice of a saved sale from Daily Sales. Needs Sales Reports (`reports_sales`).
+     * The invoice is a reprint: it is marked as a copy and gets an audit line (#390).
      */
     public function getInvoice(int $sale_id): ?ResponseInterface
     {
@@ -2222,6 +2240,14 @@ class Sales extends Secure_Controller
         }
 
         $data = $this->_load_sale_data($sale_id);
+
+        if (! $this->recordReprint($sale_id, 'invoice')) {
+            echo $this->reprintNotRecordedMessage();
+
+            return null;
+        }
+
+        $data['reprint_time'] = to_datetime(time());
 
         echo view('sales/' . $data['invoice_view'], $data);
 
@@ -2571,6 +2597,44 @@ class Sales extends Secure_Controller
     private function hasSalesPermission(string $permission_id): bool
     {
         return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Writes the audit line for a reprinted receipt or invoice of a saved sale (#390).
+     * Returns false when the line could not be saved, so the copy is not shown without a trace.
+     */
+    protected function recordReprint(int $sale_id, string $document): bool
+    {
+        $database = db_connect();
+        $sale     = $database->table('sales')
+            ->select('sale_time, sale_status, employee_id')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRowArray();
+        if ($sale === null) {
+            return false;
+        }
+
+        return (new Audit_log($database))->insert([
+            'employee_id' => (int) $this->session->get('person_id'),
+            'action'      => 'reprint',
+            'record_type' => 'sale',
+            'record_id'   => $sale_id,
+            'new_values'  => [
+                'document'         => $document,
+                'sale_time'        => $sale['sale_time'],
+                'sale_status'      => (int) $sale['sale_status'],
+                'sale_employee_id' => (int) $sale['employee_id'],
+            ],
+        ]);
+    }
+
+    /**
+     * Returns the page shown when a reprint could not be logged.
+     */
+    protected function reprintNotRecordedMessage(): string
+    {
+        return '<div class="alert alert-danger">' . esc(lang('Sales.reprint_not_recorded')) . '</div>';
     }
 
     /**

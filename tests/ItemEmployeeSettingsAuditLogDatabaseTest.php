@@ -3,13 +3,20 @@
 namespace Tests;
 
 use App\Controllers\Employees as EmployeesController;
+use App\Controllers\Items as ItemsController;
 use App\Database\Migrations\Migration_audit_log;
 use App\Database\Migrations\Migration_audit_log_ip_address;
 use App\Models\Appconfig;
+use App\Models\Attribute;
 use App\Models\Employee;
+use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_offer;
+use App\Models\Item_quantity;
+use App\Models\Item_taxes;
 use App\Models\Module;
+use App\Models\Stock_location;
+use App\Models\Supplier;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -186,9 +193,97 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
 
         $line = $this->latestLine('item', $item_id);
         $this->assertSame('edit', $line['action']);
-        $this->assertSame(['extra_barcodes' => []], $line['old_values']);
+        $this->assertSame(['extra_barcodes' => [], 'offers' => []], $line['old_values']);
         $this->assertCount(1, $line['new_values']['extra_barcodes']);
         $this->assertStringStartsWith('audit-offer-', $line['new_values']['extra_barcodes'][0]);
+        $this->assertSame([], $line['old_values']['offers']);
+        $this->assertSame([
+            [
+                'offer_number' => $line['new_values']['extra_barcodes'][0],
+                'quantity'     => '2.000',
+                'price'        => '80.00',
+            ],
+        ], $line['new_values']['offers']);
+
+        $offer_id = (int) $this->database->table('item_offers')->where('item_id', $item_id)->get()->getRow('offer_id');
+        $old      = $item->get_item_audit_snapshot($item_id);
+        $this->database->transBegin();
+        $this->assertNull((new Item_offer())->save_for_item($item_id, [[
+            'offer_id'     => $offer_id,
+            'quantity'     => 3,
+            'price'        => '85.00',
+            'offer_number' => $line['new_values']['extra_barcodes'][0],
+        ]]));
+        $this->assertTrue($item->audit_item_change($old, $item_id));
+        $this->database->transComplete();
+
+        $updated = $this->latestLine('item', $item_id);
+        $this->assertSame($line['new_values']['offers'], $updated['old_values']['offers']);
+        $this->assertSame('3.000', $updated['new_values']['offers'][0]['quantity']);
+        $this->assertSame('85.00', $updated['new_values']['offers'][0]['price']);
+    }
+
+    public function testItemFormStockChangesAreAuditedAndAuditFailureRollsBack(): void
+    {
+        $item_id     = $this->createItem();
+        $locations   = (new Stock_location())->get_undeleted_all()->getResultArray();
+        $location    = $locations[0];
+        $location_id = (int) $location['location_id'];
+        $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $location_id])->update(['quantity' => 3]);
+
+        $result = $this->saveItemForm($item_id, $this->itemFormPost($item_id, $location_id, 3, 5));
+        $this->assertTrue($result['success']);
+        $line = $this->latestLine('stock', $item_id);
+        $this->assertSame('adjust', $line['action']);
+        $this->assertSame(['quantity' => '3'], $line['old_values']);
+        $this->assertSame('2', $line['new_values']['quantity_change']);
+        $this->assertSame('5', $line['new_values']['quantity']);
+        $this->assertSame((string) $location['location_name'], $line['new_values']['location']);
+
+        $inventory_count = $this->database->table('inventory')->where('trans_items', $item_id)->countAllResults();
+        $this->database->query('RENAME TABLE `' . $this->audit_table . '` TO `' . $this->audit_backup . '`');
+        $this->audit_renamed = true;
+        $failed_result       = $this->saveItemForm($item_id, $this->itemFormPost($item_id, $location_id, 5, 8));
+        $this->assertFalse($failed_result['success']);
+        $this->assertSame('5.000', (string) $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $location_id])->get()->getRow('quantity'));
+        $this->assertSame($inventory_count, $this->database->table('inventory')->where('trans_items', $item_id)->countAllResults());
+        $this->database->query('RENAME TABLE `' . $this->audit_backup . '` TO `' . $this->audit_table . '`');
+        $this->audit_renamed = false;
+        $this->database->resetTransStatus();
+    }
+
+    public function testCsvImportAuditsChangedExistingQuantityAndRollsBackOnAuditFailure(): void
+    {
+        $item_id   = $this->createItem();
+        $locations = (new Stock_location())->get_allowed_locations();
+        $this->assertNotEmpty($locations);
+        $location_id   = (int) array_key_first($locations);
+        $location_name = (string) $locations[$location_id];
+        $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $location_id])->update(['quantity' => 4]);
+
+        $result = $this->runCsvImport($item_id, $location_id, 7, $locations);
+        $this->assertTrue($result['success']);
+        $line = $this->latestLine('stock', $item_id);
+        $this->assertSame('adjust', $line['action']);
+        $this->assertSame(['quantity' => '4.000'], $line['old_values']);
+        $this->assertSame('3', $line['new_values']['quantity_change']);
+        $this->assertSame('7', $line['new_values']['quantity']);
+        $this->assertSame($location_name, $line['new_values']['location']);
+
+        $audit_count = $this->database->table('audit_log')->where(['record_type' => 'stock', 'record_id' => $item_id])->countAllResults();
+        $this->assertTrue($this->runCsvImport($item_id, $location_id, 7, $locations)['success']);
+        $this->assertSame($audit_count, $this->database->table('audit_log')->where(['record_type' => 'stock', 'record_id' => $item_id])->countAllResults());
+
+        $inventory_count = $this->database->table('inventory')->where('trans_items', $item_id)->countAllResults();
+        $this->database->query('RENAME TABLE `' . $this->audit_table . '` TO `' . $this->audit_backup . '`');
+        $this->audit_renamed = true;
+        $failed_result       = $this->runCsvImport($item_id, $location_id, 9, $locations);
+        $this->assertFalse($failed_result['success']);
+        $this->assertSame('7.000', (string) $this->database->table('item_quantities')->where(['item_id' => $item_id, 'location_id' => $location_id])->get()->getRow('quantity'));
+        $this->assertSame($inventory_count, $this->database->table('inventory')->where('trans_items', $item_id)->countAllResults());
+        $this->database->query('RENAME TABLE `' . $this->audit_backup . '` TO `' . $this->audit_table . '`');
+        $this->audit_renamed = false;
+        $this->database->resetTransStatus();
     }
 
     public function testEmployeeGrantAndPasswordChangesAndPermissionRefusals(): void
@@ -282,6 +377,26 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         $this->assertStringNotContainsString($secret, $encoded);
         $this->assertSame([], $secret_line['old_values']['secret_changed']);
         $this->assertSame(['mailchimp_api_key'], $secret_line['new_values']['secret_changed']);
+        $this->assertSame($secret, (string) config(OSPOS::class)->settings['mailchimp_api_key']);
+    }
+
+    public function testFailedSettingsBatchKeepsThePreviousSharedCacheValue(): void
+    {
+        $key       = 'lbp_exchange_rate';
+        $appconfig = new Appconfig();
+        $old_value = (string) $appconfig->get_value($key);
+        config(OSPOS::class)->update_settings();
+        $this->assertSame($old_value, (string) config(OSPOS::class)->settings[$key]);
+
+        $new_value = $old_value === '24680' ? '13579' : '24680';
+        $this->database->query('RENAME TABLE `' . $this->audit_table . '` TO `' . $this->audit_backup . '`');
+        $this->audit_renamed = true;
+        $this->assertFalse($appconfig->batch_save([$key => $new_value]));
+        $this->assertSame($old_value, (string) $this->database->table('app_config')->where('key', $key)->get()->getRow('value'));
+        $this->assertSame($old_value, (string) config(OSPOS::class)->settings[$key]);
+        $this->database->query('RENAME TABLE `' . $this->audit_backup . '` TO `' . $this->audit_table . '`');
+        $this->audit_renamed = false;
+        $this->database->resetTransStatus();
     }
 
     public function testEmployeePermissionRefusalsKeepTheTranslatedJsonShape(): void
@@ -342,7 +457,10 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
             'is_serialized'         => 0,
         ]);
         $item_id = (int) $this->database->insertID();
-        $this->database->table('item_quantities')->insert(['item_id' => $item_id, 'location_id' => 1, 'quantity' => 0]);
+
+        foreach ($this->database->table('stock_locations')->select('location_id')->where('deleted', 0)->get()->getResultArray() as $location) {
+            $this->database->table('item_quantities')->insert(['item_id' => $item_id, 'location_id' => (int) $location['location_id'], 'quantity' => 0]);
+        }
         $this->item_ids[] = $item_id;
 
         return $item_id;
@@ -425,5 +543,150 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         }
 
         return $response ?? [];
+    }
+
+    private function itemFormPost(int $item_id, int $changed_location_id, float $old_quantity, float $new_quantity): array
+    {
+        $post = [
+            'name'                 => 'Audit item',
+            'description'          => '',
+            'category'             => 'Audit',
+            'item_type'            => (string) ITEM,
+            'stock_type'           => (string) HAS_STOCK,
+            'supplier_id'          => '',
+            'item_number'          => 'audit-original',
+            'cost_price'           => '2700000',
+            'unit_price'           => '4500000',
+            'reorder_level'        => '0',
+            'receiving_quantity'   => '1',
+            'qty_per_pack'         => '1',
+            'pack_name'            => 'Each',
+            'low_sell_item_id'     => (string) $item_id,
+            'hsn_code'             => '',
+            'tax_mode'             => 'inherit',
+            'tax_exemption_reason' => 'exempt',
+            'tax_category_id'      => '',
+            'tax_names'            => [],
+            'tax_percents'         => [],
+            'creation_date'        => '',
+            'expiry_date'          => '',
+            'reminder_date'        => '',
+            'original_cost_price'  => '2700000',
+            'offers'               => [],
+        ];
+
+        foreach ((new Stock_location())->get_undeleted_all()->getResultArray() as $location) {
+            $location_id                               = (int) $location['location_id'];
+            $quantity                                  = $location_id === $changed_location_id ? $new_quantity : 0;
+            $original                                  = $location_id === $changed_location_id ? $old_quantity : 0;
+            $post['quantity_' . $location_id]          = (string) $quantity;
+            $post['original_quantity_' . $location_id] = (string) $original;
+        }
+
+        return $post;
+    }
+
+    private function saveItemForm(int $item_id, array $post): array
+    {
+        $request = new IncomingRequest(new App(), new URI('/items/save/' . $item_id), null, new UserAgent());
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        $controller = $this->makeItemsController($request);
+
+        ob_start();
+
+        try {
+            $controller->postSave($item_id);
+            $response = json_decode((string) ob_get_clean(), true);
+        } catch (Throwable $exception) {
+            ob_end_clean();
+
+            throw $exception;
+        }
+
+        return $response ?? [];
+    }
+
+    /**
+     * @param array<int, string> $locations
+     */
+    private function runCsvImport(int $item_id, int $changed_location_id, int $quantity, array $locations): array
+    {
+        $header = ['Id', 'Barcode', 'Item Name', 'Category', 'Supplier ID', 'Cost Price', 'Unit Price', 'Tax 1 Name', 'Tax 1 Percent', 'Tax 2 Name', 'Tax 2 Percent', 'Reorder Level', 'Description', 'Allow Alt Description', 'Item has Serial Number', 'Image', 'HSN'];
+        $row    = [$item_id, '', 'Audit item', 'Audit', '', '30.00', '50.00', '', '', '', '', '0', '', '0', '0', '', ''];
+
+        foreach ($locations as $location_id => $location_name) {
+            $header[] = 'location_' . $location_name;
+            $row[]    = (int) $location_id === $changed_location_id ? (string) $quantity : '0';
+        }
+
+        $stream = fopen('php://temp', 'r+b');
+        fputcsv($stream, $header);
+        fputcsv($stream, $row);
+        rewind($stream);
+        $csv_path = tempnam(sys_get_temp_dir(), 'ospos-audit-import-');
+        file_put_contents($csv_path, stream_get_contents($stream));
+        fclose($stream);
+        $old_files           = $_FILES;
+        $_FILES['file_path'] = ['error' => UPLOAD_ERR_OK, 'name' => 'items.csv', 'tmp_name' => $csv_path, 'type' => 'text/csv', 'size' => filesize($csv_path)];
+        session()->set('person_id', $this->admin_id);
+        $controller = $this->makeItemsController(null);
+
+        ob_start();
+
+        try {
+            $controller->postImportCsvFile();
+            $response = json_decode((string) ob_get_clean(), true);
+        } catch (Throwable $exception) {
+            ob_end_clean();
+
+            throw $exception;
+        } finally {
+            $_FILES = $old_files;
+            unlink($csv_path);
+        }
+
+        return $response ?? [];
+    }
+
+    private function makeItemsController(?IncomingRequest $request): ItemsController
+    {
+        $request ??= new IncomingRequest(new App(), new URI('/items/importCsv'), null, new UserAgent());
+        $employee = $this->createMock(Employee::class);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => $this->admin_id]);
+        $controller = (new ReflectionClass(ItemsController::class))->newInstanceWithoutConstructor();
+        $this->setProperty($controller, 'request', $request);
+        $this->setProperty($controller, 'employee', $employee);
+        $this->setProperty($controller, 'attribute', new Attribute());
+        $this->setProperty($controller, 'inventory', new Inventory());
+        $this->setProperty($controller, 'item', new Item());
+        $this->setProperty($controller, 'item_quantity', new Item_quantity());
+        $this->setProperty($controller, 'item_taxes', new Item_taxes());
+        $this->setProperty($controller, 'stock_location', new Stock_location());
+        $this->setProperty($controller, 'supplier', new Supplier());
+        $this->setProperty($controller, 'config', array_merge(config(OSPOS::class)->settings, [
+            'currency_decimals'         => '2',
+            'lbp_exchange_rate'         => '90000',
+            'till_layout'               => 'shop',
+            'use_destination_based_tax' => false,
+        ]));
+
+        return $controller;
+    }
+
+    private function setProperty(object $object, string $property, mixed $value): void
+    {
+        $reflection = new ReflectionClass($object);
+
+        do {
+            if ($reflection->hasProperty($property)) {
+                $reflection->getProperty($property)->setValue($object, $value);
+
+                return;
+            }
+            $reflection = $reflection->getParentClass();
+        } while ($reflection !== false);
+
+        throw new RuntimeException('The controller property ' . $property . ' was not found.');
     }
 }

@@ -59,6 +59,7 @@ return [
     'field_cost_price'           => 'Cost price',
     'field_unit_price'           => 'Unit price',
     'field_extra_barcodes'       => 'Extra barcodes',
+    'field_offers'               => 'Multipack offers',
     'field_location'             => 'Location',
     'field_quantity'             => 'Quantity',
     'field_quantity_change'      => 'Quantity change',

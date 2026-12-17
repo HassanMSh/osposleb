@@ -17,7 +17,13 @@ class Appconfig extends Model
     protected $primaryKey       = 'key';
     protected $useAutoIncrement = false;
     protected $useSoftDeletes   = false;
-    protected $allowedFields    = [
+
+    /**
+     * True while batch_save runs, so each save leaves the cache refresh to the end of the batch.
+     */
+    private bool $in_batch = false;
+
+    protected $allowedFields = [
         'key',
         'value',
     ];
@@ -98,7 +104,10 @@ class Appconfig extends Model
             return false;
         }
 
-        config(OSPOS::class)->update_settings();
+        // A batch refreshes the cache once after it commits; a single save refreshes it now, as before.
+        if (! $this->in_batch) {
+            config(OSPOS::class)->update_settings();
+        }
 
         return true;
     }
@@ -108,19 +117,29 @@ class Appconfig extends Model
      */
     public function batch_save(array $data): bool
     {
-        $success = true;
+        $success        = true;
+        $this->in_batch = true;
 
-        $this->db->transStart();
+        try {
+            $this->db->transStart();
 
-        foreach ($data as $key => $value) {
-            $success &= $this->save([$key => $value]);
+            foreach ($data as $key => $value) {
+                $success &= $this->save([$key => $value]);
+            }
+
+            $this->db->transComplete();
+
+            $success &= $this->db->transStatus();
+        } finally {
+            $this->in_batch = false;
         }
 
-        $this->db->transComplete();
+        // Values of a batch that was rolled back never reach the cache (#392).
+        if ($success) {
+            config(OSPOS::class)->update_settings();
+        }
 
-        $success &= $this->db->transStatus();
-
-        return $success;
+        return (bool) $success;
     }
 
     /**

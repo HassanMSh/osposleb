@@ -1093,6 +1093,26 @@ class Items extends Secure_Controller
                 ];
 
                 $success &= $this->inventory->insert($inv_data, false);
+                if ($success && ! $same_quantity($plan['delta'], 0)) {
+                    $success = (new \App\Models\Audit_log($db))->insert([
+                        'employee_id' => $employee_id,
+                        'action'      => 'adjust',
+                        'record_type' => 'stock',
+                        'record_id'   => (int) $item_id,
+                        'old_values'  => ['quantity' => (string) $plan['current']],
+                        'new_values'  => [
+                            'item_name'       => html_entity_decode((string) $item_data['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                            'location'        => (string) ($location['location_name'] ?? ''),
+                            'quantity_change' => (string) $plan['delta'],
+                            'quantity'        => (string) $plan['new'],
+                            'comment'         => lang('Items.manually_editing_of_quantity'),
+                        ],
+                    ]);
+                }
+
+                if (! $success) {
+                    break;
+                }
             }
 
             $this->saveItemAttributes($item_id);
@@ -1664,6 +1684,20 @@ class Items extends Secure_Controller
                         return;
                     }
 
+                    $known_quantities = [];
+                    if ($csv_item_ids !== [] && $allowed_stock_locations !== []) {
+                        $quantity_rows = $db->table('item_quantities')
+                            ->select('item_id, location_id, quantity')
+                            ->whereIn('item_id', $csv_item_ids)
+                            ->whereIn('location_id', array_keys($allowed_stock_locations))
+                            ->get()
+                            ->getResultArray();
+
+                        foreach ($quantity_rows as $quantity_row) {
+                            $known_quantities[(int) $quantity_row['item_id']][(int) $quantity_row['location_id']] = (string) $quantity_row['quantity'];
+                        }
+                    }
+
                     foreach ($csv_rows as $key => $row) {
                         $is_failed_row      = false;
                         $duplicate_item     = null;
@@ -1735,7 +1769,9 @@ class Items extends Secure_Controller
 
                         if (! $is_failed_row && $this->item->save_value($item_data, $item_id)) {
                             $this->save_tax_data($row, $item_data, $validated_tax_data);
-                            $this->save_inventory_quantities($row, $item_data, $allowed_stock_locations, $employee_id);
+                            if (! $this->save_inventory_quantities($row, $item_data, $allowed_stock_locations, $employee_id, $known_quantities, $is_update)) {
+                                throw new RuntimeException('Unable to save imported item quantities and their audit lines.');
+                            }
                             $is_failed_row = $this->save_attribute_data($row, $item_data, $attribute_data);    // TODO: $is_failed_row never gets used after this.
 
                             if ($is_update) {
@@ -1963,11 +1999,14 @@ class Items extends Secure_Controller
      *
      * @throws ReflectionException
      */
-    private function save_inventory_quantities(array $row, array $item_data, array $allowed_locations, int $employee_id): void
+    private function save_inventory_quantities(array $row, array $item_data, array $allowed_locations, int $employee_id, array &$known_quantities, bool $is_update): bool
     {
         // Quantities & Inventory Section
-        $comment   = lang('Items.inventory_CSV_import_quantity');
-        $is_update = (bool) $row['Id'];
+        $comment  = lang('Items.inventory_CSV_import_quantity');
+        $item_id  = (int) $item_data['item_id'];
+        $decimals = quantity_decimals();
+
+        $same_quantity = static fn (float|int|string $left, float|int|string $right): bool => number_format((float) $left, $decimals, '.', '') === number_format((float) $right, $decimals, '.', '');
 
         foreach ($allowed_locations as $location_id => $location_name) {
             $item_quantity_data = ['item_id' => $item_data['item_id'], 'location_id' => $location_id];
@@ -1980,21 +2019,55 @@ class Items extends Secure_Controller
             ];
 
             if (! empty($row["location_{$location_name}"]) || $row["location_{$location_name}"] === '0') {
-                $item_quantity_data['quantity'] = $row["location_{$location_name}"];
-                $this->item_quantity->save_value($item_quantity_data, $item_data['item_id'], $location_id);
+                $quantity                       = (string) $row["location_{$location_name}"];
+                $old                            = (string) ($known_quantities[$item_id][(int) $location_id] ?? '0');
+                $item_quantity_data['quantity'] = $quantity;
+                if (! $this->item_quantity->save_value($item_quantity_data, $item_id, (int) $location_id)) {
+                    return false;
+                }
 
                 $csv_data['trans_inventory'] = $row["location_{$location_name}"];
-                $this->inventory->insert($csv_data, false);
+                if ($this->inventory->insert($csv_data, false) === false) {
+                    return false;
+                }
+
+                if ($is_update && ! $same_quantity($old, $quantity)) {
+                    $change = round((float) $quantity - (float) $old, $decimals);
+                    if (! (new \App\Models\Audit_log(db_connect()))->insert([
+                        'employee_id' => $employee_id,
+                        'action'      => 'adjust',
+                        'record_type' => 'stock',
+                        'record_id'   => $item_id,
+                        'old_values'  => ['quantity' => $old],
+                        'new_values'  => [
+                            'item_name'       => html_entity_decode((string) $item_data['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                            'location'        => (string) $location_name,
+                            'quantity_change' => (string) $change,
+                            'quantity'        => $quantity,
+                            'comment'         => $comment,
+                        ],
+                    ])) {
+                        return false;
+                    }
+                }
+
+                $known_quantities[$item_id][(int) $location_id] = $quantity;
             } elseif ($is_update) {
-                return;
+                return true;
             } else {
                 $item_quantity_data['quantity'] = 0;
-                $this->item_quantity->save_value($item_quantity_data, $item_data['item_id'], $location_id);
+                if (! $this->item_quantity->save_value($item_quantity_data, $item_id, (int) $location_id)) {
+                    return false;
+                }
 
                 $csv_data['trans_inventory'] = 0;
-                $this->inventory->insert($csv_data, false);
+                if ($this->inventory->insert($csv_data, false) === false) {
+                    return false;
+                }
             }
         }
+
+        return true;
     }
 
     /**

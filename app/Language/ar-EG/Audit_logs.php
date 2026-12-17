@@ -59,6 +59,7 @@ return [
     'field_cost_price'           => 'سعر الكلفة',
     'field_unit_price'           => 'سعر البيع',
     'field_extra_barcodes'       => 'باركودات إضافية',
+    'field_offers'               => 'عروض العبوات',
     'field_location'             => 'الموقع',
     'field_quantity'             => 'الكمية',
     'field_quantity_change'      => 'تغيير الكمية',

@@ -665,7 +665,7 @@ class Item extends Model
     }
 
     /**
-     * Returns the item fields shown in an audit line, including its active offer barcodes.
+     * Returns the item fields shown in an audit line, including active offer barcodes, quantities and prices.
      *
      * @return array<string, mixed>|null
      */
@@ -680,19 +680,26 @@ class Item extends Model
             return null;
         }
 
+        $offers = $this->db->table('item_offers')
+            ->select('offer_number, quantity, price')
+            ->where('item_id', $item_id)
+            ->where('deleted', 0)
+            ->orderBy('offer_number', 'asc')
+            ->get()
+            ->getResultArray();
+
         return [
             'item_id'        => $item_id,
             'name'           => html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'item_number'    => $item['item_number'],
             'cost_price'     => (string) $item['cost_price'],
             'unit_price'     => (string) $item['unit_price'],
-            'extra_barcodes' => array_values(array_column($this->db->table('item_offers')
-                ->select('offer_number')
-                ->where('item_id', $item_id)
-                ->where('deleted', 0)
-                ->orderBy('offer_number', 'asc')
-                ->get()
-                ->getResultArray(), 'offer_number')),
+            'extra_barcodes' => array_values(array_column($offers, 'offer_number')),
+            'offers'         => array_map(static fn (array $offer): array => [
+                'offer_number' => (string) $offer['offer_number'],
+                'quantity'     => (string) $offer['quantity'],
+                'price'        => (string) $offer['price'],
+            ], $offers),
             '_deleted' => (int) $item['deleted'],
         ];
     }
@@ -715,7 +722,7 @@ class Item extends Model
             return true;
         }
 
-        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'extra_barcodes'];
+        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'extra_barcodes', 'offers'];
         $old    = [];
         $new    = [];
 

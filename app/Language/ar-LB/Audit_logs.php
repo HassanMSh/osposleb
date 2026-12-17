@@ -25,6 +25,7 @@ return [
     'action_delete'          => 'حُذف',
     'action_reprint'         => 'أُعيدت طباعته',
     'action_cancel_held'     => 'أُلغي بيع معلّق',
+    'action_restore'         => 'استُعيد',
     'action_void'            => 'أُلغيت السلة',
     'action_void_line'       => 'حُذف سطر',
     'action_void_qty'        => 'خُفّضت الكمية',

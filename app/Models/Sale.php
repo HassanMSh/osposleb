@@ -1307,13 +1307,27 @@ class Sale extends Model
     /**
      * Restores list of sales
      */
-    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $employee_id and $update_inventory are never used in the function.
+    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $update_inventory is never used in the function.
     {
+        // Each restore is logged in the same transaction; nothing is restored if a line cannot be written (#389).
+        $this->db->transStart();
+
         foreach ($sale_ids as $sale_id) {
+            $snapshot = $this->audit_snapshot((int) $sale_id, false);
+            if ($snapshot === null || $snapshot['sale_status'] !== CANCELED) {
+                continue;
+            }
             $this->update_sale_status($sale_id, SUSPENDED);
+            if (! $this->write_sale_audit('restore', (int) $sale_id, $employee_id, ['sale_status' => CANCELED], ['sale_status' => SUSPENDED])) {
+                $this->db->transRollback();
+
+                return false;
+            }
         }
 
-        return true;
+        $this->db->transComplete();
+
+        return $this->db->transStatus();
     }
 
     /**
@@ -1344,6 +1358,13 @@ class Sale extends Model
             }
 
             $sale_status = (int) $sale->getRow()->sale_status;
+
+            // A sale already cancelled has nothing left to delete, so no audit line is written for it (#389).
+            if ($sale_status === CANCELED) {
+                $this->db->transComplete();
+
+                return true;
+            }
 
             $linked_return = $this->db->table('sales_items AS sales_items')
                 ->select('sales_items.sale_id')

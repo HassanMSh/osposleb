@@ -3038,12 +3038,16 @@ class Sales extends Secure_Controller
     {
         $suspended_id = $this->sale_lib->get_suspended_id();
         $result       = $this->sale->delete_suspended_sale($suspended_id, $this->sale_lib->get_suspended_version(), null, (int) $this->session->get('person_id'));
+        // A failed discard (including an audit line that could not be written, #389) keeps the cart and the saved sale.
+        if ($result == -1) {
+            $this->_reload(['error' => lang('Sales.transaction_failed')]);
+
+            return;
+        }
         $this->sale_lib->clear_all();
         $data = [];
         if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
             $data['error'] = $this->heldSaleMessage($result, true);
-        } elseif ($result == -1) {
-            $data['error'] = lang('Sales.transaction_failed');
         }
         $this->_reload($data);    // TODO: Hungarian notation
     }

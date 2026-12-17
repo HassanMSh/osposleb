@@ -25,6 +25,7 @@ return [
     'action_delete'          => 'Deleted',
     'action_reprint'         => 'Reprinted',
     'action_cancel_held'     => 'Held sale cancelled',
+    'action_restore'         => 'Restored',
     'action_void'            => 'Cart cancelled',
     'action_void_line'       => 'Line deleted',
     'action_void_qty'        => 'Quantity lowered',

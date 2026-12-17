@@ -1,0 +1,34 @@
+name: Desktop app
+
+# Pull requests and pushes run this through the "Desktop app" job in main.yml
+# when desktop/ or this file changed, so a failed test or build turns the
+# required "Checks passed" check red (#343). Run it by hand to build an
+# installer from any branch.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ospos-till-windows-installer
+          path: desktop/dist/*.exe
+          if-no-files-found: error

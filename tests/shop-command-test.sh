@@ -32,6 +32,7 @@ make_case() {
     base_commit=''
     middle_commit=''
     latest_commit=''
+    mislmani_commit=''
     old_image_id="sha256:$(printf '1%.0s' {1..64})"
     new_image_id="sha256:$(printf '2%.0s' {1..64})"
     digest_old="sha256:$(printf '3%.0s' {1..64})"
@@ -56,8 +57,11 @@ make_case() {
     "$real_git" clone "$origin" "$checkout" >/dev/null 2>&1
     "$real_git" -C "$seed_repo" config user.name 'Shop Test'
     "$real_git" -C "$seed_repo" config user.email 'shop-test@example.invalid'
+    cp -- "$source_root/docker-compose.network.yml" "$seed_repo/docker-compose.network.yml"
+    "$real_git" -C "$seed_repo" add docker-compose.network.yml
     printf 'middle\n' > "$seed_repo/version.txt"
-    "$real_git" -C "$seed_repo" commit -am 'middle test version' >/dev/null
+    "$real_git" -C "$seed_repo" add version.txt
+    "$real_git" -C "$seed_repo" commit -m 'middle test version' >/dev/null
     middle_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
     "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
     printf 'latest\n' > "$seed_repo/version.txt"
@@ -71,10 +75,19 @@ make_case() {
 # Write a backup stub and copy the real restore launcher into the throwaway checkout.
 write_launcher_stubs() {
     local script_dir=$1
+    mkdir -p -- "$script_dir/container"
+    cp -- "$source_root/scripts/container/backup-retention.sh" "$script_dir/container/backup-retention.sh"
+    cp -- "$source_root/scripts/certificate.sh" "$script_dir/certificate.sh"
+    cp -- "$source_root/scripts/container/certificate.sh" "$script_dir/container/certificate.sh"
+    chmod +x "$script_dir/certificate.sh" "$script_dir/container/certificate.sh"
     cat > "$script_dir/backup.sh" <<'BACKUP'
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'BACKUP\n' >> "$EVENTS"
+kind='scheduled'
+while (( $# > 0 )); do
+    if [[ $1 == --kind ]]; then kind=$2; shift 2; else shift; fi
+done
+printf 'BACKUP\nBACKUP_KIND=%s\n' "$kind" >> "$EVENTS"
 [[ ${BACKUP_FAIL:-0} != 1 ]] || exit 1
 count_file="$OSPOS_DATA_DIR/.backup-stub-count"
 count=0
@@ -94,11 +107,13 @@ Contents: database.sql, uploads/
 Database SHA-256: $database_checksum
 MANIFEST
 tar -czf "$OSPOS_DATA_DIR/backups/$archive" -C "$stage" database.sql manifest.txt uploads
+if [[ $kind != scheduled ]]; then printf '%s\n' "$kind" > "$OSPOS_DATA_DIR/backups/$archive.kind"; fi
 printf '2026-09-24T07:17:21Z result=ok archive=%s size=1 deleted=0 copy=%s copy_deleted=0 message=ok\n' "$archive" "${BACKUP_COPY_VALUE:-none}" \
     >> "$OSPOS_DATA_DIR/backups/backup.log"
 rm -rf -- "$stage"
 BACKUP
     cp -- "$source_root/scripts/restore.sh" "$script_dir/restore.sh"
+    cp -- "$source_root/scripts/handover-reset.sql" "$script_dir/handover-reset.sql"
     chmod +x "$script_dir/backup.sh" "$script_dir/restore.sh"
 }
 
@@ -108,12 +123,45 @@ write_stub_commands() {
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+image_tag_key() {
+    local tag=${1#hassanshamseddine/osposlb:}
+    tag=${tag//[^a-zA-Z0-9]/_}
+    printf '%s' "$tag"
+}
+local_image_id() {
+    local key
+    key=$(image_tag_key "$1")
+    case $1 in
+        hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
+        hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
+        hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
+        sha256:*) printf '%s\n' "$1" ;;
+        *) if [[ -f $STATE_DIR/local_image_$key ]]; then cat "$STATE_DIR/local_image_$key"; else cat "$STATE_DIR/develop_image_id"; fi ;;
+    esac
+}
+local_image_digest() {
+    local key
+    key=$(image_tag_key "$1")
+    if [[ $1 == hassanshamseddine/osposlb:develop ]]; then cat "$STATE_DIR/local_digest"
+    elif [[ -f $STATE_DIR/local_digest_$key ]]; then cat "$STATE_DIR/local_digest_$key"
+    else cat "$STATE_DIR/app_digest"
+    fi
+}
 if [[ $1 == info ]]; then
     if [[ ${2:-} == --format ]]; then printf 'linux\n'; fi
     exit 0
 fi
 if [[ $1 == buildx ]]; then
-    printf '"%s"\n' "$REMOTE_DIGEST"
+    reference=${4#hassanshamseddine/osposlb:}
+    key=${reference//[^a-zA-Z0-9]/_}
+    if [[ -f $STATE_DIR/remote_digest_$key ]]; then
+        digest=$(<"$STATE_DIR/remote_digest_$key")
+        printf '"%s"\n' "$digest"
+    elif [[ $reference == develop ]]; then
+        printf '"%s"\n' "$REMOTE_DIGEST"
+    else
+        exit 1
+    fi
     exit 0
 fi
 if [[ $1 == ps ]]; then
@@ -124,11 +172,12 @@ if [[ $1 == ps ]]; then
             [[ ${NO_MYSQL_CONTAINER:-0} == 1 ]] || printf 'mysql-container\n'
         fi
     else
-        printf 'container1\n'
+        [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf 'container1\n'
     fi
     exit 0
 fi
 if [[ $1 == run ]]; then
+    if [[ " $* " == *'scripts/container/certificate.sh'* ]]; then exit 0; fi
     if [[ -n ${EVENTS:-} ]]; then
         printf 'RESTORE\n' >> "$EVENTS"
         if [[ -n ${REAL_GIT:-} ]]; then
@@ -145,16 +194,15 @@ if [[ $1 == inspect ]]; then
         if [[ $1 == --format ]]; then format=$2; shift 2; else target=$1; shift; fi
     done
     case $format in
+        *443/tcp*)
+            [[ -z ${HTTPS_PUBLISHED_PORT:-} ]] || printf '%s\n' "$HTTPS_PUBLISHED_PORT"
+            ;;
         *RestartPolicy.Name*)
             if [[ $target == mysql-container ]]; then printf '%s\n' "${MYSQL_RESTART_POLICY:-always}"; else printf '%s\n' "${OSPOS_RESTART_POLICY:-always}"; fi
             ;;
         *RepoDigests*)
             if [[ ${SOURCE_DIGEST_MISSING:-0} == 1 && ( $target == sha256:* || -z $target ) ]]; then exit 0; fi
-            if [[ $target == hassanshamseddine/osposlb:develop ]]; then
-                digest=$(<"$STATE_DIR/local_digest")
-            else
-                digest=$(<"$STATE_DIR/app_digest")
-            fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then digest=$(local_image_digest "$target"); else digest=$(<"$STATE_DIR/app_digest"); fi
             printf 'hassanshamseddine/osposlb@%s\n' "$digest"
             ;;
         *Image*)
@@ -163,13 +211,7 @@ if [[ $1 == inspect ]]; then
             ;;
         *Id*)
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == hassanshamseddine/osposlb:update-source ]]; then exit 0; fi
-            case $target in
-                hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
-                hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
-                hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
-                sha256:*) printf '%s\n' "$target" ;;
-                *) cat "$STATE_DIR/develop_image_id" ;;
-            esac
+            local_image_id "$target"
             ;;
         *Created*) printf '2026-09-24T07:17:21Z\n' ;;
         *) exit 1 ;;
@@ -186,22 +228,20 @@ if [[ $1 == image && $2 == inspect ]]; then
     case $format in
         *RepoDigests*)
             if [[ ${SOURCE_DIGEST_MISSING:-0} == 1 && ( $target == sha256:* || -z $target ) ]]; then exit 0; fi
-            if [[ $target == hassanshamseddine/osposlb:develop ]]; then digest=$(<"$STATE_DIR/local_digest"); else digest=$(<"$STATE_DIR/app_digest"); fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then digest=$(local_image_digest "$target"); else digest=$(<"$STATE_DIR/app_digest"); fi
             printf 'hassanshamseddine/osposlb@%s\n' "$digest"
             ;;
         *Id*)
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == hassanshamseddine/osposlb:update-source ]]; then exit 0; fi
-            case $target in
-                hassanshamseddine/osposlb:rollback) cat "$STATE_DIR/rollback_image_id" ;;
-                hassanshamseddine/osposlb:update-source) cat "$STATE_DIR/update_source_image_id" ;;
-                hassanshamseddine/osposlb:develop) cat "$STATE_DIR/develop_image_id" ;;
-                sha256:*) printf '%s\n' "$target" ;;
-                *) cat "$STATE_DIR/develop_image_id" ;;
-            esac
+            local_image_id "$target"
             ;;
         *Created*) printf '2026-09-24T07:17:21Z\n' ;;
         '')
             if [[ ${SOURCE_IMAGE_ID_MISSING:-0} == 1 && $target == sha256:* ]]; then exit 1; fi
+            if [[ $target == hassanshamseddine/osposlb:* ]]; then
+                key=$(image_tag_key "$target")
+                if [[ -f $STATE_DIR/local_image_$key || $target == hassanshamseddine/osposlb:develop ]]; then exit 0; fi
+            fi
             [[ $target == sha256:* ]] && exit 0
             exit 1
             ;;
@@ -211,13 +251,35 @@ if [[ $1 == image && $2 == inspect ]]; then
 fi
 if [[ $1 == tag ]]; then
     case $3 in
-        hassanshamseddine/osposlb:rollback) printf '%s\n' "$2" > "$STATE_DIR/rollback_image_id" ;;
-        hassanshamseddine/osposlb:update-source) printf '%s\n' "$2" > "$STATE_DIR/update_source_image_id" ;;
+        hassanshamseddine/osposlb:rollback) printf '%s\n' "$2" > "$STATE_DIR/rollback_image_id"; printf '%s\n' "$2" > "$STATE_DIR/local_image_rollback" ;;
+        hassanshamseddine/osposlb:update-source) printf '%s\n' "$2" > "$STATE_DIR/update_source_image_id"; printf '%s\n' "$2" > "$STATE_DIR/local_image_update_source" ;;
     esac
     exit 0
 fi
 if [[ $1 == compose ]]; then
+    printf 'COMPOSE_IMAGE_TAG=%s\n' "${OSPOS_IMAGE_TAG:-unset}" >> "$DOCKER_LOG"
     if [[ " $* " == *' exec -T mysql sh -c '* ]]; then
+        sql_input=$(cat)
+        case $sql_input in
+            *handover-reset-check*)
+                printf 'RESET_CHECK\n' >> "$EVENTS"
+                open_carts=${RESET_OPEN_CARTS:-0}
+                if grep -qx COMPOSE_STOP "$EVENTS"; then open_carts=${RESET_OPEN_CARTS_AFTER_STOP:-$open_carts}; fi
+                printf 'handover-reset-check\t%s\t%s\n' "${RESET_ADMIN_COUNT:-1}" "$open_carts"
+                exit 0
+                ;;
+            *handover-reset-complete*)
+                printf 'RESET_SQL\n' >> "$EVENTS"
+                printf '%s\n' "$sql_input" > "$STATE_DIR/reset_sql_input"
+                if [[ ${RESET_SQL_FAIL:-0} == 1 ]]; then printf 'ERROR 1146 (42S02) at line 20\n' >&2; exit 1; fi
+                printf 'handover-reset-complete\n'
+                exit 0
+                ;;
+            *handover-reset-counts*)
+                printf 'handover-reset-counts\t0\t0\t1\n'
+                exit 0
+                ;;
+        esac
         [[ ${RESTORE_COUNTS_FAIL:-0} != 1 ]] || exit 1
         printf '%s\n' "${RESTORE_COUNTS:-12 34 56}"
         exit 0
@@ -228,29 +290,44 @@ if [[ $1 == compose ]]; then
         [[ $marker_image == "UPDATE_SOURCE_IMAGE_ID=$pinned_image" ]] || exit 97
         printf 'PULL\n' >> "$EVENTS"
         printf 'sale during image pull\n' >> "$OSPOS_DATA_DIR/db-state.txt"
-        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
+        image_tag=${OSPOS_IMAGE_TAG:-develop}
+        key=$(image_tag_key "hassanshamseddine/osposlb:$image_tag")
+        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest_$key"
+        [[ $image_tag != develop ]] || printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
         if [[ ${PULL_SAME_IMAGE:-0} == 1 ]]; then
-            cat "$STATE_DIR/update_source_image_id" > "$STATE_DIR/develop_image_id"
+            cat "$STATE_DIR/update_source_image_id" > "$STATE_DIR/local_image_$key"
         else
-            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/develop_image_id"
+            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/local_image_$key"
         fi
+        [[ $image_tag != develop ]] || cat "$STATE_DIR/local_image_$key" > "$STATE_DIR/develop_image_id"
         [[ ${PULL_FAIL:-0} != 1 ]] || exit 1
         [[ ${PULL_INTERRUPT:-0} != 1 ]] || exit 99
+    elif [[ " $* " == *' pull '* ]]; then
+        image_tag=${OSPOS_IMAGE_TAG:-develop}
+        key=$(image_tag_key "hassanshamseddine/osposlb:$image_tag")
+        printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/local_image_$key"
+        printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest_$key"
+        if [[ $image_tag == develop ]]; then
+            printf '%s\n' "$PULLED_IMAGE_ID" > "$STATE_DIR/develop_image_id"
+            printf '%s\n' "$REMOTE_DIGEST" > "$STATE_DIR/local_digest"
+        fi
     fi
     for arg in "$@"; do
         case $arg in
             up)
                 printf 'COMPOSE_UP\n' >> "$EVENTS"
-                if [[ ${OSPOS_IMAGE_TAG:-develop} == rollback ]]; then
+                image_tag=${OSPOS_IMAGE_TAG:-develop}
+                if [[ $image_tag == rollback ]]; then
                     cat "$STATE_DIR/rollback_image_id" > "$STATE_DIR/app_image_id"
                 else
-                    cat "$STATE_DIR/develop_image_id" > "$STATE_DIR/app_image_id"
+                    local_image_id "hassanshamseddine/osposlb:$image_tag" > "$STATE_DIR/app_image_id"
+                    local_image_digest "hassanshamseddine/osposlb:$image_tag" > "$STATE_DIR/app_digest"
                 fi
                 ;;
             stop|down) printf 'COMPOSE_%s\n' "${arg^^}" >> "$EVENTS" ;;
         esac
     done
-    if [[ ${OSPOS_IMAGE_TAG:-develop} == rollback && ${ROLLBACK_APP_UP_FAIL:-0} == 1 && " $* " == *' up '* && " $* " != *' mysql '* ]]; then
+    if { [[ ${OSPOS_IMAGE_TAG:-develop} == rollback && ${ROLLBACK_APP_UP_FAIL:-0} == 1 ]] || [[ ${OSPOS_IMAGE_TAG:-develop} != rollback && ${APP_UP_FAIL:-0} == 1 ]]; } && [[ " $* " == *' up '* && " $* " != *' mysql '* ]]; then
         exit 1
     fi
     exit 0
@@ -259,12 +336,15 @@ exit 0
 DOCKER
     cat > "$bin_dir/curl" <<'CURL'
 #!/usr/bin/env bash
-printf '200'
+if [[ " $* " == *'https://'* && ${HTTPS_CURL_FAIL:-0} == 1 ]]; then printf '000'; else printf '200'; fi
 CURL
     cat > "$bin_dir/git" <<'GIT'
 #!/usr/bin/env bash
 if [[ ${1:-} == pull ]]; then printf 'GIT_PULL\n' >> "$EVENTS"; fi
 if [[ ${1:-} == pull && ${GIT_PULL_FAIL:-0} == 1 ]]; then exit 1; fi
+if [[ ${1:-} == fetch ]]; then printf 'GIT_FETCH %s\n' "$*" >> "$EVENTS"; fi
+if [[ ${1:-} == fetch && ${GIT_FETCH_FAIL:-0} == 1 ]]; then exit 1; fi
+if [[ ${1:-} == switch ]]; then printf 'GIT_SWITCH %s\n' "$*" >> "$EVENTS"; fi
 if [[ ${1:-} == checkout && ${2:-} == --detach && ${GIT_CHECKOUT_FAIL:-0} == 1 ]]; then exit 1; fi
 exec "$REAL_GIT" "$@"
 GIT
@@ -273,14 +353,29 @@ GIT
 #!/usr/bin/env bash
 set -euo pipefail
 command_text="$*"
-if [[ $command_text == *'-File'*'backup.ps1'* ]]; then
+if [[ $command_text == *'-File'*'backup.ps1'* && $command_text != *'schedule-backup.ps1'* ]]; then
+    kind='scheduled'
+    [[ $command_text != *'--kind manual'* ]] || kind=manual
+    [[ $command_text != *'--kind update'* ]] || kind=update
+    [[ $command_text != *'--kind handover'* ]] || kind=handover
+    printf 'BACKUP\nBACKUP_KIND=%s\n' "$kind" >> "$EVENTS"
     mkdir -p -- "$OSPOS_DATA_DIR/backups"
+    [[ $kind == scheduled ]] || printf '%s\n' "$kind" > "$OSPOS_DATA_DIR/backups/ospos-backup-20260924-010101.tar.gz.kind"
     printf '2026-09-24T07:17:21Z result=ok archive=ospos-backup-20260924-010101.tar.gz size=1 deleted=0 copy=%s copy_deleted=0 message=ok\n' \
         "${BACKUP_COPY_VALUE:-none}" >> "$OSPOS_DATA_DIR/backups/backup.log"
     exit 0
 fi
+if [[ $command_text == *'-File'*'protect-client.ps1'* ]]; then
+    printf 'PROTECT_CLIENT %s\n' "$command_text" >> "$EVENTS"
+    exit "${PS_PROTECT_STATUS:-0}"
+fi
+if [[ $command_text == *'-File'*'schedule-backup.ps1'* ]]; then
+    printf 'SCHEDULE_BACKUP %s\n' "$command_text" >> "$EVENTS"
+    exit "${PS_SCHEDULE_STATUS:-0}"
+fi
 if [[ $command_text == *'Get-Volume'* ]]; then printf 'NTFS\r\n'; exit 0; fi
 if [[ $command_text == *'Get-NetTCPConnection'* ]]; then exit "${PS_LISTENER_STATUS:-0}"; fi
+if [[ $command_text == *'Get-NetIPAddress'* ]]; then printf '%s\r\n' "${PS_SHOP_ADDRESS:-missing}"; exit 0; fi
 if [[ $command_text == *'Get-Acl'* ]]; then
     case ${PS_ACL_MODE:-ok} in
         ok) printf 'ok\r\n' ;;
@@ -288,6 +383,8 @@ if [[ $command_text == *'Get-Acl'* ]]; then
         everyone) printf 'S-1-1-0\r\n' ;;
         authenticated) printf 'S-1-5-11\r\n' ;;
         users) printf 'S-1-5-32-545\r\n' ;;
+        other) printf 'other:SHOP-PC\\Staff\r\n' ;;
+        deny) printf 'deny\r\n' ;;
         unreadable) exit 1 ;;
     esac
     exit 0
@@ -301,13 +398,32 @@ if [[ $command_text == *'ConvertFrom-Json'* ]]; then
 fi
 if [[ $command_text == *'Get-ScheduledTaskInfo'* ]]; then
     case ${PS_TASK_MODE:-present} in
-        present) printf 'present|2026-09-25 23:30:00|0\r\n' ;;
+        present) printf 'present|2026-12-15 15:00:00|0\r\n' ;;
         missing) printf 'missing\r\n' ;;
         failed) exit 1 ;;
     esac
     exit 0
 fi
+if [[ $command_text == *'OSPOS daily backup'* && $command_text == *'OSPOS hourly backup'* ]]; then
+    if [[ ${PS_DAILY_TASK_MODE:-missing} == present || ${PS_TASK_MODE:-present} != present ]]; then
+        printf 'needs-update\r\n'
+    else
+        printf 'current\r\n'
+    fi
+    exit 0
+fi
 if [[ $command_text == *'Get-ScheduledTask'* ]]; then
+    if [[ $command_text == *'OSPOS daily backup'* ]]; then
+        [[ ${PS_DAILY_TASK_MODE:-missing} == present ]] && printf 'present\r\n' || printf 'missing\r\n'
+        exit 0
+    fi
+    if [[ $command_text == *'OSPOS hourly backup'* ]]; then
+        case ${PS_TASK_MODE:-present} in
+            missing) exit 1 ;;
+            failed) exit 1 ;;
+            *) exit 0 ;;
+        esac
+    fi
     case ${PS_TASK_MODE:-present} in
         missing) printf 'missing\r\n'; exit 0 ;;
         failed) exit 1 ;;
@@ -322,7 +438,9 @@ set -euo pipefail
 case $1 in
     -w)
         case $2 in
+            *schedule-backup.ps1) printf 'C:\\shop\\scripts\\schedule-backup.ps1\r\n' ;;
             *backup.ps1) printf 'C:\\shop\\scripts\\backup.ps1\r\n' ;;
+            *protect-client.ps1) printf 'C:\\shop\\scripts\\protect-client.ps1\r\n' ;;
             *) printf 'C:\\OSPOS\\Client\\secrets\r\n' ;;
         esac
         ;;
@@ -348,6 +466,91 @@ SS
     printf '%s\n' "$digest_old" > "$state_dir/app_digest"
     : > "$event_file"
     : > "$docker_log"
+}
+
+# Convert an image tag into the safe filename used by the fake Docker registry.
+test_tag_key() {
+    local tag=${1#hassanshamseddine/osposlb:}
+    tag=${tag//[^a-zA-Z0-9]/_}
+    printf '%s' "$tag"
+}
+
+# Publish one moving or fixed tag in the fake Docker registry.
+publish_image_tag() {
+    local tag=$1 digest=$2 key
+    key=$(test_tag_key "$tag")
+    printf '%s\n' "$digest" > "$state_dir/remote_digest_$key"
+}
+
+# Publish a moving branch tag and the fixed image for one source commit.
+publish_branch_tip() {
+    local branch=$1 commit=$2 digest=$3
+    publish_image_tag "hassanshamseddine/osposlb:$branch" "$digest"
+    publish_image_tag "hassanshamseddine/osposlb:$branch-${commit:0:7}" "$digest"
+}
+
+# Give a branch image a local ID and digest in the fake Docker daemon.
+set_local_branch_image() {
+    local branch=$1 image_id=$2 digest=$3 key
+    key=$(test_tag_key "hassanshamseddine/osposlb:$branch")
+    printf '%s\n' "$image_id" > "$state_dir/local_image_$key"
+    printf '%s\n' "$digest" > "$state_dir/local_digest_$key"
+}
+
+# Install the requested and followed branch values in a test client.
+set_wanted_branch() {
+    local branch=$1
+    sed -i '/^OSPOS_BRANCH=/d' "$data_dir/ospos.conf"
+    if [[ $branch != develop ]]; then
+        printf 'OSPOS_BRANCH=%s\n' "$branch" >> "$data_dir/ospos.conf"
+    fi
+}
+
+# Install the requested and followed branch values in a test client.
+set_shop_branch() {
+    local branch=$1
+    set_wanted_branch "$branch"
+    if [[ $branch != develop ]]; then
+        printf 'INSTALLED_BRANCH=%s\n' "$branch" > "$data_dir/installed-branch.conf"
+    else
+        rm -f -- "$data_dir/installed-branch.conf"
+    fi
+    set_local_branch_image "$branch" "$old_image_id" "$digest_old"
+    printf '%s\n' "$old_image_id" > "$state_dir/app_image_id"
+    printf '%s\n' "$digest_old" > "$state_dir/app_digest"
+}
+
+# Write the setup command used by first-install branch tests.
+write_first_install_stub() {
+    cat > "$checkout/scripts/setup-client.sh" <<'SETUP'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\n' > "$OSPOS_DATA_DIR/ospos.conf"
+mkdir -p -- "$OSPOS_DATA_DIR/uploads" "$OSPOS_DATA_DIR/backups" "$OSPOS_DATA_DIR/secrets"
+printf 'database.default.database=ospos\n' > "$OSPOS_DATA_DIR/secrets/app.env"
+printf 'New shop\n' > "$OSPOS_DATA_DIR/db-state.txt"
+SETUP
+    chmod +x "$checkout/scripts/setup-client.sh"
+}
+
+# Create and publish a remote mislmani branch based on the current develop tip.
+make_mislmani_history() {
+    "$real_git" -C "$seed_repo" switch -c mislmani "$latest_commit" >/dev/null 2>&1
+    printf 'mislmani feature\n' > "$seed_repo/branch.txt"
+    "$real_git" -C "$seed_repo" add branch.txt
+    "$real_git" -C "$seed_repo" commit -m 'mislmani feature' >/dev/null
+    mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+}
+
+# Merge the published branch into develop with the merge history used by the switch guard.
+merge_mislmani_into_develop() {
+    "$real_git" -C "$seed_repo" switch develop >/dev/null 2>&1
+    "$real_git" -C "$seed_repo" merge --no-ff mislmani -m 'Merge mislmani into develop' >/dev/null 2>&1
+    "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
+    latest_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    publish_branch_tip develop "$latest_commit" "$digest_new"
 }
 
 # Create shop settings, the uploads folder, and simulated database state for one test.
@@ -423,7 +626,7 @@ MANIFEST
         printf 'Could not create the expected dangling hard-link archive entry.\n' >&2
         exit 1
     fi
-    if tar -tf "$raw_archive" | grep -Fqx 'uploads/item_pics/a-target'; then
+    if grep -Fqx 'uploads/item_pics/a-target' < <(tar -tf "$raw_archive"); then
         printf 'The dangling hard-link archive still contains its target.\n' >&2
         exit 1
     fi
@@ -460,7 +663,7 @@ run_shop() {
     (
         cd "$checkout"
         REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
-            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="$new_image_id" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
             OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
             ./shop "$target" "$@"
     ) > "$output_file" 2>&1
@@ -473,7 +676,7 @@ run_shop_with_input() {
     (
         cd "$checkout"
         printf '%s\n' "$input" | REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
-            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="$new_image_id" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
             OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
             ./shop "$target" "$@"
     ) > "$output_file" 2>&1
@@ -526,6 +729,7 @@ test_update_backup_follows_image_pull() {
     local pull_count
     remote_digest=$digest_new
     if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'BACKUP_KIND=update'
     tar -xOzf "$data_dir/rollback/ospos-backup-20260924-010101.tar.gz" database.sql > "$case_root/saved-db.txt"
     assert_contains "$case_root/saved-db.txt" 'sale during image pull'
     if ! grep -Fq 'pull ospos' "$docker_log"; then
@@ -1287,11 +1491,11 @@ test_rollback_recovers_from_pre_fix_saved_code() {
     "$real_git" -C "$checkout" reset --hard "$pre_fix_commit" >/dev/null 2>&1
     [[ $("$real_git" -C "$checkout" rev-parse develop) == "$pre_fix_commit" ]]
     [[ $("$real_git" -C "$checkout" rev-parse origin/develop) == "$fixed_commit" ]]
-    if "$real_git" -C "$checkout" show develop:shop | grep -Fq 'rollback_checkout_succeeded'; then
+    if grep -Fq 'rollback_checkout_succeeded' < <("$real_git" -C "$checkout" show develop:shop); then
         printf 'Expected local develop to keep the pre-fix shop launcher.\n' >&2
         exit 1
     fi
-    if "$real_git" -C "$checkout" show develop:scripts/restore.sh | grep -Fq 'OSPOS_RESTORE_FOR_ROLLBACK'; then
+    if grep -Fq 'OSPOS_RESTORE_FOR_ROLLBACK' < <("$real_git" -C "$checkout" show develop:scripts/restore.sh); then
         printf 'Expected local develop to keep the pre-fix restore guard.\n' >&2
         exit 1
     fi
@@ -1446,7 +1650,7 @@ test_missing_update_source_image_requires_manual_recovery_and_rollback() {
     fi
     assert_contains "$output_file" 'Restore is refused while an update is unfinished'
     assert_contains "$output_file" 'Nothing was changed. Safe next step: ./shop rollback'
-    ! grep -Fq 'compose stop' "$docker_log"
+    if grep -Fq 'compose stop' "$docker_log"; then exit 1; fi
     [[ -e $data_dir/update.in-progress ]]
     [[ ! -e $data_dir/rollback.unfinished ]]
     if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
@@ -1740,7 +1944,7 @@ test_shared_lock_blocks_parallel_commands() {
     if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Last backup: '
     assert_contains "$output_file" 'result=failed'
-    if run_shop unlock --yes; then
+    if run_shop unlock --yes < /dev/null; then
         printf 'Expected --yes to be insufficient to clear a lock.\n' >&2
         exit 1
     fi
@@ -1751,6 +1955,32 @@ test_shared_lock_blocks_parallel_commands() {
     if ! run_shop_with_input 'UNLOCK SHOP LOCK' unlock --yes; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Shop command lock cleared.'
     [[ ! -e $data_dir/.shop-command.lock ]]
+}
+
+# Skip scheduled launcher runs before Docker when outside opening hours or while the shop lock is held.
+test_scheduled_backup_launcher_skips() {
+    make_case scheduled-backup-skips
+    local launcher="$source_root/scripts/backup.sh"
+    if ! (cd "$checkout" && OSPOS_DATA_DIR="$data_dir" OSPOS_BACKUP_NOW_EPOCH=1797300000 \
+        DOCKER_LOG="$docker_log" PATH="$bin_dir:$PATH" bash "$launcher" --scheduled --wait-for-docker 300) \
+        > "$output_file" 2>&1; then
+        cat "$output_file" >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/backups/backup.log" 'result=skipped'
+    assert_contains "$data_dir/backups/backup.log" 'message=outside_opening_hours'
+    [[ ! -s $docker_log ]]
+    : > "$data_dir/backups/backup.log"
+    mkdir -p -- "$data_dir/.shop-command.lock"
+    if ! (cd "$checkout" && OSPOS_DATA_DIR="$data_dir" OSPOS_BACKUP_NOW_EPOCH=1797336900 \
+        DOCKER_LOG="$docker_log" PATH="$bin_dir:$PATH" bash "$launcher" --scheduled --wait-for-docker 300) \
+        > "$output_file" 2>&1; then
+        cat "$output_file" >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/backups/backup.log" 'result=skipped'
+    assert_contains "$data_dir/backups/backup.log" 'message=shop_lock_held'
+    [[ ! -s $docker_log ]]
 }
 
 # Check recovery advice for all marker, rollback, update, and lock state combinations.
@@ -1889,7 +2119,7 @@ SS
             SETUP_RELEASE="$case_root/setup-release" ./shop install --yes
     ) > "$case_root/first-install.log" 2>&1 &
     first_pid=$!
-    for attempt in {1..200}; do
+    for ((attempt = 1; attempt <= 200; attempt++)); do
         [[ -e $case_root/setup-entered ]] && break
         sleep 0.02
     done
@@ -1928,13 +2158,50 @@ test_windows_secrets_folder_check() {
     prepare_windows_client
     if ! WINDOWS_MODE=1 PS_ACL_MODE=ok run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'ok: the secrets folder is limited to the shop account.'
+    assert_contains "$output_file" 'ok: the client folder is limited to SYSTEM, Administrators and the shop account.'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=ok PS_DAILY_TASK_MODE=present run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=inherited run_shop check; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$output_file" 'warning: the secrets folder has inherited access rules'
+    assert_contains "$output_file" 'warning: the secrets folder has inherited access rules; sign in to the Windows account that installed the shop and run ./shop install'
+    assert_contains "$output_file" 'warning: the client folder has inherited access rules'
+    assert_not_contains "$output_file" 'icacls command'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=authenticated run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the client folder grants access to Authenticated Users'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=other run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the client folder also gives access to SHOP-PC\Staff'
+    if ! WINDOWS_MODE=1 PS_ACL_MODE=deny run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the secrets folder has a deny rule'
     if ! WINDOWS_MODE=1 PS_ACL_MODE=everyone run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: the secrets folder grants access to Everyone'
     rm -rf -- "$windows_client_dir/secrets"
     if ! WINDOWS_MODE=1 run_shop check; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'warning: no secrets folder yet'
+}
+
+# Repair the access of an existing Windows client folder on install, and keep installing when the repair refuses.
+test_windows_install_protects_existing_client() {
+    make_case windows-install-protect
+    prepare_windows_client
+    if ! WINDOWS_MODE=1 run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'PROTECT_CLIENT'
+    assert_contains "$event_file" '--data-directory C:/OSPOS/Client'
+    assert_not_contains "$output_file" 'access of the client folder was not changed'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 PS_PROTECT_STATUS=1 run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'PROTECT_CLIENT'
+    assert_contains "$output_file" 'warning: the access of the client folder was not changed or not finished'
+    assert_contains "$output_file" 'Manual steps:'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'SCHEDULE_BACKUP'
+    assert_contains "$event_file" '--hourly'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 run_shop schedule-backup TIME=; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'TIME is ignored; hourly backups use the configured opening hours.'
+    assert_contains "$event_file" '--hourly'
+    : > "$event_file"
+    if ! WINDOWS_MODE=1 run_shop schedule-backup REMOVE=1; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" '--remove'
 }
 
 # Check empty, present, and missing backup-copy folders without changing check status.
@@ -1974,6 +2241,7 @@ test_backup_copy_reporting() {
     make_case backup-copy-report
     printf "OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\nOSPOS_BACKUP_COPY_TO=''\n" > "$data_dir/ospos.conf"
     if ! BACKUP_COPY_VALUE=- run_shop backup; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'BACKUP_KIND=manual'
     assert_contains "$output_file" 'Backup copy: -'
     assert_not_contains "$output_file" 'warning: the backup copy did not succeed'
     printf "OSPOS_HTTP_PORT=18080\nOSPOS_BACKUP_DESTINATION=backups\nOSPOS_BACKUP_COPY_TO='/media/usb'\n" > "$data_dir/ospos.conf"
@@ -2016,13 +2284,141 @@ test_restart_policy_and_docker_autostart_check() {
 test_status_backup_task() {
     make_case status-backup-task
     prepare_windows_client
-    if ! WINDOWS_MODE=1 PS_TASK_MODE=present run_shop status; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$output_file" 'Backup task: present, next run 2026-09-25 23:30:00, last result 0'
-    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing run_shop status; then cat "$output_file" >&2; exit 1; fi
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=present OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Backup task: present, next run 2026-12-15 15:00:00, last result 0'
+    assert_contains "$output_file" 'Next hourly backup: 2026-12-15 15:00 (Beirut)'
+    if ! WINDOWS_MODE=1 PS_TASK_MODE=missing PS_DAILY_TASK_MODE=present OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Backup task: missing'
-    assert_contains "$output_file" 'warning: run ./shop schedule-backup'
+    assert_contains "$output_file" 'warning: run ./shop schedule-backup to create the hourly backup task.'
+    assert_contains "$output_file" 'warning: the old daily backup task is still present; run ./shop schedule-backup to switch to hourly backups.'
     if ! WINDOWS_MODE=1 PS_TASK_MODE=failed run_shop status; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'Backup task: unknown'
+}
+
+# List newest archives first with the shared retention reasons and readable settings.
+test_backups_lists_retention_reasons() {
+    make_case backups-retention-reasons
+    local archive hour newest_line oldest_line
+    for archive in \
+        ospos-backup-20261215-110000.tar.gz \
+        ospos-backup-20261214-110000.tar.gz \
+        ospos-backup-20261213-110000.tar.gz \
+        ospos-backup-20261201-060000.tar.gz \
+        ospos-backup-20261101-060000.tar.gz \
+        ospos-backup-20261001-060000.tar.gz \
+        ospos-backup-20260901-060000.tar.gz \
+        ospos-backup-20260801-060000.tar.gz \
+        ospos-backup-20260701-060000.tar.gz \
+        ospos-backup-20260101-060000.tar.gz \
+        ospos-backup-20260102-060000.tar.gz; do
+        : > "$data_dir/backups/$archive"
+    done
+    for hour in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+        archive="ospos-backup-20261214-${hour}0000.tar.gz"
+        : > "$data_dir/backups/$archive"
+    done
+    printf 'update\n' > "$data_dir/backups/ospos-backup-20261214-110000.tar.gz.kind"
+    printf 'manual\n' > "$data_dir/backups/ospos-backup-20261213-110000.tar.gz.kind"
+    printf 'handover\n' > "$data_dir/backups/ospos-backup-20260901-060000.tar.gz.kind"
+    printf 'ROLLBACK_ARCHIVE=ospos-backup-20260102-060000.tar.gz\n' > "$data_dir/rollback.conf"
+    OSPOS_BACKUP_NOW_EPOCH=1797336900 run_shop backups
+    assert_contains "$output_file" 'Opening hours: 08:00-23:00 (Beirut)'
+    assert_contains "$output_file" 'Retention in use: hourly=24 daily=7 weekly=4 monthly=6 manual-days=30'
+    assert_contains "$output_file" 'ospos-backup-20261215-110000.tar.gz'
+    assert_contains "$output_file" 'ospos-backup-20261214-210000.tar.gz'
+    assert_contains "$output_file" 'hourly, daily, weekly'
+    assert_contains "$output_file" 'update until 2027-01-13'
+    assert_contains "$output_file" 'manual until 2027-01-12'
+    assert_contains "$output_file" 'ospos-backup-20260901-060000.tar.gz'
+    assert_contains "$output_file" 'handover'
+    assert_contains "$output_file" 'ospos-backup-20260102-060000.tar.gz'
+    assert_contains "$output_file" 'rollback'
+    assert_contains "$output_file" 'ospos-backup-20260101-060000.tar.gz'
+    assert_contains "$output_file" 'will be deleted at the next backup'
+    newest_line=$(grep -n 'ospos-backup-20261215-110000.tar.gz' "$output_file" | cut -d: -f1)
+    oldest_line=$(grep -n 'ospos-backup-20260101-060000.tar.gz' "$output_file" | cut -d: -f1)
+    (( newest_line < oldest_line ))
+}
+
+# Show the newest saved archive as Last backup, and a skipped or failed latest run on its own line.
+test_status_last_backup_and_last_run() {
+    make_case status-last-backup
+    local log="$data_dir/backups/backup.log"
+    local ok_old='2026-12-15T19:00:01Z result=ok archive=ospos-backup-20261215-210001.tar.gz size=1000 deleted=0 copy=none copy_deleted=0 message=-'
+    local ok_new='2026-12-15T21:00:01Z result=ok archive=ospos-backup-20261215-230001.tar.gz size=1200 deleted=0 copy=none copy_deleted=0 message=-'
+    local skip_hours='2026-12-15T23:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=outside_opening_hours'
+    local skip_lock='2026-12-16T08:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=shop_lock_held'
+    local failed='2026-12-16T09:00:00Z result=failed archive=- size=- deleted=0 copy=- copy_deleted=0 message=docker_not_running'
+    mkdir -p -- "$data_dir/backups"
+    rm -f -- "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Last backup: No backup log.'
+    assert_not_contains "$output_file" 'Last run:'
+
+    printf '%s\n' "$skip_hours" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Last backup: none saved yet'
+    assert_contains "$output_file" "Last run: $skip_hours"
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\n%s\n' "$ok_old" "$ok_new" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_not_contains "$output_file" 'Last run:'
+
+    printf '%s\n%s\n%s\n' "$ok_old" "$ok_new" "$skip_hours" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $skip_hours"
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\r\n%s\r\n' "$ok_new" "$skip_lock" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $skip_lock"
+    assert_not_contains "$output_file" $'\r'
+    assert_not_contains "$output_file" 'warning: the last backup run failed'
+
+    printf '%s\r\n%s\r\n\r\n' "$ok_new" "$failed" > "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "Last backup: $ok_new"
+    assert_contains "$output_file" "Last run: $failed"
+    assert_contains "$output_file" 'warning: the last backup run failed'
+}
+
+# Warn in status and check once two scheduled hourly runs in a row saved nothing; closed hours never count (#381).
+test_status_and_check_warn_stale_backup() {
+    make_case stale-backup-warning
+    local log="$data_dir/backups/backup.log"
+    # Saved 23:00:30 Beirut on 15 Dec; 08:00 and 09:00 must both miss, so the warning starts at 09:30 (epoch 1797406200).
+    local ok='2026-12-15T21:00:40Z result=ok archive=ospos-backup-20261215-210030.tar.gz size=1000 deleted=0 copy=none copy_deleted=0 message=-'
+    local closed='2026-12-16T03:00:00Z result=skipped archive=- size=- deleted=0 copy=- copy_deleted=0 message=outside_opening_hours'
+    local warning='warning: no backup saved since 2026-12-15 23:00 (Beirut)'
+    mkdir -p -- "$data_dir/backups"
+    rm -f -- "$log"
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: no backup has been saved yet'
+
+    printf '%s\n%s\n' "$ok" "$closed" > "$log"
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406199 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" "$warning"
+    assert_not_contains "$output_file" 'no backup has been saved yet'
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "$warning"
+    assert_contains "$output_file" 'cron line from ./shop schedule-backup'
+
+    OSPOS_BACKUP_NOW_EPOCH=1797406199 run_shop check || true
+    assert_contains "$output_file" 'ok: last backup saved 2026-12-15 23:00 (Beirut).'
+    assert_not_contains "$output_file" "$warning"
+    OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop check || true
+    assert_contains "$output_file" "$warning"
+
+    # Later opening hours move the deadline: with 10 to 23, 10:00 and 11:00 must miss first.
+    printf 'OSPOS_BACKUP_FIRST_HOUR=10\n' >> "$data_dir/ospos.conf"
+    if ! OSPOS_BACKUP_NOW_EPOCH=1797406200 run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" "$warning"
+    if ! OSPOS_BACKUP_NOW_EPOCH=$((1797406200 + 2 * 3600)) run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "$warning"
 }
 
 # Keep Linux status output free of the Windows scheduled-task row.
@@ -2049,8 +2445,1120 @@ test_restore_counts_and_elapsed_time() {
     assert_contains "$output_file" 'Restore took '
 }
 
+# Keep a shop with no branch setting on develop and avoid creating the branch record.
+test_default_branch_remains_develop() {
+    make_case default-branch
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$event_file" 'GIT_FETCH fetch origin develop'
+    assert_not_contains "$event_file" 'refs/heads/mislmani'
+    assert_contains "$docker_log" 'hassanshamseddine/osposlb:develop'
+    assert_not_contains "$docker_log" 'hassanshamseddine/osposlb:mislmani'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+}
+
+# Advance an installed mislmani branch and update its app image and code together.
+test_mislmani_ordinary_update() {
+    make_case mislmani-ordinary-update
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    printf 'mislmani next change\n' >> "$seed_repo/branch.txt"
+    "$real_git" -C "$seed_repo" commit -am 'mislmani next change' >/dev/null
+    mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+    "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+    set_shop_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+    assert_contains "$output_file" 'mislmani image ID:'
+    [[ $(<"$state_dir/app_image_id") == "$new_image_id" ]]
+}
+
+# Switch from develop when the checkout is still on develop.
+test_develop_to_mislmani_from_develop_checkout() {
+    make_case develop-to-mislmani
+    make_mislmani_history
+    set_wanted_branch mislmani
+    "$real_git" -C "$checkout" config remote.origin.fetch '+refs/heads/develop:refs/remotes/origin/develop'
+    if ! NO_OSPOS_CONTAINER=1 run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$event_file" '+refs/heads/mislmani:refs/remotes/origin/mislmani'
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$base_commit"
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH=mislmani'
+    assert_contains "$data_dir/db-state.txt" 'Monday sale'
+    assert_contains "$data_dir/db-state.txt" 'sale during image pull'
+    assert_not_contains "$event_file" 'RESTORE'
+}
+
+# Switch to mislmani when the checkout is already on the desired branch.
+test_develop_to_mislmani_from_target_checkout() {
+    make_case develop-to-mislmani-target-checkout
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_wanted_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$base_commit"
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+}
+
+# Switch a merged mislmani shop back to develop without restoring its backup.
+test_mislmani_to_develop_after_merge_keeps_shop_data() {
+    make_case mislmani-to-develop
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    merge_mislmani_into_develop
+    set_wanted_branch develop
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" branch --show-current) == develop ]]
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_HTTP_PORT=18080'
+    assert_not_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH='
+    assert_contains "$data_dir/db-state.txt" 'Monday sale'
+    assert_contains "$data_dir/db-state.txt" 'sale during image pull'
+    assert_not_contains "$event_file" 'RESTORE'
+}
+
+# Refuse a switch to develop until it contains the installed mislmani commit.
+test_mislmani_to_develop_refuses_before_merge() {
+    make_case mislmani-to-develop-before-merge
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    set_wanted_branch develop
+    if run_shop update --yes; then
+        printf 'Expected develop to refuse the unmerged mislmani commit.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'does not contain this shop'
+    assert_no_pull_stop_backup
+}
+
+# Refuse a switch while the moving image has no matching fixed image for the source version.
+test_branch_switch_refuses_stale_image() {
+    make_case branch-stale-image
+    make_mislmani_history
+    set_wanted_branch mislmani
+    publish_image_tag "hassanshamseddine/osposlb:mislmani-${mislmani_commit:0:7}" "$digest_old"
+    if run_shop update --yes; then
+        printf 'Expected the stale moving image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'does not contain this shop'
+    assert_no_pull_stop_backup
+}
+
+# Reject unsafe branch settings before asking Docker to pull or stop anything.
+test_unsafe_branch_names_are_refused_without_changes() {
+    local branch index=0
+    for branch in 'bad/name' 'bad..name' '-bad' 'two words' 'bad;touch /tmp/shop-branch-name-ran' rollback; do
+        index=$((index + 1))
+        make_case "unsafe-branch-$index"
+        printf "OSPOS_BRANCH='%s'\n" "$branch" >> "$data_dir/ospos.conf"
+        if run_shop update --yes; then
+            printf 'Expected unsafe branch name %s to be refused.\n' "$branch" >&2
+            exit 1
+        fi
+        assert_contains "$output_file" 'OSPOS_BRANCH'
+        [[ ! -e /tmp/shop-branch-name-ran ]]
+        assert_no_pull_stop_backup
+    done
+}
+
+# Refuse an unpublished branch image before the update backup or service stop.
+test_unpublished_branch_image_is_refused() {
+    make_case unpublished-branch
+    make_mislmani_history
+    rm -f -- "$state_dir/remote_digest_mislmani" "$state_dir/remote_digest_mislmani_${mislmani_commit:0:7}"
+    set_wanted_branch mislmani
+    if run_shop update --yes; then
+        printf 'Expected an unpublished branch image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'No published app image was found for branch mislmani'
+    assert_no_pull_stop_backup
+}
+
+# Install a new mislmani client only from that checkout and only with its published image.
+test_first_install_with_branch_setting() {
+    make_case first-install-mislmani
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if ! run_shop install BRANCH=mislmani --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH=mislmani'
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    [[ $(<"$state_dir/app_image_id") == "$new_image_id" ]]
+
+    make_case first-install-default-from-other-branch
+    "$real_git" -C "$checkout" switch -c feature/test >/dev/null 2>&1
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if ! run_shop install --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'checkout is on feature/test, but the shop will use the develop image'
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_not_contains "$data_dir/ospos.conf" 'OSPOS_BRANCH='
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+
+    make_case first-install-wrong-checkout
+    make_mislmani_history
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected a first install from the wrong checkout to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'requires this checkout on that branch'
+    [[ ! -e $data_dir/ospos.conf ]]
+    assert_no_pull_stop_backup
+
+    make_case first-install-stale-image
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -f -- "$state_dir/remote_digest_mislmani_${mislmani_commit:0:7}"
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then printf 'Expected a stale image to be refused.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'does not match this checkout'
+    [[ ! -e $data_dir/ospos.conf ]]
+    publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+    "$real_git" -C "$checkout" -c user.name=T -c user.email=t@example.invalid commit --allow-empty \
+        -m 'Merge pull request #1 from HassanMSh/docs/note' >/dev/null
+    if ! run_shop install BRANCH=mislmani --yes; then cat "$output_file" >&2; exit 1; fi
+
+    make_case first-install-no-image
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    rm -f -- "$state_dir/remote_digest_mislmani"
+    rm -rf -- "$data_dir"
+    write_first_install_stub
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected a first install without a published image to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'No published app image was found for branch mislmani'
+    [[ ! -e $data_dir/ospos.conf ]]
+    assert_no_pull_stop_backup
+}
+
+# Refuse start, restore, and install after an operator edits the wanted branch by hand.
+test_hand_edited_branch_setting_is_refused() {
+    make_case hand-edited-branch
+    if run_shop install BRANCH=mislmani --yes; then
+        printf 'Expected BRANCH to match the configured setting on an existing client.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'BRANCH=mislmani does not match OSPOS_BRANCH=develop'
+    assert_no_pull_stop_backup
+    set_wanted_branch mislmani
+    if run_shop start; then printf 'Expected start to refuse a changed branch setting.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+    : > "$docker_log"
+    if run_shop restore ARCHIVE=ospos-backup-20260924-010001.tar.gz --yes; then
+        printf 'Expected restore to refuse a changed branch setting.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+    : > "$docker_log"
+    if run_shop install --yes; then
+        printf 'Expected install on an existing client to refuse a changed branch setting.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from develop to mislmani'
+    assert_no_pull_stop_backup
+}
+
+# Keep safe operations on the installed branch even when OSPOS_BRANCH contains a typo.
+test_branch_typo_does_not_block_recovery_or_backup_commands() {
+    make_case branch-typo-safe-commands
+    set_shop_branch mislmani
+    set_wanted_branch 'bad/name'
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Following branch: mislmani'
+    assert_contains "$output_file" 'Wanted branch: bad/name'
+    if ! run_shop stop; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=mislmani'
+    if ! run_shop logs; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'COMPOSE_IMAGE_TAG=mislmani'
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop backups; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop schedule-backup TIME=; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" "0 * * * * OSPOS_DATA_DIR=$data_dir $checkout/scripts/backup.sh --scheduled"
+    assert_contains "$output_file" 'Replace the old daily backup line; do not keep both lines.'
+    assert_contains "$output_file" 'TIME is ignored; hourly backups use the configured opening hours.'
+    write_old_lock
+    if ! run_shop_with_input 'UNLOCK SHOP LOCK' unlock; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Shop command lock cleared.'
+
+    make_case branch-typo-rollback
+    set_shop_branch mislmani
+    set_wanted_branch "'bad;touch x'"
+    write_rollback_record "$base_commit" 0 0 '' ''
+    printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Rollback is active.'
+    assert_not_contains "$output_file" 'git switch'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+}
+
+# Keep rollback metadata defaulted for older rollback records without branch keys.
+test_legacy_rollback_record_defaults_to_develop() {
+    make_case legacy-branch-record
+    write_rollback_record "$base_commit" 0 0 '' ''
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=develop'
+    [[ ! -e $data_dir/installed-branch.conf ]]
+}
+
+# Refuse a setting change while an update is pending on another branch.
+test_changed_branch_setting_during_pending_update_is_refused() {
+    make_case pending-branch-setting
+    write_rollback_record "$base_commit" 0 1 "$latest_commit" "$digest_old"
+    printf 'ROLLBACK_BRANCH=develop\nUPDATE_BRANCH=mislmani\nROLLBACK_FROM_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if run_shop update --yes; then
+        printf 'Expected a pending update to refuse a different OSPOS_BRANCH.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'database may already have been changed by mislmani'
+    assert_contains "$output_file" 'Safe next step: ./shop rollback'
+    assert_no_pull_stop_backup
+}
+
+# Keep all three failed update paths and their rollback retry on the installed mislmani branch.
+test_mislmani_failed_updates_rollback_and_retry() {
+    local failure name target_digest target_id
+    for failure in image-pull git-pull app-start; do
+        name="mislmani-failure-$failure"
+        make_case "$name"
+        make_mislmani_history
+        "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+        "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+        set_shop_branch mislmani
+        if [[ $failure == image-pull ]]; then
+            write_rollback_record "$mislmani_commit" 0 0 '' ''
+            printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+            if PULL_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani image pull to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        elif [[ $failure == git-pull ]]; then
+            if GIT_PULL_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani Git pull to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+        else
+            if APP_UP_FAIL=1 run_shop update --yes; then
+                printf 'Expected the mislmani app start to fail.\n' >&2
+                exit 1
+            fi
+            assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+        fi
+        if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$mislmani_commit" ]]
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        target_digest="sha256:$(printf '7%.0s' {1..64})"
+        target_id="sha256:$(printf '8%.0s' {1..64})"
+        remote_digest=$target_digest
+        publish_branch_tip mislmani "$mislmani_commit" "$target_digest"
+        if ! PULLED_IMAGE_ID_OVERRIDE=$target_id run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ $("$real_git" -C "$checkout" branch --show-current) == mislmani ]]
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" 'UPDATE_PENDING=0'
+        [[ $(<"$state_dir/app_image_id") == "$target_id" ]]
+        assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+        assert_not_contains "$docker_log" 'osposlb:develop'
+        assert_not_contains "$event_file" 'origin develop'
+    done
+}
+
+# Advise a failed rollback retry on the recorded mislmani branch in the command and in status.
+test_failed_rollback_advises_mislmani_branch() {
+    local expected_advice actual_advice
+    make_case mislmani-rollback-advice
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    write_rollback_record "$base_commit" 0 1 "$latest_commit" "$digest_old"
+    printf 'ROLLBACK_BRANCH=develop\nUPDATE_BRANCH=mislmani\nROLLBACK_FROM_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ROLLBACK_APP_UP_FAIL=1 run_shop rollback --yes; then
+        printf 'Expected the rollback app start to fail after checkout.\n' >&2
+        exit 1
+    fi
+    expected_advice=$'Recovery command: git switch mislmani\nRecovery command: git pull --ff-only origin mislmani\nRecovery command: ./shop rollback'
+    actual_advice=$(grep -F 'Recovery command:' "$output_file")
+    [[ $actual_advice == "$expected_advice" ]]
+    if run_shop status; then :; else cat "$output_file" >&2; exit 1; fi
+    actual_advice=$(grep -F 'Recovery command:' "$output_file")
+    [[ $actual_advice == "$expected_advice" ]]
+}
+
+# Reset the installed-branch record after a failed switch is rolled back to develop.
+test_failed_switch_rollback_resets_develop_record() {
+    make_case failed-switch-rollback
+    make_mislmani_history
+    set_wanted_branch mislmani
+    if GIT_PULL_FAIL=1 run_shop update --yes; then
+        printf 'Expected the branch switch Git pull to fail.\n' >&2
+        exit 1
+    fi
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$data_dir/rollback.conf" 'UPDATE_BRANCH=mislmani'
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_BRANCH=develop'
+    assert_contains "$output_file" 'The shop is back on develop while OSPOS_BRANCH says mislmani'
+    assert_contains "$output_file" 'git switch mislmani'
+}
+
+# Run the workflow's actual tag script for develop and mislmani and guard against cross-tagging.
+test_workflow_tags_follow_the_pushed_branch() {
+    local script_file output_path
+    make_case workflow-tags
+    script_file="$case_root/workflow-tag-script.sh"
+    output_path="$case_root/workflow-tags.out"
+    awk '
+        /- name: Set image tags/ { found = 1; next }
+        found && /run: \|/ { script = 1; next }
+        script && /^          / { sub(/^          /, ""); print; next }
+        script { exit }
+    ' "$source_root/.github/workflows/main.yml" > "$script_file"
+    [[ -s $script_file ]]
+    : > "$output_path"
+    REF_NAME=develop SHORT_SHA=abc1234 IS_BRANCH_TIP=true GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:develop-abc1234'
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:develop'
+    : > "$output_path"
+    REF_NAME=mislmani SHORT_SHA=def5678 IS_BRANCH_TIP=true GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani-def5678'
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani'
+    assert_not_contains "$output_path" 'osposlb:develop'
+    : > "$output_path"
+    REF_NAME=mislmani SHORT_SHA=def5678 IS_BRANCH_TIP=false GITHUB_OUTPUT="$output_path" bash "$script_file"
+    assert_contains "$output_path" 'hassanshamseddine/osposlb:mislmani-def5678'
+    if grep -Fxq 'hassanshamseddine/osposlb:mislmani' "$output_path"; then
+        printf 'The workflow moved mislmani before its commit was the branch tip.\n' >&2
+        exit 1
+    fi
+}
+
+# Refuse pull, stop, or backup operations in a branch switch that is not ready.
+assert_no_pull_stop_backup() {
+    if grep -Eq '^(PULL|COMPOSE_STOP|BACKUP)$' "$event_file"; then
+        printf 'A refused branch operation pulled, stopped, or backed up the shop.\n' >&2
+        cat "$event_file" >&2
+        exit 1
+    fi
+    if grep -Eq 'compose .* (pull|stop)( |$)' "$docker_log"; then
+        printf 'A refused branch operation invoked Compose pull or stop.\n' >&2
+        cat "$docker_log" >&2
+        exit 1
+    fi
+}
+
+# Retry a first mislmani update after a failed pull, before any rollback point exists.
+test_mislmani_pull_failure_retries_on_mislmani() {
+    make_case mislmani-pull-retry
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    if PULL_FAIL=1 run_shop update --yes; then printf 'Expected the image pull to fail.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Recovery command: ./shop update'
+    if run_shop start; then printf 'Expected start to stay blocked.\n' >&2; exit 1; fi
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_IMAGE=$old_image_id"
+    assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+}
+
+# Roll back a stopped shop by reading the installed branch image, not develop.
+test_mislmani_rollback_without_container_uses_its_image() {
+    make_case mislmani-rollback-stopped
+    set_shop_branch mislmani
+    set_local_branch_image mislmani "$new_image_id" "$digest_new"
+    write_rollback_record "$base_commit" 0 0 '' ''
+    printf 'ROLLBACK_BRANCH=mislmani\n' >> "$data_dir/rollback.conf"
+    if ! NO_OSPOS_CONTAINER=1 run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/rollback.conf" "ROLLBACK_FROM_IMAGE_ID=$new_image_id"
+    assert_not_contains "$docker_log" 'osposlb:develop'
+}
+
+# Refuse an update from a detached checkout when no recovery is active.
+test_update_refuses_detached_checkout() {
+    make_case detached-update
+    "$real_git" -C "$checkout" checkout --detach >/dev/null 2>&1
+    if run_shop update --yes; then printf 'Expected a detached checkout to be refused.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Update requires the develop branch; current branch is detached HEAD.'
+    assert_no_pull_stop_backup
+}
+
+# Finish an update on its first target when ospos.conf is edited while it runs.
+test_setting_edited_during_update_keeps_target() {
+    make_case setting-edited-mid-update
+    make_mislmani_history
+    set_wanted_branch mislmani
+    # shellcheck disable=SC2016
+    sed -i '1a sed -i "/^OSPOS_BRANCH=/d" "$OSPOS_DATA_DIR/ospos.conf"' "$bin_dir/git"
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    assert_not_contains "$docker_log" 'COMPOSE_IMAGE_TAG=develop'
+}
+
+# Keep backups working when the rollback record is damaged.
+test_backup_ignores_damaged_rollback_record() {
+    make_case backup-damaged-record
+    printf 'broken\n' > "$data_dir/rollback.conf"
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+}
+
+# Roll back a finished switch in both directions and return to the branch it came from.
+test_rollback_after_finished_switch_returns_to_source_branch() {
+    make_case finished-switch-to-mislmani
+    make_mislmani_history
+    set_wanted_branch mislmani
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$base_commit" ]]
+    assert_contains "$data_dir/rollback.conf" 'ROLLBACK_FROM_BRANCH=mislmani'
+
+    make_case finished-switch-to-develop
+    make_mislmani_history
+    "$real_git" -C "$checkout" fetch origin "+refs/heads/mislmani:refs/remotes/origin/mislmani" >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -c mislmani refs/remotes/origin/mislmani >/dev/null 2>&1
+    set_shop_branch mislmani
+    merge_mislmani_into_develop
+    set_wanted_branch develop
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ ! -e $data_dir/installed-branch.conf ]]
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$mislmani_commit" ]]
+    assert_contains "$output_file" 'The shop is back on mislmani while OSPOS_BRANCH says develop'
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+}
+
+# Recover a first switch whose saved develop code holds the ./shop from before branch choice.
+test_first_switch_rolls_back_to_old_shop_script() {
+    local old_shop_commit=0d60f2fdd1e28b609139d9b15b65d7156ca30205 recovery
+    for recovery in printed old-status; do
+        make_case "first-switch-old-shop-$recovery"
+        "$real_git" -C "$source_root" show "$old_shop_commit:shop" > "$seed_repo/shop"
+        "$real_git" -C "$seed_repo" commit -qam 'shop script before branch choice'
+        latest_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+        "$real_git" -C "$seed_repo" push origin develop >/dev/null 2>&1
+        "$real_git" -C "$checkout" pull --ff-only origin develop >/dev/null 2>&1
+        "$real_git" -C "$seed_repo" switch -qc mislmani
+        cp -- "$source_root/shop" "$seed_repo/shop"
+        "$real_git" -C "$seed_repo" commit -qam 'branch choice'
+        mislmani_commit=$("$real_git" -C "$seed_repo" rev-parse HEAD)
+        "$real_git" -C "$seed_repo" push origin mislmani >/dev/null 2>&1
+        publish_branch_tip mislmani "$mislmani_commit" "$digest_new"
+        "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+        "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        set_wanted_branch mislmani
+        if APP_UP_FAIL=1 run_shop update --yes; then printf 'Expected the first switch to fail.\n' >&2; exit 1; fi
+        assert_contains "$output_file" 'Recovery command: ./shop rollback'
+        if ROLLBACK_APP_UP_FAIL=1 run_shop rollback --yes; then printf 'Expected the rollback to fail after checkout.\n' >&2; exit 1; fi
+        assert_contains "$output_file" 'Recovery command: git switch mislmani'
+        if [[ $recovery == printed ]]; then
+            "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        else
+            # The old script only knows develop; its advice must also finish the rollback.
+            if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+            assert_contains "$output_file" 'Recovery command: git switch develop'
+            "$real_git" -C "$checkout" switch develop >/dev/null 2>&1
+        fi
+        if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+        [[ ! -e $data_dir/rollback.unfinished && ! -e $data_dir/installed-branch.conf ]]
+        [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$latest_commit" ]]
+        [[ $(<"$state_dir/app_image_id") == "$old_image_id" ]]
+        if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+        # Retry the switch with the new script once a new image is published.
+        remote_digest="sha256:$(printf '7%.0s' {1..64})"
+        publish_branch_tip mislmani "$mislmani_commit" "$remote_digest"
+        "$real_git" -C "$checkout" switch mislmani >/dev/null 2>&1
+        if ! PULLED_IMAGE_ID_OVERRIDE="sha256:$(printf '8%.0s' {1..64})" run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+        assert_contains "$data_dir/installed-branch.conf" 'INSTALLED_BRANCH=mislmani'
+        assert_contains "$data_dir/rollback.conf" "ROLLBACK_COMMIT=$latest_commit"
+    done
+}
+
+# Set or clear the configured shop LAN address.
+set_network_ip() {
+    local value=$1
+    sed -i '/^OSPOS_NETWORK_IP=/d' "$data_dir/ospos.conf"
+    printf 'OSPOS_NETWORK_IP=%s\n' "$value" >> "$data_dir/ospos.conf"
+}
+
+# Create real test certificates with the host OpenSSL and no Docker wrapper.
+create_real_certificate() {
+    local address=$1
+    bash "$source_root/scripts/container/certificate.sh" \
+        --data-directory "$data_dir" --host-data-directory "$data_dir" --platform linux \
+        --ip "$address" --https-port 443
+}
+
+# Return a stable file and mode listing for a certificate folder.
+certificate_tree_state() {
+    local directory=$1
+    (
+        cd "$directory"
+        find . -printf '%P %y %m %s\n' | sort
+        find . -type f -exec sha256sum {} + | sort
+    )
+}
+
+# Keep the default local-only mode and exercise certificate, start, and switch-off.
+test_network_default_and_switch() {
+    make_case network-default
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Network: this computer only'
+    [[ ! -e $data_dir/https ]]
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$output_file" 'Network:'
+    assert_not_contains "$output_file" 'HTTPS certificate'
+    assert_not_contains "$output_file" 'HTTPS port'
+
+    set_network_ip 192.168.50.10
+    if ! run_shop certificate; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" '--network none'
+    assert_contains "$docker_log" 'scripts/container/certificate.sh'
+    cp -- "$source_root/docker-compose.network.yml" "$checkout/docker-compose.network.yml"
+    create_real_certificate 192.168.50.10 >/dev/null
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.10/'
+    printf 'OSPOS_HTTPS_PORT=8443\n' >> "$data_dir/ospos.conf"
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.10:8443/'
+    HTTPS_PUBLISHED_PORT=443 run_shop status
+    assert_contains "$output_file" 'Network: open to the shop network at https://192.168.50.10:8443/'
+    assert_contains "$output_file" 'the running app publishes HTTPS on port 443'
+
+    sed -i '/^OSPOS_NETWORK_IP=/d' "$data_dir/ospos.conf"
+    : > "$docker_log"
+    if ! run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+    HTTPS_PUBLISHED_PORT=443 run_shop status
+    assert_contains "$output_file" 'Network: this computer only'
+    assert_contains "$output_file" 'publishes HTTPS while OSPOS_NETWORK_IP is off'
+}
+
+# Refuse invalid network addresses before a command can create a lock or change the shop.
+test_invalid_network_settings_do_not_block_recovery() {
+    local address target port
+    make_case network-invalid
+    for address in 8.8.8.8 127.0.0.1 256.1.1.10 192.168.01.10 text 192.168.1.0 192.168.1.255; do
+        set_network_ip "$address"
+        for target in start update restore rollback install; do
+            : > "$event_file"
+            : > "$docker_log"
+            if [[ $target == restore ]]; then
+                if run_shop "$target" ARCHIVE=ospos-backup-20260924-010001.tar.gz --yes; then
+                    printf 'Expected %s to refuse invalid network IP %s.\n' "$target" "$address" >&2
+                    exit 1
+                fi
+            elif run_shop "$target" --yes; then
+                printf 'Expected %s to refuse invalid network IP %s.\n' "$target" "$address" >&2
+                exit 1
+            fi
+            assert_contains "$output_file" 'OSPOS_NETWORK_IP must be a private IPv4 address'
+            [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+        done
+    done
+    set_network_ip 192.168.1.10
+    for port in 0 65536 text 18080; do
+        sed -i '/^OSPOS_HTTPS_PORT=/d' "$data_dir/ospos.conf"
+        printf 'OSPOS_HTTPS_PORT=%s\n' "$port" >> "$data_dir/ospos.conf"
+        : > "$event_file"
+        : > "$docker_log"
+        if run_shop start; then printf 'Expected start to refuse HTTPS port %s.\n' "$port" >&2; exit 1; fi
+        if [[ $port == 18080 ]]; then
+            assert_contains "$output_file" 'OSPOS_HTTPS_PORT must be different from OSPOS_HTTP_PORT'
+        else
+            assert_contains "$output_file" 'OSPOS_HTTPS_PORT must be a number from 1 to 65535'
+        fi
+        [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+    done
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Network: not known'
+    if ! run_shop stop; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop backup; then cat "$output_file" >&2; exit 1; fi
+}
+
+# Refuse missing and mismatched certificate files before starting the app.
+test_network_certificate_required_for_start() {
+    make_case network-certificate
+    set_network_ip 192.168.50.10
+    if run_shop start; then printf 'Expected start to refuse a missing HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" './shop certificate'
+    [[ ! -s $event_file && ! -s $docker_log ]]
+    if run_shop check; then printf 'Expected check to report the missing HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'missing: the HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" 'ok: HTTPS port 443 is free or used by this project'
+
+    create_real_certificate 192.168.50.10 >/dev/null
+    : > "$event_file"
+    : > "$docker_log"
+    sed -i "s/^CERTIFICATE_UNTIL=.*/CERTIFICATE_UNTIL=$(date -u -d '+30 days' '+%Y-%m-%d')/" "$data_dir/https/certificate.conf"
+    if ! run_shop check; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'ends within 60 days'
+    sed -i 's/^CERTIFICATE_UNTIL=.*/CERTIFICATE_UNTIL=2020-01-01/' "$data_dir/https/certificate.conf"
+    if run_shop check; then printf 'Expected check to report an ended HTTPS certificate.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'the HTTPS certificate ended on 2020-01-01'
+    # Start and update refuse an ended certificate before changing anything (#342).
+    for command in start update; do
+        : > "$event_file"
+        : > "$docker_log"
+        if run_shop "$command"; then printf 'Expected %s to refuse an ended HTTPS certificate.\n' "$command" >&2; exit 1; fi
+        assert_contains "$output_file" 'The HTTPS certificate ended on 2020-01-01'
+        assert_contains "$output_file" "move $data_dir/https aside, run ./shop certificate"
+        assert_contains "$output_file" "OSPOS_NETWORK_IP=''"
+        [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+    done
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the HTTPS certificate ended on 2020-01-01'
+    : > "$event_file"
+    : > "$docker_log"
+    set_network_ip 192.168.50.11
+    if run_shop start; then printf 'Expected start to refuse a certificate for another IP.\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The HTTPS certificate is missing or is for another IP'
+    assert_contains "$output_file" './shop certificate'
+    [[ ! -s $event_file && ! -s $docker_log ]]
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the HTTPS certificate is missing or is for another IP'
+}
+
+# Use HTTPS for a network update, warn on a failed network probe, and roll back locally.
+test_network_update_and_rollback_old_compose() {
+    make_case network-update-rollback
+    "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -C develop "$middle_commit" >/dev/null 2>&1
+    set_network_ip 192.168.50.20
+    create_real_certificate 192.168.50.20 >/dev/null
+    if ! HTTPS_CURL_FAIL=1 run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'HTTPS at https://192.168.50.20/ did not answer'
+    assert_contains "$output_file" 'Updated to commit:'
+
+    write_rollback_record "$base_commit" 0 0 '' ''
+    : > "$docker_log"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'this saved version has no HTTPS network Compose file'
+    assert_not_contains "$docker_log" 'docker-compose.network.yml'
+}
+
+# Keep HTTPS open when the rollback goes back to a version that already supports it.
+test_network_rollback_keeps_https() {
+    make_case network-rollback-https
+    "$real_git" -C "$checkout" fetch origin >/dev/null 2>&1
+    "$real_git" -C "$checkout" switch -C develop "$middle_commit" >/dev/null 2>&1
+    set_network_ip 192.168.50.20
+    create_real_certificate 192.168.50.20 >/dev/null
+    if ! run_shop update --yes; then cat "$output_file" >&2; exit 1; fi
+    : > "$docker_log"
+    if ! run_shop rollback --yes; then cat "$output_file" >&2; exit 1; fi
+    [[ $("$real_git" -C "$checkout" rev-parse HEAD) == "$middle_commit" ]]
+    assert_contains "$docker_log" 'docker-compose.network.yml'
+    assert_contains "$output_file" 'The shop is available to other PCs at https://192.168.50.20/'
+    assert_not_contains "$output_file" 'this saved version has no HTTPS network Compose file'
+}
+
+# Exercise real root and server certificate creation, renewal, and safe refusal paths.
+test_certificate_generator_with_host_openssl() {
+    local root_key root_cert server_key state saved_key saved_root_key wrong_key bad_key bad_csr bad_cert
+    make_case certificate-openssl
+    mkdir -p -- "$case_root/cert-client"
+    cert_data="$case_root/cert-client"
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.30 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    root_key="$cert_data/https/private/root/root.key"
+    root_cert="$cert_data/https/private/root/root.crt"
+    server_key="$cert_data/https/private/server/server.key"
+    server_cert="$cert_data/https/private/server/server.crt"
+    [[ $(stat -c '%a' "$root_key") == 600 && $(stat -c '%a' "$server_key") == 600 ]]
+    openssl verify -x509_strict -verify_ip 192.168.50.30 -CAfile "$cert_data/https/ospos-shop-root.crt" \
+        -purpose sslserver "$server_cert" >/dev/null
+    # Windows refuses a CN here because the root certificate limits DNS names.
+    [[ $(openssl x509 -in "$server_cert" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
+    state=$(certificate_tree_state "$cert_data/https")
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.30 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    assert_contains "$output_file" 'no certificate files were changed'
+
+    root_key=$(sha256sum "$cert_data/https/private/root/root.key")
+    root_cert=$(sha256sum "$cert_data/https/private/root/root.crt")
+    server_key=$(sha256sum "$cert_data/https/private/server/server.key")
+    bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'do not need to trust anything new'
+    [[ $root_key == "$(sha256sum "$cert_data/https/private/root/root.key")" ]]
+    [[ $root_cert == "$(sha256sum "$cert_data/https/private/root/root.crt")" ]]
+    [[ $server_key == "$(sha256sum "$cert_data/https/private/server/server.key")" ]]
+    openssl verify -x509_strict -verify_ip 192.168.50.31 -CAfile "$cert_data/https/ospos-shop-root.crt" \
+        -purpose sslserver "$cert_data/https/private/server/server.crt" >/dev/null
+
+    bad_key="$case_root/outside.key"
+    bad_csr="$case_root/outside.csr"
+    bad_cert="$case_root/outside.crt"
+    openssl ecparam -name prime256v1 -genkey -noout -out "$bad_key"
+    openssl req -new -sha256 -key "$bad_key" -subj '/O=OSPOS shop server' -out "$bad_csr"
+    cat > "$case_root/outside.cnf" <<'BAD_CERT'
+[outside]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
+subjectAltName = IP:8.8.8.8
+BAD_CERT
+    openssl x509 -req -sha256 -in "$bad_csr" -CA "$cert_data/https/private/root/root.crt" \
+        -CAkey "$cert_data/https/private/root/root.key" -set_serial 0x1234567890 -days 30 \
+        -extfile "$case_root/outside.cnf" -extensions outside -out "$bad_cert" >/dev/null 2>&1
+    if openssl verify -x509_strict -verify_ip 8.8.8.8 -CAfile "$cert_data/https/private/root/root.crt" \
+        -purpose sslserver "$bad_cert" >/dev/null 2>&1; then
+        printf 'The root accepted a server certificate outside its private IP ranges.\n' >&2
+        exit 1
+    fi
+
+    saved_root_key="$case_root/saved-root.key"
+    mv -- "$cert_data/https/private/root/root.key" "$saved_root_key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a missing root key to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'root key or certificate is missing'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_root_key" "$cert_data/https/private/root/root.key"
+
+    saved_key="$case_root/saved-server.key"
+    mv -- "$cert_data/https/private/server/server.key" "$saved_key"
+    printf 'unreadable key\n' > "$cert_data/https/private/server/server.key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected an unreadable server key to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'server private key cannot be read'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_key" "$cert_data/https/private/server/server.key"
+
+    wrong_key="$case_root/wrong-root.key"
+    mv -- "$cert_data/https/private/root/root.key" "$saved_root_key"
+    openssl ecparam -name prime256v1 -genkey -noout -out "$wrong_key"
+    cp -- "$wrong_key" "$cert_data/https/private/root/root.key"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a mismatched root key and certificate to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'root key and certificate are not a pair'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+    mv -- "$saved_root_key" "$cert_data/https/private/root/root.key"
+
+    mv -- "$cert_data/https/private/root" "$case_root/saved-root"
+    state=$(certificate_tree_state "$cert_data/https")
+    if bash "$source_root/scripts/container/certificate.sh" --data-directory "$cert_data" --host-data-directory "$cert_data" \
+        --platform linux --ip 192.168.50.31 --https-port 443 > "$output_file" 2>&1; then
+        printf 'Expected a missing root with a public copy to be refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'without a complete root CA'
+    [[ $state == "$(certificate_tree_state "$cert_data/https")" ]]
+}
+
+# Run the certificate generator for a folder and address, with an optional PATH prefix of stand-in commands.
+run_certificate_generator() {
+    local folder=$1 address=$2 path_prefix=${3:-}
+    PATH="${path_prefix:+$path_prefix:}$PATH" bash "$source_root/scripts/container/certificate.sh" \
+        --data-directory "$folder" --host-data-directory "$folder" --platform linux --ip "$address" --https-port 443 > "$output_file" 2>&1
+}
+
+# Stop unless the server certificate verifies for an address and its settings name the same file.
+assert_server_certificate() {
+    local folder=$1 address=$2
+    openssl verify -x509_strict -verify_ip "$address" -CAfile "$folder/https/ospos-shop-root.crt" \
+        -purpose sslserver "$folder/https/private/server/server.crt" >/dev/null
+    assert_contains "$folder/https/certificate.conf" "CERTIFICATE_IP=$address"
+    assert_contains "$folder/https/certificate.conf" \
+        "CERTIFICATE_SHA256=$(sha256sum "$folder/https/private/server/server.crt" | awk '{print $1}')"
+}
+
+# Renew a valid certificate that has the old name, once, and keep the old one when the renewal fails half way.
+test_certificate_old_name_is_renewed() {
+    local folder old_generator certificate stubs state keys step
+    make_case certificate-old-name
+    folder="$case_root/cert-client"
+    certificate="$folder/https/private/server/server.crt"
+    stubs="$case_root/stubs"
+    mkdir -p -- "$folder" "$stubs"
+    old_generator="$case_root/old-certificate.sh"
+    sed 's/^O = \$server_name$/CN = OSPOS shop server/' "$source_root/scripts/container/certificate.sh" > "$old_generator"
+    bash "$old_generator" --data-directory "$folder" --host-data-directory "$folder" --platform linux \
+        --ip 192.168.50.40 --https-port 443 > "$output_file" 2>&1 || { cat "$output_file" >&2; exit 1; }
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=CN=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.40
+    keys=$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")
+    state=$(certificate_tree_state "$folder/https")
+
+    # Each stand-in fails one step of the renewal: signing, the new certificate, then its settings.
+    cat > "$stubs/openssl" <<'STUB'
+#!/usr/bin/env bash
+if [[ $FAIL_STEP == sign && " $* " == *' -CAkey '* ]]; then exit 1; fi
+PATH=${PATH#*:} exec openssl "$@"
+STUB
+    cat > "$stubs/mv" <<'STUB'
+#!/usr/bin/env bash
+if [[ $FAIL_STEP == certificate && " $* " == *'/server.crt '*'/server/server.crt '* ]]; then exit 1; fi
+if [[ $FAIL_STEP == settings && " $* " == *'/https/certificate.conf '* ]]; then exit 1; fi
+PATH=${PATH#*:} exec mv "$@"
+STUB
+    chmod +x "$stubs/openssl" "$stubs/mv"
+    for step in sign certificate settings; do
+        if FAIL_STEP=$step run_certificate_generator "$folder" 192.168.50.40 "$stubs"; then
+            printf 'Expected the renewal to fail at step %s.\n' "$step" >&2
+            exit 1
+        fi
+        case $step in
+            sign) assert_contains "$output_file" 'Could not sign the server certificate' ;;
+            certificate) assert_contains "$output_file" 'Could not publish the server certificate' ;;
+            settings) assert_contains "$output_file" 'Could not publish certificate settings' ;;
+        esac
+        [[ $state == "$(certificate_tree_state "$folder/https")" ]]
+        assert_server_certificate "$folder" 192.168.50.40
+    done
+
+    run_certificate_generator "$folder" 192.168.50.40 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'Created or renewed the HTTPS certificate for 192.168.50.40'
+    assert_contains "$output_file" 'Next step: ./shop start'
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.40
+    [[ $keys == "$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")" ]]
+
+    state=$(certificate_tree_state "$folder/https")
+    run_certificate_generator "$folder" 192.168.50.40 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'no certificate files were changed'
+    [[ $state == "$(certificate_tree_state "$folder/https")" ]]
+
+    run_certificate_generator "$folder" 192.168.50.41 || { cat "$output_file" >&2; exit 1; }
+    assert_contains "$output_file" 'do not need to trust anything new'
+    [[ $(openssl x509 -in "$certificate" -noout -subject -nameopt RFC2253) == 'subject=O=OSPOS shop server' ]]
+    assert_server_certificate "$folder" 192.168.50.41
+    [[ $keys == "$(sha256sum "$folder/https/private/root/"* "$folder/https/private/server/server.key" "$folder/https/ospos-shop-root.crt")" ]]
+}
+
 # Run each isolated shop-command scenario without contacting a real Docker daemon.
+# Run the shop command in a pseudo-terminal, so typed confirmations can be tested, with one typed line.
+run_shop_in_terminal() {
+    local input=$1 target=$2 command
+    shift 2
+    printf -v command '%q ' ./shop "$target" "$@"
+    (
+        cd "$checkout"
+        printf '%s\n' "$input" | REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
+            REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
+            OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
+            script -qec "$command" /dev/null
+    ) > "$output_file" 2>&1
+}
+
+# Give the client a full database login with a non-default table prefix.
+write_reset_login() {
+    printf 'database.default.database=ospos\ndatabase.default.username=admin\ndatabase.default.password=reset-test-secret\ndatabase.default.DBPrefix=shop_\n' \
+        > "$data_dir/secrets/app.env"
+}
+
+# Fail when the reset changed the database or stopped the app.
+assert_reset_changed_nothing() {
+    assert_not_contains "$event_file" 'RESET_SQL'
+    assert_not_contains "$event_file" 'COMPOSE_STOP'
+    [[ ! -e $data_dir/restore.unfinished ]] || { printf 'The reset left a restore marker.\n' >&2; exit 1; }
+}
+
+# Refuse the handover reset before any backup when it cannot be confirmed by typing or the shop is not in a safe state.
+test_handover_reset_refusals_before_backup() {
+    make_case handover-reset-refusals
+    write_reset_login
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset --yes; then printf 'handover-reset accepted --yes\n' >&2; exit 1; fi
+    assert_contains "$output_file" '--yes cannot be used with handover-reset'
+    if run_shop_with_input 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran without a terminal\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'handover-reset needs a terminal'
+    : > "$data_dir/restore.unfinished"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after an unfinished restore\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'A restore did not finish'
+    rm -f -- "$data_dir/restore.unfinished"
+    : > "$data_dir/rollback.unfinished"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after an unfinished rollback\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'A rollback did not finish'
+    rm -f -- "$data_dir/rollback.unfinished"
+    printf 'UPDATE_SOURCE_IMAGE_ID=%s\n' "$old_image_id" > "$data_dir/update.in-progress"
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran during an update\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'An update did not finish'
+    rm -f -- "$data_dir/update.in-progress"
+    write_old_lock
+    if run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran while the lock was held\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Another shop command or backup is running'
+    rm -rf -- "$data_dir/.shop-command.lock"
+    if RESET_ADMIN_COUNT=0 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran without admin\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'no active employee with the username admin'
+    if RESET_OPEN_CARTS=2 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran with open carts\n' >&2; exit 1; fi
+    assert_contains "$output_file" '2 register(s) have a sale or receiving in progress'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_reset_changed_nothing
+    [[ ! -d $data_dir/.shop-command.lock ]]
+}
+
+# Stop when the backup fails or the typed phrase is wrong, and name the backup before asking.
+test_handover_reset_backup_failure_and_wrong_phrase() {
+    make_case handover-reset-no-confirm
+    write_reset_login
+    if BACKUP_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ran after a failed backup\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'The backup launcher failed'
+    assert_not_contains "$output_file" 'Type RESET SHOP DATA'
+    assert_reset_changed_nothing
+    : > "$event_file"
+    if run_shop_in_terminal 'reset shop data' handover-reset; then printf 'handover-reset accepted the wrong phrase\n' >&2; exit 1; fi
+    assert_contains "$output_file" "Backup taken: $data_dir/backups/ospos-backup-20260924-010101.tar.gz"
+    assert_contains "$output_file" 'Type RESET SHOP DATA to continue'
+    assert_contains "$output_file" 'The confirmation did not match; the shop data was not changed.'
+    assert_contains "$event_file" 'BACKUP'
+    assert_reset_changed_nothing
+}
+
+# Back up, stop the app, run the reset SQL with the shop prefix, clear the marker, and start the shop again.
+test_handover_reset_success_order() {
+    make_case handover-reset-success
+    write_reset_login
+    if ! run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then cat "$output_file" >&2; exit 1; fi
+    local backup stop reset up
+    backup=$(event_line BACKUP)
+    stop=$(event_line COMPOSE_STOP)
+    reset=$(event_line RESET_SQL)
+    up=$(awk -v after="$reset" '$0 == "COMPOSE_UP" && NR > after { print NR; exit }' "$event_file")
+    [[ -n $backup && -n $stop && -n $reset && -n $up ]] && (( backup < stop && stop < reset && reset < up )) \
+        || { printf 'Unexpected handover reset order:\n' >&2; cat "$event_file" >&2; exit 1; }
+    assert_contains "$output_file" 'Backup taken:'
+    assert_contains "$output_file" 'Items: 0'
+    assert_contains "$output_file" 'Employees: 1'
+    assert_contains "$output_file" 'Handover reset finished.'
+    assert_contains "$event_file" 'BACKUP_KIND=handover'
+    [[ ! -e $data_dir/restore.unfinished ]]
+    [[ $(sed -n '1p' "$state_dir/reset_sql_input") == reset-test-secret ]]
+    assert_contains "$state_dir/reset_sql_input" 'DELETE FROM `shop_sales`;'
+    assert_not_contains "$state_dir/reset_sql_input" '`ospos_'
+    assert_not_contains "$docker_log" 'reset-test-secret'
+}
+
+# Keep the restore marker and name the backup when the reset SQL fails, and restart when a cart opened after the backup.
+test_handover_reset_failure_and_late_cart() {
+    make_case handover-reset-failure
+    write_reset_login
+    if RESET_SQL_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset hid a SQL failure\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'the reset stopped part way'
+    assert_contains "$output_file" 'Recovery command: ./shop restore ARCHIVE=ospos-backup-20260924-010101.tar.gz'
+    [[ -e $data_dir/restore.unfinished ]]
+    local reset
+    reset=$(event_line RESET_SQL)
+    if awk -v after="$reset" '$0 == "COMPOSE_UP" && NR > after { found = 1 } END { exit !found }' "$event_file"; then
+        printf 'The shop started after a failed reset.\n' >&2; exit 1
+    fi
+    if run_shop start; then printf 'The shop started with the reset marker present.\n' >&2; exit 1; fi
+    make_case handover-reset-late-cart
+    write_reset_login
+    if RESET_OPEN_CARTS_AFTER_STOP=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset ignored a late cart\n' >&2; exit 1; fi
+    assert_contains "$output_file" '1 register(s) have a sale or receiving in progress'
+    assert_not_contains "$event_file" 'RESET_SQL'
+    [[ ! -e $data_dir/restore.unfinished ]]
+    [[ $(tail -n 1 "$event_file") == COMPOSE_UP ]]
+    : > "$event_file"
+    if RESET_OPEN_CARTS_AFTER_STOP=1 APP_UP_FAIL=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then printf 'handover-reset hid a failed restart\n' >&2; exit 1; fi
+    assert_contains "$output_file" 'Recovery command: ./shop start'
+}
+
+# Run the handover reset with the fixed Windows client folder and the PowerShell backup launcher.
+test_windows_handover_reset() {
+    make_case windows-handover-reset
+    prepare_windows_client
+    cat > "$bin_dir/powershell.exe" <<'POWERSHELL'
+#!/usr/bin/env bash
+if [[ $* == *backup.ps1* ]]; then
+    printf 'BACKUP\nBACKUP_KIND=handover\n' >> "$EVENTS"
+    mkdir -p -- "$OSPOS_DATA_DIR/backups"
+    : > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz"
+    printf 'handover\n' > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz.kind"
+    printf '2026-12-14T10:10:10Z result=ok archive=ospos-backup-20261214-101010.tar.gz size=1 deleted=0 copy=none copy_deleted=0 message=ok\n' \
+        >> "$OSPOS_DATA_DIR/backups/backup.log"
+fi
+POWERSHELL
+    chmod +x "$bin_dir/powershell.exe"
+    if ! WINDOWS_MODE=1 run_shop_in_terminal 'RESET SHOP DATA' handover-reset; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'Backup taken: C:/OSPOS/Client/backups/ospos-backup-20261214-101010.tar.gz'
+    assert_contains "$output_file" 'Handover reset finished.'
+    [[ $(sed -n '1p' "$state_dir/reset_sql_input") == shop-test-secret ]]
+    assert_contains "$state_dir/reset_sql_input" 'DELETE FROM `ospos_sales`;'
+    [[ ! -e $windows_client_dir/restore.unfinished ]]
+    [[ ! -e $data_dir/restore.unfinished ]]
+}
+
 run_all_tests() {
+    test_default_branch_remains_develop
+    test_mislmani_ordinary_update
+    test_develop_to_mislmani_from_develop_checkout
+    test_develop_to_mislmani_from_target_checkout
+    test_mislmani_to_develop_after_merge_keeps_shop_data
+    test_mislmani_to_develop_refuses_before_merge
+    test_branch_switch_refuses_stale_image
+    test_unsafe_branch_names_are_refused_without_changes
+    test_unpublished_branch_image_is_refused
+    test_first_install_with_branch_setting
+    test_hand_edited_branch_setting_is_refused
+    test_branch_typo_does_not_block_recovery_or_backup_commands
+    test_legacy_rollback_record_defaults_to_develop
+    test_changed_branch_setting_during_pending_update_is_refused
+    test_mislmani_failed_updates_rollback_and_retry
+    test_failed_rollback_advises_mislmani_branch
+    test_failed_switch_rollback_resets_develop_record
+    test_mislmani_pull_failure_retries_on_mislmani
+    test_mislmani_rollback_without_container_uses_its_image
+    test_update_refuses_detached_checkout
+    test_setting_edited_during_update_keeps_target
+    test_backup_ignores_damaged_rollback_record
+    test_rollback_after_finished_switch_returns_to_source_branch
+    test_first_switch_rolls_back_to_old_shop_script
+    test_workflow_tags_follow_the_pushed_branch
     test_rollback_restores_before_checkout
     test_rollback_retry_keeps_recorded_source_values
     test_rollback_retries_after_checkout_failure
@@ -2096,18 +3604,35 @@ run_all_tests() {
     test_windows_client_path_ignores_environment
     test_windows_archive_validation_uses_local_tar_paths
     test_shared_lock_blocks_parallel_commands
+    test_scheduled_backup_launcher_skips
     test_recovery_advice_commands_are_allowed
     test_concurrent_first_installs_share_the_lock
     test_locked_first_install_setup_accepts_lock_folder
     test_windows_secrets_folder_check
+    test_windows_install_protects_existing_client
     test_backup_copy_folder_check
     test_windows_backup_copy_folder_check
     test_backup_copy_reporting
     test_windows_backup_copy_warning
     test_restart_policy_and_docker_autostart_check
     test_status_backup_task
+    test_backups_lists_retention_reasons
+    test_status_last_backup_and_last_run
+    test_status_and_check_warn_stale_backup
     test_linux_status_has_no_backup_task_row
     test_restore_counts_and_elapsed_time
+    test_network_default_and_switch
+    test_invalid_network_settings_do_not_block_recovery
+    test_network_certificate_required_for_start
+    test_network_update_and_rollback_old_compose
+    test_network_rollback_keeps_https
+    test_certificate_generator_with_host_openssl
+    test_certificate_old_name_is_renewed
+    test_handover_reset_refusals_before_backup
+    test_handover_reset_backup_failure_and_wrong_phrase
+    test_handover_reset_success_order
+    test_handover_reset_failure_and_late_cart
+    test_windows_handover_reset
     printf 'shop command tests passed\n'
 }
 

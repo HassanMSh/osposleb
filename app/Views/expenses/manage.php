@@ -2,8 +2,8 @@
 /**
  * @var string $controller_name
  * @var string $table_headers
- * @var array $filters
- * @var array $config
+ * @var array  $filters
+ * @var array  $config
  */
 ?>
 
@@ -25,6 +25,14 @@
 
         <?= view('partial/bootstrap_tables_locale') ?>
 
+        table_support.query_params = function() {
+            return {
+                "start_date": start_date,
+                "end_date": end_date,
+                "filters": $("#filters").val()
+            };
+        };
+
         table_support.init({
             resource: '<?= esc($controller_name) ?>',
             headers: <?= $table_headers ?>,
@@ -38,11 +46,7 @@
                 }
             },
             queryParams: function() {
-                return $.extend(arguments[0], {
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "filters": $("#filters").val()
-                });
+                return $.extend(arguments[0], table_support.query_params());
             }
         });
     });
@@ -50,11 +54,35 @@
 
 <?= view('partial/print_receipt', ['print_after_sale' => false, 'selected_printer' => 'takings_printer']) ?>
 
+<script>
+    var expensesPrintWindow = null;
+
+    function printExpensesList() {
+        if (!(window.posApp && typeof window.posApp.print === 'function')) {
+            printdoc();
+            return;
+        }
+
+        if (expensesPrintWindow && !expensesPrintWindow.closed) {
+            expensesPrintWindow.focus();
+            return;
+        }
+
+        var options = $('#table').bootstrapTable('getOptions');
+        var params = $.extend({}, table_support.query_params(), {
+            search: options.searchText || '',
+            sort: options.sortName || 'expense_id',
+            order: options.sortOrder || 'asc'
+        });
+        expensesPrintWindow = window.open(<?= json_encode(site_url('expenses/printList')) ?> + '?' + $.param(params), '_blank');
+    }
+</script>
+
 <div id="title_bar" class="print_hide btn-toolbar">
-    <button onclick="javascript:printdoc()" class="btn btn-info btn-sm pull-right">
+    <button onclick="javascript:printExpensesList()" class="btn btn-info btn-sm pull-right">
         <span class="glyphicon glyphicon-print">&nbsp;</span><?= lang('Common.print') ?>
     </button>
-    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "$controller_name/view" ?>" title="<?= lang(ucfirst($controller_name) . '.new') ?>">
+    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "{$controller_name}/view" ?>" title="<?= lang(ucfirst($controller_name) . '.new') ?>">
         <span class="glyphicon glyphicon-tags">&nbsp;</span><?= lang(ucfirst($controller_name) . '.new') ?>
     </button>
 </div>
@@ -71,7 +99,7 @@
             'class'                     => 'selectpicker show-menu-arrow',
             'data-selected-text-format' => 'count > 1',
             'data-style'                => 'btn-default btn-sm',
-            'data-width'                => 'fit'
+            'data-width'                => 'fit',
         ]) ?>
     </div>
 </div>

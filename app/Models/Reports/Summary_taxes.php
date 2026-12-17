@@ -2,94 +2,123 @@
 
 namespace App\Models\Reports;
 
+use App\Libraries\Sale_line;
+use App\Libraries\Tax_lib;
 use Config\OSPOS;
 
 class Summary_taxes extends Summary_report
 {
-    private array $config;
-
-    public function __construct()
-    {
-        parent::__construct();
-        $this->config = config(OSPOS::class)->settings;
-    }
-
     /**
-     * @return array[]
+     * @return list<array>
      */
     protected function _get_data_columns(): array    // TODO: hungarian notation
     {
         return [
-            ['tax_name'     => lang('Reports.tax_name'), 'sortable' => false],
+            ['tax_name' => lang('Reports.tax_name'), 'sortable' => false],
             ['tax_percent'  => lang('Reports.tax_percent'), 'sorter' => 'number_sorter'],
             ['report_count' => lang('Reports.sales'), 'sorter' => 'number_sorter'],
             ['subtotal'     => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
             ['tax'          => lang('Reports.tax'), 'sorter' => 'number_sorter'],
-            ['total'        => lang('Reports.total'), 'sorter' => 'number_sorter']
+            ['total'        => lang('Reports.total'), 'sorter' => 'number_sorter'],
         ];
     }
 
     /**
-     * @param array $inputs
-     * @param $builder
-     * @return void
-     */
-    protected function _where(array $inputs, &$builder): void    // TODO: hungarian notation
-    {
-        $builder->where('sales.sale_status', COMPLETED);
-
-        if (empty($this->config['date_or_time_format'])) {
-            $builder->where('DATE(sales.sale_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date']));
-        } else {
-            $builder->where('sales.sale_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date'])));
-        }
-    }
-
-    /**
-     * @param array $inputs
-     * @return array
+     * Reports TVA allocated from each receipt's saved sale-level tax amount.
+     *
+     * Returns are shown as the combined figure minus sales, so that sales and returns always add up to the
+     * combined figure to the cent. Decided by the owner on 2026-12-13.
      */
     public function getData(array $inputs): array
     {
-        $decimals = totals_decimals();
-        $db_prefix = $this->db->getPrefix();
+        $decimals            = totals_decimals();
+        $returns_only        = $inputs['sale_type'] === 'returns';
+        $requested_sale_type = $inputs['sale_type'];
+        $config              = config(OSPOS::class)->settings;
+        $where               = empty($config['date_or_time_format'])
+            ? 'DATE(sale_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date'])
+            : 'sale_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date']));
+        $tax_allocation = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            $where,
+            $decimals,
+        );
+        $sale_base     = '(' . Sale_line::sql_total_expression('sales_items', $decimals) . ')';
+        $tax_amount    = 'IFNULL(allocated.tax_amount, 0)';
+        $sale_subtotal = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} - {$tax_amount} ELSE {$sale_base} END)";
+        $sale_total    = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} ELSE {$sale_base} + {$tax_amount} END)";
 
-        if ($this->config['tax_included']) {
-            $sale_total = '(CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
-                . " THEN " . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price - ROUND(" . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price * " . $db_prefix . "sales_items.discount / 100, $decimals)"
-                . ' ELSE ' . $db_prefix . 'sales_items.quantity_purchased * (' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount) END)';
+        $subquery_builder = $this->db->table('sales_items AS sales_items');
+        $subquery_builder->select("allocated.name AS name, CONCAT(IFNULL(ROUND(allocated.percent, {$decimals}), 0), '%') AS percent, sales.sale_id AS sale_id, sales.sale_type AS sale_type, {$sale_subtotal} AS subtotal, {$tax_amount} AS tax, {$sale_total} AS total", false);
+        $subquery_builder->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
+        $subquery_builder->join(
+            '(' . $tax_allocation . ') AS allocated',
+            'sales_items.sale_id = allocated.sale_id AND sales_items.item_id = allocated.item_id AND sales_items.line = allocated.line',
+            'left outer',
+            false,
+        );
 
-            $sale_subtotal = '(CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
-                . " THEN " . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price - ROUND(" . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price * " . $db_prefix . "sales_items.discount / 100, $decimals) "
-                . 'ELSE ' . $db_prefix . 'sales_items.quantity_purchased * ' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount END * (100 / (100 + ' . $db_prefix . 'sales_items_taxes.percent)))';
-        } else {
-            $sale_total = '(CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
-                . " THEN " . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price - ROUND(" . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price * " . $db_prefix . "sales_items.discount / 100, $decimals)"
-                . ' ELSE ' . $db_prefix . 'sales_items.quantity_purchased * ' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount END * (1 + (' . $db_prefix . 'sales_items_taxes.percent / 100)))';
-
-            $sale_subtotal = '(CASE WHEN ' . $db_prefix . 'sales_items.discount_type = ' . PERCENT
-                . " THEN " . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price - ROUND(" . $db_prefix . "sales_items.quantity_purchased * " . $db_prefix . "sales_items.item_unit_price * " . $db_prefix . "sales_items.discount / 100, $decimals)"
-                . ' ELSE ' . $db_prefix . 'sales_items.quantity_purchased * (' . $db_prefix . 'sales_items.item_unit_price - ' . $db_prefix . 'sales_items.discount) END)';
+        if ($returns_only) {
+            // Sales are needed as well, because returns are the combined figure minus sales.
+            $inputs['sale_type'] = 'complete';
         }
 
-        $subquery_builder = $this->db->table('sales_items');
-        $subquery_builder->select("name AS name, CONCAT(IFNULL(ROUND(percent, $decimals), 0), '%') AS percent, sales.sale_id AS sale_id, $sale_subtotal AS subtotal, IFNULL($db_prefix" . "sales_items_taxes.item_tax_amount, 0) AS tax, IFNULL($sale_total, $sale_subtotal) AS total");
+        $this->_where($inputs, $subquery_builder);
 
-        $subquery_builder->join('sales', 'sales_items.sale_id = sales.sale_id', 'inner');
-        $subquery_builder->join('sales_items_taxes', 'sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.item_id = sales_items_taxes.item_id AND sales_items.line = sales_items_taxes.line', 'left outer');
+        $columns = ['name', 'percent'];
 
-        $subquery_builder->where('sale_status', COMPLETED);
-
-        if (empty($this->config['date_or_time_format'])) {
-            $subquery_builder->where('DATE(' . $db_prefix . 'sales.sale_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date']));
+        if ($returns_only) {
+            $columns[] = 'COUNT(DISTINCT CASE WHEN sale_type = ' . SALE_TYPE_RETURN . ' THEN sale_id END) AS count';
         } else {
-            $subquery_builder->where('sales.sale_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date'])));
+            $columns[] = 'COUNT(DISTINCT sale_id) AS count';
+        }
+
+        foreach (['subtotal', 'tax', 'total'] as $column) {
+            $amount = "ROUND(SUM({$column}), {$decimals})";
+
+            if ($returns_only) {
+                $amount .= ' - ROUND(SUM(CASE WHEN sale_type = ' . SALE_TYPE_RETURN . " THEN 0 ELSE {$column} END), {$decimals})";
+            }
+
+            $columns[] = "{$amount} AS {$column}";
         }
 
         $builder = $this->db->newQuery()->fromSubquery($subquery_builder, 'temp_taxes');
-        $builder->select("name, percent, COUNT(DISTINCT sale_id) AS count, ROUND(SUM(subtotal), $decimals) AS subtotal, ROUND(SUM(tax), $decimals) AS tax, ROUND(SUM(total), $decimals) total");
+        $builder->select(implode(', ', $columns), false);
         $builder->groupBy('percent, name');
 
-        return $builder->get()->getResultArray();
+        if ($returns_only) {
+            $builder->having('count >', 0);
+        }
+
+        $rows = $builder->get()->getResultArray();
+
+        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $payments        = '(SELECT sale_id, SUM(CASE WHEN cash_adjustment = 1 THEN payment_amount ELSE 0 END) AS sale_cash_adjustment FROM ' . $this->db->prefixTable('sales_payments') . ' GROUP BY sale_id) AS payments';
+        $adjustments     = $this->db->table('sales_items AS sales_items');
+        $adjustments->select("ROUND(SUM(CASE WHEN {$adjustment_line} THEN payments.sale_cash_adjustment ELSE 0 END), {$decimals}) AS amount", false);
+        $adjustments->select("COUNT(DISTINCT CASE WHEN {$adjustment_line} AND payments.sale_cash_adjustment != 0 THEN sales.sale_id END) AS count", false);
+        $adjustments->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
+        $adjustments->join($payments, 'sales.sale_id = payments.sale_id', 'left outer', false);
+        $adjustment_inputs              = $inputs;
+        $adjustment_inputs['sale_type'] = $requested_sale_type;
+        $this->_where($adjustment_inputs, $adjustments);
+        $cash_adjustment = $adjustments->get()->getRowArray();
+
+        if ((int) $cash_adjustment['count'] > 0) {
+            $rows[] = [
+                'name'     => lang('Reports.cash_rounding'),
+                'percent'  => '',
+                'count'    => (int) $cash_adjustment['count'],
+                'subtotal' => (float) $cash_adjustment['amount'],
+                'tax'      => 0.0,
+                'total'    => (float) $cash_adjustment['amount'],
+            ];
+        }
+
+        return $rows;
     }
 }

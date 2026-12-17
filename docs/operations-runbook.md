@@ -26,6 +26,12 @@ The exported `OSPOS_IMAGE_TAG` set by `./shop` takes priority over a value in `o
 
 Enter item cost and retail prices in Lebanese pounds (LL) on the item form.
 
+The item form saves a stock quantity only if you changed it, so sales made while the form was open are kept.
+
+If you changed it and the item was also sold meanwhile, your difference is applied: the form showed 10, you typed 15, 2 were sold, and the stock becomes 13.
+
+A CSV import is different: it sets the stock and cost to the numbers in the file, so do not import an older file while the registers are selling.
+
 Cost and retail prices both show rounded to the nearest 1,000 LL, with 500 LL and above rounding up.
 
 The Items list shows those same rounded LBP cost and retail prices.
@@ -34,9 +40,9 @@ The database stores prices in dollars with two decimal places, and the current S
 
 Saving an item without changing its displayed prices keeps its stored dollar prices unchanged.
 
-On the till, each customer-paid unit is rounded to the nearest 1,000 LL after discount and TVA, then multiplied by its quantity; the LBP sale total is the sum of those rounded lines.
+On the till, each customer-paid unit is rounded to the nearest 1,000 LL after discount and VAT, then multiplied by its quantity; the LBP sale total is the sum of those rounded lines.
 
-The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars.
+The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars. The change helper rounds the pound change to the nearest 1,000 LL, with 500 LL rounded up, because the shop gives no smaller notes; the saved payment and totals do not change.
 
 The amount-due line below the dollar amount due is rounded to a whole pound and shows zero when the sale is fully paid.
 
@@ -60,6 +66,8 @@ The "Total (LBP)" cell stays blank for a day that includes a sale completed befo
 
 The Detailed Transactions report also has a "Total (LBP)" column with each sale's saved total, blank for older sales, and a footer that follows the same rule.
 
+The Taxes and Sales Taxes reports follow the chosen sale type and stock location. When a receipt has items from several locations, Sales Taxes shows each location its own part, and the parts add up to the VAT on the receipt. In Taxes, Returns is the combined figure minus Sales, so it can be 1 cent away from the VAT on the return receipts.
+
 Held sales, quotes, and work orders save no LBP total until they are completed.
 
 A reprinted or emailed receipt shows the saved LBP total and the rate used at the sale, not today's rate; receipts of older sales still use the current rate.
@@ -72,9 +80,9 @@ Each sales tile uses the Summary Sales report, including completed returns and s
 
 Today starts at midnight, this week starts Monday at midnight, and this month starts on the first day of the month.
 
-Drawer cash today is cash sale payments minus cash paid for receivings minus cash expenses, with no opening drawer amount.
+Drawer cash today is cash sale payments minus cash paid for receivings (including VAT) minus cash expenses, with no opening drawer amount.
 
-The drawer tile lists the three parts so you can check the result.
+The drawer tile lists the three parts so you can check the result, and the cash of each account is listed below the tiles.
 
 Open Reports and choose Print today's sales to print the daily summary on the receipt printer.
 
@@ -89,6 +97,52 @@ Best sales shows the highest all-time day, Monday-to-Sunday week, and month, wit
 The current incomplete day, week, or month can be the best period, and a tie uses the earliest period.
 
 If there are no completed sales, each best sales tile says no sales yet.
+
+## Accounts and cash per account
+
+Give each cashier their own account, because the drawer cash is counted per account.
+
+An account can be open on one PC at a time.
+
+If you log in with an account that is open elsewhere, the app asks "This account is open on another PC. Continue here?".
+
+Continue signs the other PC out, and a sale that was not finished there is lost, so finish or hold it first.
+
+Cancel leaves the other PC as it was.
+
+A PC that was signed out goes back to the login page with a message at its next action.
+
+Log out at the end of a shift, so nobody is asked at the next login.
+
+A till signs out by itself after 10 minutes without a click, tap, key press or scan. Change the minutes in Settings > General ("Sign out after (minutes) without use"); the limit is the same for every account, admin included. Background saves do not count as use.
+
+Closing OSPOS Till or the browser, or restarting the PC, also signs out. A sale, return or receiving that was not finished stays on that PC. Whoever signs in next there continues it, and it is saved under that person. Logout ends it.
+
+An account signed out this way, or left on a PC that was switched off, no longer counts as open after the same minutes plus one.
+
+After a crash or a power cut within those minutes the app may ask too; choose Continue.
+
+The Sales Dashboard and the printed daily sales show today's cash for each account, for the people who can see the drawer cash.
+
+An account with no cash sale, receiving or expense today is not listed.
+
+The cash counts for the account saved on the sale, receiving or expense, not for the register.
+
+If two cashiers use the same drawer in one day, add their two figures to get the cash of that drawer.
+
+All accounts together add up to the drawer cash of the whole shop.
+
+## Held sales on several registers
+
+A held sale can be opened on two registers at once. The first register to finish it, cancel it, or change it and hold it again wins.
+
+If the other register tries to finish after the sale was finished or cancelled, nothing is saved or printed. Its cart stays open. Write down any items you added, then press **Cancel** to clear the cart.
+
+If the sale was changed and held again, it stays in the Suspended list. Write down any items you added, press **Cancel** to clear the cart, then open the sale again from that list.
+
+Pressing **Cancel** there clears only that register's cart. The sale that was finished, cancelled or changed on the first register stays as it is.
+
+If the Suspended list was left open and you pick a sale that has since ended, the app says it is no longer held and opens nothing.
 
 ## Start the shop
 
@@ -121,15 +175,25 @@ Open the local shop page in Google Chrome and sign in.
 
 On Windows, `./shop check` also reports secrets-folder access, USB backup-folder availability, container restart policies, and Docker Desktop startup warnings.
 
-On Windows, `./shop status` shows whether the daily backup task exists, its next run, and its last result.
+On every platform, `./shop status` shows the next hourly backup time in Beirut. On Windows it also shows whether the hourly task exists, its next run, and its last result. It warns if the old daily task remains or the hourly task is missing.
+
+`./shop status` also says whether the shop is open to the network. To open it for other PCs, or to create the certificate with `./shop certificate`, follow [Set up a shop with several registers](multi-register-setup.md).
 
 ## One-minute weekly backup check
 
 Run `./shop backups` and check the last line from `./shop status`.
 
+`./shop status` shows the newest saved archive as "Last backup". When the latest hourly run did not save one, it also shows that run as "Last run": a run skipped outside opening hours (`outside_opening_hours`) or while another shop command held the lock (`shop_lock_held`) is normal; a failed run also prints a warning.
+
+`./shop status` and `./shop check` also warn when backups have stopped: "no backup saved since …" appears once two scheduled hourly runs in a row saved nothing, 30 minutes after the second missed hour. Closed hours (outside `OSPOS_BACKUP_FIRST_HOUR` to `OSPOS_BACKUP_LAST_HOUR`) never count, so a backup saved at 23:00 warns only at 09:30 the next morning. When the newest backup is recent, `./shop check` prints "ok: last backup saved …". Check that Docker Desktop is running and the hourly task exists (`./shop schedule-backup`), then run `./shop backup`.
+
+The same warning shows to the `admin` account at the top of the home page: "No backup saved since …. Call support." Each backup tells the app its time, so the warning clears within a minute of the next saved backup. After `./shop restore` the home page shows no warning until the next backup, because the restored database holds older backup times; run `./shop backup` after a restore so the warning works again at once.
+
+Set `OSPOS_BACKUP_FIRST_HOUR` to the hour the server PC is really on. With the default 8, a PC switched on at 09:45 shows the warning until its 10:00 backup. A change of the opening hours reaches the home page after the next backup; `./shop status` uses the new hours at once.
+
 The backup log is in the folder set by `OSPOS_BACKUP_DESTINATION` in `ospos.conf`, normally `<client>/backups/backup.log`.
 
-Confirm that there is one `result=ok` line for each day the shop was open.
+Check that `backup.log` has successful `result=ok` lines for the hours in which the shop was open.
 
 Check the `copy` value when a USB copy is configured.
 
@@ -167,15 +231,28 @@ After the restore, open Settings and check that item pictures show.
 
 ## Update and rollback
 
+`OSPOS_BRANCH` in `ospos.conf` is the branch this computer wants to follow. If the line is missing or empty, it follows `develop`. `installed-branch.conf` records the branch the shop is running. `./shop status` shows both when they differ.
+
+To make a first switch to `mislmani` from an older checkout, get the updated shop command from that branch, then edit the setting and update:
+
+```bash
+git switch mislmani
+git pull --ff-only origin mislmani
+# Set OSPOS_BRANCH=mislmani in ospos.conf
+./shop update
+```
+
+To switch back to `develop`, wait until `mislmani` has been merged into `develop` and its image has been published. Set `OSPOS_BRANCH=develop` in `ospos.conf`, then run `./shop update`. The update backs up first and keeps the shop's sales and settings.
+
+The shop uses the moving `<branch>` image tag. Published builds also have fixed `<branch>-<short sha>` tags. A switch is refused until the new branch and its moving image include the shop's current version.
+
 Before `./shop update`, stop sales at the register; it downloads only the app image while the old app is still running, then takes the backup used for rollback.
 
 Update never downloads or changes the database image.
 
 After the backup, update switches the checkout and starts the new app image.
 
-The update checks Docker Hub with `docker buildx imagetools inspect` to see whether the `develop` image changed.
-
-The shop image uses the moving `develop` tag; `./shop` sets `OSPOS_IMAGE_TAG` itself.
+The update checks Docker Hub with `docker buildx imagetools inspect` to see whether the selected branch image changed. `./shop` sets `OSPOS_IMAGE_TAG` itself.
 
 The container applies pending database migrations when it starts.
 
@@ -207,7 +284,7 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
 A second completed rollback is refused until a new update saves a fresh point.
 
@@ -268,7 +345,7 @@ Do not send `secrets/`, passwords, customer data, or a full database backup unle
 
 - Change the `admin` password at the first login.
 - Set the timezone to Beirut in OSPOS Settings.
-- Run `./shop install` to schedule a daily backup on Windows or print the Linux cron line.
+- Run `./shop install` to schedule hourly backups on Windows or print the Linux cron line. On an installed shop, run `./shop schedule-backup` after the first update if status still warns about the old daily task or a missing hourly task.
 - Copy the `secrets` folder to a safe place away from the backup drive.
 - Turn on Dependabot alerts in the GitHub repository settings.
 
@@ -300,4 +377,4 @@ MariaDB 10.5 is past end of life and remains an accepted tracked risk.
 
 Automatic backups run only while the shop account is logged in.
 
-The weekly log check is the only alert for a failed daily backup.
+Check `./shop status` and `backup.log` regularly for failed hourly runs; the task does not send a separate alert.

@@ -2,13 +2,16 @@
 
 namespace App\Models\Reports;
 
-use Config\OSPOS;
+use App\Libraries\Sale_line;
 use CodeIgniter\Database\BaseBuilder;
+use Config\OSPOS;
 
 abstract class Summary_report extends Report
 {
     /**
      * Private interface implementing the core basic functionality for all reports
+     *
+     * @param mixed $builder
      */
     private function __common_select(array $inputs, &$builder): void    // TODO: Hungarian notation
     {
@@ -24,40 +27,42 @@ abstract class Summary_report extends Report
 
         $decimals = totals_decimals();
 
-        $sale_price = 'CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, $decimals) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END';
+        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
-        $sale_cost = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
-        $sales_tax = "IFNULL(SUM(sales_items_taxes.tax), 0)";
+        $sale_cost    = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
+        $tax          = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
+        $sales_tax    = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
+        $internal_tax = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
 
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
+        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
-        if ($config['tax_included']) {
-            $sale_total = "ROUND(SUM($sale_price), $decimals) + $cash_adjustment";
-            $sale_subtotal = "$sale_total - $sales_tax";
-        } else {
-            $sale_subtotal = "ROUND(SUM($sale_price), $decimals) + $cash_adjustment";
-            $sale_total = "ROUND(SUM($sale_price), $decimals) + $sales_tax + $cash_adjustment";
-        }
+        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
+        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
-        // Create a temporary table to contain all the sum of taxes per sale item
+        $tax_allocation = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            $where,
+            $decimals,
+        );
+
+        // Create a temporary table to contain the receipt-rounded tax allocated to each sale item.
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .
                 ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY
             (
-                SELECT sales_items_taxes.sale_id AS sale_id,
-                    sales_items_taxes.item_id AS item_id,
-                    sales_items_taxes.line AS line,
-                    SUM(ROUND(sales_items_taxes.item_tax_amount,' . $decimals . ')) AS tax
-                FROM ' . $this->db->prefixTable('sales_items_taxes') . ' AS sales_items_taxes
-                INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
-                    ON sales.sale_id = sales_items_taxes.sale_id
-                INNER JOIN ' . $this->db->prefixTable('sales_items') . ' AS sales_items
-                    ON sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.line = sales_items_taxes.line
-                WHERE ' . $where . '
-                GROUP BY sale_id, item_id, line
-            )'
+                SELECT allocated.sale_id AS sale_id,
+                    allocated.item_id AS item_id,
+                    allocated.line AS line,
+                    SUM(allocated.tax_amount) AS tax,
+                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
+                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
+                FROM (' . $tax_allocation . ') AS allocated
+                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
+            )',
         );
 
         $this->db->query(
@@ -74,38 +79,29 @@ abstract class Summary_report extends Report
                     ON sales.sale_id = payments.sale_id
                 WHERE ' . $where . '
                 GROUP BY sale_id
-            )'
+            )',
         );
 
         $builder->select("
-                IFNULL($sale_subtotal, $sale_total) AS subtotal,
-                $sales_tax AS tax,
-                IFNULL($sale_total, $sale_subtotal) AS total,
-                $sale_cost AS cost,
-                (IFNULL($sale_subtotal, $sale_total) - $sale_cost) AS profit
+                IFNULL({$sale_subtotal}, {$sale_total}) AS subtotal,
+                {$tax} AS tax,
+                IFNULL({$sale_total}, {$sale_subtotal}) AS total,
+                {$sale_cost} AS cost,
+                (IFNULL({$sale_subtotal}, {$sale_total}) - {$sale_cost}) AS profit
         ");
     }
 
-    /**
-     * @param BaseBuilder $builder
-     * @return void
-     */
     private function __common_from(BaseBuilder &$builder): void    // TODO: hungarian notation
     {
         $builder->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
         $builder->join(
             'sales_items_taxes_temp AS sales_items_taxes',
             'sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.item_id = sales_items_taxes.item_id AND sales_items.line = sales_items_taxes.line',
-            'left outer'
+            'left outer',
         );
         $builder->join('sales_payments_temp AS payments', 'sales.sale_id = payments.sale_id', 'LEFT OUTER');
     }
 
-    /**
-     * @param array $inputs
-     * @param $builder
-     * @return void
-     */
     private function __common_where(array $inputs, &$builder): void
     {
         $config = config(OSPOS::class)->settings;
@@ -153,56 +149,35 @@ abstract class Summary_report extends Report
      */
     abstract protected function _get_data_columns(): array;    // TODO: hungarian notation
 
-    /**
-     * @param array $inputs
-     * @param BaseBuilder $builder
-     * @return void
-     */
     protected function _select(array $inputs, BaseBuilder &$builder): void
     {
         $this->__common_select($inputs, $builder);
     }    // TODO: hungarian notation
 
-    /**
-     * @param BaseBuilder $builder
-     * @return void
-     */
     protected function _from(BaseBuilder &$builder): void
     {
         $this->__common_from($builder);
     }    // TODO: hungarian notation TODO: Do we need to pass &$builder to the __common_from()?
 
-    /**
-     * @param array $inputs
-     * @param BaseBuilder $builder
-     * @return void
-     */
     protected function _where(array $inputs, BaseBuilder &$builder): void
     {
         $this->__common_where($inputs, $builder);
     }    // TODO: hungarian notation
 
-    /**
-     * @param BaseBuilder $builder
-     * @return void
-     */
-    protected function _group_order(BaseBuilder &$builder): void {}    // TODO: hungarian notation
+    protected function _group_order(BaseBuilder &$builder): void
+    {
+    }    // TODO: hungarian notation
 
     /**
      * Public interface implementing the base abstract class,
      * in general it should not be extended unless there is a valid reason
      * like a non sale report (e.g. expenses)
      */
-
     public function getDataColumns(): array
     {
         return $this->_get_data_columns();
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getData(array $inputs): array
     {
         $builder = $this->db->table('sales_items AS sales_items');
@@ -215,10 +190,6 @@ abstract class Summary_report extends Report
         return $builder->get()->getResultArray();
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getSummaryData(array $inputs): array
     {
         $builder = $this->db->table('sales_items AS sales_items');

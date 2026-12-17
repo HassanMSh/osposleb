@@ -13,6 +13,16 @@ use Config\ShopLockdown;
  */
 class Employee extends Person
 {
+    public const SESSION_TOKEN_KEY  = 'active_login_token';
+    public const LOGIN_SESSION_KEYS = [
+        'person_id',
+        self::SESSION_TOKEN_KEY,
+        'last_use',
+        'login_cookie',
+        'pending_login',
+        'sales_employee',
+    ];
+
     public Session $session;
     private ?string $save_failure_reason = null;
     protected $table                     = 'Employees';
@@ -141,6 +151,19 @@ class Employee extends Person
             return false;
         }
 
+        $is_new_employee = $employee_id === NEW_ENTRY;
+        $actor_id        = (int) ($this->session->get('person_id') ?? 0);
+        $actor_is_admin  = $actor_id > 0 && $this->has_administrator_capability($actor_id);
+        $target_is_admin = $employee_id !== NEW_ENTRY && $this->has_administrator_capability($employee_id);
+
+        if (! $actor_is_admin && $target_is_admin) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
+        $old_audit_values = $is_new_employee ? null : $this->employee_audit_snapshot($employee_id);
+
         $current_is_admin = $employee_id !== NEW_ENTRY
             && $this->has_administrator_capability($employee_id);
         $stock_admin_fallback = $employee_id !== NEW_ENTRY
@@ -157,6 +180,8 @@ class Employee extends Person
             return false;
         }
 
+        // Administrative grants (Settings, Employees and the rest) are kept only for an administrator who stays one;
+        // they are stripped from everyone else, so nobody can give them through this form (shop lockdown).
         $is_admin = $current_is_admin && $requested_is_admin;
 
         if ($employee_id === NEW_ENTRY && $grants_data === []) {
@@ -202,9 +227,22 @@ class Employee extends Person
             }
         }
 
-        $this->db->transComplete();
+        if ($success) {
+            $success = $this->write_employee_audit(
+                $old_audit_values,
+                $this->employee_audit_snapshot($employee_id),
+                $is_new_employee ? 'create' : 'edit',
+                (int) $employee_id,
+                array_key_exists('password', $employee_data),
+            );
+        }
 
-        $success &= $this->db->transStatus();
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -280,6 +318,94 @@ class Employee extends Person
         }
 
         return false;
+    }
+
+    /**
+     * Gets the safe fields kept for an employee audit line; password data is never selected.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function employee_audit_snapshot(int $employee_id): ?array
+    {
+        $employee = $this->db->table('employees')
+            ->select('employees.username, people.first_name, people.last_name')
+            ->join('people', 'people.person_id = employees.person_id')
+            ->where('employees.person_id', $employee_id)
+            ->get()
+            ->getRowArray();
+        if ($employee === null) {
+            return null;
+        }
+
+        return [
+            'name'     => html_entity_decode(trim($employee['first_name'] . ' ' . $employee['last_name']), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'username' => (string) $employee['username'],
+            'grants'   => array_values(array_column($this->db->table('grants')
+                ->select('permission_id')
+                ->where('person_id', $employee_id)
+                ->orderBy('permission_id')
+                ->get()
+                ->getResultArray(), 'permission_id')),
+        ];
+    }
+
+    /**
+     * Writes an employee audit line with grant IDs and a password-changed flag only.
+     */
+    private function write_employee_audit(?array $old_values, ?array $new_values, string $action, int $employee_id, bool $password_changed = false): bool
+    {
+        $actor_id = (int) ($this->session->get('person_id') ?? 0);
+        if ($actor_id < 1) {
+            return true;
+        }
+
+        $old = [];
+        $new = [];
+        if ($old_values === null && $new_values !== null) {
+            $new = ['name' => $new_values['name'], 'username' => $new_values['username']];
+            if ($new_values['grants'] !== []) {
+                $new['grants_added'] = $new_values['grants'];
+            }
+            if ($password_changed) {
+                $new['password_changed'] = true;
+            }
+        } elseif ($new_values === null && $old_values !== null) {
+            $old = ['name' => $old_values['name'], 'username' => $old_values['username']];
+            if ($old_values['grants'] !== []) {
+                $old['grants_removed'] = $old_values['grants'];
+            }
+        } elseif ($old_values !== null && $new_values !== null) {
+            foreach (['name', 'username'] as $field) {
+                if ($old_values[$field] !== $new_values[$field]) {
+                    $old[$field] = $old_values[$field];
+                    $new[$field] = $new_values[$field];
+                }
+            }
+            $added   = array_values(array_diff($new_values['grants'], $old_values['grants']));
+            $removed = array_values(array_diff($old_values['grants'], $new_values['grants']));
+            if ($added !== []) {
+                $new['grants_added'] = $added;
+            }
+            if ($removed !== []) {
+                $new['grants_removed'] = $removed;
+            }
+            if ($password_changed) {
+                $new['password_changed'] = true;
+            }
+        }
+
+        if ($old === [] && $new === []) {
+            return true;
+        }
+
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => $actor_id,
+            'action'      => $action,
+            'record_type' => 'employee',
+            'record_id'   => $employee_id,
+            'old_values'  => $old === [] ? null : $old,
+            'new_values'  => $new === [] ? null : $new,
+        ]);
     }
 
     /**
@@ -409,16 +535,26 @@ class Employee extends Person
      */
     public function delete($employee_id = null, bool $purge = false): bool
     {
-        $success = false;
+        $success                   = false;
+        $this->save_failure_reason = null;
 
         // Don't let employees delete themselves
         if ($employee_id == $this->get_logged_in_employee_info()->person_id) {
             return false;
         }
 
+        $actor_id = (int) ($this->session->get('person_id') ?? 0);
+        if (! ($actor_id > 0 && $this->has_administrator_capability($actor_id)) && $this->has_administrator_capability((int) $employee_id)) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
         if ($this->deleting_last_administrator([(int) $employee_id])) {
             return false;
         }
+
+        $old_audit_values = $this->employee_audit_snapshot((int) $employee_id);
 
         // Run these queries as a transaction, we want to make sure we do all or nothing
         $this->db->transStart();
@@ -432,7 +568,16 @@ class Employee extends Person
             $success = $builder->update(['deleted' => 1]);
         }
 
-        $this->db->transComplete();
+        if ($success) {
+            $success = $this->write_employee_audit($old_audit_values, null, 'delete', (int) $employee_id);
+        }
+
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -444,11 +589,25 @@ class Employee extends Person
      */
     public function delete_list(array $person_ids): bool
     {
-        $success = false;
+        $success                   = false;
+        $this->save_failure_reason = null;
 
         // Don't let employees delete themselves
         if (in_array($this->get_logged_in_employee_info()->person_id, $person_ids)) {
             return false;
+        }
+
+        $actor_id        = (int) ($this->session->get('person_id') ?? 0);
+        $actor_is_admin  = $actor_id > 0 && $this->has_administrator_capability($actor_id);
+        $audit_snapshots = [];
+
+        foreach ($person_ids as $person_id) {
+            if (! $actor_is_admin && $this->has_administrator_capability((int) $person_id)) {
+                $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+                return false;
+            }
+            $audit_snapshots[(int) $person_id] = $this->employee_audit_snapshot((int) $person_id);
         }
 
         if ($this->deleting_last_administrator($person_ids)) {
@@ -468,8 +627,19 @@ class Employee extends Person
             $success = $builder->update(['deleted' => 1]);
         }
 
-        $this->db->transComplete();
-        $success &= $this->db->transStatus();
+        foreach ($audit_snapshots as $person_id => $audit_snapshot) {
+            if ($success && ! $this->write_employee_audit($audit_snapshot, null, 'delete', (int) $person_id)) {
+                $success = false;
+                break;
+            }
+        }
+
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -612,26 +782,131 @@ class Employee extends Person
     }
 
     /**
-     * Attempts to log in employee and set session. Returns boolean based on outcome.
+     * Checks an employee's credentials without opening an authenticated session.
      */
-    public function login(string $username, string $password): bool
+    public function check_login(string $username, string $password): bool
     {
-        $builder = $this->db->table('employees');
-        $query   = $builder->getWhere(['username' => $username, 'deleted' => 0], 1);
+        $query = $this->db->table('employees')
+            ->select('password, hash_version')
+            ->getWhere(['username' => $username, 'deleted' => 0], 1);
 
-        if ($query->getNumRows() === 1) {
-            $row = $query->getRow();
+        if ($query->getNumRows() !== 1) {
+            return false;
+        }
 
-            // Compare passwords depending on the hash version
-            if ($row->hash_version === '1' && $row->password === md5($password)) {
-                $builder->where('person_id', $row->person_id);
-                $this->session->set('person_id', $row->person_id);
-                $password_hash = password_hash($password, PASSWORD_DEFAULT);
+        $row = $query->getRow();
 
-                return $builder->update(['hash_version' => 2, 'password' => $password_hash]);
+        return ($row->hash_version === '1' && $row->password === md5($password))
+            || ($row->hash_version === '2' && password_verify($password, $row->password));
+    }
+
+    /**
+     * Returns an employee ID after verifying credentials and upgrading an old password hash.
+     */
+    public function employee_id_for_login(string $username, string $password): ?int
+    {
+        $query = $this->db->table('employees')
+            ->select('person_id, password, hash_version')
+            ->getWhere(['username' => $username, 'deleted' => 0], 1);
+
+        if ($query->getNumRows() !== 1) {
+            return null;
+        }
+
+        $row = $query->getRow();
+        if ($row->hash_version === '1' && $row->password === md5($password)) {
+            $updated = $this->db->table('employees')
+                ->where('person_id', $row->person_id)
+                ->where('hash_version', 1)
+                ->update([
+                    'hash_version' => 2,
+                    'password'     => password_hash($password, PASSWORD_DEFAULT),
+                ]);
+
+            if ($updated && $this->db->affectedRows() === 1) {
+                return (int) $row->person_id;
             }
-            if ($row->hash_version === '2' && password_verify($password, $row->password)) {
-                $this->session->set('person_id', $row->person_id);
+
+            return $updated && $this->check_login($username, $password) ? (int) $row->person_id : null;
+        }
+
+        if ($row->hash_version === '2' && password_verify($password, $row->password)) {
+            return (int) $row->person_id;
+        }
+
+        return null;
+    }
+
+    /**
+     * Claims an employee login unless a recent login already owns it.
+     *
+     * @return 'invalid'|'opened'|'takeover'
+     */
+    public function open_login(int $person_id): string
+    {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $row = $this->active_login_row($person_id);
+            if ($row === null) {
+                return 'invalid';
+            }
+
+            $old_value = $row['active_login'];
+            if ($this->active_login_is_open($old_value)) {
+                return 'takeover';
+            }
+
+            $token   = bin2hex(random_bytes(32));
+            $value   = $token . '|' . time();
+            $builder = $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0);
+
+            if ($old_value === null) {
+                $builder->where('active_login', null);
+            } else {
+                $builder->where('active_login', $old_value);
+            }
+
+            $builder->update(['active_login' => $value]);
+
+            if ($this->db->affectedRows() === 1) {
+                $this->start_authenticated_session($person_id, $token);
+
+                return 'opened';
+            }
+        }
+
+        return $this->active_login_row($person_id) === null ? 'invalid' : 'takeover';
+    }
+
+    /**
+     * Replaces the current employee login after the user confirms the takeover.
+     */
+    public function take_over_login(int $person_id): bool
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $row = $this->active_login_row($person_id);
+            if ($row === null) {
+                return false;
+            }
+
+            $old_value = $row['active_login'];
+            $token     = bin2hex(random_bytes(32));
+            $value     = $token . '|' . time();
+            $builder   = $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0);
+
+            if ($old_value === null) {
+                $builder->where('active_login', null);
+            } else {
+                $builder->where('active_login', $old_value);
+            }
+
+            $builder->update(['active_login' => $value]);
+
+            if ($this->db->affectedRows() === 1) {
+                $this->start_authenticated_session($person_id, $token);
 
                 return true;
             }
@@ -641,11 +916,188 @@ class Employee extends Person
     }
 
     /**
+     * Confirms that a session still owns its login and refreshes its timestamp once a minute.
+     */
+    public function validate_active_login(int $person_id, string $token): bool
+    {
+        $row = $this->active_login_row($person_id);
+        if ($row === null) {
+            return false;
+        }
+
+        $old_value = $row['active_login'];
+        $parts     = $this->parse_active_login($old_value);
+
+        if ($parts === null || ! hash_equals($parts['token'], $token)) {
+            return false;
+        }
+
+        if (time() - $parts['last_seen'] >= 60) {
+            $this->db->table('employees')
+                ->where('person_id', $person_id)
+                ->where('deleted', 0)
+                ->where('active_login', $old_value)
+                ->update(['active_login' => $token . '|' . time()]);
+
+            if ($this->db->affectedRows() !== 1) {
+                $fresh   = $this->active_login_row($person_id);
+                $current = $fresh === null ? null : $this->parse_active_login($fresh['active_login']);
+
+                return $current !== null && hash_equals($current['token'], $token);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Clears this session's active login without changing a newer login token.
+     */
+    public function clear_active_login(): void
+    {
+        $this->release_active_login();
+        $this->expire_login_cookie();
+        $this->session->destroy();
+    }
+
+    /**
+     * Releases this session's active login token without destroying its open work.
+     */
+    public function release_active_login(): void
+    {
+        $person_id = (int) $this->session->get('person_id');
+        $token     = $this->session->get(self::SESSION_TOKEN_KEY);
+
+        if ($person_id > 0 && is_string($token) && $token !== '' && $this->db->fieldExists('active_login', 'employees')) {
+            $row   = $this->active_login_row($person_id);
+            $parts = $row === null ? null : $this->parse_active_login($row['active_login']);
+
+            if ($parts !== null && hash_equals($parts['token'], $token)) {
+                $this->db->table('employees')
+                    ->where('person_id', $person_id)
+                    ->where('active_login', $row['active_login'])
+                    ->update(['active_login' => null]);
+            }
+        }
+    }
+
+    /**
+     * Reads the active employee row when the login column is available.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function active_login_row(int $person_id): ?array
+    {
+        if (! $this->db->fieldExists('active_login', 'employees')) {
+            return null;
+        }
+
+        $row = $this->db->table('employees')
+            ->select('person_id, deleted, active_login')
+            ->where('person_id', $person_id)
+            ->where('deleted', 0)
+            ->get()
+            ->getRowArray();
+
+        return $row ?: null;
+    }
+
+    /**
+     * Determines whether the stored login timestamp is still inside the session lifetime.
+     */
+    private function active_login_is_open(?string $value): bool
+    {
+        $parts = $this->parse_active_login($value);
+        if ($parts === null) {
+            return false;
+        }
+
+        return time() - $parts['last_seen'] <= self::idle_sign_out_minutes() * 60 + 60;
+    }
+
+    /**
+     * Parses the token and last-seen timestamp stored in employees.active_login.
+     *
+     * @return array{token: string, last_seen: int}|null
+     */
+    private function parse_active_login(?string $value): ?array
+    {
+        if ($value === null || ! preg_match('/^([a-f0-9]{64})\|(\d+)$/', $value, $matches)) {
+            return null;
+        }
+
+        return ['token' => $matches[1], 'last_seen' => (int) $matches[2]];
+    }
+
+    /**
+     * Removes old user state and starts a fresh authenticated browser session.
+     */
+    private function start_authenticated_session(int $person_id, string $token): void
+    {
+        $keys = array_unique(array_merge(
+            array_keys($this->session->get()),
+            array_keys($this->session->getFlashdata()),
+            array_keys($this->session->getTempdata()),
+        ));
+        $keys = array_values(array_filter($keys, static fn ($key): bool => in_array($key, self::LOGIN_SESSION_KEYS, true) || str_starts_with((string) $key, 'signed_out_')));
+        if ($keys !== []) {
+            $this->session->remove($keys);
+        }
+
+        $this->session->regenerate(true);
+        $login_cookie = bin2hex(random_bytes(32));
+        $this->session->set([
+            'person_id'             => $person_id,
+            self::SESSION_TOKEN_KEY => $token,
+            'last_use'              => time(),
+            'login_cookie'          => $login_cookie,
+        ]);
+        $cookie = config('Cookie');
+        service('response')->setCookie('ospos_login', $login_cookie, 0, $cookie->domain, $cookie->path, '', $cookie->secure, true, 'Lax');
+    }
+
+    /**
+     * Returns the validated shared idle sign-out limit in minutes.
+     */
+    public static function idle_sign_out_minutes(): int
+    {
+        $settings = config(\Config\OSPOS::class)->settings;
+        $minutes  = self::validated_idle_sign_out_minutes($settings['idle_sign_out_minutes'] ?? null);
+
+        return $minutes ?? 10;
+    }
+
+    /**
+     * Accepts only whole minute values within the supported setting range.
+     *
+     * @param mixed $value
+     */
+    public static function validated_idle_sign_out_minutes($value): ?int
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            return null;
+        }
+
+        $minutes = filter_var((string) $value, FILTER_VALIDATE_INT);
+
+        return $minutes !== false && $minutes >= 1 && $minutes <= 480 ? $minutes : null;
+    }
+
+    /**
+     * Expires the browser-session cookie used to validate the active login.
+     */
+    public function expire_login_cookie(): void
+    {
+        $cookie = config('Cookie');
+        service('response')->deleteCookie('ospos_login', $cookie->domain, $cookie->path);
+    }
+
+    /**
      * Logs out a user by destroying all session data and redirect to log in
      */
     public function logout(): void
     {
-        session()->destroy();
+        $this->clear_active_login();
     }
 
     /**
@@ -686,6 +1138,9 @@ class Employee extends Person
             ->where('permissions.module_id', $permission_id)
             ->groupEnd()
             ->groupEnd();
+        if ($permission_id === 'sales') {
+            $builder->whereNotIn('grants.permission_id', ['sales_return_items', 'sales_return_no_receipt', 'sales_give_discount', 'sales_unlimited_discount']);
+        }
         $builder->where('grants.person_id', $person_id);
         $result_count = $builder->get()->getNumRows();
 
@@ -704,6 +1159,9 @@ class Employee extends Person
         $builder = $this->db->table('permissions');
         $builder->like('permission_id', $permission_id . '_', 'after');
         $builder->where('module_id', $permission_id);
+        if ($permission_id === 'sales') {
+            $builder->whereNotIn('permission_id', ['sales_return_items', 'sales_return_no_receipt', 'sales_give_discount', 'sales_unlimited_discount']);
+        }
 
         return $builder->get()->getNumRows() == 0;    // TODO: ===
     }
@@ -779,16 +1237,41 @@ class Employee extends Person
     {
         $success = false;
 
+        $this->save_failure_reason = null;
+        $actor_id                  = (int) ($this->session->get('person_id') ?? 0);
+        if ($employee_id === false || ! $this->exists((int) $employee_id)) {
+            return false;
+        }
+        if (! ($actor_id > 0 && $this->has_administrator_capability($actor_id)) && $this->has_administrator_capability((int) $employee_id)) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
         if (ENVIRONMENT != 'testing') {
+            $old_audit_values = $this->employee_audit_snapshot((int) $employee_id);
             $this->db->transStart();
 
             $builder = $this->db->table('employees');
             $builder->where('person_id', $employee_id);
             $success = $builder->update($employee_data);
 
-            $this->db->transComplete();
+            if ($success) {
+                $success = $this->write_employee_audit(
+                    $old_audit_values,
+                    $this->employee_audit_snapshot((int) $employee_id),
+                    'edit',
+                    (int) $employee_id,
+                    array_key_exists('password', $employee_data),
+                );
+            }
 
-            $success &= $this->db->transStatus();
+            if ($success) {
+                $this->db->transComplete();
+                $success = $this->db->transStatus();
+            } else {
+                $this->db->transRollback();
+            }
         }
 
         return $success;

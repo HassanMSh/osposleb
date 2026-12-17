@@ -44,7 +44,12 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
 <div id="required_fields_message"><?= lang('Common.fields_required_message') ?></div>
 <ul id="error_message_box" class="error_message_box"></ul>
 
-<?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => 'form-horizontal']) ?>
+<?php
+// Unused fields are hidden, not removed, so their saved values are posted back unchanged (#367).
+$item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_form_alt_description'] ?? '0', [true, 1, '1'], true) ? ' item-form-show-alt-description' : '');
+?>
+<?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => $item_form_class]) ?>
+    <?= form_hidden('original_cost_price', (string) ($is_new_item ? 0 : $cost_price_lbp)) ?>
     <fieldset id="item_basic_info">
 
         <div class="form-group form-group-sm">
@@ -100,7 +105,7 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
             <script type="text/javascript">
                 $('#attributes').load('<?= "items/attributes/{$item_info->item_id}" ?>');
             </script>
-        </div>
+        </div><?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? view('items/shop_fields', ['item_info' => $item_info, 'config' => $config]) : '' ?>
 
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.stock_type'), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
@@ -235,34 +240,19 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
             </div>
         </div>
 
+        <?php if ($show_offers) { ?>
+            <?= view('items/offers_fields', ['offer_rows' => $offer_rows, 'lbp_rate' => $lbp_rate]) ?>
+        <?php } ?>
+
         <?php if (! $use_destination_based_tax) { ?>
             <div class="form-group form-group-sm">
                 <?= form_label(lang('Items.tax_mode'), 'tax_mode', ['class' => 'control-label col-xs-3']) ?>
                 <div class="col-xs-8">
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_inherit',
-                            'value'   => 'inherit',
-                            'checked' => $tax_mode === 'inherit',
-                        ]) ?> <?= esc($tax_mode_inherit_label) ?>
-                    </label>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_own',
-                            'value'   => 'own',
-                            'checked' => $tax_mode === 'own',
-                        ]) ?> <?= lang('Items.tax_mode_own') ?>
-                    </label>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'tax_mode',
-                            'id'      => 'tax_mode_none',
-                            'value'   => 'none',
-                            'checked' => $tax_mode === 'none',
-                        ]) ?> <?= lang('Items.tax_mode_none') ?>
-                    </label>
+                    <?= form_dropdown('tax_mode', [
+                        'inherit' => esc($tax_mode_inherit_label),
+                        'own'     => esc(lang('Items.tax_mode_own')),
+                        'none'    => esc(lang('Items.tax_mode_none')),
+                    ], $tax_mode, ['id' => 'tax_mode', 'class' => 'form-control input-sm']) ?>
                     <div class="help-block"><?= esc(lang('Items.tax_mode_help')) ?></div>
                 </div>
             </div>
@@ -373,6 +363,7 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                     ]) ?>
                 </div>
             </div>
+            <?= form_hidden("original_quantity_{$key}", $is_new_item ? to_quantity_decimals('0') : to_quantity_decimals((string) $location_detail['quantity'])) ?>
         <?php } ?>
 
         <div class="form-group form-group-sm">
@@ -530,12 +521,12 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
         });
 
         var update_tax_mode_fields = function() {
-            var tax_mode = $("input[name='tax_mode']:checked").val();
+            var tax_mode = $('#tax_mode').val();
             $('#tax_own_rate_fields').toggle(tax_mode === 'own');
             $('#tax_exemption_reason_fields').toggle(tax_mode === 'none');
         };
 
-        $("input[name='tax_mode']").change(update_tax_mode_fields);
+        $('#tax_mode').change(update_tax_mode_fields);
         update_tax_mode_fields();
 
         var fill_tax_category_value = function(event, ui) {
@@ -645,7 +636,12 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                                 $(':text, :password, :file, #description, #item_form').not('.quantity, #reorder_level, #tax_name_1, #receiving_quantity, ' +
                                     '#tax_percent_name_1, #category, #reference_number, #name, #cost_price, #unit_price, #taxed_cost_price, #taxed_unit_price, #definition_name, [name^="attribute_links"]').val('');
                                 // De-select any checkboxes, radios and drop-down menus
-                                $(':input', '#item_form').removeAttr('checked').removeAttr('selected');
+                                $(':input', '#item_form').removeAttr('checked').removeAttr('selected');<?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? "\n                                $('.shop-item-date').datetimepicker('reset');\n                                $('#show_in_quick_categories').prop('checked', false);" : '' ?>
+                                $('input[name="original_cost_price"]').val('0');
+                                $('input[name^="original_quantity_"]').val('<?= esc(to_quantity_decimals('0'), 'js') ?>');
+                                if (typeof resetItemOfferRows === 'function') {
+                                    resetItemOfferRows();
+                                }
                             } else {
                                 dialog_support.hide();
                             }

@@ -1,0 +1,60 @@
+# Windows desktop app
+
+The OSPOS Till app opens the shop in one desktop window. The shop and restaurant layouts use the same printer setup.
+
+## Install and set up
+
+1. Install Docker Desktop and start the shop as described in [Windows client install](windows-client-install.md).
+2. Get the installer from GitHub: open the repository's **Actions** page, choose **Desktop app**, open the newest successful run, and download `ospos-till-windows-installer`. You must be signed in to GitHub. Unzip it and run the installer. The app is installed for the current Windows user and adds a desktop shortcut.
+3. Start OSPOS Till. On the first start, Printer settings opens by itself. If the shop is still starting, the app waits and checks again every three seconds.
+4. Enter the shop address. Use `http://localhost/`, or the port configured for this shop, such as `http://localhost:8080/`. On a register that connects to a shop server, use the server's `https://` address after [trusting its certificate](multi-register-setup.md#3-checklist-for-every-other-pc).
+5. Choose the receipt printer and barcode label printer from the list. Leave a printer on **Not used** if the shop does not have it. The app saves each Windows printer name for this Windows user.
+6. In the shop, open Settings > Barcode and use the label settings in [Windows client install](windows-client-install.md), with **Number in row** set to 1. With a higher number, two barcodes share one label. Then set paper size and print quality in each Windows printer driver's Printing Preferences and Printing Defaults. Set the receipt paper to 80 mm and the label paper to the exact label size, for example 40.6 × 26.7 mm.
+7. If the cash drawer is connected to the receipt printer, enable the driver's open drawer or kick drawer option.
+8. Select Save. Sign in to the shop. The app keeps its own login between restarts.
+
+Use Printer settings in the app menu to change the address or printers. If a saved printer is removed or renamed in Windows, the app reports the missing printer and never sends that job to another printer. Reconnect the printer and choose **Try again**, or pick another one in Printer settings.
+
+Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0` (reset), with Ctrl and the mouse wheel, or from the OSPOS Till menu: 10% a step, from 50% to 200%. The number pad works too. The app keeps the zoom after it is closed.
+
+Right-click a text box for Cut, Copy and Paste, or selected text for Copy. After a right-click on the page, the scanner still types into the scan box.
+
+## What prints where
+
+- Sales receipts, the restaurant kitchen ticket, receiving receipts, today's sales slip, and the Daily Sales and Expenses lists print silently to the selected receipt printer. Daily Sales prints every row matching the dates, filters and search. When sales are selected, their customer receipts print in one job without kitchen tickets.
+- Barcode labels print silently to the selected label printer, one page per label. The label window closes after a successful print and stays open after a failure.
+- Invoices and other pages open the normal Windows print dialog. Ctrl+P also opens that dialog.
+- Reload, zoom, full screen and quit are in the OSPOS Till menu.
+
+The app does not set paper size, quality, or printer defaults. Windows driver settings control them.
+
+The installed desktop app 1.1.0 does not need an update for these print changes.
+
+## Update or remove
+
+Close OSPOS Till, then run the new installer. It updates the app and keeps its saved settings and login. To remove the app, use Windows Settings > Apps. Uninstalling the app does not delete its settings.
+
+Windows may warn that the installer is from an unknown publisher because it is unsigned. Choose **More info**, then **Run anyway**, only for an installer you downloaded from this repository's Actions page.
+
+## Test at the shop
+
+Before using the app for sales, check these items on the shop computer:
+
+- Complete a sale. The receipt prints once on the receipt printer.
+- On Daily Sales, print with no rows selected and check that every matching sale is included. Select several sales and check that their receipts print in order, in one job, without kitchen tickets.
+- On Expenses, apply a date range, filter and search, then print. Check that the full matching list and payment totals appear on an 80 mm slip.
+- Set the shop language to Arabic and print a receipt. Check Arabic letters and direction.
+- Print a barcode label. Check that one label uses the full label size and scan its barcode.
+- Turn the receipt printer off and complete a sale. Write down what Windows and the app show. Windows may accept the job and keep it in its queue, so the app can only say that a job was sent, not that paper came out.
+- Check that the cash drawer opens after the receipt, if it is connected.
+- Scan a barcode to add an item. Also test a message box and cancel-sale confirmation, then check that the scanner still types into the till.
+- Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0`, also from the number pad, and with Ctrl and the mouse wheel.
+- Right-click the scan box and paste. Select text on the page, right-click it and copy. After each, scan a barcode and check that it adds the item.
+- In the restaurant layout, check that the customer receipt and kitchen ticket print in the right order.
+- Restart the PC, open OSPOS Till, and check that the login page shows and both printers are still selected. Sign in and check that a sale left open before the restart is still there.
+- Close OSPOS Till with a sale open and open it again. The login page shows; after signing in the sale is still there.
+- Set Settings > General > "Sign out after (minutes) without use" to 1. Leave the till alone for a minute: it goes to the login page with "You were signed out after 1 minutes without use." Scan an item about 50 seconds after the last touch and check that the till stays signed in. Set the minutes back to 10.
+- Stop the shop, start OSPOS Till and confirm the waiting page appears. Start the shop and confirm the app opens it by itself.
+- Test both the shop and restaurant layouts. A real-device check is required for each printer and drawer.
+
+No receipt printer, label printer or cash drawer has been verified with this desktop app on a real device yet.

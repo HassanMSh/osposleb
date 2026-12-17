@@ -1,10 +1,14 @@
 <?php
 /**
- * @var bool   $has_errors
- * @var bool   $is_latest
- * @var string $latest_version
- * @var bool   $gcaptcha_enabled
- * @var array  $config
+ * @var bool        $has_errors
+ * @var bool        $is_latest
+ * @var string      $latest_version
+ * @var bool        $gcaptcha_enabled
+ * @var array       $config
+ * @var array|null  $pending_login
+ * @var bool        $signed_out
+ * @var int|null    $signed_out_idle
+ * @var string|null $login_error
  * @var $validation
  */
 ?>
@@ -47,8 +51,34 @@
                 <?php endif; ?>
             </div>
             <section class="box-login d-flex flex-column justify-content-center align-items-center p-md-4">
-                <?= form_open('login') ?>
                 <h3 class="text-center m-0"><?= lang('Login.welcome', [lang('Common.software_short')]) ?></h3>
+                <?php if ($signed_out): ?>
+                    <div class="alert bg-warning-subtle text-warning-emphasis border border-warning-subtle mt-3" role="status">
+                        <?= lang('Login.signed_out_elsewhere') ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($signed_out_idle !== null): ?>
+                    <div class="alert bg-warning-subtle text-warning-emphasis border border-warning-subtle mt-3" role="status">
+                        <?= lang('Login.signed_out_idle', [$signed_out_idle]) ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($login_error !== null): ?>
+                    <div class="alert alert-danger mt-3" role="alert">
+                        <?= $login_error ?>
+                    </div>
+                <?php endif; ?>
+                <?php if ($pending_login !== null): ?>
+                    <div class="alert bg-info-subtle text-info-emphasis border border-info-subtle mt-3" role="status">
+                        <?= lang('Login.active_on_another_pc') ?>
+                    </div>
+                    <?= form_open('login') ?>
+                    <div class="d-flex gap-2 mt-3">
+                        <button class="btn btn-primary" name="login_action" value="continue" type="submit"><?= lang('Login.continue_here') ?></button>
+                        <button class="btn btn-secondary" name="login_action" value="cancel" type="submit"><?= lang('Login.cancel') ?></button>
+                    </div>
+                    <?= form_close() ?>
+                <?php else: ?>
+                <?= form_open('login') ?>
                 <?php if ($has_errors): ?>
                     <?php foreach ($validation->getErrors() as $error): ?>
                         <div class="alert alert-danger mt-3">
@@ -108,6 +138,7 @@
                     <button class="btn btn-lg btn-primary" name="login-button" type="submit"><?= lang('Login.go') ?></button>
                 </div>
                 <?= form_close() ?>
+                <?php endif; ?>
             </section>
         </div>
     </main>
@@ -125,6 +156,14 @@
             <?= view('partial/support_line') ?>
         </div>
     </footer>
+    <script>
+        // Tells the other OSPOS windows of this browser that the login ended, so they leave their pages too.
+        try {
+            window.localStorage.setItem('ospos_signed_out', String(Date.now()));
+        } catch (error) {
+            // Storage can be disabled; the other windows then reach this page at their next action.
+        }
+    </script>
 </body>
 
 </html>

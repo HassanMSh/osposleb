@@ -5,6 +5,7 @@ return [
     'basic_information'                => 'Information',
     'cannot_be_deleted'                => 'Unable to delete selected employee(s), one or more of the has processed sales or you are trying to delete your account.',
     'cannot_remove_last_administrator' => 'At least one employee must keep Settings access.',
+    'cannot_edit_settings_employee'    => 'Only an administrator can change or delete an administrator account.',
     'change_employee'                  => '',
     'change_password'                  => 'Change Password',
     'clerk'                            => '',

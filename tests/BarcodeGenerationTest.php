@@ -469,6 +469,8 @@ final class BarcodeGenerationTest extends CIUnitTestCase
      */
     public function testItemFormGeneratedBarcodeCollisionNamesOwner(): void
     {
+        $this->connectDatabase();
+
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
             'barcode_generate_if_empty' => '1',
@@ -517,6 +519,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assignProperty($controller, 'request', $request);
         $this->assignProperty($controller, 'employee', $employee);
         $this->assignProperty($controller, 'item', $item);
+        $this->assignProperty($controller, 'stock_location', model(Stock_location::class));
         $this->assignProperty($controller, 'config', [
             'currency_decimals'         => '2',
             'currency_symbol'           => '$',
@@ -557,7 +560,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
 
         $manual       = '000 123 & "quote"';
         $sale_library = $this->makeSaleLibrary([
-            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode'],
+            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode', 'item_type' => ITEM_TEMP],
         ]);
         $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $item_data['item_id'],
@@ -585,7 +588,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertTrue($item->save_value($item_data));
 
         $sale_library = $this->makeSaleLibrary([
-            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode'],
+            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode', 'item_type' => ITEM_TEMP],
         ]);
         $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $item_data['item_id'],
@@ -615,8 +618,10 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertTrue($item->save_value($owner_data));
         $this->assertTrue($item->save_value($target_data));
 
-        $sale_library = $this->makeSaleLibrary([]);
-        $controller   = $this->makeSalesController($item, $sale_library, [
+        $sale_library = $this->makeSaleLibrary([
+            ['item_id' => (int) $target_data['item_id'], 'item_number' => 'sales-target', 'item_type' => ITEM_TEMP],
+        ]);
+        $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $target_data['item_id'],
             'item_number' => 'sales-duplicate',
         ]);
@@ -640,8 +645,10 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $item         = $this->makeItem();
         $missing_id   = $this->nextItemId() + 100;
         $row_count    = $this->database->table('items')->countAllResults();
-        $sale_library = $this->makeSaleLibrary([]);
-        $controller   = $this->makeSalesController($item, $sale_library, [
+        $sale_library = $this->makeSaleLibrary([
+            ['item_id' => $missing_id, 'item_number' => '', 'item_type' => ITEM_TEMP],
+        ]);
+        $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $missing_id,
             'item_number' => 'missing-register-item-' . bin2hex(random_bytes(4)),
         ]);
@@ -1018,6 +1025,12 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assignProperty($controller, 'item', $item);
         $this->assignProperty($controller, 'sale_lib', $sale_library);
         $this->assignProperty($controller, 'config', ['barcode_generate_if_empty' => '1']);
+        // Changing an item from the till needs the Items grant (#388).
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $permission_id === 'items');
+        $this->assignProperty($controller, 'employee', $employee);
+        $this->assignProperty($controller, 'session', session());
+        $this->assignProperty($controller, 'response', service('response'));
 
         return $controller;
     }

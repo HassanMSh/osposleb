@@ -32,6 +32,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 {
     private $database;
     private ?int $fixture_person_id = null;
+    private mixed $saved_person_id  = null;
 
     /**
      * Connects to the configured test database, or skips database tests when it is unavailable.
@@ -39,6 +40,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saved_person_id = session()->get('person_id');
 
         try {
             $this->database = Database::connect('tests');
@@ -64,6 +66,11 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 
         $this->database          = null;
         $this->fixture_person_id = null;
+        if ($this->saved_person_id === null) {
+            session()->remove('person_id');
+        } else {
+            session()->set('person_id', $this->saved_person_id);
+        }
         parent::tearDown();
     }
 
@@ -184,7 +191,9 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $property   = (new ReflectionClass($controller))->getProperty('sale_lib');
             $property->setAccessible(true);
             $property->setValue($controller, $sale_library);
-            $controller->change_register_mode($sale_library->get_sale_type());
+            $change_mode = (new ReflectionClass(SalesController::class))->getMethod('change_register_mode');
+            $change_mode->setAccessible(true);
+            $change_mode->invoke($controller, $sale_library->get_sale_type());
 
             $this->assertSame($quote_id, $sale_library->get_sale_id());
             $this->assertSame(SALE_TYPE_QUOTE, $sale_library->get_sale_type());
@@ -336,7 +345,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $this->assertSame(0, $this->database->table('grants')
                 ->join('permissions', 'permissions.permission_id = grants.permission_id')
                 ->where('grants.person_id', $employee_data['person_id'])
-                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'suppliers', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
+                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
                 ->countAllResults());
             $this->assertSame(0, $this->database->table('grants')
                 ->where('person_id', $employee_data['person_id'])
@@ -362,6 +371,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['permission_id' => 'reports'],
             ['permission_id' => 'reports_sales', 'menu_group' => 'both'],
             ['permission_id' => 'sales', 'menu_group' => 'office'],
+            ['permission_id' => 'suppliers', 'menu_group' => 'office'],
         ];
 
         try {
@@ -379,11 +389,39 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
                 ['permission_id' => 'reports', 'menu_group' => 'home'],
                 ['permission_id' => 'reports_sales', 'menu_group' => '--'],
                 ['permission_id' => 'sales', 'menu_group' => 'home'],
+                ['permission_id' => 'suppliers', 'menu_group' => 'home'],
             ], $saved_grants);
-            $this->assertSame(['items', 'reports', 'sales'], array_column(
+            $this->assertSame(['items', 'suppliers', 'reports', 'sales'], array_column(
                 (new Module())->get_allowed_home_modules((int) $employee_data['person_id'])->getResultArray(),
                 'module_id',
             ));
+            $this->assertTrue($employee->has_module_grant('suppliers', (int) $employee_data['person_id']));
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Gives administrators Merchant access by default and lets staff receive it when granted.
+     */
+    public function testSupplierModuleGrantDefaultsToAdminAndCanBeGrantedToStaff(): void
+    {
+        $this->database->transStart();
+        $employee      = new Employee();
+        $admin_id      = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        $person_data   = $this->personData();
+        $employee_data = $this->employeeData('merchant-grant-' . bin2hex(random_bytes(4)));
+        $grants_data   = [];
+
+        try {
+            $this->assertTrue($employee->has_module_grant('suppliers', $admin_id));
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data));
+            $staff_id = (int) $employee_data['person_id'];
+            $this->assertFalse($employee->has_module_grant('suppliers', $staff_id));
+
+            $grants_data = [['permission_id' => 'suppliers', 'menu_group' => 'office']];
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $staff_id));
+            $this->assertTrue($employee->has_module_grant('suppliers', $staff_id));
         } finally {
             $this->database->transRollback();
         }
@@ -412,6 +450,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['person_id' => $admin_id, 'permission_id' => 'employees', 'menu_group' => 'office'],
             ['person_id' => $admin_id, 'permission_id' => 'taxes', 'menu_group' => 'office'],
         ]);
+        session()->set('person_id', $admin_id);
 
         try {
             $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $admin_id));
@@ -491,7 +530,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $this->database->transStart();
 
         try {
-            $admin_id            = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            session()->set('person_id', $admin_id);
             $admin_person_data   = $this->personData();
             $admin_employee_data = $this->employeeData('admin');
             $admin_grants        = [
@@ -539,6 +579,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $employee_data = $this->employeeData('admin');
         $grants_data   = [];
 
+        session()->set('person_id', (int) $admin_id);
+
         $this->assertFalse($employee->save_employee($person_data, $employee_data, $grants_data, (int) $admin_id));
         $this->assertSame('last_administrator', $employee->get_save_failure_reason());
         $this->assertSame(1, $this->database->table('grants')->where([
@@ -577,7 +619,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     public function testEmployeeControllerReturnsJsonForLastAdministratorRefusal(): void
     {
         $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
-        $request  = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
+        session()->set('person_id', $admin_id);
+        $request = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
         $request->setGlobal('post', [
             'first_name'   => 'Admin',
             'last_name'    => 'User',

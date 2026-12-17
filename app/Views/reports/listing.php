@@ -102,6 +102,17 @@ if (isset($error)) {
                 </div>
             </div>
         <?php } ?>
+
+        <?php if (in_array('config', $permission_ids, true)) { ?>
+            <div class="panel panel-primary">
+                <div class="panel-heading">
+                    <h3 class="panel-title"><span class="glyphicon glyphicon-eye-open">&nbsp;</span><?= esc(lang('Audit_logs.title')) ?></h3>
+                </div>
+                <div class="list-group">
+                    <a class="list-group-item" id="audit_log_link" href="<?= esc(site_url('audit_logs'), 'attr') ?>"><?= esc(lang('Audit_logs.link')) ?></a>
+                </div>
+            </div>
+        <?php } ?>
     </div>
 </div>
 

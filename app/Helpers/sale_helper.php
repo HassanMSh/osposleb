@@ -30,3 +30,21 @@ function decode_payment_id(string $encoded_payment_id): false|string
 
     return base64_decode($base64, true);
 }
+
+/** Returns the displayed quantity, using offer count times pieces for an offer line. */
+function sale_line_display_quantity(array $item): string
+{
+    if (($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0) {
+        $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
+
+        return to_quantity_decimals($offer_count) . ' × ' . to_quantity_decimals($item['offer_quantity']);
+    }
+
+    return to_quantity_decimals($item['quantity']);
+}
+
+/** Returns the unit price shown on receipts and invoices. */
+function sale_line_display_price(array $item): string
+{
+    return to_currency(($item['offer_id'] ?? null) !== null ? $item['offer_price'] : $item['price']);
+}

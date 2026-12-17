@@ -44,6 +44,10 @@ class Item extends Model
         'pack_name',
         'low_sell_item_id',
         'hsn_code',
+        'creation_date',
+        'expiry_date',
+        'reminder_date',
+        'show_in_quick_categories',
     ];
 
     /**
@@ -315,12 +319,17 @@ class Item extends Model
     /**
      * Returns active restaurant menu items, excluding kits, temporary items, and the configured kitchen stock category.
      */
-    public function get_restaurant_menu_items(): array
+    public function get_restaurant_menu_items(bool $quick_only = false): array
     {
         $builder = $this->db->table('items');
         $builder->select('item_id, name, category, unit_price');
         $builder->where('deleted', 0);
         $builder->whereNotIn('item_type', [ITEM_KIT, ITEM_TEMP]);
+
+        if ($quick_only) {
+            $builder->where('show_in_quick_categories', 1);
+        }
+
         $builder->orderBy('category', 'ASC');
         $builder->orderBy('name', 'ASC');
 
@@ -354,6 +363,47 @@ class Item extends Model
         }
 
         return $this->getEmptyObject('items');
+    }
+
+    /**
+     * Locks the item rows involved in a stock or cost change in primary-key order.
+     *
+     * @param array<int, int|string> $item_ids
+     *
+     * @return array<int, object>|false Rows keyed by item ID, or false when the locking read fails.
+     */
+    public function lock_items(array $item_ids): array|false
+    {
+        $item_ids = array_values(array_unique(array_map('intval', $item_ids)));
+        sort($item_ids, SORT_NUMERIC);
+
+        if ($item_ids === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($item_ids), '?'));
+        $items_table  = $this->db->prefixTable('items');
+
+        try {
+            $query = $this->db->query(
+                'SELECT * FROM `' . $items_table . '` WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
+                $item_ids,
+            );
+
+            if ($query === false) {
+                return false;
+            }
+
+            $items = [];
+
+            foreach ($query->getResult() as $item) {
+                $items[(int) $item->item_id] = $item;
+            }
+
+            return $items;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -468,11 +518,12 @@ class Item extends Model
      *
      * A partial save cannot insert a new row without a non-empty name.
      */
-    public function save_value(array &$item_data, int $item_id = NEW_ENTRY): bool    // TODO: need to bring this in line with parent or change the name
+    public function save_value(array &$item_data, int $item_id = NEW_ENTRY, bool $defer_audit = false): bool    // TODO: need to bring this in line with parent or change the name
     {
         $builder           = $this->db->table('items');
         $config            = config(OSPOS::class)->settings;
         $generate_if_empty = ($config['barcode_generate_if_empty'] ?? '0') == '1';
+        $offer_model       = model(Item_offer::class);
 
         if ($item_id < 1 || ! $this->exists_by_item_id($item_id)) {
             if (! isset($item_data['name']) || ! is_string($item_data['name']) || trim($item_data['name']) === '') {
@@ -482,7 +533,7 @@ class Item extends Model
             if (array_key_exists('item_number', $item_data)
                 && $item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && $this->item_number_exists((string) $item_data['item_number'])) {
+                && ($this->item_number_exists((string) $item_data['item_number']) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
@@ -518,7 +569,7 @@ class Item extends Model
                         || $item_data['item_number'] === '')) {
                     $item_number = $this->generate_item_number($item_data['item_id']);
 
-                    if ($this->item_number_exists($item_number, (string) $item_data['item_id'])) {
+                    if ($this->item_number_exists($item_number, (string) $item_data['item_id']) || $offer_model->get_live_offer($item_number) !== null) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
@@ -536,6 +587,12 @@ class Item extends Model
                     $item_data['item_number'] = $item_number;
                 }
 
+                if (! $defer_audit && ! $this->write_item_audit(null, $this->get_item_audit_snapshot((int) $item_data['item_id']), 'create')) {
+                    $this->rollbackItemSaveTransaction($transaction_depth);
+
+                    return false;
+                }
+
                 if (! $this->finishItemSaveTransaction($transaction_depth)) {
                     $this->rollbackItemSaveTransaction($transaction_depth);
 
@@ -551,17 +608,24 @@ class Item extends Model
         }
         $item_data['item_id'] = $item_id;
 
+        $item_type_change = array_key_exists('item_type', $item_data) && (int) $item_data['item_type'] !== ITEM;
+        $serialized_item  = array_key_exists('is_serialized', $item_data) && (bool) $item_data['is_serialized'];
+        if (($item_type_change || $serialized_item)
+            && $this->db->table('item_offers')->where('item_id', $item_id)->where('deleted', 0)->countAllResults() > 0) {
+            return false;
+        }
+
         if (array_key_exists('item_number', $item_data)) {
             if ($item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && $this->item_number_exists((string) $item_data['item_number'], (string) $item_id)) {
+                && ($this->item_number_exists((string) $item_data['item_number'], (string) $item_id) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
             if ($generate_if_empty && ($item_data['item_number'] === null || $item_data['item_number'] === '')) {
                 $item_number = $this->generate_item_number($item_id);
 
-                if ($this->item_number_exists($item_number, (string) $item_id)) {
+                if ($this->item_number_exists($item_number, (string) $item_id) || $offer_model->get_live_offer($item_number) !== null) {
                     return false;
                 }
 
@@ -569,14 +633,126 @@ class Item extends Model
             }
         }
 
-        $builder = $this->db->table('items');
+        $transaction_depth = $this->beginItemSaveTransaction();
+        if ($transaction_depth === false) {
+            return false;
+        }
+
+        $old_values = $defer_audit ? null : $this->get_item_audit_snapshot($item_id);
+        $builder    = $this->db->table('items');
         $builder->where('item_id', $item_id);
 
         try {
-            return $builder->update($item_data);
+            $success = $builder->update($item_data);
+            if (! $success || (! $defer_audit && ! $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), 'edit'))) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
+                return false;
+            }
+
+            if (! $this->finishItemSaveTransaction($transaction_depth)) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
+                return false;
+            }
+
+            return true;
         } catch (Throwable) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
             return false;
         }
+    }
+
+    /**
+     * Returns the item fields shown in an audit line, including active offer barcodes, quantities and prices.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function get_item_audit_snapshot(int $item_id): ?array
+    {
+        $item = $this->db->table('items')
+            ->select('name, item_number, cost_price, unit_price, deleted')
+            ->where('item_id', $item_id)
+            ->get()
+            ->getRowArray();
+        if ($item === null) {
+            return null;
+        }
+
+        $offers = $this->db->table('item_offers')
+            ->select('offer_number, quantity, price')
+            ->where('item_id', $item_id)
+            ->where('deleted', 0)
+            ->orderBy('offer_number', 'asc')
+            ->get()
+            ->getResultArray();
+
+        return [
+            'item_id'        => $item_id,
+            'name'           => html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'item_number'    => $item['item_number'],
+            'cost_price'     => (string) $item['cost_price'],
+            'unit_price'     => (string) $item['unit_price'],
+            'extra_barcodes' => array_values(array_column($offers, 'offer_number')),
+            'offers'         => array_map(static fn (array $offer): array => [
+                'offer_number' => (string) $offer['offer_number'],
+                'quantity'     => (string) $offer['quantity'],
+                'price'        => (string) $offer['price'],
+            ], $offers),
+            '_deleted' => (int) $item['deleted'],
+        ];
+    }
+
+    /**
+     * Writes a single item audit line after all item and offer changes have been applied.
+     */
+    public function audit_item_change(?array $old_values, int $item_id, string $action = 'edit'): bool
+    {
+        return $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), $action);
+    }
+
+    /**
+     * Writes an item create/edit/delete line containing only the tracked fields that changed.
+     */
+    private function write_item_audit(?array $old_values, ?array $new_values, string $action): bool
+    {
+        $employee_id = session()->get('person_id');
+        if (! is_numeric($employee_id) || (int) $employee_id < 1) {
+            return true;
+        }
+
+        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'extra_barcodes', 'offers'];
+        $old    = [];
+        $new    = [];
+
+        foreach ($fields as $field) {
+            if ($old_values === null) {
+                if ($new_values !== null) {
+                    $new[$field] = $new_values[$field];
+                }
+            } elseif ($new_values === null) {
+                if (($old_values['_deleted'] ?? 0) === 0) {
+                    $old[$field] = $old_values[$field];
+                }
+            } elseif (($old_values[$field] ?? null) !== ($new_values[$field] ?? null)) {
+                $old[$field] = $old_values[$field] ?? null;
+                $new[$field] = $new_values[$field] ?? null;
+            }
+        }
+
+        if ($old === [] && $new === []) {
+            return true;
+        }
+
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => (int) $employee_id,
+            'action'      => $action,
+            'record_type' => 'item',
+            'record_id'   => (int) ($new_values['item_id'] ?? $old_values['item_id'] ?? 0),
+            'old_values'  => $old === [] ? null : $old,
+            'new_values'  => $new === [] ? null : $new,
+        ]);
     }
 
     /**
@@ -625,10 +801,38 @@ class Item extends Model
      */
     public function update_multiple(array $item_data, string $item_ids): bool
     {
-        $builder = $this->db->table('items');
-        $builder->whereIn('item_id', explode(':', $item_ids));
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(':', $item_ids)))));
+        if ($ids === []) {
+            return false;
+        }
 
-        return $builder->update($item_data);
+        $transaction_depth = $this->beginItemSaveTransaction();
+        if ($transaction_depth === false) {
+            return false;
+        }
+
+        $old_values = [];
+
+        foreach ($ids as $id) {
+            $old_values[$id] = $this->get_item_audit_snapshot($id);
+        }
+
+        $success = $this->db->table('items')->whereIn('item_id', $ids)->update($item_data);
+
+        foreach ($ids as $id) {
+            if ($success && ! $this->write_item_audit($old_values[$id], $this->get_item_audit_snapshot($id), 'edit')) {
+                $success = false;
+                break;
+            }
+        }
+
+        if (! $success || ! $this->finishItemSaveTransaction($transaction_depth)) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -638,24 +842,43 @@ class Item extends Model
      */
     public function delete($item_id = null, bool $purge = false): bool|int|string
     {
-        $this->db->transStart();
+        try {
+            model(Item_quantity::class)->begin_stock_transaction();
 
-        // Set to 0 quantities
-        $item_quantity = model(Item_quantity::class);
-        $item_quantity->reset_quantity($item_id);
+            $locked_items = $this->lock_items([(int) $item_id]);
+            if ($locked_items === false || ! isset($locked_items[(int) $item_id])) {
+                $this->db->transRollback();
 
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $success = $builder->update(['deleted' => 1]);
+                return false;
+            }
 
-        $inventory = model(Inventory::class);
-        $success &= $inventory->reset_quantity($item_id);
+            $audit_snapshot = $this->get_item_audit_snapshot((int) $item_id);
 
-        $this->db->transComplete();
+            // Set to 0 quantities
+            $item_quantity = model(Item_quantity::class);
+            $success       = $item_quantity->reset_quantity($item_id);
 
-        $success &= $this->db->transStatus();
+            $builder = $this->db->table('items');
+            $builder->where('item_id', $item_id);
+            $success &= $builder->update(['deleted' => 1]);
 
-        return $success;
+            $inventory       = model(Inventory::class);
+            $inventory_reset = $inventory->reset_quantity($item_id);
+            $success         = $success && $inventory_reset !== false;
+
+            if ($success && ! $this->write_item_audit($audit_snapshot, null, 'delete')) {
+                $success = false;
+            }
+
+            $this->db->transComplete();
+
+            return (bool) $success && $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Item delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
+        }
     }
 
     /**
@@ -674,28 +897,54 @@ class Item extends Model
      */
     public function delete_list(array $item_ids): bool
     {
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
+        try {
+            // Run these queries as a transaction, we want to make sure we do all or nothing
+            model(Item_quantity::class)->begin_stock_transaction();
 
-        // Set to 0 quantities
-        $item_quantity = model(Item_quantity::class);
-        $item_quantity->reset_quantity_list($item_ids);
+            $locked_items = $this->lock_items($item_ids);
+            if ($locked_items === false || count($locked_items) !== count(array_unique(array_map('intval', $item_ids)))) {
+                $this->db->transRollback();
 
-        $builder = $this->db->table('items');
-        $builder->whereIn('item_id', $item_ids);
-        $success = $builder->update(['deleted' => 1]);
+                return false;
+            }
 
-        $inventory = model(Inventory::class);
+            $audit_snapshots = [];
 
-        foreach ($item_ids as $item_id) {
-            $success &= $inventory->reset_quantity($item_id);
+            foreach ($item_ids as $item_id) {
+                $audit_snapshots[(int) $item_id] = $this->get_item_audit_snapshot((int) $item_id);
+            }
+
+            // Set to 0 quantities
+            $item_quantity = model(Item_quantity::class);
+            $success       = $item_quantity->reset_quantity_list($item_ids);
+
+            $builder = $this->db->table('items');
+            $builder->whereIn('item_id', $item_ids);
+            $success &= $builder->update(['deleted' => 1]);
+
+            $inventory = model(Inventory::class);
+
+            foreach ($item_ids as $item_id) {
+                $inventory_reset = $inventory->reset_quantity($item_id);
+                $success         = $success && $inventory_reset !== false;
+            }
+
+            foreach ($audit_snapshots as $audit_snapshot) {
+                if ($success && ! $this->write_item_audit($audit_snapshot, null, 'delete')) {
+                    $success = false;
+                    break;
+                }
+            }
+
+            $this->db->transComplete();
+
+            return (bool) $success && $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Item delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        $this->db->transComplete();
-
-        $success &= $this->db->transStatus();
-
-        return $success;
     }
 
     public function get_search_suggestion_format(?string $seed = null): string
@@ -1165,19 +1414,38 @@ class Item extends Model
      *
      * This must run before item_quantities is updated so the old stock total is used.
      */
-    public function change_cost_price(int $item_id, float $items_received, float $new_price, ?float $old_price = null): bool
+    public function change_cost_price(int $item_id, float $items_received, float $new_price): bool
     {
-        if ($old_price === null) {
-            $item_info = $this->get_info($item_id);
-            $old_price = $item_info->cost_price;
+        $locked_items = $this->lock_items([$item_id]);
+
+        if ($locked_items === false || ! isset($locked_items[$item_id])) {
+            return false;
         }
 
-        $builder = $this->db->table('item_quantities');
-        $builder->selectSum('quantity');
-        $builder->where('item_id', $item_id);
-        $builder->join('stock_locations', 'stock_locations.location_id=item_quantities.location_id');
-        $builder->where('stock_locations.deleted', 0);
-        $old_total_quantity = (float) $builder->get()->getRow()->quantity;
+        $old_price = (float) $locked_items[$item_id]->cost_price;
+        $table     = $this->db->prefixTable('item_quantities');
+        $locations = $this->db->prefixTable('stock_locations');
+
+        try {
+            $quantities = $this->db->query(
+                'SELECT `item_quantities`.`quantity` FROM `' . $table . '` AS `item_quantities` JOIN `' . $locations . '` AS `stock_locations` ON `stock_locations`.`location_id` = `item_quantities`.`location_id` WHERE `item_quantities`.`item_id` = ? AND `stock_locations`.`deleted` = 0 ORDER BY `item_quantities`.`location_id` ASC FOR UPDATE',
+                [$item_id],
+            );
+
+            if ($quantities === false) {
+                return false;
+            }
+
+            $quantity_total = '0';
+
+            foreach ($quantities->getResult() as $row) {
+                $quantity_total = bcadd($quantity_total, (string) $row->quantity, 8);
+            }
+
+            $old_total_quantity = (float) $quantity_total;
+        } catch (Throwable) {
+            return false;
+        }
 
         $total_quantity = $old_total_quantity + $items_received;
         if ($total_quantity <= 0) {
@@ -1221,18 +1489,18 @@ class Item extends Model
         return $this->save_value($data, $item_id);
     }
 
-    public function update_item_number(int $item_id, string $item_number): void
+    public function update_item_number(int $item_id, string $item_number): bool
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['item_number' => $item_number]);    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
+        $item_data = ['item_number' => $item_number];
+
+        return $this->save_value($item_data, $item_id);
     }
 
-    public function update_item_name(int $item_id, string $item_name): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
+    public function update_item_name(int $item_id, string $item_name): bool
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['name' => $item_name]);
+        $item_data = ['name' => $item_name];
+
+        return $this->save_value($item_data, $item_id);
     }
 
     public function update_item_description(int $item_id, string $item_description): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature

@@ -307,8 +307,11 @@
     vertical-align: middle;
 }
 
+/* Mixed into the theme's own surface, so the line stays readable in every theme (#259). */
 .till-restaurant #register tr.restaurant-target-line > td {
     background-color: #e8f4e9;
+    background-color: color-mix(in srgb, #25833d 16%, var(--ospos-surface, #ffffff));
+    color: var(--ospos-text, inherit);
 }
 
 .till-restaurant #register tr.restaurant-target-line > td:first-child {
@@ -517,13 +520,18 @@
         display: none;
     }
 
-    .till-restaurant #register thead th:nth-child(1) { width: 8% !important; }
-    .till-restaurant #register thead th:nth-child(3) { width: 13% !important; }
-    .till-restaurant #register thead th:nth-child(4) { width: 12% !important; }
-    .till-restaurant #register thead th:nth-child(5) { width: 20% !important; }
-    .till-restaurant #register thead th:nth-child(6) { width: 31% !important; }
-    .till-restaurant #register thead th:nth-child(7) { width: 8% !important; }
-    .till-restaurant #register thead th:nth-child(8) { width: 8% !important; }
+    /* The item name gets the most room (#356); the step groups only need their buttons and box. */
+    .till-restaurant #register thead th:nth-child(1) { width: 6% !important; }
+    .till-restaurant #register thead th:nth-child(3) { width: 29% !important; }
+    .till-restaurant #register thead th:nth-child(4) { width: 11% !important; }
+    .till-restaurant #register thead th:nth-child(5) { width: 18% !important; }
+    .till-restaurant #register thead th:nth-child(6) { width: 19% !important; }
+    .till-restaurant #register thead th:nth-child(7) { width: 11% !important; }
+    .till-restaurant #register thead th:nth-child(8) { width: 6% !important; }
+
+    .till-restaurant #register #cart_contents > tr > td:nth-child(7) > [dir="ltr"] {
+        white-space: nowrap;
+    }
 
     .restaurant-till-layout #overall_sale {
         background-color: var(--restaurant-sale-bg);

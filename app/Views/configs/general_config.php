@@ -67,22 +67,26 @@ use App\Libraries\Till_layout;
                             'type'  => 'number',
                             'min'   => 0,
                             'max'   => 100,
-                            'value' => $config['default_sales_discount'],
+                            'value' => (int) ($config['default_sales_discount_type'] ?? PERCENT) === FIXED ? '' : $config['default_sales_discount'],
                         ]) ?>
-                        <span class="input-group-btn">
-                            <?= form_checkbox([
-                                'id'           => 'default_sales_discount_type',
-                                'name'         => 'default_sales_discount_type',
-                                'value'        => 1,
-                                'data-toggle'  => 'toggle',
-                                'data-size'    => 'normal',
-                                'data-onstyle' => 'success',
-                                'data-on'      => '<b>' . $config['currency_symbol'] . '</b>',
-                                'data-off'     => '<b>%</b>',
-                                'checked'      => $config['default_sales_discount_type'] == 1,
-                            ]) ?>
-                        </span>
+                        <span class="input-group-addon">%</span>
                     </div>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.max_discount_percent'), 'max_discount_percent', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-2">
+                    <?= form_input([
+                        'name'  => 'max_discount_percent',
+                        'id'    => 'max_discount_percent',
+                        'class' => 'form-control input-sm',
+                        'type'  => 'number',
+                        'min'   => 0,
+                        'max'   => 100,
+                        'step'  => '0.01',
+                        'value' => $config['max_discount_percent'] ?? '',
+                    ]) ?>
                 </div>
             </div>
 
@@ -98,6 +102,22 @@ use App\Libraries\Till_layout;
                         Till_layout::get_layout($config),
                         ['id' => 'till_layout', 'class' => 'form-control input-sm'],
                     ) ?>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.idle_sign_out_minutes'), 'idle_sign_out_minutes', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-2">
+                    <?= form_input([
+                        'name'  => 'idle_sign_out_minutes',
+                        'id'    => 'idle_sign_out_minutes',
+                        'class' => 'form-control input-sm required digits',
+                        'type'  => 'number',
+                        'min'   => 1,
+                        'max'   => 480,
+                        'step'  => 1,
+                        'value' => $config['idle_sign_out_minutes'] ?? 10,
+                    ]) ?>
                 </div>
             </div>
 
@@ -207,6 +227,18 @@ use App\Libraries\Till_layout;
                         'id'      => 'receiving_calculate_average_price',
                         'value'   => 'receiving_calculate_average_price',
                         'checked' => $config['receiving_calculate_average_price'] == 1,
+                    ]) ?>
+                </div>
+            </div>
+
+            <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.receiving_cost_includes_vat'), 'receiving_cost_includes_vat', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-1">
+                    <?= form_checkbox([
+                        'name'    => 'receiving_cost_includes_vat',
+                        'id'      => 'receiving_cost_includes_vat',
+                        'value'   => 'receiving_cost_includes_vat',
+                        'checked' => $config['receiving_cost_includes_vat'] ?? false,
                     ]) ?>
                 </div>
             </div>
@@ -523,6 +555,18 @@ use App\Libraries\Till_layout;
                 </div>
             </div>
 
+            <div class="form-group form-group-sm">
+                <?= form_label(lang('Config.item_form_alt_description'), 'item_form_alt_description', ['class' => 'control-label col-xs-2']) ?>
+                <div class="col-xs-1">
+                    <?= form_checkbox([
+                        'name'    => 'item_form_alt_description',
+                        'id'      => 'item_form_alt_description',
+                        'value'   => 1,
+                        'checked' => in_array($config['item_form_alt_description'] ?? '0', [true, 1, '1'], true),
+                    ]) ?>
+                </div>
+            </div>
+
             <?= form_submit([
                 'name'  => 'submit_general',
                 'id'    => 'submit_general',
@@ -565,6 +609,12 @@ use App\Libraries\Till_layout;
                     required: true,
                     remote: "<?= "{$controller_name}/checkNumeric" ?>"
                 },
+                max_discount_percent: {
+                    number: true,
+                    min: 0,
+                    max: 100,
+                    step: 0.01
+                },
                 gcaptcha_site_key: {
                     required: "#gcaptcha_enable:checked"
                 },
@@ -577,6 +627,12 @@ use App\Libraries\Till_layout;
                 default_sales_discount: {
                     required: "<?= lang('Config.default_sales_discount_required') ?>",
                     number: "<?= lang('Config.default_sales_discount_number') ?>"
+                },
+                max_discount_percent: {
+                    number: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    min: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    max: "<?= lang('Config.max_discount_percent_invalid') ?>",
+                    step: "<?= lang('Config.max_discount_percent_invalid') ?>"
                 },
                 lines_per_page: {
                     required: "<?= lang('Config.lines_per_page_required') ?>",

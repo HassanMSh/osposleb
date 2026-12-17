@@ -189,12 +189,25 @@ EOF
 cat > "$data_dir/ospos.conf" <<EOF
 OSPOS_DATA_DIR='$host_data_dir'
 OSPOS_BACKUP_DESTINATION='backups'
-# Keep the newest seven backup archives.
-OSPOS_BACKUP_KEEP=7
+# Scheduled backups keep 24 UTC hours, 7 Beirut days, 4 weeks, and 6 months.
+OSPOS_BACKUP_KEEP_HOURLY=24
+OSPOS_BACKUP_KEEP_DAILY=7
+OSPOS_BACKUP_KEEP_WEEKLY=4
+OSPOS_BACKUP_KEEP_MONTHLY=6
+# Manual and update backups are kept for 30 days; handover backups are never deleted.
+OSPOS_BACKUP_KEEP_MANUAL_DAYS=30
+# Scheduled backups run only from 08:00 through 23:00 Beirut time.
+OSPOS_BACKUP_FIRST_HOUR=8
+OSPOS_BACKUP_LAST_HOUR=23
 # Leave empty to skip a USB backup copy.
 OSPOS_BACKUP_COPY_TO=''
 # Open the till only on this computer using this port.
 OSPOS_HTTP_PORT=80
+# Leave empty to keep the till on this computer only. Set a private shop LAN IPv4,
+# then run ./shop certificate and ./shop start to enable HTTPS for other PCs.
+OSPOS_NETWORK_IP=''
+# Optional HTTPS port; leave unset to use 443.
+# OSPOS_HTTPS_PORT=443
 EOF
 
 if [[ $platform == windows ]]; then

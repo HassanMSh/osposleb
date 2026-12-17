@@ -6,6 +6,7 @@ use App\Controllers\Items;
 use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Item;
+use App\Models\Item_offer;
 use App\Models\Item_quantity;
 use App\Models\Item_taxes;
 use App\Models\Stock_location;
@@ -25,6 +26,26 @@ use ReflectionProperty;
  */
 final class ItemsTvaVisibilityTest extends CIUnitTestCase
 {
+    /**
+     * Clears model test doubles before this test class runs.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Factories::reset('models');
+    }
+
+    /**
+     * Removes injected model test doubles after each test.
+     */
+    protected function tearDown(): void
+    {
+        Factories::reset('models');
+
+        parent::tearDown();
+    }
+
     /**
      * Shows the configured global TVA rate when loading both item form variants.
      */
@@ -76,6 +97,30 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     }
 
     /**
+     * Shows VAT handling as one dropdown with the three saved values, the default selected (#365).
+     */
+    public function testItemFormShowsVatHandlingAsOneDropdown(): void
+    {
+        $this->injectSettings();
+        $controller = $this->makeItemsController();
+
+        ob_start();
+
+        try {
+            $controller->getView(NEW_ENTRY);
+            $item_form = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertMatchesRegularExpression('/<select name="tax_mode"[^>]*id="tax_mode"/', $item_form);
+        $this->assertMatchesRegularExpression('/<option value="inherit" selected="selected">[^<]*TVA 11%/', $item_form);
+        $this->assertStringContainsString('<option value="own">' . lang('Items.tax_mode_own') . '</option>', $item_form);
+        $this->assertStringContainsString('<option value="none">' . lang('Items.tax_mode_none') . '</option>', $item_form);
+        $this->assertStringNotContainsString('type="radio" name="tax_mode"', $item_form);
+    }
+
+    /**
      * Builds an item controller with the minimum collaborators needed by getView().
      *
      * @param string $globalRate Global TVA rate shown by the inherit option.
@@ -109,6 +154,10 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $item_taxes = $this->createMock(Item_taxes::class);
         $item_taxes->method('get_info')->willReturn([]);
 
+        $item_offer = $this->createMock(Item_offer::class);
+        $item_offer->method('get_for_item')->willReturn([]);
+        Factories::injectMock('models', Item_offer::class, $item_offer);
+
         $item_quantity = $this->createMock(Item_quantity::class);
         $item_quantity->method('get_item_quantity')->willReturn((object) ['quantity' => 0]);
 
@@ -130,6 +179,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $this->setProperty($controller, 'config', [
             'category_dropdown'         => '0',
             'currency_symbol'           => '$',
+            'dateformat'                => 'Y-m-d',
             'default_tax_1_name'        => 'TVA',
             'default_tax_1_rate'        => $globalRate,
             'default_tax_2_name'        => '',
@@ -137,6 +187,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'derive_sale_quantity'      => '0',
             'include_hsn'               => '0',
             'multi_pack_enabled'        => '0',
+            'timeformat'                => 'H:i:s',
             'use_destination_based_tax' => '0',
         ]);
 
@@ -184,15 +235,18 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $settings = [
             'currency_decimals'    => '2',
             'currency_symbol'      => '$',
+            'dateformat'           => 'Y-m-d',
             'category_dropdown'    => '0',
             'default_tax_1_name'   => 'TVA',
             'default_tax_2_name'   => '',
             'derive_sale_quantity' => '0',
+            'language_code'        => 'en',
             'multi_pack_enabled'   => '0',
             'number_locale'        => 'en_US',
             'quantity_decimals'    => '0',
             'tax_decimals'         => '2',
             'tax_included'         => '1',
+            'timeformat'           => 'H:i:s',
             'thousands_separator'  => '1',
         ];
         $ospos->settings = $settings;

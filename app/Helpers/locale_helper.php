@@ -57,6 +57,18 @@ function is_right_to_left(?string $language_code = null): bool
     return text_direction($language_code) === 'rtl';
 }
 
+/**
+ * Isolates a value, such as an item name, from the direction of the sentence around it.
+ *
+ * Wraps it in the Unicode first-strong isolate marks (U+2068 ... U+2069), the plain-text
+ * form of <bdi>, so a name that mixes Arabic and Latin keeps its order inside an English
+ * or Arabic notice. The marks are invisible and survive esc().
+ */
+function isolate_direction(string $text): string
+{
+    return $text === '' ? '' : "\u{2068}{$text}\u{2069}";
+}
+
 function current_language(bool $load_system_language = false): string
 {
     $employee = model(Employee::class);
@@ -301,6 +313,70 @@ function get_translated_payment_labels(string $line): array
     $cache[$line] = array_values(array_unique($labels));
 
     return $cache[$line];
+}
+
+/**
+ * Returns the language lines of the fixed payment types that a sale can save.
+ *
+ * Gift card payments are not listed because they are saved with the card number after the label.
+ *
+ * @return list<string>
+ */
+function get_payment_type_lines(): array
+{
+    return [
+        'Sales.cash',
+        'Sales.cash_adjustment',
+        'Sales.cash_deposit',
+        'Sales.credit_deposit',
+        'Sales.due',
+        'Sales.debit',
+        'Sales.credit',
+        'Sales.check',
+        'Sales.rewards',
+    ];
+}
+
+/**
+ * Returns a saved payment type in the current language.
+ *
+ * The till saves the payment type in the cashier's language, so cash taken by an Arabic cashier
+ * is saved as نقدي and cash taken in English as Cash. Reports, filters and the cash-up must treat
+ * both as one type, so any installed language's label for a fixed payment type becomes the current
+ * language's label. Any other value, such as a gift card payment, is returned unchanged.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ */
+function localize_payment_type(string $payment_type): string
+{
+    $trimmed = trim($payment_type);
+
+    foreach (get_payment_type_lines() as $line) {
+        if (in_array($trimmed, get_translated_payment_labels($line), true)) {
+            return lang($line);
+        }
+    }
+
+    return $payment_type;
+}
+
+/**
+ * Checks whether a saved payment type contains the label of a payment type in any installed language.
+ *
+ * This keeps the upstream "contains" match of the payment filters, which compared only the viewer's label.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ * @param string $line         Language line of the payment type, such as 'Sales.cash'.
+ */
+function payment_type_contains(string $payment_type, string $line): bool
+{
+    foreach (get_translated_payment_labels($line) as $label) {
+        if ($label !== '' && mb_stripos($payment_type, $label) !== false) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**

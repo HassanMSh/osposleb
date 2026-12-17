@@ -1,0 +1,896 @@
+<?php
+
+namespace Tests;
+
+use App\Controllers\Receivings as ReceivingsController;
+use App\Libraries\Barcode_lib;
+use App\Libraries\Receiving_lib;
+use App\Libraries\Token_lib;
+use App\Models\Employee;
+use App\Models\Item;
+use App\Models\Item_quantity;
+use App\Models\Receiving;
+use App\Models\ReportsOverview;
+use App\Models\Stock_location;
+use App\Models\Supplier;
+use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\UserAgent;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
+use Config\Database;
+use Config\OSPOS;
+use DateTimeImmutable;
+use ReflectionClass;
+use ReflectionProperty;
+use RuntimeException;
+use Throwable;
+
+require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
+require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
+
+/**
+ * Checks receiving returns through the controller and database.
+ *
+ * @internal
+ */
+final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
+{
+    private ?BaseConnection $database = null;
+    private array $item_ids           = [];
+    private array $kit_ids            = [];
+    private array $receiving_ids      = [];
+    private array $saved_session      = [];
+    private array $saved_settings     = [];
+    private int $location_id          = 0;
+    private int $second_location_id   = 0;
+    private int $administrator_id     = 0;
+
+    /**
+     * Connects to the seeded database and saves the receiving session and settings.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        try {
+            $this->database = Database::connect('tests');
+            $this->database->initialize();
+            $this->database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->database = null;
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
+        if (! $this->database->tableExists('audit_log')) {
+            (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
+        }
+        (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
+
+        helper(['currency', 'locale']);
+        $this->saved_settings                                               = config(OSPOS::class)->settings;
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = false;
+        config(OSPOS::class)->settings['receiving_cost_includes_vat']       = false;
+        config(OSPOS::class)->settings['lbp_exchange_rate']                 = '90000';
+        config(OSPOS::class)->settings['currency_decimals']                 = '2';
+        config(OSPOS::class)->settings['multi_pack_enabled']                = false;
+
+        $session_keys = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_supplier_id', 'recv_currency', 'recv_exchange_rate', 'recv_print_after_sale', 'recv_processed_ops'];
+
+        foreach ($session_keys as $key) {
+            $this->saved_session[$key] = session()->has($key)
+                ? ['present' => true, 'value' => session()->get($key)]
+                : ['present' => false];
+        }
+
+        $administrator = $this->database->table('employees')
+            ->select('employees.person_id')
+            ->join('grants', 'grants.person_id = employees.person_id')
+            ->where('employees.deleted', 0)
+            ->where('grants.permission_id', 'config')
+            ->orderBy('employees.person_id', 'asc')
+            ->get()
+            ->getRow();
+        if ($administrator === null) {
+            throw new RuntimeException('The test database has no active administrator.');
+        }
+        $this->administrator_id = (int) $administrator->person_id;
+        session()->set('person_id', $this->administrator_id);
+
+        $this->location_id = (new Stock_location())->get_default_location_id('receivings');
+        $this->prepareReceiving('receive', 'USD', 'shop');
+    }
+
+    /**
+     * Removes saved test data and restores the session and settings.
+     */
+    protected function tearDown(): void
+    {
+        if ($this->database !== null) {
+            $this->database->transRollback();
+
+            foreach ($this->receiving_ids as $receiving_id) {
+                $this->database->table('audit_log')->where('record_type', 'receiving')->where('record_id', $receiving_id)->delete();
+                $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->delete();
+                $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->delete();
+                $this->database->table('receivings')->where('receiving_id', $receiving_id)->delete();
+            }
+
+            foreach ($this->kit_ids as $kit_id) {
+                $this->database->table('item_kit_items')->where('item_kit_id', $kit_id)->delete();
+                $this->database->table('item_kits')->where('item_kit_id', $kit_id)->delete();
+            }
+
+            foreach ($this->item_ids as $item_id) {
+                $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
+                $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
+                $this->database->table('items')->where('item_id', $item_id)->delete();
+            }
+
+            if ($this->second_location_id > 0) {
+                $this->database->table('item_quantities')->where('location_id', $this->second_location_id)->delete();
+                $this->database->table('stock_locations')->where('location_id', $this->second_location_id)->delete();
+            }
+        }
+
+        foreach ($this->saved_session as $key => $state) {
+            if ($state['present']) {
+                session()->set($key, $state['value']);
+            } else {
+                session()->remove($key);
+            }
+        }
+
+        config(OSPOS::class)->settings = $this->saved_settings;
+        parent::tearDown();
+    }
+
+    /**
+     * Checks positive and negative typed quantities for percent and fixed returns.
+     */
+    public function testTypedReturnSignsTotalsStockWholesalePriceAndAuditMatch(): void
+    {
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = true;
+        $cases                                                              = [
+            ['USD percent', 'USD', PERCENT, '10', '2.00', -21.60, -2.38, -23.98, -2_158_000, '3.67'],
+            ['USD fixed', 'USD', FIXED, '0.50', '2.00', -23.50, -2.59, -26.09, -2_348_000, '3.63'],
+            ['LBP percent', 'LBP', PERCENT, '10', '180000', -21.60, -2.38, -23.98, -2_157_840, '3.67'],
+            ['LBP fixed', 'LBP', FIXED, '45000', '180000', -23.50, -2.59, -26.09, -2_347_650, '3.63'],
+        ];
+
+        foreach ($cases as [$label, $currency, $discount_type, $discount, $price, $expected_net, $expected_vat, $expected_total, $expected_lbp, $expected_cost]) {
+            $results = [];
+
+            foreach ([2, -2] as $typed_quantity) {
+                $item_id = $this->createItem('3.00', 12, 11, 100, 'Return parity item');
+                $library = $this->prepareReceiving('return', $currency, 'shop');
+                $library->add_item((string) $item_id, 1, $this->location_id, 0, FIXED, null, '', '', 12, null, false, 0, 11);
+
+                $html = $this->edit($library, 1, $item_id, [
+                    'currency'           => $currency,
+                    'price'              => $price,
+                    'quantity'           => (string) $typed_quantity,
+                    'receiving_quantity' => '12',
+                    'discount'           => $discount,
+                    'discount_type'      => (string) $discount_type,
+                    'free_quantity'      => '1',
+                ]);
+                $cart   = $library->get_cart();
+                $pounds = get_receiving_lbp_totals($cart, 90_000, $currency);
+
+                $this->assertStringContainsString('data-op-status="ok"', $html, $label);
+                $this->assertStringContainsString('value="-2', $html, $label);
+                $this->assertSame(-2.0, (float) $cart[1]['quantity'], $label);
+                $this->assertSame(-1.0, (float) $cart[1]['free_quantity'], $label);
+                $this->assertEqualsWithDelta(2, (float) $cart[1]['price'], 0.000001, $label);
+                $this->assertEqualsWithDelta($discount_type == FIXED ? -0.5 : 10, (float) $cart[1]['discount'], 0.000001, $label);
+                $this->assertEqualsWithDelta($expected_net, (float) $cart[1]['net'], 0.000001, $label);
+                $this->assertSame(number_format($expected_vat, 2, '.', ''), $cart[1]['vat'], $label);
+                $this->assertEqualsWithDelta($expected_total, (float) $cart[1]['total'], 0.000001, $label);
+                $this->assertSame($expected_lbp, $pounds['total'], $label);
+
+                $reference = $this->newReference('typed-return');
+                $library->set_reference($reference);
+                $receiving_id = $this->complete($library);
+                $header       = $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray();
+                $saved_line   = $this->receivingRows($receiving_id)[0];
+                $stock        = $this->stockQuantity($item_id, $this->location_id);
+                $audit        = $this->auditSnapshot($receiving_id);
+
+                $this->assertSame($expected_lbp, (int) $header['lbp_total'], $label);
+                $this->assertSame('-2.000', $saved_line['quantity_purchased'], $label);
+                $this->assertSame('-1.000', $saved_line['free_quantity'], $label);
+                $this->assertSame('12.000', $saved_line['receiving_quantity'], $label);
+                $this->assertSame('2.00', $saved_line['item_unit_price'], $label);
+                $this->assertSame(number_format($expected_vat, 2, '.', ''), $saved_line['vat_amount'], $label);
+                $this->assertSame('11.000', $saved_line['vat_rate'], $label);
+                $this->assertSame(76.0, $stock, $label);
+                $this->assertSame('-24.000', $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getRow()->trans_inventory, $label);
+                $this->assertSame($expected_cost, $this->itemCost($item_id), $label);
+                $this->assertEqualsWithDelta($expected_net, (float) $audit['subtotal'], 0.000001, $label);
+                $this->assertEqualsWithDelta($expected_vat, (float) $audit['vat'], 0.000001, $label);
+                $this->assertEqualsWithDelta($expected_total, (float) $audit['total'], 0.000001, $label);
+                $this->assertSame(-2.0, (float) $audit['lines'][0]['quantity'], $label);
+                $this->assertSame($currency, $audit['receiving']['currency'], $label);
+                $this->assertSame($expected_lbp, (int) $audit['receiving']['lbp_total'], $label);
+
+                $results[] = [
+                    'cart' => [
+                        (float) $cart[1]['quantity'], (float) $cart[1]['free_quantity'], (float) $cart[1]['discount'],
+                        (float) $cart[1]['price'], (float) $cart[1]['net'], (float) $cart[1]['vat'], (float) $cart[1]['total'],
+                    ],
+                    'saved' => [
+                        (float) $saved_line['quantity_purchased'], (float) $saved_line['free_quantity'], (float) $saved_line['discount'],
+                        (float) $saved_line['item_unit_price'], (float) $saved_line['vat_rate'], (float) $saved_line['vat_amount'],
+                    ],
+                    'stock' => [$stock, $this->itemCost($item_id), (float) $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getRow()->trans_inventory],
+                    'audit' => [
+                        (float) $audit['subtotal'], (float) $audit['vat'], (float) $audit['total'],
+                        (float) $audit['lines'][0]['quantity'], (float) $audit['lines'][0]['free_quantity'],
+                        (float) $audit['lines'][0]['discount'], (float) $audit['lines'][0]['price'],
+                        (float) $audit['lines'][0]['vat_amount'],
+                    ],
+                    'lbp' => (int) $header['lbp_total'],
+                ];
+            }
+
+            $this->assertSame($results[0], $results[1], $label . ' input signs must produce the same return');
+        }
+    }
+
+    /**
+     * Finishes and returns priced and zero-price delivery lines in both till layouts.
+     */
+    public function testReturningDeliveryByNumberReversesTotalsStockAndCostAndReprintsZero(): void
+    {
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = true;
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['USD', 'LBP'] as $currency) {
+                $first_item  = $this->createItem('2.00', 1, 11, 10, 'Returns priced item one');
+                $second_item = $this->createItem('4.00', 1, 11, 10, 'Returns priced item two');
+                $zero_item   = $this->createItem('5.00', 1, 11, 10, 'Returns zero price item');
+                $library     = $this->prepareReceiving('receive', $currency, $layout);
+                $library->add_item((string) $first_item, 10, $this->location_id, 0, PERCENT, 3, '', '', 1, null, false, 0, 11);
+                $library->add_item((string) $second_item, 10, $this->location_id, 0, PERCENT, 6, '', '', 1, null, false, 0, 11);
+                $library->add_item((string) $zero_item, 10, $this->location_id, 0, PERCENT, 0, '', '', 1, null, false, 0, 11);
+                $library->set_reference($this->newReference('delivery'));
+
+                $delivery_id = $this->complete($library);
+                $source_rows = $this->receivingRows($delivery_id);
+                $this->assertSame('0.00', $source_rows[2]['item_unit_price']);
+                $this->assertSame(20.0, $this->stockQuantity($first_item, $this->location_id));
+                $this->assertSame(20.0, $this->stockQuantity($second_item, $this->location_id));
+                $this->assertSame(20.0, $this->stockQuantity($zero_item, $this->location_id));
+                $this->assertSame('2.50', $this->itemCost($first_item));
+                $this->assertSame('5.00', $this->itemCost($second_item));
+                $this->assertSame('2.50', $this->itemCost($zero_item));
+                $this->assertSame(8_991_000, (int) $this->database->table('receivings')->where('receiving_id', $delivery_id)->get()->getRow()->lbp_total);
+
+                $library = $this->prepareReceiving('return', 'USD', $layout);
+                $load    = $this->captureAction(
+                    $this->makeController($library, ['item' => 'RECV ' . $delivery_id]),
+                    'postAdd',
+                );
+                $cart = $library->get_cart();
+                $this->assertStringNotContainsString(lang('Receivings.only_deliveries_returned'), $load);
+                $this->assertCount(3, $cart);
+                $this->assertSame(-10.0, (float) $cart[1]['quantity']);
+                $this->assertSame(-10.0, (float) $cart[2]['quantity']);
+                $this->assertSame(-10.0, (float) $cart[3]['quantity']);
+                $this->assertSame(0.0, (float) $cart[3]['price']);
+                $this->assertSame(0.0, (float) $cart[3]['total']);
+                $return_cart = $cart;
+                $this->changeMode($library, 'receive');
+                $this->assertSame(10.0, (float) $library->get_cart()[1]['quantity']);
+                $this->changeMode($library, 'return');
+                $this->assertSame($return_cart, $library->get_cart());
+                $cart = $library->get_cart();
+                $this->assertEqualsWithDelta(-90, array_sum(array_map(static fn (array $line): float => (float) $line['net'], $cart)), 0.000001);
+                $this->assertEqualsWithDelta(-9.90, array_sum(array_map(static fn (array $line): float => (float) $line['vat'], $cart)), 0.000001);
+                $this->assertEqualsWithDelta(-99.90, (float) $library->get_total(), 0.000001);
+                $this->assertSame(-8_991_000, get_receiving_lbp_totals($cart, 90_000, $currency)['total']);
+                $this->assertSame($source_rows, $this->receivingRows($delivery_id));
+
+                $library->set_reference($this->newReference('return-by-number'));
+                $return_id = $this->complete($library);
+                $this->assertSame(10.0, $this->stockQuantity($first_item, $this->location_id));
+                $this->assertSame(10.0, $this->stockQuantity($second_item, $this->location_id));
+                $this->assertSame(10.0, $this->stockQuantity($zero_item, $this->location_id));
+                $this->assertSame('2.00', $this->itemCost($first_item));
+                $this->assertSame('4.00', $this->itemCost($second_item));
+                $this->assertSame('5.00', $this->itemCost($zero_item));
+
+                foreach ([$delivery_id, $return_id] as $printed_id) {
+                    $reprint = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$printed_id]);
+                    $this->assertSame(1, preg_match('/<tr[^>]*>(?:(?!<\\/tr>).)*Returns zero price item.*?<\\/tr>/s', $reprint, $zero_row));
+                    $this->assertStringContainsString(to_currency('0.00'), $zero_row[0]);
+                    $this->assertStringNotContainsString(to_currency('5.00'), $zero_row[0]);
+                    $this->assertStringContainsString(to_currency('99.90'), $reprint);
+                }
+                $this->assertSame($source_rows, $this->receivingRows($delivery_id));
+            }
+        }
+    }
+
+    /**
+     * Checks cash-drawer impact for a two-unit return and a zero-price return line.
+     */
+    public function testCashReturnRaisesDrawerByRefundAndZeroPriceAddsNothing(): void
+    {
+        $priced_item = $this->createItem('10.00', 1, 0, 10, 'Cash return item');
+        $zero_item   = $this->createItem('5.00', 1, 0, 10, 'Cash zero return item');
+        $date        = new DateTimeImmutable('2031-03-03 12:30:00');
+        $library     = $this->prepareReceiving('return', 'USD', 'shop');
+        $library->add_item((string) $priced_item, 2, $this->location_id, 0, PERCENT, 10, '', '', 1, null, false, 0, 0);
+        $library->add_item((string) $zero_item, 2, $this->location_id, 0, PERCENT, 0, '', '', 1, null, false, 0, 0);
+        $library->set_reference($this->newReference('cash-return'));
+
+        $return_id = $this->complete($library, lang('Sales.cash'));
+        $this->database->table('receivings')->where('receiving_id', $return_id)->update(['receiving_time' => $date->format('Y-m-d H:i:s')]);
+        $overview = new ReportsOverview();
+        $drawer   = $overview->getOverview($date, true)['drawer_cash'];
+
+        $this->assertSame(-20.0, (float) $this->receivingRows($return_id)[0]['quantity_purchased'] * (float) $this->receivingRows($return_id)[0]['item_unit_price']);
+        $this->assertSame(0.0, (float) $this->receivingRows($return_id)[1]['item_unit_price']);
+        $this->assertSame(20.0, $drawer['total']);
+        $this->assertSame(-20.0, $drawer['receivings']['total']);
+
+        $zero_only = $this->prepareReceiving('return', 'USD', 'restaurant');
+        $zero_only->add_item((string) $zero_item, 2, $this->location_id, 0, PERCENT, 0, '', '', 1, null, false, 0, 0);
+        $zero_only->set_reference($this->newReference('cash-zero'));
+        $zero_id = $this->complete($zero_only, lang('Sales.cash'));
+        $this->database->table('receivings')->where('receiving_id', $zero_id)->update(['receiving_time' => $date->format('Y-m-d H:i:s')]);
+
+        $drawer = $overview->getOverview($date, true)['drawer_cash'];
+        $this->assertSame(20.0, $drawer['total']);
+        $this->assertSame(-20.0, $drawer['receivings']['total']);
+        $this->assertSame('0.00', $this->receivingRows($zero_id)[0]['item_unit_price']);
+    }
+
+    /**
+     * Checks wholesale defaults, repeated scans, kits, and mode changes in both till layouts.
+     */
+    public function testAddKitAndModeChangesKeepTheExpectedDirectionInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $receive_item = $this->createItem('4.25', 1, 0, 0, 'Default receive price');
+            $return_item  = $this->createItem('6.75', 1, 0, 0, 'Default return price');
+            $scan_item    = $this->createItem('2.50', 1, 0, 0, 'Scanned return item');
+            $kit_item     = $this->createItem('1.50', 1, 0, 0, 'Return kit member');
+
+            $library = $this->prepareReceiving('receive', 'USD', $layout);
+            $library->add_item((string) $receive_item, 1, $this->location_id);
+            $this->assertSame(4.25, (float) $library->get_cart()[1]['price']);
+
+            $library->set_cart([]);
+            $library->set_mode('return');
+            $library->add_item((string) $return_item, 2, $this->location_id);
+            $this->assertSame(-2.0, (float) $library->get_cart()[1]['quantity']);
+            $this->assertSame(6.75, (float) $library->get_cart()[1]['price']);
+
+            $library->set_cart([]);
+            $this->captureAction($this->makeController($library, ['item' => (string) $scan_item]), 'postAdd');
+            $this->captureAction($this->makeController($library, ['item' => (string) $scan_item]), 'postAdd');
+            $scanned = array_values(array_filter($library->get_cart(), static fn (array $line): bool => (int) $line['item_id'] === $scan_item));
+            $this->assertCount(1, $scanned);
+            $this->assertSame(-2.0, (float) $scanned[0]['quantity']);
+            $this->assertSame(2.50, (float) $scanned[0]['price']);
+
+            $kit_id = $this->createKit($kit_item, 3);
+            $this->captureAction($this->makeController($library, ['item' => 'KIT ' . $kit_id]), 'postAdd');
+            $kit_lines = array_values(array_filter($library->get_cart(), static fn (array $line): bool => (int) $line['item_id'] === $kit_item));
+            $this->assertCount(1, $kit_lines);
+            $this->assertSame(-3.0, (float) $kit_lines[0]['quantity']);
+            $this->assertSame(1.50, (float) $kit_lines[0]['price']);
+
+            $fixed_item   = $this->createItem('2.00', 12, 11, 0, 'Fixed mode line');
+            $percent_item = $this->createItem('2.00', 12, 11, 0, 'Percent mode line');
+            $library      = $this->prepareReceiving('receive', 'USD', $layout);
+            $library->add_item((string) $fixed_item, 3, $this->location_id, 1, FIXED, 2, '', '', 12, null, false, 1, 11);
+            $library->add_item((string) $percent_item, 2, $this->location_id, 10, PERCENT, 2, '', '', 12, null, false, 0, 11);
+            $before = $library->get_cart();
+
+            $this->changeMode($library, 'return');
+            $returned = $library->get_cart();
+            $this->assertSame(-3.0, (float) $returned[1]['quantity']);
+            $this->assertSame(-1.0, (float) $returned[1]['free_quantity']);
+            $this->assertSame(-1.0, (float) $returned[1]['discount']);
+            $this->assertSame(10.0, (float) $returned[2]['discount']);
+            $this->assertSame(11.0, (float) $returned[1]['vat_rate']);
+
+            $this->changeMode($library, 'receive');
+            $this->assertSame($before, $library->get_cart());
+
+            $this->changeMode($library, 'requisition');
+            $requisition = $library->get_cart();
+            $this->assertSame(3.0, (float) $requisition[1]['quantity']);
+            $this->assertSame(2.0, (float) $requisition[2]['quantity']);
+            $this->assertSame(0.0, (float) $requisition[1]['free_quantity']);
+            $this->assertSame(0.0, (float) $requisition[1]['vat_rate']);
+
+            $this->changeMode($library, 'return');
+            $this->changeMode($library, 'requisition');
+            $this->assertSame(3.0, (float) $library->get_cart()[1]['quantity']);
+            $this->assertSame(2.0, (float) $library->get_cart()[2]['quantity']);
+        }
+    }
+
+    /**
+     * Refuses a negative Receive edit and turns stale Finish carts without saving them.
+     */
+    public function testNegativeReceiveAndPositiveReturnFinishGuardsSaveNothing(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $item_id = $this->createItem('2.00', 12, 11, 10, 'Finish guard item');
+            $library = $this->prepareReceiving('receive', 'USD', $layout);
+            $library->add_item((string) $item_id, 1, $this->location_id, 2, FIXED, 2, '', '', 12, null, false, 0, 11);
+            $before          = $library->get_cart();
+            $receiving_count = $this->database->table('receivings')->countAllResults();
+            $negative_edit   = $this->edit($library, 1, $item_id, [
+                'currency'           => 'USD', 'price' => '2.00', 'quantity' => '-2',
+                'receiving_quantity' => '12', 'discount' => '0', 'discount_type' => (string) FIXED, 'free_quantity' => '0',
+            ]);
+            $this->assertStringContainsString('data-op-status="error"', $negative_edit);
+            $this->assertStringContainsString(lang('Receivings.negative_quantity_use_return'), $negative_edit);
+            $this->assertSame($before, $library->get_cart());
+
+            $stale_receive                = $library->get_cart();
+            $stale_receive[1]['quantity'] = -2;
+            $library->set_cart($stale_receive);
+            $receive_finish = $this->captureAction($this->makeController($library, []), 'postComplete');
+            $this->assertStringContainsString(lang('Receivings.negative_quantity_use_return'), $receive_finish);
+            $this->assertSame($receiving_count, $this->database->table('receivings')->countAllResults());
+            $this->assertSame(-2.0, (float) $library->get_cart()[1]['quantity']);
+
+            $stale_return                     = $library->get_cart();
+            $stale_return[1]['quantity']      = 2;
+            $stale_return[1]['free_quantity'] = 1;
+            $library->set_cart($stale_return);
+            $library->set_mode('return');
+            $return_finish = $this->captureAction($this->makeController($library, []), 'postComplete');
+            $this->assertStringContainsString(lang('Receivings.lines_turned_to_return'), $return_finish);
+            $this->assertSame($receiving_count, $this->database->table('receivings')->countAllResults());
+            $this->assertSame(-2.0, (float) $library->get_cart()[1]['quantity']);
+            $this->assertSame(-1.0, (float) $library->get_cart()[1]['free_quantity']);
+            $this->assertSame(-2.0, (float) $library->get_cart()[1]['discount']);
+        }
+    }
+
+    /**
+     * Refuses returns of old returns, mixed lines, and stock moves while preserving the open cart.
+     */
+    public function testOnlyPlainDeliveriesCanBeReturnedByNumber(): void
+    {
+        $this->createSecondLocation();
+        $item_id  = $this->createItem('5.00', 1, 0, 10, 'By number item');
+        $sentinel = $this->createItem('1.00', 1, 0, 0, 'Open return cart item');
+        $delivery = $this->prepareReceiving('receive', 'USD', 'shop');
+        $delivery->add_item((string) $item_id, 1, $this->location_id, 0, PERCENT, 5, '', '', 1, null, false, 0, 0);
+        $delivery->set_reference($this->newReference('plain-delivery'));
+        $delivery_id = $this->complete($delivery);
+
+        $return_id = $this->saveDirectReceiving([
+            1 => $this->directLine($item_id, $this->location_id, -1, 5),
+        ]);
+        $mix_id = $this->saveDirectReceiving([
+            1 => $this->directLine($item_id, $this->location_id, 1, 5),
+            2 => $this->directLine($item_id, $this->location_id, -1, 5, 2),
+        ]);
+        $move_id = $this->saveDirectReceiving([
+            1 => $this->directLine($item_id, $this->second_location_id, 1, 5),
+            2 => $this->directLine($item_id, $this->location_id, -1, 5, 2),
+        ], true);
+
+        $library = $this->prepareReceiving('return', 'USD', 'shop');
+        $library->add_item((string) $sentinel, 1, $this->location_id, 0, PERCENT, 1, '', '', 1, null, false, 0, 0);
+        $before = $library->get_cart();
+
+        foreach ([$return_id, $mix_id, $move_id] as $rejected_id) {
+            $html = $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $rejected_id]), 'postAdd');
+            $this->assertStringContainsString('data-op-status="error"', $html);
+            $this->assertStringContainsString(lang('Receivings.only_deliveries_returned'), $html);
+            $this->assertSame($before, $library->get_cart());
+        }
+
+        $loaded = $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+        $cart   = $library->get_cart();
+        $this->assertStringContainsString('data-op-status="ok"', $loaded);
+        $this->assertCount(1, $cart);
+        $this->assertSame((float) -1, (float) $cart[1]['quantity']);
+        $this->assertSame(5.0, (float) $cart[1]['price']);
+    }
+
+    /**
+     * Finishes a stock move through the requisition controller and checks the saved stock deltas.
+     */
+    public function testRequisitionMoveKeepsItsSourceAndDestinationStockChanges(): void
+    {
+        $this->createSecondLocation();
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $item_id = $this->createItem('5.00', 1, 11, 10, 'Requisition stock item');
+            $this->ensureStockRow($item_id, $this->second_location_id, 0);
+            $library = $this->prepareReceiving('requisition', 'USD', $layout);
+            $library->set_stock_source($this->location_id);
+            $library->set_stock_destination((string) $this->second_location_id);
+            $library->add_item((string) $item_id, 2, $this->location_id, 0, FIXED, 5, '', '', 1, null, false, 0, 0);
+            $reference = $this->newReference('stock-move');
+            $library->set_reference($reference);
+
+            $this->captureAction($this->makeController($library, ['payment_type' => lang('Sales.cash')]), 'postRequisitionComplete');
+            $receiving_id          = (int) $this->database->table('receivings')->where('reference', $reference)->get()->getRow()->receiving_id;
+            $this->receiving_ids[] = $receiving_id;
+
+            $this->assertSame(8.0, $this->stockQuantity($item_id, $this->location_id));
+            $this->assertSame(2.0, $this->stockQuantity($item_id, $this->second_location_id));
+            $this->assertSame(['2.000', '-2.000'], array_column($this->receivingRows($receiving_id), 'quantity_purchased'));
+            $this->assertSame(['0.000', '0.000'], array_column($this->receivingRows($receiving_id), 'free_quantity'));
+            $this->assertSame(['0.000', '0.000'], array_column($this->receivingRows($receiving_id), 'vat_rate'));
+
+            // A stock move left open in another tab must not finish after the mode changed to Return.
+            $library = $this->prepareReceiving('requisition', 'USD', $layout);
+            $library->set_stock_destination((string) $this->second_location_id);
+            $library->add_item((string) $item_id, 2, $this->location_id, 0, FIXED, 5, '', '', 1, null, false, 0, 0);
+            $this->changeMode($library, 'return');
+            $cart     = $library->get_cart();
+            $response = $this->captureAction($this->makeController($library, ['payment_type' => lang('Sales.cash')]), 'postRequisitionComplete');
+            $this->assertStringContainsString(lang('Receivings.changed_line_cancelled_action'), $response);
+            $this->assertSame($cart, $library->get_cart());
+            $this->assertSame(8.0, $this->stockQuantity($item_id, $this->location_id));
+            $this->assertSame(2.0, $this->stockQuantity($item_id, $this->second_location_id));
+        }
+    }
+
+    /**
+     * Prepares an empty receiving session for a layout, mode, and currency.
+     */
+    private function prepareReceiving(string $mode, string $currency, string $layout): Receiving_lib
+    {
+        $library = new Receiving_lib();
+        $library->set_cart([]);
+        $library->set_mode($mode);
+        $library->set_currency($currency);
+        $library->set_stock_source($this->location_id);
+        $library->set_stock_destination((string) $this->location_id);
+        $library->set_exchange_rate(null);
+        $library->set_comment('');
+        $library->set_reference('');
+        $library->set_supplier_id(null);
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+
+        return $library;
+    }
+
+    /**
+     * Creates an item with tracked stock and an optional VAT rate.
+     */
+    private function createItem(string $cost, float $pack, float $vat, float $stock, string $name): int
+    {
+        $suffix = bin2hex(random_bytes(4));
+        $data   = [
+            'name'                  => $name,
+            'category'              => 'Returns test',
+            'supplier_id'           => null,
+            'item_number'           => 'returns-' . $suffix,
+            'description'           => 'Returns test item',
+            'cost_price'            => $cost,
+            'unit_price'            => '0.00',
+            'reorder_level'         => 0,
+            'receiving_quantity'    => $pack,
+            'allow_alt_description' => 1,
+            'is_serialized'         => 0,
+            'deleted'               => 0,
+            'stock_type'            => HAS_STOCK,
+            'item_type'             => ITEM,
+            'tax_category_id'       => null,
+            'taxable'               => $vat > 0 ? 1 : 0,
+            'tax_exemption_reason'  => '',
+            'pic_filename'          => '',
+            'qty_per_pack'          => 1,
+            'pack_name'             => 'unit',
+            'low_sell_item_id'      => 0,
+            'hsn_code'              => '',
+        ];
+        if (! (new Item())->save_value($data)) {
+            throw new RuntimeException('Unable to create a receiving return test item.');
+        }
+
+        $item_id          = (int) $data['item_id'];
+        $this->item_ids[] = $item_id;
+        if ($vat > 0) {
+            $this->database->table('items_taxes')->insert(['item_id' => $item_id, 'name' => 'Returns test VAT', 'percent' => $vat]);
+        }
+        $this->ensureStockRow($item_id, $this->location_id, $stock);
+
+        return $item_id;
+    }
+
+    /**
+     * Adds or updates one stock row for a test item.
+     */
+    private function ensureStockRow(int $item_id, int $location_id, float $quantity): void
+    {
+        $quantity_data = ['quantity' => $quantity, 'item_id' => $item_id, 'location_id' => $location_id];
+        if (! (new Item_quantity())->save_value($quantity_data, $item_id, $location_id)) {
+            throw new RuntimeException('Unable to create a receiving return test stock row.');
+        }
+    }
+
+    /**
+     * Creates a one-item kit with a quantity greater than one.
+     */
+    private function createKit(int $item_id, float $quantity): int
+    {
+        $latest_receiving_id = (int) ($this->database->table('receivings')->selectMax('receiving_id')->get()->getRow()->receiving_id ?? 0);
+        $latest_kit_id       = (int) ($this->database->table('item_kits')->selectMax('item_kit_id')->get()->getRow()->item_kit_id ?? 0);
+        $kit_id              = max(1_000_000, $latest_receiving_id + 100_000, $latest_kit_id + 10_000);
+        $this->database->table('item_kits')->insert([
+            'item_kit_id' => $kit_id,
+            'name'        => 'Returns test kit',
+            'description' => 'Returns test kit',
+        ]);
+        $this->database->table('item_kit_items')->insert(['item_kit_id' => $kit_id, 'item_id' => $item_id, 'quantity' => $quantity]);
+        $this->kit_ids[] = $kit_id;
+
+        return $kit_id;
+    }
+
+    /**
+     * Edits a line through the real AJAX controller action.
+     *
+     * @param array<string, string> $changes
+     */
+    private function edit(Receiving_lib $library, int $line, int $item_id, array $changes): string
+    {
+        $post = array_replace([
+            'item_id'            => (string) $item_id,
+            'currency'           => $library->get_currency(),
+            'price'              => '2.00',
+            'quantity'           => '1',
+            'receiving_quantity' => '1',
+            'discount'           => '0',
+            'discount_type'      => (string) FIXED,
+            'free_quantity'      => '0',
+            'description'        => '',
+            'serialnumber'       => '',
+            'op'                 => (string) ($library->highest_processed_op() + 1),
+        ], $changes);
+
+        return $this->captureAction($this->makeController($library, $post, '/receivings/editItem/' . $line), 'postEditItem', [$line]);
+    }
+
+    /**
+     * Changes mode through the controller so the previous mode is supplied to the library.
+     */
+    private function changeMode(Receiving_lib $library, string $mode): void
+    {
+        $this->captureAction($this->makeController($library, ['mode' => $mode]), 'postChangeMode');
+    }
+
+    /**
+     * Completes a receiving and remembers the new database row for cleanup.
+     */
+    private function complete(Receiving_lib $library, ?string $payment_type = null): int
+    {
+        $reference = $library->get_reference();
+        if ($reference === '') {
+            $reference = $this->newReference('completed');
+            $library->set_reference($reference);
+        }
+
+        $this->captureAction($this->makeController($library, ['payment_type' => $payment_type ?? lang('Sales.cash')]), 'postComplete');
+        $receiving = $this->database->table('receivings')->where('reference', $reference)->orderBy('receiving_id', 'desc')->get()->getRow();
+        if ($receiving === null) {
+            throw new RuntimeException('The controller did not save the test receiving.');
+        }
+
+        $receiving_id          = (int) $receiving->receiving_id;
+        $this->receiving_ids[] = $receiving_id;
+
+        return $receiving_id;
+    }
+
+    /**
+     * Saves a test receipt directly for legacy mixed and requisition fixtures.
+     */
+    private function saveDirectReceiving(array $cart, bool $requisition = false): int
+    {
+        $receiving_id = (new Receiving())->save_value(
+            $cart,
+            null,
+            $this->administrator_id,
+            'Returns test fixture',
+            $this->newReference('saved-fixture'),
+            lang('Sales.cash'),
+            NEW_ENTRY,
+            0,
+            90_000,
+            'USD',
+            $requisition,
+        );
+        if ($receiving_id < 1) {
+            throw new RuntimeException('Unable to create a saved receiving return fixture.');
+        }
+        $this->receiving_ids[] = $receiving_id;
+
+        return $receiving_id;
+    }
+
+    /**
+     * Builds one saved line for a test receipt.
+     */
+    private function directLine(int $item_id, int $location_id, float $quantity, float $price, int $line = 1): array
+    {
+        return [
+            'item_id'            => $item_id,
+            'line'               => $line,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => $quantity,
+            'receiving_quantity' => 1,
+            'discount'           => 0,
+            'discount_type'      => FIXED,
+            'price'              => $price,
+            'item_location'      => $location_id,
+            'free_quantity'      => 0,
+            'vat_rate'           => 0,
+        ];
+    }
+
+    /**
+     * Creates a controller with the dependencies used by receiving actions.
+     *
+     * @param array<string, mixed> $post
+     */
+    private function makeController(Receiving_lib $library, array $post, string $path = '/receivings', bool $ajax = true): ReceivingsController
+    {
+        $employee = new Employee();
+        $settings = config(OSPOS::class)->settings;
+        $settings['default_receivings_discount'] ??= 0;
+        $settings['default_receivings_discount_type'] ??= FIXED;
+        $settings['multi_pack_enabled'] ??= false;
+        view('viewData', [
+            'user_info'       => $employee->get_info($this->administrator_id),
+            'allowed_modules' => [],
+            'controller_name' => 'receivings',
+            'config'          => $settings,
+            'amount_change'   => null,
+            'amount_tendered' => null,
+        ]);
+
+        $controller = (new ReflectionClass(ReceivingsController::class))->newInstanceWithoutConstructor();
+        $request    = new IncomingRequest(new App(), new URI($path), null, new UserAgent());
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        if ($ajax) {
+            $request->setHeader('X-Requested-With', 'XMLHttpRequest');
+        }
+        $this->setControllerProperty($controller, 'request', $request);
+        $this->setControllerProperty($controller, 'receiving_lib', $library);
+        $this->setControllerProperty($controller, 'token_lib', new Token_lib());
+        $this->setControllerProperty($controller, 'barcode_lib', new Barcode_lib());
+        $this->setControllerProperty($controller, 'item', new Item());
+        $this->setControllerProperty($controller, 'item_kit', new \App\Models\Item_kit());
+        $this->setControllerProperty($controller, 'receiving', new Receiving());
+        $this->setControllerProperty($controller, 'stock_location', new Stock_location());
+        $this->setControllerProperty($controller, 'supplier', new Supplier());
+        $this->setControllerProperty($controller, 'employee', $employee);
+        $this->setControllerProperty($controller, 'config', $settings);
+
+        return $controller;
+    }
+
+    /**
+     * Captures the output from a controller action.
+     *
+     * @param list<mixed> $arguments
+     */
+    private function captureAction(ReceivingsController $controller, string $method, array $arguments = []): string
+    {
+        $level = ob_get_level();
+        ob_start();
+
+        try {
+            $controller->{$method}(...$arguments);
+
+            return (string) ob_get_contents();
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+        }
+    }
+
+    /**
+     * Returns one saved receiving's item rows in line order.
+     */
+    private function receivingRows(int $receiving_id): array
+    {
+        return $this->database->table('receivings_items')
+            ->select('item_id, line, quantity_purchased, receiving_quantity, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
+            ->where('receiving_id', $receiving_id)
+            ->orderBy('line', 'asc')
+            ->get()
+            ->getResultArray();
+    }
+
+    /**
+     * Returns the finish audit snapshot for one receiving.
+     */
+    private function auditSnapshot(int $receiving_id): array
+    {
+        $row = $this->database->table('audit_log')
+            ->where('record_type', 'receiving')
+            ->where('record_id', $receiving_id)
+            ->where('action', 'finish')
+            ->get()
+            ->getRowArray();
+        $this->assertNotNull($row, 'The receiving finish audit line was not written.');
+
+        return json_decode($row['new_values'], true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Returns the stock count at one location.
+     */
+    private function stockQuantity(int $item_id, int $location_id): float
+    {
+        return (float) $this->database->table('item_quantities')
+            ->select('quantity')
+            ->where('item_id', $item_id)
+            ->where('location_id', $location_id)
+            ->get()
+            ->getRow()
+            ->quantity;
+    }
+
+    /**
+     * Returns the saved wholesale price.
+     */
+    private function itemCost(int $item_id): string
+    {
+        return (string) $this->database->table('items')
+            ->select('cost_price')
+            ->where('item_id', $item_id)
+            ->get()
+            ->getRow()
+            ->cost_price;
+    }
+
+    /**
+     * Creates the second location needed by requisition tests.
+     */
+    private function createSecondLocation(): void
+    {
+        if ($this->second_location_id > 0) {
+            return;
+        }
+
+        $name = 'Returns test ' . bin2hex(random_bytes(3));
+        $data = ['location_name' => $name];
+        if (! (new Stock_location())->save_value($data, NEW_ENTRY)) {
+            throw new RuntimeException('Unable to create a receiving return test location.');
+        }
+        $this->second_location_id = (int) $this->database->table('stock_locations')->select('location_id')->where('location_name', $name)->get()->getRow()->location_id;
+    }
+
+    /**
+     * Returns a short unique receiving reference.
+     */
+    private function newReference(string $prefix): string
+    {
+        return substr($prefix . '-' . bin2hex(random_bytes(5)), 0, 32);
+    }
+
+    /**
+     * Sets a private controller dependency for the action test.
+     */
+    private function setControllerProperty(object $controller, string $name, mixed $value): void
+    {
+        $property = new ReflectionProperty($controller, $name);
+        $property->setAccessible(true);
+        $property->setValue($controller, $value);
+    }
+}

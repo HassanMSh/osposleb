@@ -17,7 +17,7 @@ final class Item_expiry
     public static function message(array|object $item, string $today, string $date_format): ?string
     {
         $values        = is_object($item) ? get_object_vars($item) : $item;
-        $name          = (string) ($values['name'] ?? '');
+        $name          = isolate_direction((string) ($values['name'] ?? ''));
         $expiry_date   = self::valid_stored_date($values['expiry_date'] ?? null);
         $reminder_date = self::valid_stored_date($values['reminder_date'] ?? null);
 

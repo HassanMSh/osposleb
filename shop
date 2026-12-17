@@ -8,7 +8,7 @@ repo_name=$(basename -- "$repo_root")
 project_name=${COMPOSE_PROJECT_NAME:-$repo_name}
 platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 https_port=443 network_ip='' network_enabled=0 yes_flag=0 allow_unknown_image_flag=0
 network_ip_error='' network_port_error='' network_settings_error='' network_file_used=0
-certificate_ip='' certificate_until='' certificate_sha256=''
+certificate_ip='' certificate_until='' certificate_sha256='' certificate_days_left=''
 installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
 install_branch_arg=develop install_branch_arg_set=0
 time_value=23:30 remove_flag=0 archive_value='' lines_value=200 config_value='' config_matches=0
@@ -246,6 +246,8 @@ require_network_ready() {
     (( network_enabled == 1 )) || return 0
     network_certificate_is_valid \
         || refuse_without_changes 'The HTTPS certificate is missing or is for another IP. Run ./shop certificate.' './shop certificate'
+    ! network_certificate_has_ended \
+        || refuse_without_changes "The HTTPS certificate ended on $certificate_until, so other PCs could not connect. Replace it: stop sales, move $data_dir/https aside, run ./shop certificate, then trust the new certificate on every PC (see \"About the certificate\" in docs/multi-register-setup.md). To keep selling on this PC only meanwhile, set OSPOS_NETWORK_IP='' in ospos.conf." 'replace the certificate as described above'
 }
 # Read the requested branch, installed branch, HTTP port, network settings, and backup folder.
 read_client_settings() {
@@ -1107,6 +1109,17 @@ network_certificate_is_valid() {
     actual_hash=$(sha256sum "$data_dir/https/private/server/server.crt" 2>/dev/null | awk '{print $1}') || return 1
     [[ $actual_hash == "$certificate_sha256" ]]
 }
+# Succeed when the valid certificate's end date (CERTIFICATE_UNTIL, a UTC date) has been reached.
+# Set certificate_days_left for the 60-day warning; an unreadable date counts as not ended, as before.
+network_certificate_has_ended() {
+    local end_epoch now_epoch
+    certificate_days_left=''
+    end_epoch=$(date -u -d "$certificate_until 00:00:00" '+%s' 2>/dev/null || true)
+    [[ $end_epoch =~ ^[0-9]+$ ]] || return 1
+    now_epoch=$(date -u '+%s')
+    certificate_days_left=$(((end_epoch - now_epoch) / 86400))
+    (( end_epoch <= now_epoch ))
+}
 # Print the network address and warnings without making status fail.
 print_network_status() {
     local container published address until='unknown'
@@ -1123,6 +1136,8 @@ print_network_status() {
         printf 'Network: open to the shop network at %s/ (certificate until %s)\n' "$address" "$until"
         if [[ $until == unknown ]]; then
             printf 'warning: the HTTPS certificate is missing or is for another IP; run ./shop certificate.\n'
+        elif network_certificate_has_ended; then
+            printf 'warning: the HTTPS certificate ended on %s; replace it as described in "About the certificate" in docs/multi-register-setup.md.\n' "$until"
         fi
     fi
     container=$(project_ospos_container || true)
@@ -1153,7 +1168,6 @@ check_shop_address() {
 }
 # Report network settings, certificate, HTTPS port, and local address during check.
 check_network_settings() {
-    local days='' end_epoch now_epoch
     read_network_settings
     if [[ -n $network_settings_error ]]; then
         printf 'missing: valid network settings: %s\n' "$network_settings_error"
@@ -1162,17 +1176,12 @@ check_network_settings() {
     fi
     (( network_enabled == 1 )) || return 0
     if network_certificate_is_valid; then
-        end_epoch=$(date -u -d "$certificate_until 00:00:00" '+%s' 2>/dev/null || true)
-        now_epoch=$(date -u '+%s')
-        if [[ $end_epoch =~ ^[0-9]+$ ]]; then
-            days=$(((end_epoch - now_epoch) / 86400))
-        fi
-        if [[ -n $days ]] && (( end_epoch <= now_epoch )); then
-            printf 'missing: the HTTPS certificate ended on %s, so other PCs cannot connect; see "About the certificate" in docs/multi-register-setup.md.\n' "$certificate_until"
+        if network_certificate_has_ended; then
+            printf 'missing: the HTTPS certificate ended on %s, so other PCs cannot connect; replace it as described in "About the certificate" in docs/multi-register-setup.md.\n' "$certificate_until"
             failed=1
         else
             printf 'ok: HTTPS certificate is present for %s until %s.\n' "$network_ip" "$certificate_until"
-            [[ -z $days ]] || (( days > 60 )) || printf 'warning: the HTTPS certificate ends within 60 days; see "About the certificate" in docs/multi-register-setup.md.\n'
+            [[ -z $certificate_days_left ]] || (( certificate_days_left > 60 )) || printf 'warning: the HTTPS certificate ends within 60 days; see "About the certificate" in docs/multi-register-setup.md.\n'
         fi
     else
         printf 'missing: the HTTPS certificate is missing or is for another IP; run ./shop certificate.\n'

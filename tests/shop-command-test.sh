@@ -3134,6 +3134,18 @@ test_network_certificate_required_for_start() {
     sed -i 's/^CERTIFICATE_UNTIL=.*/CERTIFICATE_UNTIL=2020-01-01/' "$data_dir/https/certificate.conf"
     if run_shop check; then printf 'Expected check to report an ended HTTPS certificate.\n' >&2; exit 1; fi
     assert_contains "$output_file" 'the HTTPS certificate ended on 2020-01-01'
+    # Start and update refuse an ended certificate before changing anything (#342).
+    for command in start update; do
+        : > "$event_file"
+        : > "$docker_log"
+        if run_shop "$command"; then printf 'Expected %s to refuse an ended HTTPS certificate.\n' "$command" >&2; exit 1; fi
+        assert_contains "$output_file" 'The HTTPS certificate ended on 2020-01-01'
+        assert_contains "$output_file" "move $data_dir/https aside, run ./shop certificate"
+        assert_contains "$output_file" "OSPOS_NETWORK_IP=''"
+        [[ ! -s $event_file && ! -s $docker_log && ! -e $data_dir/.shop-command.lock ]]
+    done
+    if ! run_shop status; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'warning: the HTTPS certificate ended on 2020-01-01'
     : > "$event_file"
     : > "$docker_log"
     set_network_ip 192.168.50.11

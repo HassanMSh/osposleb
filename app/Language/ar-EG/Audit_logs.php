@@ -41,7 +41,7 @@ return [
     'field_sale_type'        => 'النوع',
     'field_document'         => 'المستند',
     'field_sale_employee_id' => 'البائع',
-    'field_amount'           => 'المبلغ قبل الضريبة',
+    'field_amount'           => 'الأسطر المحذوفة (السعر × الكمية − حسم السطر)',
     'field_cart_total'       => 'المجموع المطلوب في تلك اللحظة',
     'field_cart_lines'       => 'عدد الأسطر في السلة',
     'field_mode'             => 'وضع الصندوق',
@@ -54,5 +54,5 @@ return [
     'sale_type_3'            => 'عرض سعر',
     'sale_type_4'            => 'مرتجع',
     'voids_today'            => 'الإلغاءات اليوم',
-    'voids_line'             => '{0} إلغاء، {1} قبل الضريبة',
+    'voids_line'             => '{0} إلغاء، {1} من الأسطر المحذوفة',
 ];

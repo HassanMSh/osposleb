@@ -752,12 +752,13 @@ class Sale extends Model
         }
 
         $snapshot = [
-            'sale_time'      => $sale['sale_time'],
-            'sale_status'    => (int) $sale['sale_status'],
-            'sale_type'      => (int) $sale['sale_type'],
-            'employee_id'    => $sale['employee_id'] === null ? null : (int) $sale['employee_id'],
-            'customer_id'    => $sale['customer_id'] === null ? null : (int) $sale['customer_id'],
-            'comment'        => (string) $sale['comment'],
+            'sale_time'   => $sale['sale_time'],
+            'sale_status' => (int) $sale['sale_status'],
+            'sale_type'   => (int) $sale['sale_type'],
+            'employee_id' => $sale['employee_id'] === null ? null : (int) $sale['employee_id'],
+            'customer_id' => $sale['customer_id'] === null ? null : (int) $sale['customer_id'],
+            // Comments are saved HTML-encoded; the log keeps them as typed, like item names.
+            'comment'        => html_entity_decode((string) $sale['comment'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'invoice_number' => $sale['invoice_number'],
         ];
 

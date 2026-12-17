@@ -26,13 +26,16 @@ class Audit_log_format
     {
         if ($old_values !== null && $new_values !== null) {
             $lines = [];
+            // The arrow points from the old value to the new one, which reads the other way in Arabic.
+            helper('locale');
+            $arrow = is_right_to_left() ? ' ← ' : ' → ';
 
             // What changed: the fields saved after the change, compared with before.
             foreach (array_keys($new_values) as $key) {
                 $old = $old_values[$key] ?? null;
                 $new = $new_values[$key];
                 if ($old !== $new) {
-                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $old, $names) . ' → ' . self::value((string) $key, $new, $names);
+                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $old, $names) . $arrow . self::value((string) $key, $new, $names);
                 }
             }
 

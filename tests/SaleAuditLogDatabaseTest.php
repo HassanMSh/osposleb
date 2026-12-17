@@ -6,11 +6,20 @@ use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Audit_log_search;
+use App\Models\Employee;
+use App\Models\Item;
 use App\Models\Sale;
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
 use Config\Database;
+use Config\OSPOS;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
+use ReflectionProperty;
 use RuntimeException;
 use Throwable;
 
@@ -25,6 +34,8 @@ require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.
  */
 final class SaleAuditLogDatabaseTest extends CIUnitTestCase
 {
+    private const RELOAD = 'till page reloaded';
+
     private ?BaseConnection $database = null;
     private int $employee_id          = 0;
     private int $item_id              = 0;
@@ -33,6 +44,7 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
     private string $audit_table       = '';
     private string $audit_backup      = '';
     private bool $audit_renamed       = false;
+    private int $saved_bcscale        = 0;
 
     /**
      * Connects to the test database, applies the audit migrations and creates one stocked item.
@@ -53,6 +65,9 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
         (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
         helper(['locale', 'sale']);
+        // The app sets this when it starts (Load_config); line totals depend on it.
+        $this->saved_bcscale = bcscale();
+        bcscale(8);
 
         $administrator = $this->database->table('employees')
             ->select('employees.person_id')
@@ -109,8 +124,10 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
             $this->database->table('item_quantities')->where('item_id', $this->item_id)->delete();
             $this->database->table('items')->where('item_id', $this->item_id)->delete();
             session()->remove('person_id');
+            session()->remove(['sales_cart', 'sale_id', 'sales_restaurant_target_line']);
         }
 
+        bcscale($this->saved_bcscale);
         $this->database = null;
         parent::tearDown();
     }
@@ -234,7 +251,7 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * A till void keeps the removed lines with their totals, the removed amount and the total to pay, in both till versions.
+     * A till void keeps the removed lines with their totals, the removed amount and the total to pay.
      */
     public function testVoidKeepsRemovedLinesAndAmounts(): void
     {
@@ -262,6 +279,112 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         $summary = (new Audit_log_search($this->database))->void_summary(date('Y-m-d 00:00:00'), date('Y-m-d 23:59:59', strtotime('+1 day')));
         $mine    = array_values(array_filter($summary, fn (array $row): bool => $row['employee_id'] === $this->employee_id));
         $this->assertSame(2, $mine[0]['count'] - $this->voidsBefore());
+    }
+
+    /**
+     * Deleting a line on the till logs it; on the restaurant till a main line is logged with the add-ons deleted with it.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testDeleteLineLogsEveryRemovedLine(string $layout): void
+    {
+        [$controller, $sale_lib] = $this->makeTillController($layout, [
+            1 => $this->cartLine(1, 'Burger', '1', '5.00', 'Food'),
+            2 => $this->cartLine(2, 'Cheese', '1', '1.50', 'Add-ons'),
+            3 => $this->cartLine(3, 'Cola', '1', '1.00', 'Drinks'),
+        ]);
+
+        $this->runUntilReload(static fn () => $controller->getDeleteItem(1));
+
+        $lines = $this->newLines();
+        $this->assertSame(['void_line'], array_column($lines, 'action'));
+        $logged = json_decode($lines[0]['old_values'], true);
+        $this->assertSame($layout === 'restaurant' ? ['Burger', 'Cheese'] : ['Burger'], array_column($logged['lines'], 'name'));
+        $this->assertSame($layout === 'restaurant' ? '6.50' : '5.00', $logged['amount']);
+        $this->assertSame($layout === 'restaurant' ? ['Cola'] : ['Cheese', 'Cola'], array_values(array_column($sale_lib->get_cart(), 'name')));
+    }
+
+    /**
+     * Lowering a line's quantity logs the pieces taken off; turning it negative (a return) logs nothing.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testLoweredQuantityLogsTheRemovedPieces(string $layout): void
+    {
+        [$controller] = $this->makeTillController($layout, [1 => $this->cartLine(1, 'Whisky', '3', '50.00', 'Drinks')], [
+            'location' => '1', 'price' => '50.00', 'quantity' => '1', 'discount' => '0', 'discount_type' => (string) PERCENT, 'description' => '', 'serialnumber' => '',
+        ]);
+
+        $this->runUntilReload(static fn () => $controller->postEditItem('1'));
+
+        $lines = $this->newLines();
+        $this->assertSame(['void_qty'], array_column($lines, 'action'));
+        $this->assertSame('100.00', json_decode($lines[0]['old_values'], true)['amount']);
+    }
+
+    /**
+     * Cancelling a new cart logs its sale lines but not its return lines, so returns do not cancel voids out.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testCancelledCartLeavesReturnLinesOut(string $layout): void
+    {
+        [$controller, $sale_lib] = $this->makeTillController($layout, [
+            1 => $this->cartLine(1, 'Whisky', '1', '50.00', 'Drinks'),
+            2 => $this->cartLine(2, 'Cola', '-1', '1.00', 'Drinks'),
+        ]);
+
+        $this->runUntilReload(static fn () => $controller->postCancel());
+
+        $lines = $this->newLines();
+        $this->assertSame(['void'], array_column($lines, 'action'));
+        $this->assertSame(['Whisky'], array_column(json_decode($lines[0]['old_values'], true)['lines'], 'name'));
+        $this->assertSame([], $sale_lib->get_cart());
+
+        [$controller] = $this->makeTillController($layout, [1 => $this->cartLine(1, 'Cola', '-1', '1.00', 'Drinks')]);
+        $this->runUntilReload(static fn () => $controller->postCancel());
+        $this->assertCount(1, $this->newLines());
+    }
+
+    /**
+     * Resuming a held sale over a new cart logs that cart as a void; over a resumed held sale it does not.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testResumingAHeldSaleLogsTheDroppedCart(string $layout): void
+    {
+        [$controller, $sale_lib] = $this->makeTillController($layout, [1 => $this->cartLine(1, 'Whisky', '1', '50.00', 'Drinks')], ['suspended_sale_id' => '999999']);
+
+        $this->runUntilReload(static fn () => $controller->postUnsuspend());
+
+        $this->assertSame(['void'], array_column($this->newLines(), 'action'));
+        $this->assertSame([], $sale_lib->get_cart());
+
+        [$controller, $sale_lib] = $this->makeTillController($layout, [1 => $this->cartLine(1, 'Whisky', '1', '50.00', 'Drinks')], ['suspended_sale_id' => '999999']);
+        session()->set('sale_id', 999998);
+        $this->runUntilReload(static fn () => $controller->postUnsuspend());
+        $this->assertCount(1, $this->newLines());
+    }
+
+    /**
+     * When the void cannot be logged, the till keeps the cart.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testCartIsKeptWhenTheVoidCannotBeLogged(string $layout): void
+    {
+        [$controller, $sale_lib] = $this->makeTillController($layout, [1 => $this->cartLine(1, 'Whisky', '1', '50.00', 'Drinks')]);
+        $this->hideAuditTable();
+
+        $this->runUntilReload(static fn () => $controller->postCancel());
+        $this->runUntilReload(static fn () => $controller->getDeleteItem(1));
+
+        $this->assertSame([1], array_keys($sale_lib->get_cart()));
+    }
+
+    /**
+     * Both till versions.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function tillLayouts(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
     }
 
     /**
@@ -382,6 +505,74 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         $this->setPrivateProperty($controller, 'tax_lib', $tax_lib);
 
         return $controller;
+    }
+
+    /**
+     * Builds a Sales controller on a real till cart in the given layout. The page reload stops the action.
+     *
+     * @return array{SalesController, Sale_lib}
+     */
+    private function makeTillController(string $layout, array $cart, array $post = []): array
+    {
+        $config                        = config(OSPOS::class)->settings;
+        $config['till_layout']         = $layout;
+        $config['till_addon_category'] = 'Add-ons';
+
+        $sale_lib = $this->getMockBuilder(Sale_lib::class)->onlyMethods(['reset_cash_rounding', 'out_of_stock'])->getMock();
+        $sale_lib->method('reset_cash_rounding')->willThrowException(new RuntimeException(self::RELOAD));
+        $sale_lib->method('out_of_stock')->willReturn('');
+        (new ReflectionProperty(Sale_lib::class, 'config'))->setValue($sale_lib, $config);
+        $sale_lib->clear_all();
+        $sale_lib->set_cart($cart);
+
+        $tax_lib = $this->getMockBuilder(Tax_lib::class)->disableOriginalConstructor()->onlyMethods(['get_taxes'])->getMock();
+        $tax_lib->method('get_taxes')->willReturn([[], []]);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['username' => 'admin', 'person_id' => $this->employee_id]);
+        $sale = $this->createMock(Sale::class);
+        $sale->method('check_held_sale')->willReturn(1);
+
+        $request = new IncomingRequest(new App(), new URI('/sales'), null, new UserAgent());
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+
+        $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
+
+        foreach (['session' => session(), 'request' => $request, 'sale_lib' => $sale_lib, 'tax_lib' => $tax_lib, 'config' => $config, 'employee' => $employee, 'sale' => $sale, 'item' => $this->createMock(Item::class)] as $property => $value) {
+            $this->setPrivateProperty($controller, $property, $value);
+        }
+
+        return [$controller, $sale_lib];
+    }
+
+    /**
+     * Returns one cart line of the test item.
+     */
+    private function cartLine(int $line, string $name, string $quantity, string $price, string $category): array
+    {
+        return [
+            'item_id'               => $this->item_id, 'item_location' => 1, 'stock_name' => '', 'line' => $line, 'name' => $name, 'category' => $category,
+            'item_number'           => '', 'attribute_values' => '', 'attribute_dtvalues' => '', 'description' => '', 'serialnumber' => '',
+            'allow_alt_description' => 0, 'is_serialized' => 0, 'quantity' => $quantity, 'discount' => '0', 'discount_type' => PERCENT,
+            'in_stock'              => '10', 'price' => $price, 'cost_price' => '0', 'total' => bcmul($quantity, $price, 2), 'discounted_total' => bcmul($quantity, $price, 2),
+            'print_option'          => 0, 'stock_type' => HAS_STOCK, 'item_type' => ITEM, 'hsn_code' => '', 'tax_category_id' => null,
+        ];
+    }
+
+    /**
+     * Runs a till action until it reloads the till page.
+     */
+    private function runUntilReload(callable $action): void
+    {
+        try {
+            $action();
+        } catch (RuntimeException $exception) {
+            $this->assertSame(self::RELOAD, $exception->getMessage(), $exception->getTraceAsString());
+
+            return;
+        }
+        $this->fail('The till action did not reload the till page.');
     }
 
     /**

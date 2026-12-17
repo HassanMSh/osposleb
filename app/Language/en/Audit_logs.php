@@ -41,7 +41,7 @@ return [
     'field_sale_type'        => 'Type',
     'field_document'         => 'Document',
     'field_sale_employee_id' => 'Sold by',
-    'field_amount'           => 'Amount before VAT',
+    'field_amount'           => 'Removed lines (price × qty − line discount)',
     'field_cart_total'       => 'Total to pay at that moment',
     'field_cart_lines'       => 'Lines in the cart',
     'field_mode'             => 'Till mode',
@@ -54,5 +54,5 @@ return [
     'sale_type_3'            => 'Quote',
     'sale_type_4'            => 'Return',
     'voids_today'            => 'Voids today',
-    'voids_line'             => '{0} voids, {1} before VAT',
+    'voids_line'             => '{0} voids, {1} of lines removed',
 ];

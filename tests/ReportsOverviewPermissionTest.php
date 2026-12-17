@@ -131,6 +131,9 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
                     'accounts'   => [
                         ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => 4.0, 'cash_in' => 6.0, 'receivings' => 1.0, 'expenses' => 1.0],
                     ],
+                    'voids' => [
+                        ['employee_id' => 42, 'name' => 'Cashier One', 'count' => 2, 'amount' => '55.50000000'],
+                    ],
                 ],
             ]);
         $controller = $this->makeController(['reports_sales' => true, 'reports_receivings' => true], $overview);
@@ -148,6 +151,9 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
             'expenses'   => '$1.00',
             'accounts'   => [
                 ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => '$4.00', 'cash_in' => '$6.00', 'receivings' => '$1.00', 'expenses' => '$1.00'],
+            ],
+            'voids' => [
+                ['name' => 'Cashier One', 'count' => 2, 'amount' => '$55.50', 'text' => lang('Audit_logs.voids_line', [2, '$55.50'])],
             ],
         ], $data['drawer_cash']);
     }

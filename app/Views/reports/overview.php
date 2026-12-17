@@ -283,6 +283,10 @@
                 <strong><?= esc(lang('Reports.overview_cash_per_account')) ?></strong>
                 <div id="reports-overview-cash-accounts"></div>
             </div>
+            <div class="reports-overview-accounts reports-overview-voids" id="reports-overview-voids" hidden>
+                <strong><?= esc(lang('Audit_logs.voids_today')) ?></strong>
+                <div id="reports-overview-void-accounts"></div>
+            </div>
         <?php } ?>
     </div>
 
@@ -416,6 +420,15 @@
                             accountList.append(row);
                         });
                         $('#reports-overview-accounts').prop('hidden', accountList.children().length === 0);
+
+                        var voidList = $('#reports-overview-void-accounts').empty();
+                        $.each(data.drawer_cash.voids || [], function(index, voids) {
+                            var row = $('<div>').addClass('reports-overview-account');
+                            row.append($('<span>').addClass('reports-overview-account-name').append($('<bdi>').attr('dir', 'auto').text(voids.name)));
+                            row.append($('<bdi>').attr('dir', 'auto').addClass('reports-overview-account-amount').text(voids.text));
+                            voidList.append(row);
+                        });
+                        $('#reports-overview-voids').prop('hidden', voidList.children().length === 0);
                     }
                 });
         }

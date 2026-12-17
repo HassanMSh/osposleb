@@ -96,8 +96,9 @@ final class InvoiceNumberEditTest extends CIUnitTestCase
         $saved = [];
         $sale  = $this->createMock(Sale::class);
         $sale->method('get_sale_payments')->willReturn($payments);
+        // The edit is saved through update_with_audit since #389, which writes the audit line in the same transaction.
         $sale->expects($this->once())
-            ->method('update')
+            ->method('update_with_audit')
             ->willReturnCallback(static function ($sale_id, $sale_data) use (&$saved): bool {
                 $saved = $sale_data;
 

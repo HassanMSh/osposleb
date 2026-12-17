@@ -697,6 +697,120 @@ class Sale extends Model
     }
 
     /**
+     * Changes a completed sale from the edit form and writes the audit line in the same transaction (#389).
+     * The stock lines of the sale move to the new date too. Writes no audit line when nothing changed.
+     *
+     * @param array<string, mixed> $sale_data Sale fields and payments, as update() takes them.
+     */
+    public function update_with_audit(int $sale_id, array $sale_data, int $editor_id): bool
+    {
+        $this->db->transStart();
+
+        try {
+            $old_values = $this->audit_snapshot($sale_id, false);
+            if ($old_values === null) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            model(Inventory::class)->update('POS ' . $sale_id, ['trans_date' => $sale_data['sale_time']]);
+            $updated    = $this->update($sale_id, $sale_data);
+            $new_values = $this->audit_snapshot($sale_id, false);
+
+            if (! $updated || $new_values === null || ($old_values !== $new_values && ! $this->write_sale_audit('edit', $sale_id, $editor_id, $old_values, $new_values))) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            $this->db->transComplete();
+
+            return $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale edit failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
+        }
+    }
+
+    /**
+     * Reads what an audit line keeps about a saved sale: its header, its payments and, unless left out, its lines.
+     *
+     * @return array<string, mixed>|null Null when the sale does not exist.
+     */
+    public function audit_snapshot(int $sale_id, bool $with_items = true): ?array
+    {
+        $sale = $this->db->table('sales')
+            ->select('sale_time, sale_status, sale_type, employee_id, customer_id, comment, invoice_number')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRowArray();
+        if ($sale === null) {
+            return null;
+        }
+
+        $snapshot = [
+            'sale_time'   => $sale['sale_time'],
+            'sale_status' => (int) $sale['sale_status'],
+            'sale_type'   => (int) $sale['sale_type'],
+            'employee_id' => $sale['employee_id'] === null ? null : (int) $sale['employee_id'],
+            'customer_id' => $sale['customer_id'] === null ? null : (int) $sale['customer_id'],
+            // Comments are saved HTML-encoded; the log keeps them as typed, like item names.
+            'comment'        => html_entity_decode((string) $sale['comment'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'invoice_number' => $sale['invoice_number'],
+        ];
+
+        if ($with_items) {
+            $snapshot['items'] = array_map(static fn (array $row): array => [
+                'line'          => (int) $row['line'],
+                'item_id'       => (int) $row['item_id'],
+                'name'          => html_entity_decode((string) $row['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'quantity'      => $row['quantity_purchased'],
+                'price'         => $row['item_unit_price'],
+                'discount'      => $row['discount'],
+                'discount_type' => (int) $row['discount_type'],
+            ], $this->db->table('sales_items AS sales_items')
+                ->select('sales_items.line, sales_items.item_id, items.name, sales_items.quantity_purchased, sales_items.item_unit_price, sales_items.discount, sales_items.discount_type')
+                ->join('items AS items', 'items.item_id = sales_items.item_id', 'left')
+                ->where('sales_items.sale_id', $sale_id)
+                ->orderBy('sales_items.line', 'asc')
+                ->get()
+                ->getResultArray());
+        }
+
+        $snapshot['payments'] = array_map(static fn (array $row): array => [
+            'payment_id'     => (int) $row['payment_id'],
+            'payment_type'   => $row['payment_type'],
+            'payment_amount' => $row['payment_amount'],
+            'cash_refund'    => $row['cash_refund'],
+        ], $this->db->table('sales_payments')
+            ->select('payment_id, payment_type, payment_amount, cash_refund')
+            ->where('sale_id', $sale_id)
+            ->orderBy('payment_id', 'asc')
+            ->get()
+            ->getResultArray());
+
+        return $snapshot;
+    }
+
+    /**
+     * Writes one sale audit line inside the open transaction.
+     */
+    private function write_sale_audit(string $action, int $sale_id, int $employee_id, ?array $old_values, ?array $new_values): bool
+    {
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => $employee_id,
+            'action'      => $action,
+            'record_type' => 'sale',
+            'record_id'   => $sale_id,
+            'old_values'  => $old_values,
+            'new_values'  => $new_values,
+        ]);
+    }
+
+    /**
      * Save the sale information after the sales is complete but before the final document is printed
      * The sales_taxes variable needs to be initialized to an empty array before calling
      *
@@ -1193,13 +1307,27 @@ class Sale extends Model
     /**
      * Restores list of sales
      */
-    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $employee_id and $update_inventory are never used in the function.
+    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $update_inventory is never used in the function.
     {
+        // Each restore is logged in the same transaction; nothing is restored if a line cannot be written (#389).
+        $this->db->transStart();
+
         foreach ($sale_ids as $sale_id) {
+            $snapshot = $this->audit_snapshot((int) $sale_id, false);
+            if ($snapshot === null || $snapshot['sale_status'] !== CANCELED) {
+                continue;
+            }
             $this->update_sale_status($sale_id, SUSPENDED);
+            if (! $this->write_sale_audit('restore', (int) $sale_id, $employee_id, ['sale_status' => CANCELED], ['sale_status' => SUSPENDED])) {
+                $this->db->transRollback();
+
+                return false;
+            }
         }
 
-        return true;
+        $this->db->transComplete();
+
+        return $this->db->transStatus();
     }
 
     /**
@@ -1230,6 +1358,13 @@ class Sale extends Model
             }
 
             $sale_status = (int) $sale->getRow()->sale_status;
+
+            // A sale already cancelled has nothing left to delete, so no audit line is written for it (#389).
+            if ($sale_status === CANCELED) {
+                $this->db->transComplete();
+
+                return true;
+            }
 
             $linked_return = $this->db->table('sales_items AS sales_items')
                 ->select('sales_items.sale_id')
@@ -1297,7 +1432,16 @@ class Sale extends Model
                 }
             }
 
+            // The audit line keeps what was deleted, who deleted it and from which PC (#389).
+            $snapshot = $this->audit_snapshot((int) $sale_id);
             $this->update_sale_status($sale_id, CANCELED);
+
+            $auditor = (int) ($employee_id ?? session('person_id'));
+            if ($snapshot === null || ! $this->write_sale_audit('delete', (int) $sale_id, $auditor, $snapshot, ['sale_status' => CANCELED])) {
+                $this->db->transRollback();
+
+                return false;
+            }
 
             // Execute transaction
             $this->db->transComplete();
@@ -1815,10 +1959,9 @@ class Sale extends Model
     }
 
     /**
-     * Removes a selected sale from the sales table.
-     * This function should only be called for suspended sales that are being restored to the current cart
+     * Cancels a held sale. With an employee, an audit line keeps the cancelled sale, in the same transaction (#389).
      */
-    public function delete_suspended_sale(int $sale_id, ?string $held_version = null, ?int $dinner_table_id = null): int
+    public function delete_suspended_sale(int $sale_id, ?string $held_version = null, ?int $dinner_table_id = null, ?int $employee_id = null): int
     {
         try {
             $item_quantity = model(Item_quantity::class);
@@ -1843,7 +1986,15 @@ class Sale extends Model
                 }
             }
 
+            $snapshot = $employee_id === null ? null : $this->audit_snapshot($sale_id);
             $this->update_sale_status($sale_id, CANCELED);
+
+            if ($employee_id !== null && ($snapshot === null || ! $this->write_sale_audit('cancel_held', $sale_id, $employee_id, $snapshot, ['sale_status' => CANCELED]))) {
+                $this->db->transRollback();
+
+                return -1;
+            }
+
             $this->db->transComplete();
 
             return $this->db->transStatus() ? 0 : -1;

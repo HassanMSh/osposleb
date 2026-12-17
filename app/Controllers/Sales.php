@@ -17,7 +17,6 @@ use App\Models\Customer_rewards;
 use App\Models\Dinner_table;
 use App\Models\Employee;
 use App\Models\Giftcard;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Item_offer;
@@ -32,6 +31,7 @@ use Config\OSPOS;
 use Config\Services;
 use ReflectionException;
 use stdClass;
+use Throwable;
 
 class Sales extends Secure_Controller
 {
@@ -1427,6 +1427,19 @@ class Sales extends Secure_Controller
                 }
             }
 
+            // Taking pieces off a sale line is logged as a void of those pieces (#391).
+            // A line turned negative becomes a return, which the saved sale records, so it is not logged here.
+            $old_quantity = (string) ($line_item['quantity'] ?? '0');
+            if (! $linked_return && bccomp($old_quantity, '0', 8) > 0 && bccomp((string) $result_quantity, '0', 8) >= 0 && bccomp((string) $result_quantity, $old_quantity, 8) < 0) {
+                $removed             = $line_item;
+                $removed['quantity'] = bcsub($old_quantity, (string) $result_quantity, 8);
+                if (! $this->recordVoid('void_qty', [$line => $removed], $cart)) {
+                    $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+                    return;
+                }
+            }
+
             $this->sale_lib->edit_item($line, $description, $serialnumber, $quantity, $discount, $discount_type, $price, $discounted_total);
 
             $this->sale_lib->empty_payments();
@@ -1447,6 +1460,26 @@ class Sales extends Secure_Controller
      */
     public function getDeleteItem(int $item_id): void
     {
+        // Here $item_id is the cart line. A removed line is logged as a void (#391).
+        // On the restaurant till a main line goes together with its add-ons, so all of them are logged.
+        $cart    = $this->sale_lib->get_cart();
+        $removed = [];
+        if (isset($cart[$item_id])) {
+            $removed = [$item_id => $cart[$item_id]];
+            if (Till_layout::get_layout($this->config) === 'restaurant') {
+                $removed = [];
+
+                foreach (Sale_lib::delete_restaurant_line_group($cart, $item_id, $this->sale_lib->get_restaurant_target_line(), $this->config)['deleted_lines'] as $deleted) {
+                    $removed[(int) $deleted['line']] = $deleted;
+                }
+            }
+        }
+        if ($removed !== [] && ! $this->recordVoid('void_line', $removed, $cart)) {
+            $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+            return;
+        }
+
         $this->sale_lib->delete_item($item_id);
 
         $this->sale_lib->empty_payments();
@@ -2377,7 +2410,6 @@ class Sales extends Secure_Controller
 
         $newdate        = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $employee_id    = $this->employee->get_logged_in_employee_info()->person_id;
-        $inventory      = model(Inventory::class);
         $date_formatter = date_create_from_format($this->config['dateformat'] . ' ' . $this->config['timeformat'], $newdate);
         $sale_time      = $date_formatter->format('Y-m-d H:i:s');
 
@@ -2465,8 +2497,8 @@ class Sales extends Secure_Controller
             ];
         }
 
-        $inventory->update('POS ' . $sale_id, ['trans_date' => $sale_time]);    // TODO: Reflection Exception
-        if ($this->sale->update($sale_id, $sale_data)) {
+        // The stock lines move to the new date and the audit line is written in the same transaction (#389).
+        if ($this->sale->update_with_audit($sale_id, $sale_data, (int) $employee_id)) {
             echo json_encode(['success' => true, 'message' => lang('Sales.successfully_updated'), 'id' => $sale_id]);
         } else {
             echo json_encode(['success' => false, 'message' => lang('Sales.unsuccessfully_updated'), 'id' => $sale_id]);
@@ -2597,6 +2629,68 @@ class Sales extends Secure_Controller
     private function hasSalesPermission(string $permission_id): bool
     {
         return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Writes the audit line for lines taken off the till before the sale was saved (#391).
+     * Keeps each removed line with its total before VAT, the sum of those (amount), the total to pay shown at that moment
+     * (cart_total, VAT included) and the cart's size.
+     *
+     * @param string                   $action  void (whole cart cancelled), void_line (line deleted) or void_qty (quantity lowered).
+     * @param array<int|string, array> $removed The removed cart lines, with the removed quantity.
+     * @param array<int|string, array> $cart    The cart before the change.
+     */
+    protected function recordVoid(string $action, array $removed, array $cart): bool
+    {
+        $lines  = [];
+        $amount = '0';
+
+        foreach ($removed as $line => $item) {
+            // Return lines take money back, not in, so they are not voids and would cancel real voids out.
+            if (bccomp((string) ($item['quantity'] ?? '0'), '0', 8) <= 0) {
+                continue;
+            }
+            $item += ['price' => '0', 'discount' => '0', 'discount_type' => PERCENT];
+            $total   = $this->sale_lib->get_cart_item_total($item, true);
+            $amount  = bcadd($amount, $total, 8);
+            $lines[] = [
+                'line'          => (int) $line,
+                'item_id'       => (int) ($item['item_id'] ?? 0),
+                'name'          => html_entity_decode((string) ($item['name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'quantity'      => (string) ($item['quantity'] ?? '0'),
+                'price'         => (string) ($item['price'] ?? '0'),
+                'discount'      => (string) ($item['discount'] ?? '0'),
+                'discount_type' => (int) ($item['discount_type'] ?? 0),
+                'total'         => $total,
+            ];
+        }
+
+        if ($lines === []) {
+            return true;
+        }
+
+        // The total to pay shown on the till at that moment, VAT included. The void is still logged if it cannot be worked out.
+        try {
+            $cart_copy  = $cart;
+            $cart_total = (string) $this->sale_lib->get_totals($this->tax_lib->get_taxes($cart_copy)[0])['total'];
+        } catch (Throwable $exception) {
+            log_message('error', 'The cart total of a void could not be worked out: ' . $exception->getMessage());
+            $cart_total = null;
+        }
+
+        return (new Audit_log(db_connect()))->insert([
+            'employee_id' => (int) $this->session->get('person_id'),
+            'action'      => $action,
+            'record_type' => 'cart',
+            'record_id'   => 0,
+            'old_values'  => [
+                'lines'      => $lines,
+                'amount'     => bcadd($amount, '0', totals_decimals()),
+                'cart_total' => $cart_total,
+                'cart_lines' => count($cart),
+                'mode'       => $this->sale_lib->get_mode(),
+            ],
+        ]);
     }
 
     /**
@@ -2908,6 +3002,7 @@ class Sales extends Secure_Controller
                 $sale_id,
                 $this->sale_lib->get_held_version(),
                 $this->sale_lib->get_dinner_table(),
+                (int) $this->session->get('person_id'),
             );
 
             if ($result == -1) {
@@ -2919,6 +3014,14 @@ class Sales extends Secure_Controller
                 $data['error'] = $this->heldSaleMessage($result, true);
             }
         } else {
+            // A cart that was never saved leaves no other trace, so the cancel is logged as a void (#391).
+            $cart = $this->sale_lib->get_cart();
+            if ($cart !== [] && ! $this->recordVoid('void', $cart, $cart)) {
+                $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+                return;
+            }
+
             $this->sale_lib->remove_temp_items();
         }
 
@@ -2934,13 +3037,17 @@ class Sales extends Secure_Controller
     public function getDiscardSuspendedSale(): void
     {
         $suspended_id = $this->sale_lib->get_suspended_id();
-        $result       = $this->sale->delete_suspended_sale($suspended_id, $this->sale_lib->get_suspended_version());
+        $result       = $this->sale->delete_suspended_sale($suspended_id, $this->sale_lib->get_suspended_version(), null, (int) $this->session->get('person_id'));
+        // A failed discard (including an audit line that could not be written, #389) keeps the cart and the saved sale.
+        if ($result == -1) {
+            $this->_reload(['error' => lang('Sales.transaction_failed')]);
+
+            return;
+        }
         $this->sale_lib->clear_all();
         $data = [];
         if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
             $data['error'] = $this->heldSaleMessage($result, true);
-        } elseif ($result == -1) {
-            $data['error'] = lang('Sales.transaction_failed');
         }
         $this->_reload($data);    // TODO: Hungarian notation
     }
@@ -3042,6 +3149,16 @@ class Sales extends Secure_Controller
     public function postUnsuspend(): void
     {
         $sale_id = $this->request->getPost('suspended_sale_id', FILTER_SANITIZE_NUMBER_INT);
+
+        // Resuming a held sale replaces the cart on the till. A new cart that is dropped this way is logged as a void (#391);
+        // a resumed held sale stays saved, so dropping its copy is not.
+        $cart    = $this->sale_lib->get_cart();
+        $open_id = $this->session->get('sale_id');
+        if ($cart !== [] && ($open_id == '' || $open_id == NEW_ENTRY) && ! $this->recordVoid('void', $cart, $cart)) {
+            $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+            return;
+        }
         $this->sale_lib->clear_all();
 
         if ($sale_id > 0) {

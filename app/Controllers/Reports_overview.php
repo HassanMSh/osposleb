@@ -59,6 +59,12 @@ class Reports_overview extends Secure_Controller
                 'receivings' => to_currency($drawer['receivings']['total']),
                 'expenses'   => to_currency($drawer['expenses']['total']),
                 'accounts'   => $this->formatDrawerAccounts($drawer['accounts'] ?? [], (float) $drawer['total']),
+                'voids'      => array_map(static fn (array $void): array => [
+                    'name'   => $void['name'],
+                    'count'  => $void['count'],
+                    'amount' => to_currency($void['amount']),
+                    'text'   => lang('Audit_logs.voids_line', [$void['count'], to_currency($void['amount'])]),
+                ], $drawer['voids'] ?? []),
             ];
         }
 

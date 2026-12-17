@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\HTTP\IncomingRequest;
 use JsonException;
 
@@ -64,6 +65,11 @@ class Audit_log
             ]);
         } catch (JsonException $exception) {
             log_message('error', 'The audit line could not be encoded: ' . $exception->getMessage());
+
+            return false;
+        } catch (DatabaseException $exception) {
+            // With database debugging on (outside production) a failed insert throws; the caller must still get false.
+            log_message('error', 'The audit line could not be written: ' . $exception->getMessage());
 
             return false;
         }

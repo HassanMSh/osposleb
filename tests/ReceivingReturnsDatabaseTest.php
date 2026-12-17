@@ -28,6 +28,7 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
+require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
 
 /**
  * Checks receiving returns through the controller and database.
@@ -65,6 +66,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         if (! $this->database->tableExists('audit_log')) {
             (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
         }
+        (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
 
         helper(['currency', 'locale']);
         $this->saved_settings                                               = config(OSPOS::class)->settings;

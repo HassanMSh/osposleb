@@ -92,6 +92,7 @@ if (Kitchen_ticket::is_eligible($config, $sale_status ?? null, $sale_type ?? nul
         'sale_type'        => $sale_type,
         'ticket_lines'     => model(Sale::class)->get_kitchen_ticket_lines((int) $sale_id_num),
         'transaction_time' => $transaction_time,
+        'reprint_time'     => $reprint_time ?? null,
     ]);
 }
 ?>

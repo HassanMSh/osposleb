@@ -206,6 +206,7 @@ return [
     'register_reloaded_scan_again'     => 'The register was reloaded. Scan the item again if it is missing.',
     'reprinted_at'                     => 'Printed again',
     'reprint_not_recorded'             => 'The reprint could not be recorded in the audit log, so the copy was not opened. Try again.',
+    'void_not_recorded'                => 'The change could not be recorded in the audit log, so it was not made. Try again.',
     'return_items'                     => 'Return items',
     'return_no_receipt'                => 'Return without a receipt',
     'give_discount'                    => 'Give discounts',

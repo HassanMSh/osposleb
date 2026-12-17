@@ -9,6 +9,7 @@ use CodeIgniter\Model;
 use Config\OSPOS;
 use DateTimeImmutable;
 use DateTimeZone;
+use Throwable;
 
 /**
  * Builds the Reports overview, receipt, and chart figures from existing reports.
@@ -68,10 +69,28 @@ class ReportsOverview extends Model
 
             if ($includeDrawer) {
                 $overview['drawer_cash'] = $this->getDrawerFigures($today, $now);
+                // Lines taken off the till today, per cashier (#391), shown next to the drawer cash.
+                $overview['drawer_cash']['voids'] = $this->getVoidFigures($today);
             }
 
             return $overview;
         });
+    }
+
+    /**
+     * Returns today's voids per cashier from the audit log. The drawer figures still show if the log cannot be read.
+     *
+     * @return list<array{employee_id:int, name:string, count:int, amount:string}>
+     */
+    private function getVoidFigures(DateTimeImmutable $today): array
+    {
+        try {
+            return (new Audit_log_search($this->db))->void_summary($today->format('Y-m-d H:i:s'), $today->modify('+1 day')->format('Y-m-d H:i:s'));
+        } catch (Throwable $exception) {
+            log_message('error', 'The voids could not be read from the audit log: ' . $exception->getMessage());
+
+            return [];
+        }
     }
 
     /**

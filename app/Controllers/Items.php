@@ -1010,7 +1010,8 @@ class Items extends Secure_Controller
                 $item_data['pic_filename'] = $upload_data['raw_name'] . '.' . $upload_data['file_ext'];
             }
 
-            $saved = $this->item->save_value($item_data, $item_id);
+            $audit_snapshot = $item_id === NEW_ENTRY ? null : $this->item->get_item_audit_snapshot((int) $item_id);
+            $saved          = $this->item->save_value($item_data, $item_id, true);
             if (! $saved) {
                 $db->transRollback();
                 $existing_item    = null;
@@ -1044,6 +1045,13 @@ class Items extends Secure_Controller
 
                     return;
                 }
+            }
+
+            if (! $this->item->audit_item_change($audit_snapshot, (int) $item_data['item_id'], $item_id === NEW_ENTRY ? 'create' : 'edit')) {
+                $db->transRollback();
+                echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $item_data['name'], 'id' => $item_id]);
+
+                return;
             }
 
             $success  = true;
@@ -1451,6 +1459,14 @@ class Items extends Secure_Controller
                 return;
             }
 
+            $current_quantity = $this->item_quantity->get_item_quantity_for_update((int) $item_id, (int) $location_id);
+            if ($current_quantity === false) {
+                $db->transRollback();
+                echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating'), 'id' => NEW_ENTRY]);
+
+                return;
+            }
+
             $inv_data = [
                 'trans_date'      => date('Y-m-d H:i:s'),
                 'trans_items'     => $item_id,
@@ -1462,6 +1478,25 @@ class Items extends Secure_Controller
 
             $success = $this->inventory->insert($inv_data, false) !== false
                 && $this->item_quantity->change_quantity((int) $item_id, $location_id, $change);
+
+            if ($success) {
+                $new_quantity = $this->item_quantity->get_item_quantity_for_update((int) $item_id, (int) $location_id);
+                $locations    = $this->stock_location->get_allowed_locations('items');
+                $success      = $new_quantity !== false && (new \App\Models\Audit_log($db))->insert([
+                    'employee_id' => $employee_id,
+                    'action'      => 'adjust',
+                    'record_type' => 'stock',
+                    'record_id'   => (int) $item_id,
+                    'old_values'  => ['quantity' => (string) $current_quantity->quantity],
+                    'new_values'  => [
+                        'item_name'       => html_entity_decode((string) $locked_items[(int) $item_id]->name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                        'location'        => (string) ($locations[(int) $location_id] ?? ''),
+                        'quantity_change' => (string) $change,
+                        'quantity'        => (string) $new_quantity->quantity,
+                        'comment'         => (string) ($this->request->getPost('trans_comment') ?? ''),
+                    ],
+                ]);
+            }
 
             if ($success && $db->transComplete() && $db->transStatus()) {
                 $message = lang('Items.successful_updating') . ' ' . $locked_items[(int) $item_id]->name;

@@ -32,6 +32,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 {
     private $database;
     private ?int $fixture_person_id = null;
+    private mixed $saved_person_id  = null;
 
     /**
      * Connects to the configured test database, or skips database tests when it is unavailable.
@@ -39,6 +40,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saved_person_id = session()->get('person_id');
 
         try {
             $this->database = Database::connect('tests');
@@ -64,6 +66,11 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 
         $this->database          = null;
         $this->fixture_person_id = null;
+        if ($this->saved_person_id === null) {
+            session()->remove('person_id');
+        } else {
+            session()->set('person_id', $this->saved_person_id);
+        }
         parent::tearDown();
     }
 
@@ -443,6 +450,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['person_id' => $admin_id, 'permission_id' => 'employees', 'menu_group' => 'office'],
             ['person_id' => $admin_id, 'permission_id' => 'taxes', 'menu_group' => 'office'],
         ]);
+        session()->set('person_id', $admin_id);
 
         try {
             $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $admin_id));
@@ -522,7 +530,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $this->database->transStart();
 
         try {
-            $admin_id            = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            session()->set('person_id', $admin_id);
             $admin_person_data   = $this->personData();
             $admin_employee_data = $this->employeeData('admin');
             $admin_grants        = [
@@ -570,6 +579,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $employee_data = $this->employeeData('admin');
         $grants_data   = [];
 
+        session()->set('person_id', (int) $admin_id);
+
         $this->assertFalse($employee->save_employee($person_data, $employee_data, $grants_data, (int) $admin_id));
         $this->assertSame('last_administrator', $employee->get_save_failure_reason());
         $this->assertSame(1, $this->database->table('grants')->where([
@@ -608,7 +619,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     public function testEmployeeControllerReturnsJsonForLastAdministratorRefusal(): void
     {
         $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
-        $request  = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
+        session()->set('person_id', $admin_id);
+        $request = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
         $request->setGlobal('post', [
             'first_name'   => 'Admin',
             'last_name'    => 'User',

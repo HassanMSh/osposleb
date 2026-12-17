@@ -140,11 +140,21 @@ final class ItemsInventoryLocationDatabaseTest extends CIUnitTestCase
             $employeeAdjustment = $this->saveInventory($item_id, $this->location_id, '2', $this->employee_id);
             $this->assertTrue($employeeAdjustment['success']);
             $this->assertSame(7.0, (float) $quantity_model->get_item_quantity($item_id, $this->location_id)->quantity);
+            $stock_line = $this->database->table('audit_log')->where(['record_type' => 'stock', 'record_id' => $item_id])->orderBy('audit_id', 'desc')->get()->getRowArray();
+            $this->assertNotNull($stock_line);
+            $this->assertSame('adjust', $stock_line['action']);
+            $this->assertSame((string) $this->employee_id, (string) $stock_line['employee_id']);
+            $this->assertSame('2', (string) json_decode((string) $stock_line['new_values'], true)['quantity_change']);
+            $this->assertSame('Location grant test', json_decode((string) $stock_line['new_values'], true)['comment']);
 
             session()->set('person_id', $this->admin_id);
             $adminAdjustment = $this->saveInventory($item_id, $this->location_id, '1', $this->admin_id);
             $this->assertTrue($adminAdjustment['success']);
             $this->assertSame(8.0, (float) $quantity_model->get_item_quantity($item_id, $this->location_id)->quantity);
+            $stock_line = $this->database->table('audit_log')->where(['record_type' => 'stock', 'record_id' => $item_id])->orderBy('audit_id', 'desc')->get()->getRowArray();
+            $this->assertNotNull($stock_line);
+            $this->assertSame((string) $this->admin_id, (string) $stock_line['employee_id']);
+            $this->assertSame('1', (string) json_decode((string) $stock_line['new_values'], true)['quantity_change']);
 
             $this->database->table('grants')->where('person_id', $this->employee_id)->where('permission_id', 'items_stock')->delete();
             $this->database->table('item_quantities')->where('item_id', $item_id)->update(['quantity' => 5]);

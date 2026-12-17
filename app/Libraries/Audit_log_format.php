@@ -34,7 +34,10 @@ class Audit_log_format
             foreach (array_keys($new_values) as $key) {
                 $old = $old_values[$key] ?? null;
                 $new = $new_values[$key];
-                if ($old !== $new) {
+                if (! array_key_exists($key, $old_values)) {
+                    // A detail kept only with the change (item, location, comment) has no before value to show.
+                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $new, $names);
+                } elseif ($old !== $new) {
                     $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $old, $names) . $arrow . self::value((string) $key, $new, $names);
                 }
             }

@@ -518,7 +518,7 @@ class Item extends Model
      *
      * A partial save cannot insert a new row without a non-empty name.
      */
-    public function save_value(array &$item_data, int $item_id = NEW_ENTRY): bool    // TODO: need to bring this in line with parent or change the name
+    public function save_value(array &$item_data, int $item_id = NEW_ENTRY, bool $defer_audit = false): bool    // TODO: need to bring this in line with parent or change the name
     {
         $builder           = $this->db->table('items');
         $config            = config(OSPOS::class)->settings;
@@ -587,6 +587,12 @@ class Item extends Model
                     $item_data['item_number'] = $item_number;
                 }
 
+                if (! $defer_audit && ! $this->write_item_audit(null, $this->get_item_audit_snapshot((int) $item_data['item_id']), 'create')) {
+                    $this->rollbackItemSaveTransaction($transaction_depth);
+
+                    return false;
+                }
+
                 if (! $this->finishItemSaveTransaction($transaction_depth)) {
                     $this->rollbackItemSaveTransaction($transaction_depth);
 
@@ -627,14 +633,119 @@ class Item extends Model
             }
         }
 
-        $builder = $this->db->table('items');
+        $transaction_depth = $this->beginItemSaveTransaction();
+        if ($transaction_depth === false) {
+            return false;
+        }
+
+        $old_values = $defer_audit ? null : $this->get_item_audit_snapshot($item_id);
+        $builder    = $this->db->table('items');
         $builder->where('item_id', $item_id);
 
         try {
-            return $builder->update($item_data);
+            $success = $builder->update($item_data);
+            if (! $success || (! $defer_audit && ! $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), 'edit'))) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
+                return false;
+            }
+
+            if (! $this->finishItemSaveTransaction($transaction_depth)) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
+                return false;
+            }
+
+            return true;
         } catch (Throwable) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
             return false;
         }
+    }
+
+    /**
+     * Returns the item fields shown in an audit line, including its active offer barcodes.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function get_item_audit_snapshot(int $item_id): ?array
+    {
+        $item = $this->db->table('items')
+            ->select('name, item_number, cost_price, unit_price, deleted')
+            ->where('item_id', $item_id)
+            ->get()
+            ->getRowArray();
+        if ($item === null) {
+            return null;
+        }
+
+        return [
+            'item_id'        => $item_id,
+            'name'           => html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'item_number'    => $item['item_number'],
+            'cost_price'     => (string) $item['cost_price'],
+            'unit_price'     => (string) $item['unit_price'],
+            'extra_barcodes' => array_values(array_column($this->db->table('item_offers')
+                ->select('offer_number')
+                ->where('item_id', $item_id)
+                ->where('deleted', 0)
+                ->orderBy('offer_number', 'asc')
+                ->get()
+                ->getResultArray(), 'offer_number')),
+            '_deleted' => (int) $item['deleted'],
+        ];
+    }
+
+    /**
+     * Writes a single item audit line after all item and offer changes have been applied.
+     */
+    public function audit_item_change(?array $old_values, int $item_id, string $action = 'edit'): bool
+    {
+        return $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), $action);
+    }
+
+    /**
+     * Writes an item create/edit/delete line containing only the tracked fields that changed.
+     */
+    private function write_item_audit(?array $old_values, ?array $new_values, string $action): bool
+    {
+        $employee_id = session()->get('person_id');
+        if (! is_numeric($employee_id) || (int) $employee_id < 1) {
+            return true;
+        }
+
+        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'extra_barcodes'];
+        $old    = [];
+        $new    = [];
+
+        foreach ($fields as $field) {
+            if ($old_values === null) {
+                if ($new_values !== null) {
+                    $new[$field] = $new_values[$field];
+                }
+            } elseif ($new_values === null) {
+                if (($old_values['_deleted'] ?? 0) === 0) {
+                    $old[$field] = $old_values[$field];
+                }
+            } elseif (($old_values[$field] ?? null) !== ($new_values[$field] ?? null)) {
+                $old[$field] = $old_values[$field] ?? null;
+                $new[$field] = $new_values[$field] ?? null;
+            }
+        }
+
+        if ($old === [] && $new === []) {
+            return true;
+        }
+
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => (int) $employee_id,
+            'action'      => $action,
+            'record_type' => 'item',
+            'record_id'   => (int) ($new_values['item_id'] ?? $old_values['item_id'] ?? 0),
+            'old_values'  => $old === [] ? null : $old,
+            'new_values'  => $new === [] ? null : $new,
+        ]);
     }
 
     /**
@@ -683,10 +794,38 @@ class Item extends Model
      */
     public function update_multiple(array $item_data, string $item_ids): bool
     {
-        $builder = $this->db->table('items');
-        $builder->whereIn('item_id', explode(':', $item_ids));
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(':', $item_ids)))));
+        if ($ids === []) {
+            return false;
+        }
 
-        return $builder->update($item_data);
+        $transaction_depth = $this->beginItemSaveTransaction();
+        if ($transaction_depth === false) {
+            return false;
+        }
+
+        $old_values = [];
+
+        foreach ($ids as $id) {
+            $old_values[$id] = $this->get_item_audit_snapshot($id);
+        }
+
+        $success = $this->db->table('items')->whereIn('item_id', $ids)->update($item_data);
+
+        foreach ($ids as $id) {
+            if ($success && ! $this->write_item_audit($old_values[$id], $this->get_item_audit_snapshot($id), 'edit')) {
+                $success = false;
+                break;
+            }
+        }
+
+        if (! $success || ! $this->finishItemSaveTransaction($transaction_depth)) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -706,6 +845,8 @@ class Item extends Model
                 return false;
             }
 
+            $audit_snapshot = $this->get_item_audit_snapshot((int) $item_id);
+
             // Set to 0 quantities
             $item_quantity = model(Item_quantity::class);
             $success       = $item_quantity->reset_quantity($item_id);
@@ -717,6 +858,10 @@ class Item extends Model
             $inventory       = model(Inventory::class);
             $inventory_reset = $inventory->reset_quantity($item_id);
             $success         = $success && $inventory_reset !== false;
+
+            if ($success && ! $this->write_item_audit($audit_snapshot, null, 'delete')) {
+                $success = false;
+            }
 
             $this->db->transComplete();
 
@@ -756,6 +901,12 @@ class Item extends Model
                 return false;
             }
 
+            $audit_snapshots = [];
+
+            foreach ($item_ids as $item_id) {
+                $audit_snapshots[(int) $item_id] = $this->get_item_audit_snapshot((int) $item_id);
+            }
+
             // Set to 0 quantities
             $item_quantity = model(Item_quantity::class);
             $success       = $item_quantity->reset_quantity_list($item_ids);
@@ -769,6 +920,13 @@ class Item extends Model
             foreach ($item_ids as $item_id) {
                 $inventory_reset = $inventory->reset_quantity($item_id);
                 $success         = $success && $inventory_reset !== false;
+            }
+
+            foreach ($audit_snapshots as $audit_snapshot) {
+                if ($success && ! $this->write_item_audit($audit_snapshot, null, 'delete')) {
+                    $success = false;
+                    break;
+                }
             }
 
             $this->db->transComplete();
@@ -1324,18 +1482,18 @@ class Item extends Model
         return $this->save_value($data, $item_id);
     }
 
-    public function update_item_number(int $item_id, string $item_number): void
+    public function update_item_number(int $item_id, string $item_number): bool
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['item_number' => $item_number]);    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
+        $item_data = ['item_number' => $item_number];
+
+        return $this->save_value($item_data, $item_id);
     }
 
-    public function update_item_name(int $item_id, string $item_name): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
+    public function update_item_name(int $item_id, string $item_name): bool
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['name' => $item_name]);
+        $item_data = ['name' => $item_name];
+
+        return $this->save_value($item_data, $item_id);
     }
 
     public function update_item_description(int $item_id, string $item_description): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature

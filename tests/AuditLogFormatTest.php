@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Controllers\Audit_logs;
 use App\Libraries\Audit_log_format;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -77,5 +78,36 @@ final class AuditLogFormatTest extends CIUnitTestCase
         $this->assertSame('price_change', Audit_log_format::word('action', 'price_change'));
         $this->assertSame('barcode', Audit_log_format::label('barcode'));
         $this->assertSame(lang('Audit_logs.action_void_line'), Audit_log_format::word('action', 'void_line'));
+    }
+
+    /**
+     * Shows stock adjustments as a readable item, location, quantity and comment, and exposes every new filter label.
+     */
+    public function testStockAdjustmentLabelsAndRecordFilter(): void
+    {
+        $this->assertContains('stock', Audit_logs::RECORD_TYPES);
+        $this->assertSame(lang('Audit_logs.record_stock'), Audit_log_format::word('record', 'stock'));
+        $this->assertSame(lang('Audit_logs.action_adjust'), Audit_log_format::word('action', 'adjust'));
+        $this->assertSame([
+            lang('Audit_logs.field_item_name') . ': Whisky',
+            lang('Audit_logs.field_location') . ': stock',
+            lang('Audit_logs.field_quantity_change') . ': -5',
+            lang('Audit_logs.field_quantity') . ': 5 → 0',
+            lang('Audit_logs.field_comment') . ': broken',
+        ], Audit_log_format::describe(
+            ['quantity'  => '5'],
+            ['item_name' => 'Whisky', 'location' => 'stock', 'quantity_change' => '-5', 'quantity' => '0', 'comment' => 'broken'],
+        ));
+    }
+
+    /**
+     * A detail saved only with the change shows its value alone, without an empty before value.
+     */
+    public function testDetailWithoutBeforeValueShowsAlone(): void
+    {
+        $this->assertSame(
+            [lang('Audit_logs.field_quantity') . ': 100 → 99', lang('Audit_logs.field_comment') . ': broken'],
+            Audit_log_format::describe(['quantity' => '100'], ['quantity' => '99', 'comment' => 'broken']),
+        );
     }
 }

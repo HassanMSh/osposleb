@@ -17,7 +17,7 @@ class Audit_logs extends Secure_Controller
     /**
      * The kinds of record a filter can choose. Only types that the app writes are listed.
      */
-    public const RECORD_TYPES = ['sale', 'cart', 'receiving'];
+    public const RECORD_TYPES = ['sale', 'cart', 'receiving', 'item', 'stock', 'employee', 'settings'];
 
     public function __construct()
     {

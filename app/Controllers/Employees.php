@@ -169,9 +169,12 @@ class Employees extends Persons
                 ]);
             }
         } else { // Failure
-            $message = $this->employee->get_save_failure_reason() === 'last_administrator'
-                ? lang('Employees.cannot_remove_last_administrator')
-                : lang('Employees.error_adding_updating') . ' ' . $first_name . ' ' . $last_name;
+            $failure_reason = $this->employee->get_save_failure_reason();
+            $message        = match ($failure_reason) {
+                'last_administrator'            => lang('Employees.cannot_remove_last_administrator'),
+                'cannot_edit_settings_employee' => lang('Employees.cannot_edit_settings_employee'),
+                default                         => lang('Employees.error_adding_updating') . ' ' . $first_name . ' ' . $last_name,
+            };
 
             echo json_encode([
                 'success' => false,
@@ -194,7 +197,10 @@ class Employees extends Persons
                 'message' => lang('Employees.successful_deleted') . ' ' . count($employees_to_delete) . ' ' . lang('Employees.one_or_multiple'),
             ]);
         } else {
-            echo json_encode(['success' => false, 'message' => lang('Employees.cannot_be_deleted')]);
+            $message = $this->employee->get_save_failure_reason() === 'cannot_edit_settings_employee'
+                ? lang('Employees.cannot_edit_settings_employee')
+                : lang('Employees.cannot_be_deleted');
+            echo json_encode(['success' => false, 'message' => $message]);
         }
     }
 

@@ -151,6 +151,19 @@ class Employee extends Person
             return false;
         }
 
+        $is_new_employee = $employee_id === NEW_ENTRY;
+        $actor_id        = (int) ($this->session->get('person_id') ?? 0);
+        $actor_is_admin  = $actor_id > 0 && $this->has_administrator_capability($actor_id);
+        $target_is_admin = $employee_id !== NEW_ENTRY && $this->has_administrator_capability($employee_id);
+
+        if (! $actor_is_admin && $target_is_admin) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
+        $old_audit_values = $is_new_employee ? null : $this->employee_audit_snapshot($employee_id);
+
         $current_is_admin = $employee_id !== NEW_ENTRY
             && $this->has_administrator_capability($employee_id);
         $stock_admin_fallback = $employee_id !== NEW_ENTRY
@@ -167,6 +180,8 @@ class Employee extends Person
             return false;
         }
 
+        // Administrative grants (Settings, Employees and the rest) are kept only for an administrator who stays one;
+        // they are stripped from everyone else, so nobody can give them through this form (shop lockdown).
         $is_admin = $current_is_admin && $requested_is_admin;
 
         if ($employee_id === NEW_ENTRY && $grants_data === []) {
@@ -212,9 +227,22 @@ class Employee extends Person
             }
         }
 
-        $this->db->transComplete();
+        if ($success) {
+            $success = $this->write_employee_audit(
+                $old_audit_values,
+                $this->employee_audit_snapshot($employee_id),
+                $is_new_employee ? 'create' : 'edit',
+                (int) $employee_id,
+                array_key_exists('password', $employee_data),
+            );
+        }
 
-        $success &= $this->db->transStatus();
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -290,6 +318,97 @@ class Employee extends Person
         }
 
         return false;
+    }
+
+    /**
+     * Gets the safe fields kept for an employee audit line; password data is never selected.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function employee_audit_snapshot(int $employee_id): ?array
+    {
+        $employee = $this->db->table('employees')
+            ->select('employees.username, people.first_name, people.last_name')
+            ->join('people', 'people.person_id = employees.person_id')
+            ->where('employees.person_id', $employee_id)
+            ->get()
+            ->getRowArray();
+        if ($employee === null) {
+            return null;
+        }
+
+        return [
+            'name'     => html_entity_decode(trim($employee['first_name'] . ' ' . $employee['last_name']), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'username' => (string) $employee['username'],
+            'grants'   => array_values(array_column($this->db->table('grants')
+                ->select('permission_id')
+                ->where('person_id', $employee_id)
+                ->orderBy('permission_id')
+                ->get()
+                ->getResultArray(), 'permission_id')),
+        ];
+    }
+
+    /**
+     * Writes an employee audit line with grant IDs and a password-changed flag only.
+     */
+    private function write_employee_audit(?array $old_values, ?array $new_values, string $action, int $employee_id, bool $password_changed = false): bool
+    {
+        $actor_id = (int) ($this->session->get('person_id') ?? 0);
+        if ($actor_id < 1) {
+            return true;
+        }
+
+        $old = [];
+        $new = [];
+        if ($old_values === null && $new_values !== null) {
+            $new = ['name' => $new_values['name'], 'username' => $new_values['username']];
+            if ($new_values['grants'] !== []) {
+                $new['grants_added'] = $new_values['grants'];
+            }
+            if ($password_changed) {
+                $new['password_changed'] = true;
+            }
+        } elseif ($new_values === null && $old_values !== null) {
+            $old = ['name' => $old_values['name'], 'username' => $old_values['username']];
+            if ($old_values['grants'] !== []) {
+                $old['grants_removed'] = $old_values['grants'];
+            }
+        } elseif ($old_values !== null && $new_values !== null) {
+            foreach (['name', 'username'] as $field) {
+                if ($old_values[$field] !== $new_values[$field]) {
+                    $old[$field] = $old_values[$field];
+                    $new[$field] = $new_values[$field];
+                }
+            }
+            $added   = array_values(array_diff($new_values['grants'], $old_values['grants']));
+            $removed = array_values(array_diff($old_values['grants'], $new_values['grants']));
+            if ($added !== []) {
+                $old['grants_added'] = [];
+                $new['grants_added'] = $added;
+            }
+            if ($removed !== []) {
+                $old['grants_removed'] = [];
+                $new['grants_removed'] = $removed;
+            }
+            if ($password_changed) {
+                $old['password_changed'] = false;
+                $new['password_changed'] = true;
+            }
+        }
+
+        if ($old === [] && $new === []) {
+            return true;
+        }
+
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => $actor_id,
+            'action'      => $action,
+            'record_type' => 'employee',
+            'record_id'   => $employee_id,
+            'old_values'  => $old === [] ? null : $old,
+            'new_values'  => $new === [] ? null : $new,
+        ]);
     }
 
     /**
@@ -419,16 +538,26 @@ class Employee extends Person
      */
     public function delete($employee_id = null, bool $purge = false): bool
     {
-        $success = false;
+        $success                   = false;
+        $this->save_failure_reason = null;
 
         // Don't let employees delete themselves
         if ($employee_id == $this->get_logged_in_employee_info()->person_id) {
             return false;
         }
 
+        $actor_id = (int) ($this->session->get('person_id') ?? 0);
+        if (! ($actor_id > 0 && $this->has_administrator_capability($actor_id)) && $this->has_administrator_capability((int) $employee_id)) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
         if ($this->deleting_last_administrator([(int) $employee_id])) {
             return false;
         }
+
+        $old_audit_values = $this->employee_audit_snapshot((int) $employee_id);
 
         // Run these queries as a transaction, we want to make sure we do all or nothing
         $this->db->transStart();
@@ -442,7 +571,16 @@ class Employee extends Person
             $success = $builder->update(['deleted' => 1]);
         }
 
-        $this->db->transComplete();
+        if ($success) {
+            $success = $this->write_employee_audit($old_audit_values, null, 'delete', (int) $employee_id);
+        }
+
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -454,11 +592,25 @@ class Employee extends Person
      */
     public function delete_list(array $person_ids): bool
     {
-        $success = false;
+        $success                   = false;
+        $this->save_failure_reason = null;
 
         // Don't let employees delete themselves
         if (in_array($this->get_logged_in_employee_info()->person_id, $person_ids)) {
             return false;
+        }
+
+        $actor_id        = (int) ($this->session->get('person_id') ?? 0);
+        $actor_is_admin  = $actor_id > 0 && $this->has_administrator_capability($actor_id);
+        $audit_snapshots = [];
+
+        foreach ($person_ids as $person_id) {
+            if (! $actor_is_admin && $this->has_administrator_capability((int) $person_id)) {
+                $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+                return false;
+            }
+            $audit_snapshots[(int) $person_id] = $this->employee_audit_snapshot((int) $person_id);
         }
 
         if ($this->deleting_last_administrator($person_ids)) {
@@ -478,8 +630,19 @@ class Employee extends Person
             $success = $builder->update(['deleted' => 1]);
         }
 
-        $this->db->transComplete();
-        $success &= $this->db->transStatus();
+        foreach ($audit_snapshots as $person_id => $audit_snapshot) {
+            if ($success && ! $this->write_employee_audit($audit_snapshot, null, 'delete', (int) $person_id)) {
+                $success = false;
+                break;
+            }
+        }
+
+        if ($success) {
+            $this->db->transComplete();
+            $success = $this->db->transStatus();
+        } else {
+            $this->db->transRollback();
+        }
 
         return $success;
     }
@@ -1077,16 +1240,41 @@ class Employee extends Person
     {
         $success = false;
 
+        $this->save_failure_reason = null;
+        $actor_id                  = (int) ($this->session->get('person_id') ?? 0);
+        if ($employee_id === false || ! $this->exists((int) $employee_id)) {
+            return false;
+        }
+        if (! ($actor_id > 0 && $this->has_administrator_capability($actor_id)) && $this->has_administrator_capability((int) $employee_id)) {
+            $this->save_failure_reason = 'cannot_edit_settings_employee';
+
+            return false;
+        }
+
         if (ENVIRONMENT != 'testing') {
+            $old_audit_values = $this->employee_audit_snapshot((int) $employee_id);
             $this->db->transStart();
 
             $builder = $this->db->table('employees');
             $builder->where('person_id', $employee_id);
             $success = $builder->update($employee_data);
 
-            $this->db->transComplete();
+            if ($success) {
+                $success = $this->write_employee_audit(
+                    $old_audit_values,
+                    $this->employee_audit_snapshot((int) $employee_id),
+                    'edit',
+                    (int) $employee_id,
+                    array_key_exists('password', $employee_data),
+                );
+            }
 
-            $success &= $this->db->transStatus();
+            if ($success) {
+                $this->db->transComplete();
+                $success = $this->db->transStatus();
+            } else {
+                $this->db->transRollback();
+            }
         }
 
         return $success;

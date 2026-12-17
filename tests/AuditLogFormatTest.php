@@ -29,7 +29,7 @@ final class AuditLogFormatTest extends CIUnitTestCase
 
         // In Arabic the arrow points left, from the old value on the right to the new one.
         $this->assertSame(
-            lang('Audit_logs.field_employee_id') . ': Manager (5) ← Cashier (2)',
+            lang('Audit_logs.field_employee_id') . ": \u{2068}Manager (5)\u{2069} ← \u{2068}Cashier (2)\u{2069}",
             Audit_log_format::describe(['employee_id' => 5], ['employee_id' => 2], [5 => 'Manager', 2 => 'Cashier'], true)[0],
         );
     }

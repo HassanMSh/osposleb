@@ -36,9 +36,9 @@ class Audit_log_format
                 $new = $new_values[$key];
                 if (! array_key_exists($key, $old_values)) {
                     // A detail kept only with the change (item, location, comment) has no before value to show.
-                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $new, $names);
+                    $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $new, $names, $right_to_left);
                 } elseif ($old !== $new) {
-                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $old, $names) . $arrow . self::value((string) $key, $new, $names);
+                    $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $old, $names, $right_to_left) . $arrow . self::shown((string) $key, $new, $names, $right_to_left);
                 }
             }
 
@@ -60,10 +60,21 @@ class Audit_log_format
                 continue;
             }
 
-            $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $value, $names);
+            $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $value, $names, $right_to_left);
         }
 
         return $lines;
+    }
+
+    /**
+     * Returns a value for a detail line. On a right-to-left page each value is isolated, so Latin text with
+     * hyphens or numbers (a barcode such as 1111-shop) is not reordered around the arrow.
+     */
+    private static function shown(string $key, mixed $value, array $names, bool $right_to_left): string
+    {
+        $text = self::value($key, $value, $names);
+
+        return $right_to_left ? "\u{2068}" . $text . "\u{2069}" : $text;
     }
 
     /**

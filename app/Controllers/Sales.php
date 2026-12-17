@@ -3316,7 +3316,11 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $this->item->update_item_name($item_id, $name);
+        if (! $this->item->update_item_name($item_id, $name)) {
+            echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating')]);
+
+            return;
+        }
 
         $cart = $this->sale_lib->get_cart();
         $x    = $this->temporaryCartLineKey($item_id);

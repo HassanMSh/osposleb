@@ -83,9 +83,12 @@ class Home extends Secure_Controller
                         'id'      => $employee_id,
                     ]);
                 } else { // Failure    // TODO: Replace -1 with constant
+                    $message = $this->employee->get_save_failure_reason() === 'cannot_edit_settings_employee'
+                        ? lang('Employees.cannot_edit_settings_employee')
+                        : lang('Employees.unsuccessful_change_password');
                     echo json_encode([
                         'success' => false,
-                        'message' => lang('Employees.unsuccessful_change_password'),
+                        'message' => $message,
                         'id'      => -1,
                     ]);
                 }

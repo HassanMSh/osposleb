@@ -34,8 +34,11 @@ class Audit_log_format
             foreach (array_keys($new_values) as $key) {
                 $old = $old_values[$key] ?? null;
                 $new = $new_values[$key];
-                if ($old !== $new) {
-                    $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $old, $names) . $arrow . self::value((string) $key, $new, $names);
+                if (! array_key_exists($key, $old_values)) {
+                    // A detail kept only with the change (item, location, comment) has no before value to show.
+                    $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $new, $names, $right_to_left);
+                } elseif ($old !== $new) {
+                    $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $old, $names, $right_to_left) . $arrow . self::shown((string) $key, $new, $names, $right_to_left);
                 }
             }
 
@@ -57,10 +60,21 @@ class Audit_log_format
                 continue;
             }
 
-            $lines[] = self::label((string) $key) . ': ' . self::value((string) $key, $value, $names);
+            $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $value, $names, $right_to_left);
         }
 
         return $lines;
+    }
+
+    /**
+     * Returns a value for a detail line. On a right-to-left page each value is isolated, so Latin text with
+     * hyphens or numbers (a barcode such as 1111-shop) is not reordered around the arrow.
+     */
+    private static function shown(string $key, mixed $value, array $names, bool $right_to_left): string
+    {
+        $text = self::value($key, $value, $names);
+
+        return $right_to_left ? "\u{2068}" . $text . "\u{2069}" : $text;
     }
 
     /**
@@ -131,11 +145,15 @@ class Audit_log_format
         if (in_array($key, ['items', 'lines'], true) && is_array($value)) {
             return implode('; ', array_map(static fn ($item): string => self::item(is_array($item) ? $item : []), $value));
         }
+        if (is_array($value) && array_is_list($value) && array_filter($value, static fn ($entry): bool => ! is_scalar($entry)) === []) {
+            // A plain list, such as grant ids, reads best as words.
+            return $value === [] ? '—' : implode(', ', array_map('strval', $value));
+        }
         if (is_array($value)) {
             return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
         if (is_bool($value)) {
-            return $value ? '1' : '0';
+            return lang($value ? 'Audit_logs.yes' : 'Audit_logs.no');
         }
 
         return is_numeric($value) && ! is_int($value) ? self::number($value) : (string) $value;

@@ -5,6 +5,7 @@ return [
     'basic_information'                => 'المعلومات الأساسية للموظف',
     'cannot_be_deleted'                => 'لايمكن حذف الموظفين ، واحد أو أكثر من المظفين قام بإجراء مبيعات :).',
     'cannot_remove_last_administrator' => 'يجب أن يحتفظ موظف واحد على الأقل بصلاحية الإعدادات.',
+    'cannot_edit_settings_employee'    => 'يمكن للمسؤول فقط تعديل حساب مسؤول أو حذفه.',
     'change_employee'                  => '',
     'change_password'                  => 'تغيير كلمة المرور',
     'clerk'                            => '',

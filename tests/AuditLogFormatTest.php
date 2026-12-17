@@ -25,6 +25,12 @@ final class AuditLogFormatTest extends CIUnitTestCase
             lang('Audit_logs.field_employee_id') . ': Manager (5) → Cashier (2)',
             lang('Audit_logs.field_payments') . ': Cash 5.55 → Cash 0.50',
         ], Audit_log_format::describe($old, $new, [5 => 'Manager', 2 => 'Cashier']));
+
+        // In Arabic the arrow points left, from the old value on the right to the new one.
+        $this->assertSame(
+            lang('Audit_logs.field_employee_id') . ': Manager (5) ← Cashier (2)',
+            Audit_log_format::describe(['employee_id' => 5], ['employee_id' => 2], [5 => 'Manager', 2 => 'Cashier'], true)[0],
+        );
     }
 
     /**

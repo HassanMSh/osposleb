@@ -16,19 +16,19 @@ class Audit_log_format
     /**
      * Describes one audit line.
      *
-     * @param array|null         $old_values The values before the change, if any.
-     * @param array|null         $new_values The values after the change, if any.
-     * @param array<int, string> $names      Employee names by id.
+     * @param array|null         $old_values    The values before the change, if any.
+     * @param array|null         $new_values    The values after the change, if any.
+     * @param array<int, string> $names         Employee names by id.
+     * @param bool               $right_to_left Whether the page reads right to left, which turns the change arrow.
      *
      * @return list<string>
      */
-    public static function describe(?array $old_values, ?array $new_values, array $names = []): array
+    public static function describe(?array $old_values, ?array $new_values, array $names = [], bool $right_to_left = false): array
     {
         if ($old_values !== null && $new_values !== null) {
             $lines = [];
             // The arrow points from the old value to the new one, which reads the other way in Arabic.
-            helper('locale');
-            $arrow = is_right_to_left() ? ' ← ' : ' → ';
+            $arrow = $right_to_left ? ' ← ' : ' → ';
 
             // What changed: the fields saved after the change, compared with before.
             foreach (array_keys($new_values) as $key) {
@@ -42,7 +42,7 @@ class Audit_log_format
             // A delete or a cancel saves only the new status, so the rest of the sale is listed as it was.
             $rest = array_diff_key($old_values, $new_values);
 
-            return $rest === [] ? $lines : array_merge($lines, self::describe($rest, null, $names));
+            return $rest === [] ? $lines : array_merge($lines, self::describe($rest, null, $names, $right_to_left));
         }
 
         $values = $old_values ?? $new_values ?? [];

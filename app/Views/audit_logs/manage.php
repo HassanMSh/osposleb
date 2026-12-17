@@ -10,6 +10,7 @@
  * @var array<int, string>                                                             $employees
  * @var array<int, string>                                                             $names
  * @var list<string>                                                                   $record_types
+ * @var bool                                                                           $right_to_left
  */
 
 use App\Libraries\Audit_log_format;
@@ -85,7 +86,7 @@ $page_link = static fn (int $target): string => site_url('audit_logs') . '?' . h
                             <td><?= esc(Audit_log_format::word('action', (string) $row['action'])) ?></td>
                             <td><?= esc(Audit_log_format::word('record', (string) $row['record_type'])) ?><?= (int) $row['record_id'] > 0 ? ' <bdi dir="ltr">' . esc((string) $row['record_id']) . '</bdi>' : '' ?></td>
                             <td class="audit-log-details">
-                                <?php foreach (Audit_log_format::describe($row['old_values'], $row['new_values'], $names) as $line) { ?>
+                                <?php foreach (Audit_log_format::describe($row['old_values'], $row['new_values'], $names, $right_to_left) as $line) { ?>
                                     <div><bdi dir="auto"><?= esc($line) ?></bdi></div>
                                 <?php } ?>
                             </td>

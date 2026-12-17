@@ -29,6 +29,7 @@ class Audit_logs extends Secure_Controller
      */
     public function getIndex(): void
     {
+        helper('locale');
         $filters = $this->filters();
         $page    = max(1, (int) $this->request->getGet('page'));
         $search  = $this->search();
@@ -44,6 +45,8 @@ class Audit_logs extends Secure_Controller
             'employees'    => $names,
             'names'        => $names,
             'record_types' => self::RECORD_TYPES,
+            // The change arrow points from old to new, which reads the other way in Arabic.
+            'right_to_left' => is_right_to_left(),
         ]);
     }
 

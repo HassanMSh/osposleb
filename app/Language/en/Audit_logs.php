@@ -80,4 +80,6 @@ return [
     'sale_type_4'                => 'Return',
     'voids_today'                => 'Voids today',
     'voids_line'                 => '{0} voids, {1} of lines removed',
+    'yes'                        => 'Yes',
+    'no'                         => 'No',
 ];

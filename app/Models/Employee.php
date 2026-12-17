@@ -384,15 +384,12 @@ class Employee extends Person
             $added   = array_values(array_diff($new_values['grants'], $old_values['grants']));
             $removed = array_values(array_diff($old_values['grants'], $new_values['grants']));
             if ($added !== []) {
-                $old['grants_added'] = [];
                 $new['grants_added'] = $added;
             }
             if ($removed !== []) {
-                $old['grants_removed'] = [];
                 $new['grants_removed'] = $removed;
             }
             if ($password_changed) {
-                $old['password_changed'] = false;
                 $new['password_changed'] = true;
             }
         }

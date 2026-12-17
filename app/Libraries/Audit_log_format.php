@@ -134,11 +134,15 @@ class Audit_log_format
         if (in_array($key, ['items', 'lines'], true) && is_array($value)) {
             return implode('; ', array_map(static fn ($item): string => self::item(is_array($item) ? $item : []), $value));
         }
+        if (is_array($value) && array_is_list($value) && array_filter($value, static fn ($entry): bool => ! is_scalar($entry)) === []) {
+            // A plain list, such as grant ids, reads best as words.
+            return $value === [] ? '—' : implode(', ', array_map('strval', $value));
+        }
         if (is_array($value)) {
             return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
         if (is_bool($value)) {
-            return $value ? '1' : '0';
+            return lang($value ? 'Audit_logs.yes' : 'Audit_logs.no');
         }
 
         return is_numeric($value) && ! is_int($value) ? self::number($value) : (string) $value;

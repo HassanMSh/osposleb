@@ -110,4 +110,15 @@ final class AuditLogFormatTest extends CIUnitTestCase
             Audit_log_format::describe(['quantity' => '100'], ['quantity' => '99', 'comment' => 'broken']),
         );
     }
+
+    /**
+     * Grant lists read as words, and a password change shows only that it changed.
+     */
+    public function testGrantListsAndFlagsReadAsWords(): void
+    {
+        $this->assertSame(
+            [lang('Audit_logs.field_grants_added') . ': reports, suppliers', lang('Audit_logs.field_password_changed') . ': ' . lang('Audit_logs.yes')],
+            Audit_log_format::describe(null, ['grants_added' => ['reports', 'suppliers'], 'password_changed' => true]),
+        );
+    }
 }

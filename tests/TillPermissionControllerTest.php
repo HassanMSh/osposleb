@@ -236,8 +236,11 @@ final class TillPermissionControllerTest extends CIUnitTestCase
         $sale_library->method('get_sale_type')->willReturn(SALE_TYPE_POS);
         $sale_library->expects($this->once())->method('copy_entire_sale')->with(42);
         $sale_library->expects($this->once())->method('convert_fixed_discounts_for_resume');
+        // The fake cart stands for the held sale already open on the till, so resuming another drops no new cart (#391).
+        session()->set('sale_id', 41);
 
         $this->invokeUntilReload($controller, $reload_exception, 'postUnsuspend');
+        session()->remove('sale_id');
     }
 
     public static function fixedSaleDiscountUserProvider(): array

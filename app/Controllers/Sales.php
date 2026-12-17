@@ -2650,6 +2650,7 @@ class Sales extends Secure_Controller
             if (bccomp((string) ($item['quantity'] ?? '0'), '0', 8) <= 0) {
                 continue;
             }
+            $item += ['price' => '0', 'discount' => '0', 'discount_type' => PERCENT];
             $total   = $this->sale_lib->get_cart_item_total($item, true);
             $amount  = bcadd($amount, $total, 8);
             $lines[] = [
@@ -3147,8 +3148,9 @@ class Sales extends Secure_Controller
 
         // Resuming a held sale replaces the cart on the till. A new cart that is dropped this way is logged as a void (#391);
         // a resumed held sale stays saved, so dropping its copy is not.
-        $cart = $this->sale_lib->get_cart();
-        if ($cart !== [] && $this->sale_lib->get_sale_id() == NEW_ENTRY && ! $this->recordVoid('void', $cart, $cart)) {
+        $cart    = $this->sale_lib->get_cart();
+        $open_id = $this->session->get('sale_id');
+        if ($cart !== [] && ($open_id == '' || $open_id == NEW_ENTRY) && ! $this->recordVoid('void', $cart, $cart)) {
             $this->_reload(['error' => lang('Sales.void_not_recorded')]);
 
             return;

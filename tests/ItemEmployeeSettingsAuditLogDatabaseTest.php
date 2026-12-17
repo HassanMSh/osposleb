@@ -252,6 +252,40 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         $this->database->resetTransStatus();
     }
 
+    /**
+     * With two stock locations, the item form's stock line names the location that changed, not the last one.
+     */
+    public function testItemFormStockLineNamesTheChangedLocation(): void
+    {
+        $second_name = 'audit-second-' . bin2hex(random_bytes(3));
+        $this->database->table('stock_locations')->insert(['location_name' => $second_name, 'deleted' => 0]);
+        $second_id = (int) $this->database->insertID();
+        // The item form lists the locations the employee may use, through a stock permission and grant.
+        $this->database->table('permissions')->insert(['permission_id' => 'items_' . $second_name, 'module_id' => 'items', 'location_id' => $second_id]);
+        $this->database->table('grants')->insert(['permission_id' => 'items_' . $second_name, 'person_id' => $this->admin_id, 'menu_group' => '--']);
+        session()->set('person_id', $this->admin_id);
+
+        try {
+            $item_id   = $this->createItem();
+            $locations = (new Stock_location())->get_undeleted_all()->getResultArray();
+            usort($locations, static fn (array $left, array $right): int => (int) $left['location_id'] <=> (int) $right['location_id']);
+            $first = $locations[0];
+            $this->assertNotSame($second_id, (int) $first['location_id']);
+            $this->assertContains($second_id, array_map('intval', array_column($locations, 'location_id')));
+
+            $this->assertTrue($this->saveItemForm($item_id, $this->itemFormPost($item_id, (int) $first['location_id'], 0, 4))['success']);
+            $line = $this->latestLine('stock', $item_id);
+            $this->assertSame((string) $first['location_name'], $line['new_values']['location']);
+            $this->assertSame('4', $line['new_values']['quantity']);
+        } finally {
+            $this->database->table('item_quantities')->where('location_id', $second_id)->delete();
+            $this->database->table('inventory')->where('trans_location', $second_id)->delete();
+            $this->database->table('grants')->where('permission_id', 'items_' . $second_name)->delete();
+            $this->database->table('permissions')->where('permission_id', 'items_' . $second_name)->delete();
+            $this->database->table('stock_locations')->where('location_id', $second_id)->delete();
+        }
+    }
+
     public function testCsvImportAuditsChangedExistingQuantityAndRollsBackOnAuditFailure(): void
     {
         $item_id   = $this->createItem();

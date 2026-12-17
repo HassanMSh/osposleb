@@ -974,6 +974,8 @@ class Items extends Secure_Controller
                     'current' => $current_quantity,
                     'delta'   => $delta,
                     'new'     => $current_quantity + $delta,
+                    // Kept per location, so each audit line names its own location (#392).
+                    'location_name' => (string) ($location['location_name'] ?? ''),
                 ];
 
                 if ($has_original && $item_data['item_type'] !== ITEM_TEMP && ! $same_quantity($updated, $original) && ! $same_quantity($current_quantity, $original)) {
@@ -1102,7 +1104,7 @@ class Items extends Secure_Controller
                         'old_values'  => ['quantity' => (string) $plan['current']],
                         'new_values'  => [
                             'item_name'       => html_entity_decode((string) $item_data['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                            'location'        => (string) ($location['location_name'] ?? ''),
+                            'location'        => $plan['location_name'],
                             'quantity_change' => (string) $plan['delta'],
                             'quantity'        => (string) $plan['new'],
                             'comment'         => lang('Items.manually_editing_of_quantity'),

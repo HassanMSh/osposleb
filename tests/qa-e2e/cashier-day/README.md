@@ -33,3 +33,7 @@ The whole-sale LL discount sale (S6) charges $15.84 (the $0.56 discount taken fr
 ## Result on 2026-12-16 (#382)
 
 223 checks passed and none failed. S5 now enters a 10% rice line discount, S6 enters a 10% whole-sale discount, and the browser check confirms the LL discount selectors are gone. S6 starts at $14.92 before the whole-sale discount; 10% is $1.492, rounded to $1.49, leaving $13.43 before TVA. The detergent line carries $1.33 TVA after its 10% discount, so the sale total is $14.76. The LL line totals are 1,332,000 + 135,000 = 1,467,000 LL; the 10% discount rounds to 147,000 LL, leaving 1,320,000 LL.
+
+## Result on 2026-12-21 (fix/cash-one-value, #425 #422)
+
+229 checks passed and none failed. The new `saleedit.mjs` step checks that no payment saved today uses an Arabic word, then has the English admin change only the comment of S2 (an Arabic cashier's sale) twice: as saved (`Cash`) and after setting its payment to `نقدي` like a sale saved before this fix. Both times the payment row stays as it was and the audit edit line has no payment change.

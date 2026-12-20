@@ -86,7 +86,7 @@ $renderDollarRow = static function (string $label, float|int $amount): void { ?>
         <tbody>
             <?php $renderTotalRow(lang('Reports.overview_total_sales'), $receipt_data['sales_total']); ?>
             <?php foreach ($receipt_data['payments'] as $payment_type => $payment) { ?>
-                <?php $renderDollarRow((string) $payment_type, $payment['total']); ?>
+                <?php $renderDollarRow(localize_payment_type((string) $payment_type), $payment['total']); ?>
             <?php } ?>
             <?php if ($include_receiving_lines) { ?>
                 <?php $renderDollarRow(lang('Reports.overview_cash_paid_receivings'), $receipt_data['cash_receivings']['total']); ?>

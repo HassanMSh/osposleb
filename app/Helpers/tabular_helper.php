@@ -111,7 +111,7 @@ function get_sale_data_row(object $sale): array
         'amount_due'      => to_currency($sale->amount_due),
         'amount_tendered' => to_currency($sale->amount_tendered),
         'change_due'      => to_currency($sale->change_due),
-        'payment_type'    => localize_payment_type((string) $sale->payment_type),
+        'payment_type'    => localize_payment_type_summary((string) $sale->payment_type),
     ];
 
     $config = config(OSPOS::class)->settings;

@@ -8,10 +8,9 @@ use CodeIgniter\Test\CIUnitTestCase;
 use ReflectionClass;
 
 /**
- * Covers cash saved in the cashier's language counting as one payment type (#371).
+ * Covers fixed payment storage and legacy labels counting as one payment type (#371, #425).
  *
- * The till saves the payment type in the cashier's language, so an Arabic cashier's cash is
- * saved as نقدي and an English cashier's cash as Cash. Sales saved before the fix keep their word.
+ * Historical rows keep the cashier's old language label; new sales use the fixed English value.
  *
  * @internal
  */
@@ -78,6 +77,46 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
                 }
             }
         }
+    }
+
+    /**
+     * Stores every standard payment in its fixed English value, regardless of the cashier's language.
+     */
+    public function testStoredPaymentTypesUseFixedEnglishValues(): void
+    {
+        $fixed_values = [
+            'Sales.cash'            => 'Cash',
+            'Sales.cash_adjustment' => 'Cash Adjustment',
+            'Sales.cash_deposit'    => 'Cash Deposit',
+            'Sales.credit_deposit'  => 'Credit Deposit',
+            'Sales.due'             => 'Due',
+            'Sales.debit'           => 'Debit Card',
+            'Sales.credit'          => 'Credit Card',
+            'Sales.check'           => 'Check',
+            'Sales.rewards'         => 'Reward Points',
+        ];
+
+        foreach ($fixed_values as $line => $fixed_value) {
+            $this->assertSame($fixed_value, lang($line, [], 'en'), "English label for {$line}");
+
+            foreach (['en', 'ar-LB', 'ar-EG'] as $savedIn) {
+                $this->assertSame($fixed_value, stored_payment_type(lang($line, [], $savedIn)), "{$line} saved in {$savedIn}");
+            }
+        }
+
+        $this->assertSame(' Gift Card:12 ', stored_payment_type(' Gift Card:12 '));
+        $this->assertSame('Something else', stored_payment_type('Something else'));
+    }
+
+    /**
+     * Localizes labels in report strings that include amounts.
+     */
+    public function testPaymentTypeSummariesShowTheCurrentLanguage(): void
+    {
+        $this->useLocale('ar-LB');
+        $this->assertSame('نقدي 10.00, مستحق 2.00, Gift Card:12 1.00', localize_payment_type_summary('Cash 10.00, Due 2.00, Gift Card:12 1.00'));
+        $this->assertSame('نقدي', localize_payment_type_summary('Cash'));
+        $this->assertSame('نقدي, Gift Card:12', localize_payment_type_summary('نقدى, Gift Card:12'));
     }
 
     /**

@@ -658,12 +658,15 @@ class Sale extends Model
                 $cash_refund     = $payment['cash_refund'];
                 $cash_adjustment = $payment['cash_adjustment'];
                 $employee_id     = $payment['employee_id'];
+                $stored_type     = (int) $cash_adjustment === CASH_ADJUSTMENT_TRUE
+                    ? stored_payment_type(lang('Sales.cash_adjustment'))
+                    : stored_payment_type((string) $payment_type);
 
                 if ($payment_id == NEW_ENTRY && $payment_amount != 0) {
                     // Add a new payment transaction
                     $sales_payments_data = [
                         'sale_id'         => $sale_id,
-                        'payment_type'    => $payment_type,
+                        'payment_type'    => $stored_type,
                         'payment_amount'  => $payment_amount,
                         'cash_refund'     => $cash_refund,
                         'cash_adjustment' => $cash_adjustment,
@@ -672,16 +675,36 @@ class Sale extends Model
                     $success = $builder->insert($sales_payments_data);
                 } elseif ($payment_id != NEW_ENTRY) {
                     if ($payment_amount != 0) {
-                        // Update existing payment transactions (payment_type only)
-                        $sales_payments_data = [
-                            'payment_type'    => $payment_type,
-                            'payment_amount'  => $payment_amount,
-                            'cash_refund'     => $cash_refund,
-                            'cash_adjustment' => $cash_adjustment,
-                        ];
+                        $existing_payment = $this->db->table('sales_payments')
+                            ->where('payment_id', $payment_id)
+                            ->get()
+                            ->getRowArray();
+                        $existing_type = $existing_payment === null
+                            ? null
+                            : stored_payment_type((string) $existing_payment['payment_type']);
+                        // The edit form represents internal cash adjustment rows with its only allowed option, Cash.
+                        $same_type = $existing_type === $stored_type
+                            || ((int) $cash_adjustment === CASH_ADJUSTMENT_TRUE
+                                && $existing_type === stored_payment_type(lang('Sales.cash_adjustment'))
+                                && stored_payment_type((string) $payment_type) === stored_payment_type(lang('Sales.cash')));
+                        $unchanged = $existing_payment !== null
+                            && $same_type
+                            // The columns keep two decimals, so compare what would be saved.
+                            && round((float) $existing_payment['payment_amount'], 2) === round((float) $payment_amount, 2)
+                            && round((float) $existing_payment['cash_refund'], 2) === round((float) $cash_refund, 2)
+                            && (int) $existing_payment['cash_adjustment'] === (int) $cash_adjustment;
 
-                        $builder->where('payment_id', $payment_id);
-                        $success = $builder->update($sales_payments_data);
+                        if (! $unchanged) {
+                            $sales_payments_data = [
+                                'payment_type'    => $stored_type,
+                                'payment_amount'  => $payment_amount,
+                                'cash_refund'     => $cash_refund,
+                                'cash_adjustment' => $cash_adjustment,
+                            ];
+
+                            $builder->where('payment_id', $payment_id);
+                            $success = $builder->update($sales_payments_data);
+                        }
                     } else {
                         // Remove existing payment transactions with a payment amount of zero
                         $success = $builder->delete(['payment_id' => $payment_id]);
@@ -782,7 +805,7 @@ class Sale extends Model
 
         $snapshot['payments'] = array_map(static fn (array $row): array => [
             'payment_id'     => (int) $row['payment_id'],
-            'payment_type'   => $row['payment_type'],
+            'payment_type'   => stored_payment_type((string) $row['payment_type']),
             'payment_amount' => $row['payment_amount'],
             'cash_refund'    => $row['cash_refund'],
         ], $this->db->table('sales_payments')
@@ -937,7 +960,7 @@ class Sale extends Model
 
                 $sales_payments_data = [
                     'sale_id'         => $sale_id,
-                    'payment_type'    => $payment['payment_type'],
+                    'payment_type'    => stored_payment_type((string) $payment['payment_type']),
                     'payment_amount'  => $payment['payment_amount'],
                     'cash_refund'     => $payment['cash_refund'],
                     'cash_adjustment' => $payment['cash_adjustment'],

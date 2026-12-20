@@ -137,10 +137,10 @@ class Barcode_lib
             $offer_text  = lang('Items.offer_line', [to_quantity_decimals($item['quantity']), '@@price@@']);
             $offer_parts = explode('@@price@@', $offer_text, 2);
 
-            return '<table><tr><td style="text-align: center;"><span dir="auto">' . esc((string) $item['name']) . '</span></td></tr>'
+            return '<table><tr><td style="text-align: center;"><bdi dir="auto">' . esc((string) $item['name']) . '</bdi></td></tr>'
                 . '<tr><td style="text-align: center;"><span dir="auto">' . esc($offer_parts[0]) . '<span dir="ltr">' . esc(format_lbp($item['offer_price_lbp'])) . '</span>' . esc($offer_parts[1] ?? '') . '</span></td></tr>'
                 . '<tr><td style="text-align: center;"><div class="barcode">' . $barcode . '</div></td></tr>'
-                . '<tr><td style="text-align: center;">' . esc((string) $item['offer_number']) . '</td></tr></table>';
+                . '<tr><td style="text-align: center;"><bdi dir="ltr">' . esc((string) $item['offer_number']) . '</bdi></td></tr></table>';
         }
 
         if ((isset($item['item_number']) || isset($item['name'])) && isset($item['item_id'])) {
@@ -184,7 +184,13 @@ class Barcode_lib
                 : $item['item_id'];
         }
 
-        return esc(character_limiter($result, 40, '…'));
+        $result = esc(character_limiter((string) $result, 40, '…'));
+
+        if ($layout_type == 'item_code') {
+            return '<bdi dir="ltr">' . $result . '</bdi>';
+        }
+
+        return $layout_type == 'name' ? '<bdi dir="auto">' . $result . '</bdi>' : $result;
     }
 
     /**

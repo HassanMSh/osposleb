@@ -2,13 +2,14 @@
 /**
  * @var string $controller_name
  * @var string $table_headers
- * @var array $filters
- * @var array $stock_locations
- * @var int $stock_location
- * @var array $config
+ * @var array  $filters
+ * @var array  $stock_locations
+ * @var int    $stock_location
+ * @var array  $config
  */
 
 use App\Models\Employee;
+
 ?>
 
 <?= view('partial/header') ?>
@@ -16,10 +17,86 @@ use App\Models\Employee;
 <script type="text/javascript">
     $(document).ready(function() {
         $('#generate_barcodes').click(function() {
-            window.open(
-                'index.php/items/generateBarcodes/' + table_support.selected_ids().join(':'),
-                '_blank'
-            );
+            var selected = $('#table').bootstrapTable('getSelections');
+            // Table cells hold stored HTML entities; decode them before showing them as text.
+            var decode = function(value) {
+                return $('<textarea>').html(value == null ? '' : String(value)).text();
+            };
+            var items = selected.map(function(row) {
+                return {
+                    id: row['items.item_id'] !== undefined ? row['items.item_id'] : row.item_id,
+                    name: decode(row.name),
+                    barcode: decode(row.item_number)
+                };
+            });
+            var $content = $('<div>');
+            var $table = $('<table>').addClass('table table-condensed');
+            var $body = $('<tbody>');
+            var barcode_note = <?= json_encode(lang('Items.barcode_will_be_generated'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+            var generate_missing = <?= ($config['barcode_generate_if_empty'] ?? '0') == '1' ? 'true' : 'false' ?>;
+
+            items.forEach(function(item) {
+                var $row = $('<tr>');
+                var $details = $('<td>');
+                $('<div>').append($('<bdi>').attr('dir', 'auto').text(item.name)).appendTo($details);
+                if (item.barcode !== '') {
+                    $('<div>').append($('<bdi>').attr('dir', 'ltr').text(item.barcode)).appendTo($details);
+                } else if (generate_missing) {
+                    $('<div>').addClass('text-warning').text(barcode_note).appendTo($details);
+                }
+                var $copies = $('<input>').attr({type: 'number', min: 1, max: 500, step: 1, value: 1})
+                    .attr('aria-label', <?= json_encode(lang('Items.barcode_copies'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)
+                    .addClass('form-control input-sm barcode-copy-input');
+                $('<td>').append($('<div>').addClass('form-group').append($copies)).appendTo($row);
+                $row.prepend($details).appendTo($body);
+            });
+            var $head = $('<thead>').append($('<tr>')
+                .append($('<th>').text(<?= json_encode(lang('Items.name'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>))
+                .append($('<th>').text(<?= json_encode(lang('Items.barcode_copies'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)));
+            $table.append($head).append($body).appendTo($content);
+            var $error = $('<div>').addClass('alert alert-danger barcode-copy-error').attr('role', 'alert').hide().appendTo($content);
+            var barcode_dialog = null;
+
+            var print_labels = function(dialog) {
+                var copies = [];
+                var valid = true;
+                $error.empty().hide();
+                $content.find('.barcode-copy-input').each(function() {
+                    var value = String($(this).val());
+                    var count = Number(value);
+                    var row_valid = /^\d+$/.test(value) && Number.isInteger(count) && count >= 1 && count <= 500;
+                    $(this).closest('.form-group').toggleClass('has-error', !row_valid);
+                    valid = valid && row_valid;
+                    copies.push(value);
+                });
+                if (!valid) {
+                    $error.text(<?= json_encode(lang('Items.barcode_copies_invalid'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>).show();
+                    return false;
+                }
+                var url = <?= json_encode(site_url('items/generateBarcodes'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>
+                    + '/' + items.map(function(item) { return item.id; }).join(':') + '?copies=' + copies.join(':');
+                window.open(url, '_blank');
+                dialog.close();
+            };
+
+            barcode_dialog = BootstrapDialog.show({
+                title: <?= json_encode(lang('Items.barcode_copies_title'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+                message: $content,
+                buttons: [{
+                    label: <?= json_encode(lang('Common.print'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+                    cssClass: 'btn-primary',
+                    action: print_labels
+                }, {
+                    label: <?= json_encode(lang('Items.barcode_cancel'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+                    action: function(dialog) { dialog.close(); }
+                }]
+            });
+            $content.find('.barcode-copy-input').on('keydown', function(event) {
+                if (event.which === 13) {
+                    event.preventDefault();
+                    print_labels(barcode_dialog);
+                }
+            });
         });
 
         // When any filter is clicked and the dropdown window is closed
@@ -41,10 +118,9 @@ use App\Models\Employee;
             table_support.refresh();
         });
 
-        <?php
-        echo view('partial/bootstrap_tables_locale');
-        $employee = model(Employee::class);
-        ?>
+        <?= view('partial/bootstrap_tables_locale');
+$employee = model(Employee::class);
+?>
 
         table_support.init({
             employee_id: <?= $employee->get_logged_in_employee_info()->person_id ?>,
@@ -76,11 +152,11 @@ use App\Models\Employee;
 </script>
 
 <div id="title_bar" class="btn-toolbar print_hide">
-    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "$controller_name/csvImport" ?>" title="<?= lang('Items.import_items_csv') ?>">
+    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "{$controller_name}/csvImport" ?>" title="<?= lang('Items.import_items_csv') ?>">
         <span class="glyphicon glyphicon-import">&nbsp;</span><?= lang('Common.import_csv') ?>
     </button>
 
-    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="<?= lang('Common.new') ?>" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "$controller_name/view" ?>" title="<?= lang(ucfirst($controller_name) . '.new') ?>">
+    <button class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="<?= lang('Common.new') ?>" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "{$controller_name}/view" ?>" title="<?= lang(ucfirst($controller_name) . '.new') ?>">
         <span class="glyphicon glyphicon-tag">&nbsp;</span><?= lang(ucfirst($controller_name) . '.new') ?>
     </button>
 </div>
@@ -90,10 +166,10 @@ use App\Models\Employee;
         <button id="delete" class="btn btn-default btn-sm print_hide">
             <span class="glyphicon glyphicon-trash">&nbsp;</span><?= lang('Common.delete') ?>
         </button>
-        <button id="bulk_edit" class="btn btn-default btn-sm modal-dlg print_hide" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= "items/bulkEdit" ?>" title="<?= lang('Items.edit_multiple_items') ?>">
+        <button id="bulk_edit" class="btn btn-default btn-sm modal-dlg print_hide" data-btn-submit="<?= lang('Common.submit') ?>" data-href="<?= 'items/bulkEdit' ?>" title="<?= lang('Items.edit_multiple_items') ?>">
             <span class="glyphicon glyphicon-edit">&nbsp;</span><?= lang('Items.bulk_edit') ?>
         </button>
-        <button id="generate_barcodes" class="btn btn-default btn-sm print_hide" data-href="<?= "$controller_name/generateBarcodes" ?>" title="<?= lang('Items.generate_barcodes') ?>">
+        <button id="generate_barcodes" class="btn btn-default btn-sm print_hide" data-href="<?= "{$controller_name}/generateBarcodes" ?>" title="<?= lang('Items.generate_barcodes') ?>">
             <span class="glyphicon glyphicon-barcode">&nbsp;</span><?= lang('Items.generate_barcodes') ?>
         </button>
         <?= form_input(['name' => 'daterangepicker', 'class' => 'form-control input-sm', 'id' => 'daterangepicker']) ?>
@@ -103,23 +179,23 @@ use App\Models\Employee;
             'data-none-selected-text'   => lang('Common.none_selected_text'),
             'data-selected-text-format' => 'count > 1',
             'data-style'                => 'btn-default btn-sm',
-            'data-width'                => 'fit'
+            'data-width'                => 'fit',
         ]) ?>
         <?php
-        if (count($stock_locations) > 1) {
-            echo form_dropdown(
-                'stock_location',
-                $stock_locations,
-                $stock_location,
-                [
-                    'id'         => 'stock_location',
-                    'class'      => 'selectpicker show-menu-arrow',
-                    'data-style' => 'btn-default btn-sm',
-                    'data-width' => 'fit'
-                ]
-            );
-        }
-        ?>
+if (count($stock_locations) > 1) {
+    echo form_dropdown(
+        'stock_location',
+        $stock_locations,
+        $stock_location,
+        [
+            'id'         => 'stock_location',
+            'class'      => 'selectpicker show-menu-arrow',
+            'data-style' => 'btn-default btn-sm',
+            'data-width' => 'fit',
+        ],
+    );
+}
+?>
     </div>
 </div>
 

@@ -580,6 +580,10 @@ html[data-ospos-theme="dark"] .alert-warning {
     color: #fff2c7;
 }
 
+html[data-ospos-theme="dark"] .text-warning {
+    color: #ffd27a;
+}
+
 html[data-ospos-theme="dark"] .alert-danger {
     background-color: #4b2026;
     border-color: #8f3944;

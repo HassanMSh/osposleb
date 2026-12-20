@@ -313,6 +313,17 @@ class Items extends Secure_Controller
             if ($use_destination_based_tax) {
                 $item_info->tax_category_id = $this->config['default_tax_category'];
             }
+
+            $requested_supplier = $this->request === null ? null : $this->request->getGet('supplier_id');
+            $requested_supplier = is_scalar($requested_supplier)
+                ? filter_var($requested_supplier, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                : false;
+            if ($requested_supplier !== false && $this->supplier->exists((int) $requested_supplier)) {
+                $supplier_info = $this->supplier->get_info((int) $requested_supplier);
+                if ((int) ($supplier_info->person_id ?? 0) === (int) $requested_supplier && (int) ($supplier_info->deleted ?? 1) === 0) {
+                    $item_info->supplier_id = (int) $requested_supplier;
+                }
+            }
         }
 
         $data['standard_item_locked'] = (

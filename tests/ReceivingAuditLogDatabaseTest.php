@@ -31,6 +31,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
     private array $receiving_ids      = [];
     private array $item_ids           = [];
     private array $trigger_names      = [];
+    private array $merchant_ids       = [];
     private array $saved_settings     = [];
     private int $employee_id          = 0;
     private int $other_employee_id    = 0;
@@ -130,7 +131,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
                 $this->database->table('stock_locations')->where('location_id', $this->location_id)->delete();
             }
 
-            foreach ([$this->merchant_id, $this->second_merchant_id, $this->other_employee_id] as $person_id) {
+            foreach (array_merge($this->merchant_ids, [$this->other_employee_id]) as $person_id) {
                 if ($person_id > 0) {
                     $this->database->table('suppliers')->where('person_id', $person_id)->delete();
                     $this->database->table('employees')->where('person_id', $person_id)->delete();
@@ -251,6 +252,84 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
         $requisition_data = json_decode($requisition['new_values'], true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame('receiving', $requisition['record_type']);
         $this->assertSame(['id' => null, 'name' => null], $requisition_data['receiving']['merchant']);
+    }
+
+    /**
+     * Finishing a new receive updates each item's merchant once and records who changed it.
+     */
+    public function testNewReceiveSetsItemMerchantsAndReturnRequisitionAndNoMerchantDoNot(): void
+    {
+        $first_item_id       = $this->item_id;
+        $second_item_id      = $this->createItem('-supplier');
+        $items               = $this->receivingItems(1, 0, 10, 0);
+        $items[1]['item_id'] = $first_item_id;
+        $items[2]            = $items[1];
+        $items[2]['line']    = 2;
+        $items[2]['item_id'] = $second_item_id;
+
+        $audit_counts_before = [];
+
+        foreach ([$first_item_id, $second_item_id] as $item_id) {
+            $audit_counts_before[$item_id] = $this->database->table('audit_log')
+                ->where(['record_type' => 'item', 'record_id' => $item_id])
+                ->countAllResults();
+        }
+
+        $receiving_id = $this->saveReceiving($items, $this->merchant_id, 'USD', null);
+
+        foreach ([$first_item_id, $second_item_id] as $item_id) {
+            $this->assertSame((string) $this->merchant_id, (string) $this->database->table('items')->where('item_id', $item_id)->get()->getRow('supplier_id'));
+            $this->assertSame($audit_counts_before[$item_id] + 1, $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $item_id])->countAllResults());
+            $line = $this->database->table('audit_log')
+                ->where(['record_type' => 'item', 'record_id' => $item_id])
+                ->orderBy('audit_id', 'desc')
+                ->get()
+                ->getRowArray();
+            $this->assertSame($this->employee_id, (int) $line['employee_id']);
+            $old = json_decode($line['old_values'], true, 512, JSON_THROW_ON_ERROR);
+            $new = json_decode($line['new_values'], true, 512, JSON_THROW_ON_ERROR);
+            $this->assertNull($old['supplier']);
+            $this->assertSame(['id' => $this->merchant_id, 'name' => 'مؤسسة الاختبار الأولى'], $new['supplier']);
+        }
+        $this->assertSame(2, $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->countAllResults());
+
+        $count_after_receive             = $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $first_item_id])->countAllResults();
+        $no_merchant_items               = $this->receivingItems(1, 0, 10, 0);
+        $no_merchant_items[1]['item_id'] = $first_item_id;
+        $this->saveReceiving($no_merchant_items, null, 'USD', null);
+        $this->assertSame((string) $this->merchant_id, (string) $this->database->table('items')->where('item_id', $first_item_id)->get()->getRow('supplier_id'));
+        $this->assertSame($count_after_receive, $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $first_item_id])->countAllResults());
+
+        $return_items               = $this->receivingItems(-1, 0, 10, 0);
+        $return_items[1]['item_id'] = $first_item_id;
+        $this->saveReceiving($return_items, $this->second_merchant_id, 'USD', null, false, true, true);
+        $this->assertSame((string) $this->merchant_id, (string) $this->database->table('items')->where('item_id', $first_item_id)->get()->getRow('supplier_id'));
+
+        $requisition_items               = $this->receivingItems(1, 0, 10, 0);
+        $requisition_items[1]['item_id'] = $first_item_id;
+        $this->saveReceiving($requisition_items, $this->second_merchant_id, 'USD', null, true);
+        $this->assertSame((string) $this->merchant_id, (string) $this->database->table('items')->where('item_id', $first_item_id)->get()->getRow('supplier_id'));
+    }
+
+    /**
+     * Orders distinct merchants by their latest receiving and ignores deleted merchants.
+     */
+    public function testRecentSupplierIdsUseLatestReceivingAndExcludeDeletedMerchants(): void
+    {
+        $third_merchant_id = $this->createMerchant('مؤسسة الاختبار الثالثة');
+        $first_id          = $this->saveReceiving($this->receivingItems(1, 0, 10, 0), $this->merchant_id, 'USD', null);
+        $deleted_id        = $this->saveReceiving($this->receivingItems(1, 0, 10, 0), $this->second_merchant_id, 'USD', null);
+        $third_id          = $this->saveReceiving($this->receivingItems(1, 0, 10, 0), $third_merchant_id, 'USD', null);
+        $older_id          = $this->saveReceiving($this->receivingItems(1, 0, 10, 0), $this->merchant_id, 'USD', null);
+
+        $this->database->table('receivings')->where('receiving_id', $first_id)->update(['receiving_time' => '2034-01-01 00:00:00']);
+        $this->database->table('receivings')->where('receiving_id', $deleted_id)->update(['receiving_time' => '2035-03-01 00:00:00']);
+        $this->database->table('receivings')->where('receiving_id', $third_id)->update(['receiving_time' => '2035-02-01 00:00:00']);
+        $this->database->table('receivings')->where('receiving_id', $older_id)->update(['receiving_time' => '2035-01-01 00:00:00']);
+        $this->database->table('suppliers')->where('person_id', $this->second_merchant_id)->update(['deleted' => 1]);
+
+        $this->assertSame([$third_merchant_id, $this->merchant_id], $this->receiving()->get_recent_supplier_ids(2));
+        $this->assertSame([], $this->receiving()->get_recent_supplier_ids(0));
     }
 
     /**
@@ -394,6 +473,9 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
         $this->assertSame($audit_count, $this->database->table($this->audit_backup)->countAllResults());
         $this->assertSame(1, $this->database->table('receivings')->where('receiving_id', $existing_id)->countAllResults());
         $this->assertSame(1, $this->database->table('receivings_items')->where('receiving_id', $existing_id)->countAllResults());
+        $this->assertSame(-1, $this->saveReceiving($this->receivingItems(1, 0, 20), $this->merchant_id, 'USD', null, false, false));
+        $this->resetTransactionState();
+        $this->assertNull($this->database->table('items')->where('item_id', $this->item_id)->get()->getRow('supplier_id'));
         $this->assertSame(0, $this->database->table('receivings')->where('reference', $this->reference_prefix . '-finish-failure')->countAllResults());
 
         $batch_before = $this->stockState();
@@ -489,7 +571,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
     /**
      * Saves one receiving with a single item and tracks its audit-related cleanup ID.
      */
-    private function saveReceiving(array $items, ?int $merchant_id, string $currency, ?int $lbp_total, bool $requisition = false, bool $track = true): int
+    private function saveReceiving(array $items, ?int $merchant_id, string $currency, ?int $lbp_total, bool $requisition = false, bool $track = true, bool $return = false): int
     {
         $reference = $this->reference_prefix . '-' . bin2hex(random_bytes(3));
         if (! $track) {
@@ -508,6 +590,7 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
             90_000,
             $currency,
             $requisition,
+            $return,
         );
 
         if ($receiving_id > 0 && $track) {
@@ -572,13 +655,13 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
     /**
      * Creates a stock item with a known starting quantity and cost.
      */
-    private function createItem(): int
+    private function createItem(string $suffix = ''): int
     {
         $item_data = [
-            'name'                  => 'AUDIT ITEM',
+            'name'                  => 'AUDIT ITEM' . $suffix,
             'category'              => 'Audit test',
             'supplier_id'           => null,
-            'item_number'           => 'audit-item',
+            'item_number'           => 'audit-item' . $suffix,
             'description'           => 'Audit test item',
             'cost_price'            => '3.00',
             'unit_price'            => '12.00',
@@ -622,7 +705,8 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
     private function createMerchant(string $name): int
     {
         $this->database->table('people')->insert($this->personData($name, 'Merchant'));
-        $person_id = (int) $this->database->insertID();
+        $person_id            = (int) $this->database->insertID();
+        $this->merchant_ids[] = $person_id;
         $this->database->table('suppliers')->insert([
             'person_id'      => $person_id,
             'company_name'   => htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),

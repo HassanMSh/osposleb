@@ -158,8 +158,14 @@ final class OpenReceivingKeptDatabaseTest extends CIUnitTestCase
     public function testReceiptDoesNotDependOnTheOpenReceiving(): void
     {
         $receiving_id = $this->saveReceiving($this->createItem('Old receiving item'), 3.0, 'USD');
-        $open_item    = $this->createItem('Open receiving item');
-        $expected     = $this->receiptBody($this->showReceipt($receiving_id));
+        // This saved receipt predates piece-based receiving lines and must retain its multiplier.
+        $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->update([
+            'receiving_quantity' => 12,
+            'vat_amount'         => '4.75',
+        ]);
+        $this->database->table('receivings')->where('receiving_id', $receiving_id)->update(['lbp_total' => 4_291_525]);
+        $open_item = $this->createItem('Open receiving item');
+        $expected  = $this->receiptBody($this->showReceipt($receiving_id));
         $this->assertStringContainsString('Cash', $expected);
         // Net is 2.00 x (3 - 1 free) x 12 - 10% = 43.20, and 11% VAT on it is 4.75.
         $this->assertStringContainsString('47.95', $expected);

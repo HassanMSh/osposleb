@@ -147,6 +147,45 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * New cart lines count pieces while return lines loaded from an old receiving keep its multiplier.
+     */
+    public function testNewLinesUseOneReceivingUnitAndSavedReturnsKeepTheirStoredMultiplier(): void
+    {
+        $item_id = $this->createItem('3.00', 12, 0, 10, 'Receiving quantity contract item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $library->add_item((string) $item_id, 1, $this->location_id, 0, PERCENT, null, '', '', 12);
+
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+        $this->assertSame([1 => 'x1'], $library->get_cart()[1]['receiving_quantity_choices']);
+        $this->edit($library, 1, $item_id, ['receiving_quantity' => '12']);
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+
+        $library->set_reference($this->newReference('piece-receiving'));
+        $new_receiving_id = $this->complete($library);
+        $this->assertSame('1.000', $this->receivingRows($new_receiving_id)[0]['receiving_quantity']);
+
+        $legacy_line                       = $this->directLine($item_id, $this->location_id, 2, 3);
+        $legacy_line['receiving_quantity'] = 12;
+        $saved_id                          = $this->saveDirectReceiving([1 => $legacy_line]);
+        $return_library                    = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($return_library, ['item' => 'RECV ' . $saved_id]), 'postAdd');
+
+        $loaded = $return_library->get_cart()[1];
+        $this->assertTrue($loaded['saved_receiving']);
+        $this->assertSame(12.0, (float) $loaded['receiving_quantity']);
+        $this->assertSame('2.000', $this->receivingRows($saved_id)[0]['quantity_purchased']);
+
+        // Scanning the same item again starts its own piece line instead of growing the old pack line.
+        $loaded_quantity = (float) $loaded['quantity'];
+        $this->assertTrue($return_library->add_item((string) $item_id, 1, $this->location_id, 0, PERCENT));
+        $cart = $return_library->get_cart();
+        $this->assertCount(2, $cart);
+        $this->assertSame($loaded_quantity, (float) $cart[1]['quantity']);
+        $this->assertSame(12.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertSame(1.0, (float) $cart[2]['receiving_quantity']);
+    }
+
+    /**
      * Checks positive and negative typed quantities for percent and fixed returns.
      */
     public function testTypedReturnSignsTotalsStockWholesalePriceAndAuditMatch(): void
@@ -163,9 +202,10 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $results = [];
 
             foreach ([2, -2] as $typed_quantity) {
-                $item_id = $this->createItem('3.00', 12, 11, 100, 'Return parity item');
-                $library = $this->prepareReceiving('return', $currency, 'shop');
-                $library->add_item((string) $item_id, 1, $this->location_id, 0, FIXED, null, '', '', 12, null, false, 0, 11);
+                $item_id            = $this->createItem('3.00', 12, 11, 100, 'Return parity item');
+                $saved_receiving_id = $this->saveLegacyReceivingFixture($item_id, 12, 3.00, 11, $currency);
+                $library            = $this->prepareReceiving('return', $currency, 'shop');
+                $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $saved_receiving_id]), 'postAdd');
 
                 $html = $this->edit($library, 1, $item_id, [
                     'currency'           => $currency,
@@ -391,6 +431,8 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $library->add_item((string) $fixed_item, 3, $this->location_id, 1, FIXED, 2, '', '', 12, null, false, 1, 11);
             $library->add_item((string) $percent_item, 2, $this->location_id, 10, PERCENT, 2, '', '', 12, null, false, 0, 11);
             $before = $library->get_cart();
+            $this->assertSame(1.0, (float) $before[1]['receiving_quantity']);
+            $this->assertSame(1.0, (float) $before[2]['receiving_quantity']);
 
             $this->changeMode($library, 'return');
             $returned = $library->get_cart();
@@ -713,6 +755,46 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         if ($receiving_id < 1) {
             throw new RuntimeException('Unable to create a saved receiving return fixture.');
         }
+        $this->receiving_ids[] = $receiving_id;
+
+        return $receiving_id;
+    }
+
+    /**
+     * Adds a saved legacy receiving line without applying its historical stock movement again.
+     */
+    private function saveLegacyReceivingFixture(int $item_id, float $receiving_quantity, float $price, float $vat_rate, string $currency = 'USD'): int
+    {
+        $reference = $this->newReference('legacy-receiving');
+        $this->database->table('receivings')->insert([
+            'receiving_time'    => date('Y-m-d H:i:s'),
+            'supplier_id'       => null,
+            'employee_id'       => $this->administrator_id,
+            'payment_type'      => lang('Sales.cash'),
+            'comment'           => '',
+            'reference'         => $reference,
+            'lbp_total'         => null,
+            'lbp_exchange_rate' => 90_000,
+            'currency'          => $currency,
+        ]);
+        $receiving_id = (int) $this->database->insertID();
+        $this->database->table('receivings_items')->insert([
+            'receiving_id'       => $receiving_id,
+            'item_id'            => $item_id,
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity_purchased' => 2,
+            'receiving_quantity' => $receiving_quantity,
+            'discount'           => 0,
+            'discount_type'      => FIXED,
+            'item_cost_price'    => $price,
+            'item_unit_price'    => $price,
+            'item_location'      => $this->location_id,
+            'free_quantity'      => 0,
+            'vat_rate'           => $vat_rate,
+            'vat_amount'         => 0,
+        ]);
         $this->receiving_ids[] = $receiving_id;
 
         return $receiving_id;

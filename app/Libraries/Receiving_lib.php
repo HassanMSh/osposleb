@@ -351,7 +351,9 @@ class Receiving_lib
                 $maxKey = $item['line'];
             }
 
-            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation) {
+            // A new scan counts pieces, so it only joins a line that also counts pieces, never an old receipt's pack line.
+            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation
+                && (float) ($item['receiving_quantity'] ?? 1) == 1.0) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }
@@ -366,21 +368,12 @@ class Receiving_lib
             $itemInfo->name .= NAME_SEPARATOR . $itemInfo->pack_name;
         }
 
-        if ($itemInfo->receiving_quantity == 0 || $itemInfo->receiving_quantity == 1) {
-            $receivingQuantityChoices = [1 => 'x1'];
-        } else {
-            $receivingQuantityChoices = [
-                to_quantity_decimals($itemInfo->receiving_quantity) => 'x' . to_quantity_decimals($itemInfo->receiving_quantity),
-                1                                                   => 'x1',
-            ];
-        }
+        $receivingQuantityChoices = [1 => 'x1'];
 
-        if (null === $receivingQuantity) {
+        if ($receivingId === null) {
+            $receivingQuantity = 1.0;
+        } elseif (null === $receivingQuantity) {
             $receivingQuantity = $itemInfo->receiving_quantity;
-        }
-
-        if ($receivingId === null && $receivingQuantity < 0) {
-            return false;
         }
 
         $freeQuantity ??= 0.0;
@@ -466,6 +459,9 @@ class Receiving_lib
         $items = $this->get_cart();
         if (isset($items[$line])) {
             $line = &$items[$line];
+            if (empty($line['saved_receiving'])) {
+                $receiving_quantity = 1.0;
+            }
             if ($this->get_mode() === 'return') {
                 $quantity = $this->with_sign($quantity, true);
             }
@@ -665,12 +661,6 @@ class Receiving_lib
         $pieces      = explode(' ', $external_item_kit_id);
         $item_kit_id = count($pieces) > 1 ? $pieces[1] : $external_item_kit_id;
         $kit_items   = $this->item_kit_items->get_info((int) $item_kit_id);
-
-        foreach ($kit_items as $item_kit_item) {
-            if ((float) $this->item->get_info((int) $item_kit_item['item_id'])->receiving_quantity < 0) {
-                return false;
-            }
-        }
 
         $original_cart = $this->get_cart();
 

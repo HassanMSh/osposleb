@@ -672,7 +672,8 @@ class Item extends Model
     public function get_item_audit_snapshot(int $item_id): ?array
     {
         $item = $this->db->table('items')
-            ->select('name, item_number, cost_price, unit_price, deleted')
+            ->select('items.name, items.item_number, items.cost_price, items.unit_price, items.supplier_id, items.deleted, suppliers.company_name AS supplier_name')
+            ->join('suppliers', 'suppliers.person_id = items.supplier_id', 'left')
             ->where('item_id', $item_id)
             ->get()
             ->getRowArray();
@@ -689,11 +690,15 @@ class Item extends Model
             ->getResultArray();
 
         return [
-            'item_id'        => $item_id,
-            'name'           => html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-            'item_number'    => $item['item_number'],
-            'cost_price'     => (string) $item['cost_price'],
-            'unit_price'     => (string) $item['unit_price'],
+            'item_id'     => $item_id,
+            'name'        => html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'item_number' => $item['item_number'],
+            'cost_price'  => (string) $item['cost_price'],
+            'unit_price'  => (string) $item['unit_price'],
+            'supplier'    => $item['supplier_id'] === null ? null : [
+                'id'   => (int) $item['supplier_id'],
+                'name' => html_entity_decode((string) ($item['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            ],
             'extra_barcodes' => array_values(array_column($offers, 'offer_number')),
             'offers'         => array_map(static fn (array $offer): array => [
                 'offer_number' => (string) $offer['offer_number'],
@@ -707,22 +712,43 @@ class Item extends Model
     /**
      * Writes a single item audit line after all item and offer changes have been applied.
      */
-    public function audit_item_change(?array $old_values, int $item_id, string $action = 'edit'): bool
+    public function audit_item_change(?array $old_values, int $item_id, string $action = 'edit', ?int $employee_id = null): bool
     {
-        return $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), $action);
+        return $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), $action, $employee_id);
+    }
+
+    /**
+     * Changes an item's merchant and records the change with the employee finishing the receiving.
+     * The caller owns the surrounding receiving transaction.
+     */
+    public function set_supplier_for_receiving(int $item_id, int $supplier_id, int $employee_id): bool
+    {
+        $old_values = $this->get_item_audit_snapshot($item_id);
+        if ($old_values === null) {
+            return false;
+        }
+        if ((int) ($old_values['supplier']['id'] ?? 0) === $supplier_id) {
+            return true;
+        }
+
+        if (! $this->db->table('items')->where('item_id', $item_id)->update(['supplier_id' => $supplier_id])) {
+            return false;
+        }
+
+        return $this->audit_item_change($old_values, $item_id, 'edit', $employee_id);
     }
 
     /**
      * Writes an item create/edit/delete line containing only the tracked fields that changed.
      */
-    private function write_item_audit(?array $old_values, ?array $new_values, string $action): bool
+    private function write_item_audit(?array $old_values, ?array $new_values, string $action, ?int $employee_id = null): bool
     {
-        $employee_id = session()->get('person_id');
+        $employee_id ??= session()->get('person_id');
         if (! is_numeric($employee_id) || (int) $employee_id < 1) {
             return true;
         }
 
-        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'extra_barcodes', 'offers'];
+        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'supplier', 'extra_barcodes', 'offers'];
         $old    = [];
         $new    = [];
 

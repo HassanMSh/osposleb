@@ -62,6 +62,7 @@ return [
     'field_item_number'          => 'Barcode',
     'field_cost_price'           => 'Cost price',
     'field_unit_price'           => 'Unit price',
+    'field_supplier'             => 'Merchant',
     'field_extra_barcodes'       => 'Extra barcodes',
     'field_offers'               => 'Multipack offers',
     'field_location'             => 'Location',

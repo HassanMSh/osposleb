@@ -32,6 +32,34 @@ class Receiving extends Model
     ];
 
     /**
+     * Returns merchant IDs ordered by their latest receiving time.
+     * Deleted merchants are omitted so the register can use the list for quick choices.
+     *
+     * @return list<int>
+     */
+    public function get_recent_supplier_ids(int $limit = 5): array
+    {
+        if ($limit < 1) {
+            return [];
+        }
+
+        $rows = $this->db->table('receivings')
+            ->select('receivings.supplier_id')
+            ->selectMax('receivings.receiving_time', 'latest_receiving_time')
+            ->selectMax('receivings.receiving_id', 'latest_receiving_id')
+            ->join('suppliers', 'suppliers.person_id = receivings.supplier_id')
+            ->where('suppliers.deleted', 0)
+            ->groupBy('receivings.supplier_id')
+            ->orderBy('latest_receiving_time', 'DESC')
+            ->orderBy('latest_receiving_id', 'DESC')
+            ->limit($limit)
+            ->get()
+            ->getResultArray();
+
+        return array_values(array_map(static fn (array $row): int => (int) $row['supplier_id'], $rows));
+    }
+
+    /**
      * Returns a receiving row, including its saved pound total and exchange rate.
      */
     public function get_info(int $receiving_id): ResultInterface
@@ -88,7 +116,7 @@ class Receiving extends Model
      *
      * @throws ReflectionException
      */
-    public function save_value(array $items, ?int $supplier_id, int $employee_id, string $comment, string $reference, ?string $payment_type, int $receiving_id = NEW_ENTRY, ?int $lbp_total = null, ?float $lbp_exchange_rate = null, ?string $currency = null, bool $is_requisition = false): int    // TODO: $receiving_id gets overwritten before it's evaluated. It doesn't make sense to pass this here.
+    public function save_value(array $items, ?int $supplier_id, int $employee_id, string $comment, string $reference, ?string $payment_type, int $receiving_id = NEW_ENTRY, ?int $lbp_total = null, ?float $lbp_exchange_rate = null, ?string $currency = null, bool $is_requisition = false, bool $is_return = false): int    // TODO: $receiving_id gets overwritten before it's evaluated. It doesn't make sense to pass this here.
     {
         $attribute     = model(Attribute::class);
         $inventory     = model('Inventory');
@@ -140,7 +168,15 @@ class Receiving extends Model
 
                 $config        = config(OSPOS::class)->settings;
                 $cur_item_info = $current_item[(int) $item_data['item_id']];
-                $amounts       = $receiving_lib->get_item_amounts(
+                if ($supplier_id !== null && ! $is_requisition && ! $is_return
+                    && (int) ($cur_item_info->supplier_id ?? 0) !== $supplier_id
+                    && ! $item->set_supplier_for_receiving((int) $item_data['item_id'], $supplier_id, $employee_id)
+                ) {
+                    $this->db->transRollback();
+
+                    return -1;
+                }
+                $amounts = $receiving_lib->get_item_amounts(
                     (float) $item_data['quantity'],
                     (float) $item_data['price'],
                     (float) $item_data['discount'],

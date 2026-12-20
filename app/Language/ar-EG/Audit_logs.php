@@ -62,6 +62,7 @@ return [
     'field_item_number'          => 'الباركود',
     'field_cost_price'           => 'سعر الكلفة',
     'field_unit_price'           => 'سعر البيع',
+    'field_supplier'             => 'التاجر',
     'field_extra_barcodes'       => 'باركودات إضافية',
     'field_offers'               => 'عروض العبوات',
     'field_location'             => 'الموقع',

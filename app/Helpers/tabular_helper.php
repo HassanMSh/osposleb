@@ -349,7 +349,48 @@ function get_suppliers_manage_table_headers(): string
         $headers[] = ['messages' => ''];
     }
 
+    if (can_view_supplier_receivings()) {
+        $headers[] = ['receivings' => '', 'escape' => false];
+    }
+
     return transform_headers($headers);
+}
+
+/**
+ * Whether the logged-in employee may open the Detailed Receivings report.
+ */
+function can_view_supplier_receivings(): bool
+{
+    static $allowed = [];
+
+    $person_id = session()->get('person_id');
+    $allowed[$person_id] ??= model(Employee::class)->has_grant('reports_receivings', $person_id);
+
+    return $allowed[$person_id];
+}
+
+/**
+ * Button that opens the Detailed Receivings report for one merchant, last 12 months, newest first.
+ */
+function supplier_receivings_link(int $supplier_id): string
+{
+    // Same date values as the report's own date picker, so today's receivings are included.
+    if (empty(config(OSPOS::class)->settings['date_or_time_format'])) {
+        $start_date = date('Y-m-d', strtotime('-1 year'));
+        $end_date   = date('Y-m-d');
+    } else {
+        $start_date = rawurlencode(date('Y-m-d 00:00:00', strtotime('-1 year')));
+        $end_date   = rawurlencode(date('Y-m-d 23:59:59'));
+    }
+
+    return anchor(
+        "reports/detailed_receivings/{$start_date}/{$end_date}/all/all/{$supplier_id}?order=newest",
+        '<span class="glyphicon glyphicon-list-alt" aria-hidden="true"></span> ' . esc(lang('Suppliers.receivings')),
+        [
+            'class' => 'btn btn-default btn-xs supplier-receivings-link print_hide',
+            'title' => lang('Suppliers.receivings_title'),
+        ],
+    );
 }
 
 /**
@@ -379,7 +420,8 @@ function get_supplier_data_row(object $supplier): array
                     'title'           => lang('Messages.sms_send'),
                 ],
             ),
-        'edit' => anchor(
+        'receivings' => can_view_supplier_receivings() ? supplier_receivings_link((int) $supplier->person_id) : '',
+        'edit'       => anchor(
             "{$controller}/view/{$supplier->person_id}",
             '<span class="glyphicon glyphicon-edit"></span>',
             [

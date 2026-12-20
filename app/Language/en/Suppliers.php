@@ -15,6 +15,8 @@ return [
     'new'                   => 'New merchant',
     'none_selected'         => 'You have not selected any merchants to delete.',
     'one_or_multiple'       => 'merchants',
+    'receivings'            => 'Receivings',
+    'receivings_title'      => "See this merchant's receivings from the last 12 months",
     'successful_adding'     => 'You have successfully added merchant',
     'successful_deleted'    => 'You have successfully deleted',
     'successful_updating'   => 'You have successfully updated merchant',

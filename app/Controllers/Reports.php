@@ -1814,6 +1814,11 @@ class Reports extends Secure_Controller
 
         $show_locations = $this->stock_location->multiple_locations();
 
+        // The Merchants page button asks for the newest receiving first; the report keeps its own order otherwise.
+        if (service('request')->getGet('order') === 'newest') {
+            uasort($report_data['summary'], static fn (array $a, array $b): int => [$b['receiving_time'], $b['receiving_id']] <=> [$a['receiving_time'], $a['receiving_id']]);
+        }
+
         foreach ($report_data['summary'] as $key => $row) {
             $summary_data[] = [
                 'id'             => $row['receiving_id'],

@@ -15,6 +15,8 @@ return [
     'new'                   => 'تاجر جديد',
     'none_selected'         => 'لم تحدد أي تاجر لحذفه.',
     'one_or_multiple'       => 'تاجر/تجار',
+    'receivings'            => 'الاستلامات',
+    'receivings_title'      => 'عرض استلامات هذا التاجر خلال آخر 12 شهرًا',
     'successful_adding'     => 'تمت إضافة التاجر بنجاح',
     'successful_deleted'    => 'تم حذف التاجر بنجاح',
     'successful_updating'   => 'تم تحديث بيانات التاجر بنجاح',

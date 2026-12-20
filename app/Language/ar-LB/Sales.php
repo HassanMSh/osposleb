@@ -222,6 +222,8 @@ return [
     'restaurant_menu_empty'            => 'لا توجد أصناف نشطة في القائمة.',
     'quick_categories'                 => 'الفئات',
     'quick_categories_empty'           => 'لا يوجد أصناف محددة',
+    'quick_offers'                     => 'العروض',
+    'quick_offer_pieces'               => '{0} قطع',
     'item_expired'                     => '‼ انتهت صلاحية {0} بتاريخ {1}.',
     'item_expiry_reminder'             => 'تذكير: تنتهي صلاحية {0} بتاريخ {1}.',
     'item_reminder_no_expiry'          => 'تذكير: تحقق من تاريخ {0}. حان موعد التذكير ولم يتم تحديد تاريخ انتهاء الصلاحية.',

@@ -11,7 +11,7 @@ class Item_offer extends Model
     protected $primaryKey       = 'offer_id';
     protected $useAutoIncrement = true;
     protected $useSoftDeletes   = false;
-    protected $allowedFields    = ['item_id', 'quantity', 'price', 'offer_number', 'deleted'];
+    protected $allowedFields    = ['item_id', 'quantity', 'price', 'offer_number', 'show_in_quick', 'deleted'];
 
     /**
      * @return list<array<string, mixed>>
@@ -19,6 +19,26 @@ class Item_offer extends Model
     public function get_for_item(int $item_id): array
     {
         return $this->db->table('item_offers')->where('item_id', $item_id)->where('deleted', 0)->orderBy('offer_id')->get()->getResultArray();
+    }
+
+    /**
+     * Returns the offers ticked for the shop till's quick window, for live standard, non-serialized items.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function get_quick_offers(): array
+    {
+        return $this->db->table('item_offers AS offers')
+            ->select('offers.offer_id, offers.offer_number, offers.quantity, offers.price, items.name')
+            ->join('items', 'items.item_id = offers.item_id', 'inner')
+            ->where('offers.deleted', 0)
+            ->where('offers.show_in_quick', 1)
+            ->where('items.deleted', 0)
+            ->where('items.item_type', ITEM)
+            ->where('items.is_serialized', 0)
+            ->orderBy('items.name', 'ASC')
+            ->orderBy('offers.quantity', 'ASC')
+            ->get()->getResultArray();
     }
 
     public function get_live_offer(string $offer_number): ?object
@@ -201,11 +221,12 @@ class Item_offer extends Model
         foreach ($offers as $offer) {
             $row_number = (int) ($offer['_row_number'] ?? 1);
             $data       = [
-                'item_id'      => $item_id,
-                'quantity'     => $offer['quantity'],
-                'price'        => $offer['price'],
-                'offer_number' => $offer['offer_number'],
-                'deleted'      => 0,
+                'item_id'       => $item_id,
+                'quantity'      => $offer['quantity'],
+                'price'         => $offer['price'],
+                'offer_number'  => $offer['offer_number'],
+                'show_in_quick' => (int) ($offer['show_in_quick'] ?? 0),
+                'deleted'       => 0,
             ];
             if ($offer['_save_id'] !== null) {
                 if (! $this->db->table('item_offers')->where('offer_id', (int) $offer['_save_id'])->update($data)) {

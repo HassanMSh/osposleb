@@ -6,6 +6,7 @@ use App\Controllers\Item_kits as ItemKitsController;
 use App\Controllers\Items as ItemsController;
 use App\Controllers\Sales as SalesController;
 use App\Database\Migrations\Migration_item_offers;
+use App\Database\Migrations\Migration_item_offers_show_in_quick;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
@@ -57,6 +58,7 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
+require_once APPPATH . 'Database/Migrations/20261220100000_item_offers_show_in_quick.php';
 
 /** @internal */
 final class ItemOfferTest extends CIUnitTestCase
@@ -90,6 +92,7 @@ final class ItemOfferTest extends CIUnitTestCase
         }
 
         $this->migration()->up();
+        $this->quickOffersMigration()->up();
         $this->offer_model          = model(Item_offer::class);
         $this->offer_barcode_prefix = 'OfferTest_' . bin2hex(random_bytes(5)) . '_';
         $this->saved_bcscale        = bcscale();
@@ -109,6 +112,12 @@ final class ItemOfferTest extends CIUnitTestCase
 
     protected function tearDown(): void
     {
+        if ($this->database !== null) {
+            if (! $this->database->tableExists('item_offers')) {
+                $this->migration()->up();
+            }
+            $this->quickOffersMigration()->up();
+        }
         if ($this->database !== null && $this->test_barcodes !== [] && $this->database->tableExists('item_offers')) {
             $this->database->table('item_offers')->whereIn('offer_number', $this->test_barcodes)->delete();
         }
@@ -903,12 +912,187 @@ final class ItemOfferTest extends CIUnitTestCase
     public function testItemFormShowsSavedPiecesAsAWholeNumber(): void
     {
         $html = view('items/offers_fields', [
-            'offer_rows' => [['offer_id' => 5, 'quantity' => '3.000', 'price' => '1.12', 'offer_number' => 'OFR-3']],
+            'offer_rows' => [['offer_id' => 5, 'quantity' => '3.000', 'price' => '1.12', 'offer_number' => 'OFR-3', 'show_in_quick' => 1]],
             'lbp_rate'   => 89500.0,
         ]);
 
         $this->assertStringContainsString('name="offers[0][quantity]" value="3"', $html);
+        $this->assertStringContainsString('name="offers[0][show_in_quick]" value="1" checked', $html);
+        $this->assertStringContainsString(lang('Items.show_in_quick_window'), $html);
         $this->assertStringContainsString('items/printOfferLabel/5', $html);
+    }
+
+    public function testQuickOffersMigrationAddsDefaultColumnAndCanRunUpDownAndUpAgain(): void
+    {
+        if ($this->database->table('item_offers')->where('show_in_quick', 1)->countAllResults() > 0) {
+            $this->markTestSkipped('Rolling back would remove existing quick-window offer choices.');
+        }
+
+        $migration = $this->quickOffersMigration();
+        $migration->up();
+        $this->database->resetDataCache();
+        $this->assertTrue($this->database->fieldExists('show_in_quick', 'item_offers'));
+
+        $migration->down();
+        $this->database->resetDataCache();
+        $this->assertFalse($this->database->fieldExists('show_in_quick', 'item_offers'));
+
+        $migration->up();
+        $migration->up();
+        $this->database->resetDataCache();
+        $this->assertTrue($this->database->fieldExists('show_in_quick', 'item_offers'));
+
+        $item_id = $this->createPlainItem('Quick offer migration default');
+        $barcode = $this->trackBarcode('quick-migration-default');
+        $this->database->table('item_offers')->insert([
+            'item_id'      => $item_id,
+            'quantity'     => '3.000',
+            'price'        => '1.12',
+            'offer_number' => $barcode,
+            'deleted'      => 0,
+        ]);
+        $this->assertSame('0', (string) $this->database->table('item_offers')->where('offer_number', $barcode)->get()->getRow('show_in_quick'));
+    }
+
+    public function testQuickOfferSelectionPersistsAndReusedDeletedOfferTakesNewValue(): void
+    {
+        $item_id = $this->createPlainItem('Quick offer selection fixture');
+        $barcode = $this->trackBarcode('quick-selection');
+        $this->assertNull($this->offer_model->save_for_item($item_id, [[
+            'quantity'      => '3',
+            'price'         => '1.12',
+            'offer_number'  => $barcode,
+            'show_in_quick' => 1,
+        ]]));
+        $saved = $this->offer_model->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $saved['show_in_quick']);
+
+        $this->assertNull($this->offer_model->save_for_item($item_id, []));
+        $other_item_id = $this->createPlainItem('Quick offer reuse fixture');
+        $this->assertNull($this->offer_model->save_for_item($other_item_id, [[
+            'quantity'      => '4',
+            'price'         => '1.50',
+            'offer_number'  => $barcode,
+            'show_in_quick' => 0,
+        ]]));
+        $reused = $this->offer_model->get_for_item($other_item_id)[0];
+        $this->assertSame((int) $saved['offer_id'], (int) $reused['offer_id']);
+        $this->assertSame('0', (string) $reused['show_in_quick']);
+    }
+
+    public function testItemsPostSaveStoresQuickOfferSelectionAndUncheckedMeansOff(): void
+    {
+        $barcode = $this->trackBarcode('quick-post-save');
+        $saved   = $this->saveItemThroughController($this->itemSavePost([
+            'name'   => 'Quick offer post save fixture',
+            'offers' => [[
+                'quantity'      => '3',
+                'price_lbp'     => '100000',
+                'offer_number'  => $barcode,
+                'show_in_quick' => '1',
+            ]],
+        ]));
+        $this->assertTrue($saved['success'], $saved['message'] ?? 'Selected quick offer should save.');
+        $item_id               = (int) $saved['id'];
+        $this->test_item_ids[] = $item_id;
+        $offer                 = $this->offer_model->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $offer['show_in_quick']);
+
+        $updated = $this->saveItemThroughController($this->itemSavePost([
+            'name'   => 'Quick offer post save fixture',
+            'offers' => [[
+                'offer_id'     => (string) $offer['offer_id'],
+                'quantity'     => '3',
+                'price_lbp'    => '100000',
+                'offer_number' => $barcode,
+            ]],
+        ]), $item_id);
+        $this->assertTrue($updated['success'], $updated['message'] ?? 'Unchecked quick offer should save.');
+        $this->assertSame('0', (string) $this->offer_model->get_for_item($item_id)[0]['show_in_quick']);
+    }
+
+    public function testGetQuickOffersFiltersAndOrdersQuickWindowRows(): void
+    {
+        $alpha_id      = $this->createPlainItem('A Quick Offer', '');
+        $beta_id       = $this->createPlainItem('B Quick Offer', '');
+        $hidden_id     = $this->createPlainItem('C Hidden Offer', '');
+        $deleted_id    = $this->createPlainItem('D Deleted Item Offer', '');
+        $serialized_id = $this->createPlainItem('E Serialized Offer', '');
+        $this->database->table('items')->where('item_id', $deleted_id)->update(['deleted' => 1]);
+        $this->database->table('items')->where('item_id', $serialized_id)->update(['is_serialized' => 1]);
+
+        $alpha_six     = $this->trackBarcode('quick-alpha-six');
+        $alpha_three   = $this->trackBarcode('quick-alpha-three');
+        $beta_four     = $this->trackBarcode('quick-beta-four');
+        $hidden        = $this->trackBarcode('quick-hidden');
+        $deleted       = $this->trackBarcode('quick-deleted');
+        $serialized    = $this->trackBarcode('quick-serialized');
+        $alpha_removed = $this->trackBarcode('quick-alpha-removed');
+
+        $offer_rows_by_item = [
+            $alpha_id      => [[$alpha_six, '6', 1], [$alpha_three, '3', 1], [$alpha_removed, '2', 1]],
+            $beta_id       => [[$beta_four, '4', 1]],
+            $hidden_id     => [[$hidden, '3', 0]],
+            $deleted_id    => [[$deleted, '3', 1]],
+            $serialized_id => [[$serialized, '3', 1]],
+        ];
+
+        foreach ($offer_rows_by_item as $item_id => $offer_rows) {
+            $offers = [];
+
+            foreach ($offer_rows as [$barcode, $quantity, $show]) {
+                $offers[] = [
+                    'quantity'      => (string) $quantity,
+                    'price'         => '1.12',
+                    'offer_number'  => $barcode,
+                    'show_in_quick' => $show,
+                ];
+            }
+            $this->assertNull($this->offer_model->save_for_item((int) $item_id, $offers));
+        }
+        $this->database->table('item_offers')->where('offer_number', $alpha_removed)->update(['deleted' => 1]);
+
+        $all_barcodes = array_column($this->offer_model->get_quick_offers(), 'offer_number');
+
+        foreach ([$hidden, $deleted, $serialized, $alpha_removed] as $excluded) {
+            $this->assertNotContains($excluded, $all_barcodes);
+        }
+
+        $test_barcodes = [$alpha_three, $alpha_six, $beta_four];
+        $offers        = array_values(array_filter(
+            $this->offer_model->get_quick_offers(),
+            static fn (array $offer): bool => in_array($offer['offer_number'], $test_barcodes, true),
+        ));
+        $this->assertSame($test_barcodes, array_column($offers, 'offer_number'));
+        $this->assertSame(['A Quick Offer', 'A Quick Offer', 'B Quick Offer'], array_column($offers, 'name'));
+    }
+
+    public function testQuickWindowViewShowsOffersFirstAndHandlesEmptyStates(): void
+    {
+        $barcode = $this->trackBarcode('quick-view');
+        $offer   = ['offer_id' => 3, 'offer_number' => $barcode, 'quantity' => '3.000', 'price' => '1.12', 'name' => 'Quick View Item'];
+        $items   = [['item_id' => 8, 'name' => 'Quick Category Item', 'category' => 'Drinks', 'unit_price' => '0.45']];
+        $html    = view('sales/quick_categories', [
+            'quick_category_items' => $items,
+            'quick_offers'         => [$offer],
+            'config'               => config(OSPOS::class)->settings,
+        ]);
+        $this->assertLessThan(strpos($html, 'Drinks'), strpos($html, lang('Sales.quick_offers')));
+        $this->assertStringContainsString('class="btn btn-default quick-category-item quick-offer-item"', $html);
+        $this->assertStringContainsString('value="' . esc($barcode, 'attr') . '"', $html);
+        $this->assertStringContainsString(lang('Sales.quick_offer_pieces', [3]), $html);
+        $this->assertStringContainsString(format_lbp(round_lbp_to_thousand(1.12 * 89500)), $html);
+        $this->assertStringContainsString(to_currency('1.12'), $html);
+
+        $only_offers = view('sales/quick_categories', [
+            'quick_category_items' => [],
+            'quick_offers'         => [$offer],
+            'config'               => config(OSPOS::class)->settings,
+        ]);
+        $this->assertStringNotContainsString(lang('Sales.quick_categories_empty'), $only_offers);
+        $empty = view('sales/quick_categories', ['quick_category_items' => [], 'quick_offers' => [], 'config' => config(OSPOS::class)->settings]);
+        $this->assertStringContainsString(lang('Sales.quick_categories_empty'), $empty);
+        $this->assertStringNotContainsString(lang('Sales.quick_offers'), $empty);
     }
 
     public function testSalesPostEditItemIgnoresForgedOfferTermsAndAppliesPercentPerOffer(): void
@@ -1798,11 +1982,11 @@ final class ItemOfferTest extends CIUnitTestCase
         return is_array($response) ? $response : ['success' => false, 'message' => 'Invalid JSON response from Items::postSave.'];
     }
 
-    private function createPlainItem(string $name): int
+    private function createPlainItem(string $name, string $category = 'Test'): int
     {
         $item_data = [
             'name'                  => $name,
-            'category'              => 'Test',
+            'category'              => $category,
             'supplier_id'           => null,
             'item_number'           => 'ItemOffer_' . bin2hex(random_bytes(6)),
             'description'           => '',
@@ -2016,6 +2200,11 @@ final class ItemOfferTest extends CIUnitTestCase
     private function migration(): Migration_item_offers
     {
         return new Migration_item_offers(Database::forge('tests'));
+    }
+
+    private function quickOffersMigration(): Migration_item_offers_show_in_quick
+    {
+        return new Migration_item_offers_show_in_quick(Database::forge('tests'));
     }
 
     private function trackBarcode(string $suffix): string

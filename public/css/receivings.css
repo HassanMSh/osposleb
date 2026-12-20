@@ -655,8 +655,8 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
 .receivings-page .receiving-merchant-combo input {
     width: 100%;
     height: 35px;
-    padding-right: 32px;
-    padding-left: 32px;
+    padding-right: 12px;
+    padding-left: 12px;
     background: var(--ospos-control, var(--receiving-surface));
     border-color: var(--ospos-control-border, var(--receiving-border));
     color: var(--ospos-control-text, var(--receiving-text));
@@ -995,6 +995,41 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
         text-align: start;
     }
 
+    /* Phone cards: the label is always first, and everything else sits in the value column under it. */
+    .receivings-page #register tr.receiving-line > td > .receiving-mobile-label {
+        grid-column: 1;
+        grid-row: 1;
+        text-align: start !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td:not(.receiving-item-cell):not(.receiving-actions-cell) > :not(.receiving-mobile-label) {
+        grid-column: 2;
+    }
+
+    /* Phone cards: every box fills the value column, and amounts start where the boxes start. */
+    .receivings-page #register tr.receiving-line > td .receiving-number-input {
+        width: 100% !important;
+        max-width: none !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group {
+        display: flex;
+        width: 100%;
+        gap: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group .receiving-number-input {
+        flex: 1 1 auto;
+        width: auto !important;
+        min-width: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > .receiving-vat-cell > :not(.receiving-mobile-label),
+    .receivings-page #register tr.receiving-line > .receiving-total-cell > :not(.receiving-mobile-label) {
+        grid-column: 2;
+        text-align: start !important;
+    }
+
     .receivings-page #register .receiving-col-item,
     .receivings-page #register .receiving-col-qty,
     .receivings-page #register .receiving-col-cost,
@@ -1005,4 +1040,9 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page #register .receiving-col-actions {
         width: auto;
     }
+}
+
+/* A shared rule turns the Sales cart's second column left-to-right; on Receivings that column is the quantity cell, whose box keeps its own dir. */
+[dir="rtl"] .receivings-page #cart_contents tr > td:nth-child(2) {
+    direction: rtl !important;
 }

@@ -583,7 +583,7 @@ if ($restaurant_till) {
         }
 ?>
     </div>
-</div><?= $restaurant_till ? '</div>' : "\n" ?><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'config' => $config]) ?>
+</div><?= $restaurant_till ? '</div>' : "\n" ?><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'config' => $config]) ?>
 
 <script type="text/javascript">
     $(document).ready(function() {

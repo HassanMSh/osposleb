@@ -223,6 +223,8 @@ return [
     'restaurant_menu_empty'            => 'No active menu items are available.',
     'quick_categories'                 => 'Categories',
     'quick_categories_empty'           => 'No items are selected for quick categories.',
+    'quick_offers'                     => 'Offers',
+    'quick_offer_pieces'               => '{0} pieces',
     'item_expired'                     => '‼ EXPIRED — {0} (expiry date: {1}).',
     'item_expiry_reminder'             => 'Reminder: {0} expires on {1}.',
     'item_reminder_no_expiry'          => 'Reminder: check the date on {0}. Its reminder date has come and no expiry date is set.',

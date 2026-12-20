@@ -2154,6 +2154,7 @@ class Sales extends Secure_Controller
             $data['restaurant_target_line'] = $restaurant_target_line;
         } else {
             $data['quick_category_items'] = $this->item->get_restaurant_menu_items(true);
+            $data['quick_offers']         = $this->itemOfferModel()->get_quick_offers();
             $this->sale_lib->clear_restaurant_target_line();
             $data['restaurant_target_line'] = null;
         }

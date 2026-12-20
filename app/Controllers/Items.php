@@ -924,11 +924,12 @@ class Items extends Secure_Controller
                 $price_lbp        = parse_decimals($price_text);
                 $shown_lbp        = $stored_price === null ? null : round_lbp_to_thousand((float) $stored_price * (float) $lbp_rate);
                 $offers_to_save[] = [
-                    'offer_id'     => $offer_id,
-                    'quantity'     => parse_quantity($quantity_text),
-                    'price'        => lbp_to_dollar_string((string) $price_lbp, $lbp_rate, $stored_price, true, (int) ($this->config['currency_decimals'] ?? 2), $shown_lbp),
-                    'offer_number' => $barcode,
-                    '_row_number'  => $row_number,
+                    'offer_id'      => $offer_id,
+                    'quantity'      => parse_quantity($quantity_text),
+                    'price'         => lbp_to_dollar_string((string) $price_lbp, $lbp_rate, $stored_price, true, (int) ($this->config['currency_decimals'] ?? 2), $shown_lbp),
+                    'offer_number'  => $barcode,
+                    'show_in_quick' => ($posted_offer['show_in_quick'] ?? null) === '1' ? 1 : 0,
+                    '_row_number'   => $row_number,
                 ];
             }
         }

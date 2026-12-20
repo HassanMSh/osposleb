@@ -3,7 +3,7 @@
  * @var object $expenses_info
  * @var array  $payment_options
  * @var array  $expense_categories
- * @var array  $employees
+ * @var string $employee_name
  * @var string $controller_name
  * @var array  $config
  */
@@ -124,9 +124,9 @@
         </div>
 
         <div class="form-group form-group-sm">
-            <?= form_label(lang('Expenses.employee'), 'employee', ['class' => 'control-label col-xs-3']) ?>
+            <?= form_label(lang('Expenses.employee'), 'employee_name', ['class' => 'control-label col-xs-3']) ?>
             <div class="col-xs-6">
-                <?= form_dropdown('employee_id', $employees, $expenses_info->employee_id, 'id="employee_id" class="form-control"') ?>
+                <p class="form-control-static" id="employee_name"><?= esc($employee_name) ?></p>
             </div>
         </div>
 

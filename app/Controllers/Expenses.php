@@ -136,18 +136,7 @@ class Expenses extends Secure_Controller
 
     public function getView(int $expense_id = NEW_ENTRY): void
     {
-        $data = [];    // TODO: Duplicated code
-
-        $data['employees'] = [];
-
-        foreach ($this->employee->get_all()->getResult() as $employee) {
-            foreach (get_object_vars($employee) as $property => $value) {
-                $employee->{$property} = $value;
-            }
-
-            $data['employees'][$employee->person_id] = $employee->first_name . ' ' . $employee->last_name;
-        }
-
+        $data                  = [];    // TODO: Duplicated code
         $data['expenses_info'] = $this->expense->get_info($expense_id);
 
         $expense_categories = [];
@@ -163,6 +152,9 @@ class Expenses extends Secure_Controller
             $data['expenses_info']->date        = date('Y-m-d H:i:s');
             $data['expenses_info']->employee_id = $this->employee->get_logged_in_employee_info()->person_id;
         }
+
+        $employee_info         = $this->employee->get_info((int) $data['expenses_info']->employee_id);
+        $data['employee_name'] = trim(($employee_info->first_name ?? '') . ' ' . ($employee_info->last_name ?? ''));
 
         $data['payments'] = [];
 
@@ -190,8 +182,9 @@ class Expenses extends Secure_Controller
 
     public function postSave(int $expense_id = NEW_ENTRY): void
     {
-        $config  = config(OSPOS::class)->settings;
-        $newdate = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $config         = config(OSPOS::class)->settings;
+        $newdate        = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $is_new_expense = $expense_id == NEW_ENTRY || ! $this->expense->exists($expense_id);
 
         $date_formatter = date_create_from_format($config['dateformat'] . ' ' . $config['timeformat'], $newdate);
 
@@ -204,13 +197,16 @@ class Expenses extends Secure_Controller
             'payment_type'        => $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
             'expense_category_id' => $this->request->getPost('expense_category_id', FILTER_SANITIZE_NUMBER_INT),
             'description'         => $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'employee_id'         => $this->request->getPost('employee_id', FILTER_SANITIZE_NUMBER_INT),
             'deleted'             => $this->request->getPost('deleted') != null,
         ];
 
+        if ($is_new_expense) {
+            $expense_data['employee_id'] = $this->employee->get_logged_in_employee_info()->person_id;
+        }
+
         if ($this->expense->save_value($expense_data, $expense_id)) {
             // New Expense
-            if ($expense_id == NEW_ENTRY) {
+            if ($is_new_expense) {
                 echo json_encode(['success' => true, 'message' => lang('Expenses.successful_adding'), 'id' => $expense_data['expense_id']]);
             } else { // Existing Expense
                 echo json_encode(['success' => true, 'message' => lang('Expenses.successful_updating'), 'id' => $expense_id]);

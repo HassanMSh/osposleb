@@ -22,7 +22,7 @@ use ReflectionMethod;
 final class AuditLogsControllerTest extends CIUnitTestCase
 {
     /**
-     * The screen needs the Settings grant, the administrator capability, and the Reports page links to it only for that grant.
+     * The screen needs the Settings grant, the administrator capability, and the Reports page links to it only for that grant, at the top of the page.
      */
     public function testOnlyTheAdministratorOpensTheScreen(): void
     {
@@ -30,7 +30,14 @@ final class AuditLogsControllerTest extends CIUnitTestCase
         $this->assertStringContainsString("parent::__construct('config')", $source);
 
         $listing = (string) file_get_contents(APPPATH . 'Views/reports/listing.php');
-        $this->assertMatchesRegularExpression("/in_array\\('config', \\\$permission_ids, true\\)\\) \\{ \\?>\\s*<div class=\"panel panel-primary\">\\s*<div class=\"panel-heading\">\\s*<h3 class=\"panel-title\"><span class=\"glyphicon glyphicon-eye-open\">/", $listing);
+        $this->assertMatchesRegularExpression("/in_array\\('config', \\\$permission_ids, true\\)\\) \\{ \\?>\\s*<div class=\"row\" id=\"audit_log_row\">\\s*<div class=\"col-xs-12\">\\s*<div class=\"panel panel-primary\">\\s*<div class=\"panel-heading\">\\s*<h3 class=\"panel-title\"><span class=\"glyphicon glyphicon-eye-open\">/", $listing);
+
+        // The administrator finds it at the top of Reports, above the sales overview (#429).
+        $audit_position    = strpos($listing, 'id="audit_log_row"');
+        $overview_position = strpos($listing, "view('reports/overview'");
+        $this->assertNotFalse($audit_position);
+        $this->assertNotFalse($overview_position);
+        $this->assertLessThan($overview_position, $audit_position);
     }
 
     /**

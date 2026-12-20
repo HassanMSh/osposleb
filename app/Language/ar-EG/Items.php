@@ -1,6 +1,20 @@
 <?php
 
 return [
+    'csv_auto_barcode_summary'                => 'تم إنشاء باركود تلقائي لـ {0} صنف: {1}',
+    'csv_auto_barcode_summary_one'            => 'تم إنشاء باركود تلقائي لصنف واحد: {0}',
+    'csv_auto_barcode_item'                   => '{0} ({1})',
+    'csv_auto_barcode_more'                   => 'و{0} أصناف إضافية.',
+    'barcode_created_automatically'           => 'تم إنشاء الباركود {0} تلقائياً لأن خانة الباركود كانت فارغة.',
+    'offer_barcode_created_automatically'     => 'عرض {0} قطع بسعر {1} ل.ل.: تم إنشاء الباركود {2} تلقائياً.',
+    'new_form_reload_failed'                  => 'تعذّر تحميل نموذج الصنف الجديد. سيتم إغلاق النافذة.',
+    'barcode_will_be_generated'               => 'لا يوجد باركود بعد. سيتم إنشاء واحد تلقائياً عند طباعة الملصقات.',
+    'barcode_copies_title'                    => 'طباعة الملصقات',
+    'barcode_copies_invalid'                  => 'أدخل عدداً صحيحاً من 1 إلى 500 لكل صنف.',
+    'barcode_cancel'                          => 'إلغاء',
+    'barcode_generation_failed'               => 'تعذّر إنشاء باركود للصنف {0}. افتح الصنف وأدخل باركوداً ثم اطبع الملصقات من جديد.',
+    'barcode_error_title'                     => 'عدد نسخ الملصقات غير صالح',
+    'barcode_copies'                          => 'عدد النسخ لهذا الصنف',
     'add_minus'                               => 'الكمية المطلوب خصمها أو اضافتها.',
     'allow_alt_description'                   => 'السماح بوصف بديل',
     'amount_entry'                            => 'إدخال القيمة',

@@ -322,9 +322,15 @@ class Items extends Secure_Controller
             && ! ($this->config['derive_sale_quantity'] === '1')
         );
 
-        $data['item_info']   = $item_info;
-        $data['show_offers'] = Till_layout::get_layout($this->config) !== 'restaurant';
-        $data['offer_rows']  = $data['show_offers'] && $item_id !== NEW_ENTRY
+        $data['item_info']             = $item_info;
+        $data['can_view_item_history'] = $item_id !== NEW_ENTRY
+            && $this->employee->has_grant('config', $this->employee->get_logged_in_employee_info()->person_id);
+        parse_str($this->request === null ? '' : $this->request->getUri()->getQuery(), $new_item_query);
+        unset($new_item_query['item_id']);
+        $new_item_query_string = http_build_query($new_item_query);
+        $data['new_item_url']  = site_url('items/view') . ($new_item_query_string === '' ? '' : '?' . $new_item_query_string);
+        $data['show_offers']   = Till_layout::get_layout($this->config) !== 'restaurant';
+        $data['offer_rows']    = $data['show_offers'] && $item_id !== NEW_ENTRY
             ? model(Item_offer::class)->get_for_item($item_id)
             : [];
         $data['lbp_rate'] = (float) ($this->config['lbp_exchange_rate'] ?? 0);
@@ -475,26 +481,90 @@ class Items extends Secure_Controller
      */
     public function getGenerateBarcodes(string $item_ids): void    // TODO: Passing these through as a string instead of an array limits the contents of the item_ids. Perhaps a better approach would to serialize as JSON in an array and pass through post variables?
     {
-        $item_ids               = explode(':', $item_ids);
-        $result                 = $this->item->get_multiple_info($item_ids, $this->item_lib->get_item_location())->getResultArray();
+        $requested_ids = array_map('intval', explode(':', $item_ids));
+        $copies_query  = $this->request->getGet('copies');
+        $copies        = self::parseBarcodeCopies(is_string($copies_query) ? $copies_query : ($copies_query === null ? null : ''), count($requested_ids));
+        if ($copies === false) {
+            echo view('barcodes/barcode_error');
+
+            return;
+        }
+
+        $result                 = $this->item->get_multiple_info($requested_ids, $this->item_lib->get_item_location())->getResultArray();
         $data['barcode_config'] = $this->barcode_lib->get_barcode_config();
+        $items_by_id            = [];
 
         foreach ($result as &$item) {
             if (($item['item_number'] ?? null) !== null && ($item['item_number'] ?? null) !== '') {
+                $items_by_id[(int) $item['item_id']] = $item;
+
                 continue;
             }
 
             if ($this->config['barcode_generate_if_empty'] && isset($item['item_id'])) {
                 $save_item = ['item_number' => $item['item_number'] ?? null];
 
-                if ($this->item->save_value($save_item, $item['item_id'])) {
-                    $item['item_number'] = $save_item['item_number'];
+                if (! $this->item->save_value($save_item, $item['item_id'])) {
+                    // The dialog said a barcode would be created, so do not print a label without one (#407).
+                    echo view('barcodes/barcode_error', ['message' => lang('Items.barcode_generation_failed', [html_entity_decode((string) $item['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8')])]);
+
+                    return;
                 }
+                $item['item_number'] = $save_item['item_number'];
+            }
+            $items_by_id[(int) $item['item_id']] = $item;
+        }
+        unset($item);
+        $items = [];
+
+        foreach ($requested_ids as $index => $requested_id) {
+            if (! isset($items_by_id[$requested_id])) {
+                continue;
+            }
+
+            for ($copy = 0; $copy < $copies[$index]; $copy++) {
+                $items[] = $items_by_id[$requested_id];
             }
         }
-        $data['items'] = $result;
+        $data['items'] = $items;
 
         echo view('barcodes/barcode_sheet', $data);
+    }
+
+    /**
+     * Parses the copies query, returning one copy per ID for old links without the query.
+     *
+     * @return false|list<int>
+     */
+    public static function parseBarcodeCopies(?string $copies, int $item_count): array|false
+    {
+        if ($item_count < 0) {
+            return false;
+        }
+        if ($copies === null) {
+            return array_fill(0, $item_count, 1);
+        }
+
+        $values = explode(':', $copies);
+        if (count($values) !== $item_count) {
+            return false;
+        }
+
+        $parsed = [];
+
+        foreach ($values as $value) {
+            if (preg_match('/^\d+$/D', $value) !== 1) {
+                return false;
+            }
+
+            $count = (int) $value;
+            if ($count < 1 || $count > 500) {
+                return false;
+            }
+            $parsed[] = $count;
+        }
+
+        return $parsed;
     }
 
     /**
@@ -619,6 +689,7 @@ class Items extends Secure_Controller
      */
     public function postSave(int $item_id = NEW_ENTRY): void
     {
+        $posted_item_number     = $this->request->getPost('item_number');
         $raw_receiving_quantity = $this->request->getPost('receiving_quantity');
 
         $receiving_quantity = parse_quantity($raw_receiving_quantity);
@@ -1039,8 +1110,9 @@ class Items extends Secure_Controller
                 return;
             }
 
+            $generated_offers = [];
             if ($shop_layout) {
-                $offer_error = $offer_model->save_for_item((int) $item_data['item_id'], $offers_to_save);
+                $offer_error = $offer_model->save_for_item((int) $item_data['item_id'], $offers_to_save, $generated_offers);
                 if ($offer_error !== null) {
                     $db->transRollback();
                     echo json_encode(['success' => false, 'message' => $offer_error, 'id' => $item_id]);
@@ -1125,7 +1197,26 @@ class Items extends Secure_Controller
                     $message .= '. ' . implode(' ', $stock_warnings);
                 }
 
-                echo json_encode(['success' => true, 'message' => $message, 'id' => $item_id]);
+                $barcode_notices     = [];
+                $item_barcode_notice = self::automaticBarcodeNotice($posted_item_number, $item_data['item_number'] ?? null);
+                if ($item_barcode_notice !== null) {
+                    $barcode_notices[] = $item_barcode_notice;
+                }
+
+                foreach ($generated_offers as $offer) {
+                    $price_lbp         = round_lbp_to_thousand((float) $offer['price'] * (float) $lbp_rate);
+                    $barcode_notices[] = lang('Items.offer_barcode_created_automatically', [
+                        (string) (int) $offer['quantity'],
+                        format_lbp_input($price_lbp),
+                        (string) $offer['barcode'],
+                    ]);
+                }
+
+                $response = ['success' => true, 'message' => $message, 'id' => $item_id];
+                if ($barcode_notices !== []) {
+                    $response['barcode_notice'] = implode("\n", $barcode_notices);
+                }
+                echo json_encode($response);
             } else {
                 $db->transRollback();
                 $message = $upload_success ? lang('Items.error_adding_updating') . ' ' . $item_data['name'] : strip_tags($upload_data['error']);
@@ -1136,6 +1227,42 @@ class Items extends Secure_Controller
             $db->transRollback();
             echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating') . ' ' . $name, 'id' => $item_id]);
         }
+    }
+
+    /**
+     * Builds the item barcode notice only when a blank posted barcode was filled during save.
+     */
+    public static function automaticBarcodeNotice(mixed $posted_barcode, mixed $saved_barcode): ?string
+    {
+        if (($posted_barcode === null || $posted_barcode === '') && is_string($saved_barcode) && $saved_barcode !== '') {
+            return lang('Items.barcode_created_automatically', [$saved_barcode]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Builds the CSV import notice for successfully committed generated barcodes.
+     *
+     * @param list<array{name:string, barcode:string}> $items
+     */
+    public static function csvAutomaticBarcodeNotice(array $items): ?string
+    {
+        if ($items === []) {
+            return null;
+        }
+
+        $shown = array_slice($items, 0, 20);
+        $names = array_map(
+            static fn (array $item): string => lang('Items.csv_auto_barcode_item', [$item['name'], $item['barcode']]),
+            $shown,
+        );
+        $notice = count($items) === 1
+            ? lang('Items.csv_auto_barcode_summary_one', [$names[0]])
+            : lang('Items.csv_auto_barcode_summary', [count($items), implode(', ', $names)]);
+        $more = count($items) - count($shown);
+
+        return $more > 0 ? $notice . ' ' . lang('Items.csv_auto_barcode_more', [$more]) : $notice;
     }
 
     /**
@@ -1652,6 +1779,7 @@ class Items extends Secure_Controller
 
                 $failCodes                  = [];
                 $failure_details            = [];
+                $generated_csv_barcodes     = [];
                 $csv_rows                   = get_csv_file($_FILES['file_path']['tmp_name']);
                 $employee_id                = $this->employee->get_logged_in_employee_info()->person_id;
                 $allowed_stock_locations    = $this->stock_location->get_allowed_locations();
@@ -1767,9 +1895,14 @@ class Items extends Secure_Controller
                         }
 
                         // Remove false, null, '' and empty strings but keep 0
-                        $item_data = array_filter($item_data, static fn ($value) => $value !== null && strlen($value));
+                        $item_data             = array_filter($item_data, static fn ($value) => $value !== null && strlen($value));
+                        $csv_barcode_was_empty = ! $is_update && ($row['Barcode'] === null || $row['Barcode'] === '')
+                            && ($this->config['barcode_generate_if_empty'] ?? '0') == '1';
 
                         if (! $is_failed_row && $this->item->save_value($item_data, $item_id)) {
+                            if ($csv_barcode_was_empty && is_string($item_data['item_number'] ?? null) && $item_data['item_number'] !== '') {
+                                $generated_csv_barcodes[] = ['name' => (string) $row['Item Name'], 'barcode' => $item_data['item_number']];
+                            }
                             $this->save_tax_data($row, $item_data, $validated_tax_data);
                             if (! $this->save_inventory_quantities($row, $item_data, $allowed_stock_locations, $employee_id, $known_quantities, $is_update)) {
                                 throw new RuntimeException('Unable to save imported item quantities and their audit lines.');
@@ -1826,7 +1959,12 @@ class Items extends Secure_Controller
                         echo json_encode(['success' => false, 'message' => $message]);
                     } else {
                         if ($db->transStatus() && $db->transCommit()) {
-                            echo json_encode(['success' => true, 'message' => lang('Items.csv_import_success')]);
+                            $response       = ['success' => true, 'message' => lang('Items.csv_import_success')];
+                            $barcode_notice = self::csvAutomaticBarcodeNotice($generated_csv_barcodes);
+                            if ($barcode_notice !== null) {
+                                $response['barcode_notice'] = $barcode_notice;
+                            }
+                            echo json_encode($response);
                         } else {
                             if ($db->transDepth > 0) {
                                 $db->transRollback();

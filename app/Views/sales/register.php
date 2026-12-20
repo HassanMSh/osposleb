@@ -814,6 +814,10 @@ if ($restaurant_till) {
                             type: response.success ? 'success' : 'danger'
                         });
 
+                        if (response.success && response.barcode_notice) {
+                            $.notify($('<div>').text(response.barcode_notice).html(), {type: 'warning', delay: 10000});
+                        }
+
                         if (response.success) {
                             $input.val(response.item_number);
                             $input.data('saved-item-number', response.item_number);

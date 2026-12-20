@@ -97,6 +97,39 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertSame('2000000000220', $item->generate_item_number(22));
     }
 
+    public function testAutomaticBarcodeNoticeOnlyReportsAGeneratedBarcode(): void
+    {
+        $this->assertNotNull(ItemsController::automaticBarcodeNotice('', '2000000012'));
+        $this->assertNull(ItemsController::automaticBarcodeNotice('manual-code', 'manual-code'));
+        $this->assertNull(ItemsController::automaticBarcodeNotice('', ''));
+    }
+
+    public function testCsvBarcodeSummaryNamesASingleItem(): void
+    {
+        $notice = ItemsController::csvAutomaticBarcodeNotice([['name' => 'Lone item', 'barcode' => '2000000000015']]);
+
+        $this->assertIsString($notice);
+        $this->assertStringContainsString('Lone item', $notice);
+        $this->assertStringContainsString('2000000000015', $notice);
+        $this->assertNull(ItemsController::csvAutomaticBarcodeNotice([]));
+    }
+
+    public function testCsvBarcodeSummaryShowsAtMostTwentyNames(): void
+    {
+        $items = [];
+
+        for ($index = 1; $index <= 22; $index++) {
+            $items[] = ['name' => 'Item ' . $index, 'barcode' => '20000000' . str_pad((string) $index, 4, '0', STR_PAD_LEFT)];
+        }
+
+        $notice = ItemsController::csvAutomaticBarcodeNotice($items);
+
+        $this->assertIsString($notice);
+        $this->assertStringContainsString('Item 20', $notice);
+        $this->assertStringNotContainsString('Item 21', $notice);
+        $this->assertStringContainsString(lang('Items.csv_auto_barcode_more', [2]), $notice);
+    }
+
     /**
      * Commits a standalone item save so another database connection can read the new row.
      */

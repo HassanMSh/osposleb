@@ -125,12 +125,14 @@ class Item_offer extends Model
      * Saves the complete set of offers for an item. The caller owns the surrounding item transaction.
      * Each row must have quantity, dollar price, barcode and an optional offer_id.
      */
-    public function save_for_item(int $item_id, array $offers): ?string
+    public function save_for_item(int $item_id, array $offers, ?array &$generated = null): ?string
     {
-        $existing   = $this->db->table('item_offers')->where('item_id', $item_id)->get()->getResultArray();
-        $owned      = array_column($existing, null, 'offer_id');
-        $posted_ids = [];
-        $barcodes   = [];
+        $generated        = [];
+        $generated_offers = [];
+        $existing         = $this->db->table('item_offers')->where('item_id', $item_id)->get()->getResultArray();
+        $owned            = array_column($existing, null, 'offer_id');
+        $posted_ids       = [];
+        $barcodes         = [];
 
         // Free this item's own barcodes first, so one save can move a barcode between its offers.
         // The caller rolls the transaction back when an error is returned.
@@ -166,6 +168,11 @@ class Item_offer extends Model
                 if ($barcode === null) {
                     return lang('Items.offer_row_error', [$row_number, lang('Items.offer_barcode_format')]);
                 }
+                $generated_offers[] = [
+                    'quantity' => (string) $quantity,
+                    'price'    => (string) $price,
+                    'barcode'  => $barcode,
+                ];
             }
             if (ctype_digit($barcode) && strlen($barcode) < 8) {
                 return lang('Items.offer_row_error', [$row_number, lang('Items.offer_barcode_short')]);
@@ -210,6 +217,8 @@ class Item_offer extends Model
                 }
             }
         }
+
+        $generated = $generated_offers;
 
         return null;
     }

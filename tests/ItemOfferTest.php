@@ -363,6 +363,25 @@ final class ItemOfferTest extends CIUnitTestCase
         }
     }
 
+    public function testSaveForItemReportsGeneratedOffersButNotGivenBarcodes(): void
+    {
+        [$item_id]      = $this->createStockItem();
+        $manual_barcode = $this->trackBarcode('reported-manual');
+        $generated      = [];
+
+        $this->assertNull($this->offer_model->save_for_item($item_id, [
+            ['quantity' => '3.000', 'price' => '1.12', 'offer_number' => $manual_barcode],
+            ['quantity' => '6.000', 'price' => '1.50', 'offer_number' => ''],
+        ], $generated));
+
+        $this->assertCount(1, $generated);
+        $this->assertSame('6.000', $generated[0]['quantity']);
+        $this->assertSame('1.50', $generated[0]['price']);
+        $this->assertMatchesRegularExpression('/^22\d{11}$/', $generated[0]['barcode']);
+        $this->assertNotSame($manual_barcode, $generated[0]['barcode']);
+        $this->test_barcodes[] = $generated[0]['barcode'];
+    }
+
     public function testSaleSaveSuspendResumeReprintAndDeleteKeepTheSavedOfferSnapshot(): void
     {
         [$item_id, $location_id, $employee_id] = $this->createStockItem();

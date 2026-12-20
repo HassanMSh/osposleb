@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\Audit_log_search;
+use App\Models\Item;
 use DateTimeImmutable;
 
 /**
@@ -30,21 +31,33 @@ class Audit_logs extends Secure_Controller
     public function getIndex(): void
     {
         helper('locale');
-        $filters = $this->filters();
-        $page    = max(1, (int) $this->request->getGet('page'));
-        $search  = $this->search();
-        $total   = $search->count($filters);
-        $names   = $search->employees();
+        $filters     = $this->filters();
+        $page        = max(1, (int) $this->request->getGet('page'));
+        $search      = $this->search();
+        $raw_item_id = $this->request->getGet('item_id');
+        $item_id     = is_scalar($raw_item_id) && preg_match('/^\d+$/D', (string) $raw_item_id) === 1 && (int) $raw_item_id > 0
+            ? (int) $raw_item_id
+            : null;
+        $search_filters    = $item_id === null ? $filters : ['item_id' => $item_id];
+        $total             = $search->count($search_filters);
+        $names             = $search->employees();
+        $item_history_name = null;
+        if ($item_id !== null) {
+            $item_name         = (string) model(Item::class)->get_info($item_id)->name;
+            $item_history_name = $item_name !== '' ? $item_name : (string) $item_id;
+        }
 
         echo view('audit_logs/manage', [
-            'filters'      => $filters,
-            'rows'         => $search->search($filters, self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE),
-            'total'        => $total,
-            'page'         => $page,
-            'pages'        => max(1, (int) ceil($total / self::PAGE_SIZE)),
-            'employees'    => $names,
-            'names'        => $names,
-            'record_types' => self::RECORD_TYPES,
+            'filters'           => $filters,
+            'rows'              => $search->search($search_filters, self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE),
+            'total'             => $total,
+            'page'              => $page,
+            'pages'             => max(1, (int) ceil($total / self::PAGE_SIZE)),
+            'employees'         => $names,
+            'names'             => $names,
+            'record_types'      => self::RECORD_TYPES,
+            'item_id'           => $item_id,
+            'item_history_name' => $item_history_name,
             // The change arrow points from old to new, which reads the other way in Arabic.
             'right_to_left' => is_right_to_left(),
         ]);

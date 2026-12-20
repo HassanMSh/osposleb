@@ -2,6 +2,10 @@
 
 return [
     'title'                      => 'Audit log',
+    'history_link'               => 'History',
+    'item_history'               => 'History of',
+    'all_dates'                  => 'All dates',
+    'show_all_lines'             => 'Show all lines',
     'link'                       => 'Audit log',
     'read_only_note'             => 'Changes to sales, carts, receivings, items, stock, employees and settings, with who made them, when and from which PC. Nobody can change or remove a line.',
     'from'                       => 'From',

@@ -114,46 +114,12 @@ html[data-ospos-theme="earthy"] .receivings-page {
 }
 
 .receivings-page .receiving-merchant,
-.receivings-page .receiving-reference,
-.receivings-page .receiving-comment {
+.receivings-page .receiving-reference {
     flex: 1 1 180px;
 }
 
 .receivings-page .receiving-currency {
     flex-basis: 95px;
-}
-
-.receivings-page .receiving-more-toggle {
-    flex: 0 0 auto;
-}
-
-.receivings-page .receiving-more-fields {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px dashed var(--receiving-border);
-}
-
-.receivings-page .receiving-fields-more {
-    align-items: end;
-}
-
-.receivings-page .receiving-comment textarea {
-    min-height: 46px;
-    resize: vertical;
-}
-
-.receivings-page .receiving-check {
-    display: flex;
-    flex: 0 0 auto;
-    gap: 6px;
-    align-items: center;
-    margin: 0 4px 7px;
-    color: var(--receiving-text);
-    font-weight: 400;
-}
-
-.receivings-page .receiving-check input {
-    margin: 0;
 }
 
 .receivings-page .receiving-scan-form {
@@ -238,19 +204,13 @@ html[data-ospos-theme="earthy"] .receivings-page {
     vertical-align: top;
 }
 
-.receivings-page #register .receiving-item-cell {
-    min-width: 220px;
-}
-
 .receivings-page .receiving-item-name {
     display: block;
     margin-bottom: 2px;
 }
 
 .receivings-page .receiving-stock-line,
-.receivings-page .receiving-barcode,
-.receivings-page .receiving-secondary,
-.receivings-page .receiving-vat-line {
+.receivings-page .receiving-secondary {
     display: block;
     color: var(--receiving-muted);
     font-size: 12px;
@@ -261,27 +221,6 @@ html[data-ospos-theme="earthy"] .receivings-page {
     direction: ltr;
     unicode-bidi: isolate;
     display: inline-block;
-}
-
-.receivings-page .receiving-chips {
-    margin-top: 3px;
-}
-
-.receivings-page .receiving-chip {
-    display: inline-block;
-    margin: 2px 0 0;
-    margin-inline-end: 4px;
-    padding: 1px 8px;
-    border: 1px solid var(--receiving-border);
-    border-radius: 12px;
-    background: var(--receiving-raised);
-    color: var(--receiving-text);
-    font-size: 12px;
-}
-
-.receivings-page .receiving-chip-discount {
-    border-color: var(--receiving-focus);
-    font-weight: 700;
 }
 
 .receivings-page #register .form-control {
@@ -316,10 +255,6 @@ html[data-ospos-theme="earthy"] .receivings-page {
     text-align: end !important;
 }
 
-.receivings-page .receiving-total-cell .receiving-vat-line {
-    margin-top: 3px;
-}
-
 .receivings-page .receiving-actions-cell {
     min-width: 82px;
     white-space: nowrap;
@@ -349,44 +284,6 @@ html[data-ospos-theme="earthy"] .receivings-page {
     text-decoration: none;
 }
 
-.receivings-page .receiving-line-more[hidden] {
-    display: none;
-}
-
-.receivings-page .receiving-line-more td {
-    border-top: 0 !important;
-    padding-top: 0 !important;
-}
-
-.receivings-page .receiving-more-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    align-items: end;
-    padding: 10px;
-    border-radius: 4px;
-    background: var(--receiving-raised);
-}
-
-.receivings-page .receiving-pack-field {
-    flex: 0 1 100px;
-}
-
-.receivings-page .receiving-discount-field {
-    display: grid;
-    flex: 0 1 210px;
-    grid-template-columns: minmax(0, 1fr) 62px;
-    gap: 4px;
-}
-
-.receivings-page .receiving-discount-field label {
-    grid-column: 1 / -1;
-}
-
-.receivings-page .receiving-description-field {
-    flex: 1 1 180px;
-}
-
 .receivings-page .receiving-item-edit {
     white-space: nowrap;
 }
@@ -414,7 +311,7 @@ html[data-ospos-theme="earthy"] .receivings-page {
 
 .receivings-page .receiving-line-unsaved .receiving-main-money,
 .receivings-page .receiving-line-unsaved .receiving-total-cell .receiving-secondary,
-.receivings-page .receiving-line-unsaved .receiving-vat-line {
+.receivings-page .receiving-line-unsaved .receiving-vat-amount {
     color: var(--receiving-muted);
 }
 
@@ -436,7 +333,6 @@ html[data-ospos-theme="earthy"] .receivings-page {
 }
 
 /* The grey of the default theme is too pale behind white text. */
-html:not([data-ospos-theme]) .receivings-page .receiving-more-toggle,
 html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     border-color: #5f6f70;
     background-color: #5f6f70;
@@ -532,6 +428,22 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     margin-top: 9px;
 }
 
+.receivings-page .receiving-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 0;
+    color: var(--receiving-text);
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.receivings-page .receiving-check input[type="checkbox"] {
+    position: static;
+    margin: 0;
+    accent-color: var(--receiving-focus);
+}
+
 .receivings-page .receiving-finish-error {
     margin-top: 8px;
 }
@@ -613,24 +525,16 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
         flex: 1 1 130px;
     }
 
-    .receivings-page .receiving-line-more td {
-        min-width: 760px;
-    }
 }
 
 /* #356: the item edit button sits beside the delete button, the empty description label is not
    shown, the grey second amounts are smaller and firmer, and on 1024-pixel screens the side
    panel and columns narrow so the total and the line buttons stay in view. */
-.receivings-page .receiving-description-empty {
-    display: none;
-}
-
 .receivings-page .receiving-actions-cell {
     min-width: 112px;
 }
 
-.receivings-page .receiving-secondary,
-.receivings-page .receiving-vat-line {
+.receivings-page .receiving-secondary {
     font-size: 11px;
     font-weight: 600;
 }
@@ -647,10 +551,6 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page #register th,
     .receivings-page #register td {
         padding-inline: 4px;
-    }
-
-    .receivings-page #register .receiving-item-cell {
-        min-width: 140px;
     }
 
     .receivings-page .receiving-qty-cell,
@@ -680,4 +580,469 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     background: transparent;
     border-color: transparent;
     color: var(--receiving-text);
+}
+
+/* Receiving register layout approved for the merchant-first workflow. */
+.receivings-page #mode_form {
+    order: 1;
+    padding: 0;
+}
+
+.receivings-page #mode_form .panel-body {
+    margin: 0;
+    padding: 8px 12px;
+}
+
+.receivings-page #mode_form ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.receivings-page #mode_form li {
+    float: none !important;
+}
+
+.receivings-page #mode_form .control-label {
+    padding-top: 0;
+}
+
+.receivings-page #add_item_form {
+    order: 2;
+}
+
+.receivings-page .receiving-side-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.receivings-page .receiving-merchant-panel,
+.receivings-page .receiving-summary-panel {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-merchant-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+
+.receivings-page .receiving-merchant-panel .receiving-field {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+}
+
+.receivings-page .receiving-merchant-combo {
+    position: relative;
+    min-width: 0;
+}
+
+.receivings-page .receiving-merchant-combo input {
+    width: 100%;
+    height: 35px;
+    padding-right: 12px;
+    padding-left: 12px;
+    background: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+}
+
+.receivings-page .receiving-merchant-combo:dir(ltr) input {
+    padding-right: 34px;
+}
+
+.receivings-page .receiving-merchant-combo:dir(rtl) input {
+    padding-left: 34px;
+}
+
+.receivings-page .receiving-merchant-caret {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 32px;
+    height: 33px;
+    border: 0;
+    background: transparent;
+    color: var(--receiving-text);
+}
+
+[dir="rtl"] .receivings-page .receiving-merchant-caret {
+    right: auto;
+    left: 1px;
+}
+
+.receivings-page .receiving-merchant-list {
+    position: absolute;
+    z-index: 1001;
+    top: calc(100% + 2px);
+    right: 0;
+    left: 0;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 4px 0;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    box-shadow: 0 4px 10px rgb(0 0 0 / 18%);
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-merchant-list[hidden] {
+    display: none;
+}
+
+.receivings-page .receiving-merchant-heading {
+    padding: 5px 10px;
+    color: var(--receiving-muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.receivings-page .receiving-merchant-option {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-height: 34px;
+    padding: 7px 10px;
+    cursor: pointer;
+}
+
+.receivings-page .receiving-merchant-option:hover,
+.receivings-page .receiving-merchant-option[aria-selected="true"] {
+    background: var(--receiving-raised);
+}
+
+.receivings-page .receiving-merchant-option small {
+    overflow: hidden;
+    color: var(--receiving-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.receivings-page .receiving-merchant-empty {
+    padding: 8px 10px;
+    color: var(--receiving-muted);
+}
+
+.receivings-page .receiving-count {
+    margin-top: 0;
+}
+
+.receivings-page #register {
+    min-width: 0;
+    table-layout: auto;
+}
+
+.receivings-page #register th,
+.receivings-page #register td {
+    padding-right: 6px;
+    padding-left: 6px;
+}
+
+.receivings-page #register .receiving-col-qty { width: 82px; }
+.receivings-page #register .receiving-col-cost { width: 112px; }
+.receivings-page #register .receiving-col-free { width: 76px; }
+.receivings-page #register .receiving-col-discount { width: 106px; }
+.receivings-page #register .receiving-col-vat { width: 100px; }
+.receivings-page #register .receiving-col-total { width: 112px; }
+.receivings-page #register .receiving-col-actions { width: 80px; }
+
+.receivings-page #register .receiving-qty-cell,
+.receivings-page #register .receiving-cost-cell,
+.receivings-page #register .receiving-free-cell,
+.receivings-page #register .receiving-discount-cell,
+.receivings-page #register .receiving-vat-cell,
+.receivings-page #register .receiving-total-cell,
+.receivings-page #register .receiving-total-heading,
+.receivings-page #register .receiving-actions-cell {
+    min-width: 0;
+}
+
+.receivings-page #register .receiving-item-name,
+.receivings-page #register .receiving-stock-line {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: clip;
+}
+
+.receivings-page #register .receiving-item-name {
+    margin: 0 0 2px;
+}
+
+.receivings-page #register .receiving-stock-line {
+    color: var(--receiving-muted);
+    font-size: 11px;
+}
+
+.receivings-page #register .receiving-item-cell .mk-fade {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+[dir="rtl"] .receivings-page #register .receiving-item-cell .mk-fade {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+
+.receivings-page #register .form-control.receiving-number-input {
+    width: 100%;
+    max-width: none;
+    height: 32px;
+    padding: 4px 6px;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-number-input {
+    text-align: right;
+}
+
+[dir="ltr"] .receivings-page #register .receiving-number-input {
+    text-align: left;
+}
+
+.receivings-page #register .receiving-secondary {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.receivings-page #register .receiving-discount-group {
+    display: flex;
+    width: 100%;
+    align-items: stretch;
+}
+
+.receivings-page #register .receiving-discount-group .receiving-number-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.receivings-page #register .receiving-discount-type {
+    flex: 0 0 36px;
+    height: 32px;
+    padding: 4px 3px;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    background: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+    font-weight: 700;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-discount-group .receiving-number-input {
+    border-radius: 0 4px 4px 0;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-discount-type {
+    border-radius: 4px 0 0 4px;
+}
+
+.receivings-page #register .receiving-vat-cell,
+.receivings-page #register .receiving-total-cell {
+    text-align: end;
+    white-space: nowrap;
+}
+
+.receivings-page #register .receiving-vat-amount,
+.receivings-page #register .receiving-vat-none {
+    display: block;
+    line-height: 20px;
+}
+
+.receivings-page #register .receiving-vat-none {
+    color: var(--receiving-muted);
+}
+
+[dir="rtl"] .receivings-page #register .receiving-cost-cell .receiving-secondary {
+    text-align: right;
+}
+
+[dir="ltr"] .receivings-page #register .receiving-cost-cell .receiving-secondary {
+    text-align: left;
+}
+
+.receivings-page #register .receiving-actions-cell {
+    min-width: 0;
+    text-align: end;
+}
+
+.receivings-page #register .receiving-line > td {
+    height: 62px;
+    padding-top: 10px;
+    padding-bottom: 6px;
+    vertical-align: top;
+}
+
+.receivings-page #register .receiving-line-save-status,
+.receivings-page #register .receiving-line-status {
+    white-space: normal;
+}
+
+@media (min-width: 768px) {
+    .receivings-page #register {
+        width: 100%;
+        min-width: 0;
+        table-layout: fixed;
+    }
+
+    .receivings-page #register thead th {
+        vertical-align: bottom;
+        line-height: 1.25;
+        white-space: normal;
+    }
+
+    .receivings-page #register .receiving-vat-cell,
+    .receivings-page #register .receiving-total-cell,
+    .receivings-page #register th.receiving-vat-heading,
+    .receivings-page #register th.receiving-total-heading {
+        text-align: end;
+    }
+
+    .receivings-page #register .receiving-line > td {
+        height: 62px;
+    }
+}
+
+@media (max-width: 767px) {
+    .receivings-page #register {
+        width: 100%;
+        min-width: 0;
+        table-layout: auto;
+    }
+
+    .receivings-page #register thead {
+        display: none;
+    }
+
+    .receivings-page #register .receiving-line {
+        display: block;
+        margin: 0 0 10px;
+        border: 1px solid var(--receiving-border);
+        border-radius: 4px;
+        background: var(--receiving-surface);
+    }
+
+    .receivings-page #register .receiving-line > td {
+        display: grid;
+        grid-template-columns: minmax(74px, 28%) minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: auto;
+        min-height: 44px;
+        padding: 6px 8px;
+        border-top: 1px solid var(--receiving-border);
+        text-align: start;
+    }
+
+    .receivings-page #register .receiving-line > .receiving-item-cell {
+        display: block;
+        border-top: 0;
+    }
+
+    .receivings-page #register .receiving-line > .receiving-actions-cell {
+        display: flex;
+        justify-content: flex-end;
+        gap: 4px;
+    }
+
+    .receivings-page #register .receiving-mobile-label {
+        display: block;
+        color: var(--receiving-muted);
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    .receivings-page #register .receiving-line .receiving-number-input {
+        width: 100%;
+    }
+
+    .receivings-page #register .receiving-qty-cell > .receiving-secondary,
+    .receivings-page #register .receiving-cost-cell > .receiving-secondary,
+    .receivings-page #register .receiving-total-cell > .receiving-main-money,
+    .receivings-page #register .receiving-total-cell > .receiving-secondary,
+    .receivings-page #register .receiving-total-cell > .receiving-line-status,
+    .receivings-page #register .receiving-total-cell > .receiving-line-save-status {
+        grid-column: 2;
+    }
+
+    .receivings-page #register .receiving-vat-cell,
+    .receivings-page #register .receiving-total-cell {
+        text-align: start;
+    }
+
+    .receivings-page #register .receiving-vat-cell > div {
+        text-align: start;
+    }
+
+    /* Phone cards: the label is always first, and everything else sits in the value column under it. */
+    .receivings-page #register tr.receiving-line > td > .receiving-mobile-label {
+        grid-column: 1;
+        grid-row: 1;
+        text-align: start !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td:not(.receiving-item-cell):not(.receiving-actions-cell) > :not(.receiving-mobile-label) {
+        grid-column: 2;
+    }
+
+    /* Phone cards: every box fills the value column, and amounts start where the boxes start. */
+    .receivings-page #register tr.receiving-line > td .receiving-number-input {
+        width: 100% !important;
+        max-width: none !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group {
+        display: flex;
+        width: 100%;
+        gap: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group .receiving-number-input {
+        flex: 1 1 auto;
+        width: auto !important;
+        min-width: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > .receiving-vat-cell > :not(.receiving-mobile-label),
+    .receivings-page #register tr.receiving-line > .receiving-total-cell > :not(.receiving-mobile-label) {
+        grid-column: 2;
+        text-align: start !important;
+    }
+
+    .receivings-page #register .receiving-col-item,
+    .receivings-page #register .receiving-col-qty,
+    .receivings-page #register .receiving-col-cost,
+    .receivings-page #register .receiving-col-free,
+    .receivings-page #register .receiving-col-discount,
+    .receivings-page #register .receiving-col-vat,
+    .receivings-page #register .receiving-col-total,
+    .receivings-page #register .receiving-col-actions {
+        width: auto;
+    }
+}
+
+/* A shared rule turns the Sales cart's second column left-to-right; on Receivings that column is the quantity cell, whose box keeps its own dir. */
+[dir="rtl"] .receivings-page #cart_contents tr > td:nth-child(2) {
+    direction: rtl !important;
 }

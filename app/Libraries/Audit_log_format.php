@@ -127,6 +127,11 @@ class Audit_log_format
         if ($value === null || $value === '') {
             return '—';
         }
+        if ($key === 'supplier' && is_array($value)) {
+            $name = trim((string) ($value['name'] ?? ''));
+
+            return $name === '' ? '#' . (int) ($value['id'] ?? 0) : $name . ' (#' . (int) ($value['id'] ?? 0) . ')';
+        }
         if (in_array($key, ['sale_status', 'sale_type'], true) && is_int($value)) {
             return self::word($key, (string) $value);
         }

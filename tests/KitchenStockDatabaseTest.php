@@ -874,11 +874,18 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             }
         }
 
-        $this->assertStringContainsString('id="receiving_supplier_id"', $html);
-        $this->assertStringContainsString('data-live-search="true"', $html);
-        $this->assertStringContainsString('value="' . $active_supplier_id . '">A &amp; B</option>', $html);
+        $this->assertStringContainsString('id="receiving_supplier_name"', $html);
+        $this->assertStringContainsString('role="combobox"', $html);
+        $this->assertStringContainsString('id="receiving_merchant_list"', $html);
+        $this->assertStringContainsString('role="listbox"', $html);
         $this->assertStringNotContainsString('Former Merchant', $html);
         $this->assertStringNotContainsString('value="' . $deleted_supplier_id . '"', $html);
+
+        preg_match('/data-config="([^"]+)"/', $html, $matches);
+        $config       = json_decode(html_entity_decode($matches[1] ?? '', ENT_QUOTES | ENT_HTML5), true, 512, JSON_THROW_ON_ERROR);
+        $merchant_ids = array_map('intval', array_column($config['merchants'], 'id'));
+        $this->assertContains($active_supplier_id, $merchant_ids);
+        $this->assertNotContains($deleted_supplier_id, $merchant_ids);
     }
 
     /**

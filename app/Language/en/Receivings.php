@@ -39,7 +39,7 @@ return [
     'only_deliveries_returned'      => 'This receiving is a return or a stock move, so it cannot be returned. Only deliveries can be returned by number.',
     'price_non_negative'            => 'Price cannot be negative.',
     'print_after_sale'              => 'Print After Sale',
-    'quantity'                      => 'Qty.',
+    'quantity'                      => 'Qty',
     'quantity_zero'                 => 'Quantity cannot be zero. Change it or remove the line.',
     'currency_changed_retry'        => 'The receiving currency changed. Review the line and submit it again.',
     'receipt'                       => 'Receivings Receipt',
@@ -113,4 +113,6 @@ return [
     'finish_failed'                 => 'Finish is paused while a change is not saved.',
     'finish_scan_pending'           => 'Submit or clear the item code before finishing.',
     'actions'                       => 'Actions',
+    'recent_merchants'              => 'Recent merchants',
+    'vat_column'                    => 'VAT',
 ];

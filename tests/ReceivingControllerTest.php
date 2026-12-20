@@ -35,6 +35,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
 
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
+            'currency_symbol'     => '$',
             'currency_decimals'   => '2',
             'lbp_exchange_rate'   => '89500',
             'number_locale'       => 'en_US',
@@ -52,6 +53,63 @@ final class ReceivingControllerTest extends CIUnitTestCase
         Factories::reset('models');
 
         parent::tearDown();
+    }
+
+    /**
+     * Keeps print-after-sale available for receive and return, but hides it for requisitions.
+     */
+    public function testRegisterShowsPrintAfterSaleExceptForRequisitions(): void
+    {
+        $line = [
+            'item_id'            => 1,
+            'name'               => 'Register test item',
+            'attribute_values'   => '',
+            'attribute_dtvalues' => '',
+            'receiving_quantity' => 1,
+            'discount_type'      => FIXED,
+            'discount'           => 0,
+            'price'              => 1,
+            'total'              => 1,
+            'vat'                => 0,
+            'vat_rate'           => 0,
+            'in_stock'           => 1,
+            'item_number'        => '123',
+            'item_location'      => 1,
+            'quantity'           => 1,
+            'free_quantity'      => 0,
+            'description'        => '',
+            'serialnumber'       => '',
+        ];
+        $lbp_line = ['price_lbp' => 90000, 'discount_lbp' => 0, 'subtotal_lbp' => 90000, 'vat_lbp' => 0, 'total_lbp' => 90000];
+        $data     = [
+            'controller_name'      => 'receivings',
+            'modes'                => ['receive' => 'Receive', 'return' => 'Return', 'requisition' => 'Requisition'],
+            'show_stock_locations' => false,
+            'stock_locations'      => [],
+            'cart'                 => [1 => $line],
+            'items_module_allowed' => false,
+            'total'                => 1,
+            'reference'            => '',
+            'payment_options'      => [lang('Sales.cash') => lang('Sales.cash')],
+            'config'               => ['number_locale' => 'en_US'],
+            'lbp_totals'           => ['lines' => [1 => $lbp_line], 'subtotal' => 90000, 'vat' => 0, 'total' => 90000],
+            'lbp_total'            => 90000,
+            'lbp_rate'             => 90000,
+            'currency'             => 'USD',
+            'supplier_id'          => null,
+            'subtotal'             => 1,
+            'vat_total'            => 0,
+            'print_after_sale'     => true,
+        ];
+
+        $shows_print_after_sale = [];
+
+        foreach (['receive', 'return', 'requisition'] as $mode) {
+            $html                     = view('receivings/register_content', $data + ['mode' => $mode], ['saveData' => false]);
+            $shows_print_after_sale[] = str_contains($html, 'id="recv_print_after_sale"');
+        }
+
+        $this->assertSame([true, true, false], $shows_print_after_sale);
     }
 
     /**

@@ -13,8 +13,12 @@ use App\Models\Stock_location;
 use App\Models\Supplier;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\ResultInterface;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Session\Session;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
 use Config\OSPOS;
 use ReflectionClass;
 use ReflectionProperty;
@@ -121,19 +125,61 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     }
 
     /**
+     * Prefills only an existing active supplier on the new-item form.
+     */
+    public function testNewItemFormPrefillsOnlyAnExistingActiveSupplier(): void
+    {
+        $this->injectSettings();
+
+        $valid_form = $this->renderNewItemForm($this->makeItemsController('11', 42, 42));
+        $this->assertMatchesRegularExpression('/<option value="42" selected="selected">Test Merchant 42<\/option>/', $valid_form);
+
+        $invalid_form = $this->renderNewItemForm($this->makeItemsController('11', 999));
+        $this->assertDoesNotMatchRegularExpression('/<option value="999" selected="selected">/', $invalid_form);
+
+        $deleted_form = $this->renderNewItemForm($this->makeItemsController('11', 43, 43, true));
+        $this->assertDoesNotMatchRegularExpression('/<option value="43" selected="selected">/', $deleted_form);
+    }
+
+    /**
+     * Renders a new-item form while capturing its HTML output.
+     */
+    private function renderNewItemForm(Items $controller): string
+    {
+        ob_start();
+
+        try {
+            $controller->getView(NEW_ENTRY);
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    /**
      * Builds an item controller with the minimum collaborators needed by getView().
      *
      * @param string $globalRate Global TVA rate shown by the inherit option.
      */
-    private function makeItemsController(string $globalRate = '11'): Items
-    {
+    private function makeItemsController(
+        string $globalRate = '11',
+        int|string|null $requestedSupplier = null,
+        ?int $supplierInfoId = null,
+        bool $supplierDeleted = false,
+    ): Items {
         $stock_result = $this->createMock(ResultInterface::class);
         $stock_result->method('getResultArray')->willReturn([
             ['location_id' => 1, 'location_name' => 'Main'],
         ]);
 
         $supplier_result = $this->createMock(ResultInterface::class);
-        $supplier_result->method('getResultArray')->willReturn([]);
+        $supplier_result->method('getResultArray')->willReturn(
+            $supplierInfoId === null || $supplierDeleted ? [] : [[
+                'person_id'    => $supplierInfoId,
+                'company_name' => 'Test Merchant ' . $supplierInfoId,
+            ]],
+        );
 
         $session = $this->createMock(Session::class);
         $session->method('get')->willReturn(0);
@@ -166,6 +212,16 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
 
         $supplier = $this->createMock(Supplier::class);
         $supplier->method('get_all')->willReturn($supplier_result);
+        $supplier->method('exists')->willReturnCallback(
+            static fn (int $person_id): bool => $supplierInfoId !== null && $person_id === $supplierInfoId,
+        );
+        $supplier->method('get_info')->willReturnCallback(
+            static fn (?int $person_id): object => (object) [
+                'person_id'    => $person_id,
+                'company_name' => 'Test Merchant ' . $person_id,
+                'deleted'      => $supplierDeleted ? 1 : 0,
+            ],
+        );
 
         $controller = (new ReflectionClass(Items::class))->newInstanceWithoutConstructor();
         $this->setProperty($controller, 'session', $session);
@@ -176,6 +232,11 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $this->setProperty($controller, 'item_taxes', $item_taxes);
         $this->setProperty($controller, 'stock_location', $stock_location);
         $this->setProperty($controller, 'supplier', $supplier);
+        if ($requestedSupplier !== null) {
+            $request = new IncomingRequest(new App(), new URI('/items/view?supplier_id=' . rawurlencode((string) $requestedSupplier)), null, new UserAgent());
+            $request->setGlobal('get', ['supplier_id' => (string) $requestedSupplier]);
+            $this->setProperty($controller, 'request', $request);
+        }
         $this->setProperty($controller, 'config', [
             'category_dropdown'         => '0',
             'currency_symbol'           => '$',

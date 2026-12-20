@@ -330,10 +330,7 @@ class Receivings extends Secure_Controller
                 $data['error'] = lang('Receivings.pack_size_non_negative');
             }
         } else {
-            $item_info = $this->item->get_info_by_id_or_number($item_id_or_number_or_item_kit_or_receipt);
-            if (! empty($item_info) && (float) $item_info->receiving_quantity < 0) {
-                $data['error'] = lang('Receivings.pack_size_non_negative');
-            } elseif (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
+            if (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
         }
@@ -688,7 +685,7 @@ class Receivings extends Secure_Controller
         $data['transaction_time']     = to_datetime(time());
         $data['mode']                 = $this->receiving_lib->get_mode();
         $data['currency']             = $data['mode'] == 'requisition' ? null : $this->receiving_lib->get_currency();
-        $data['comment']              = $this->receiving_lib->get_comment();
+        $data['comment']              = '';
         $data['reference']            = $this->receiving_lib->get_reference();
         $data['payment_type']         = $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
@@ -720,7 +717,7 @@ class Receivings extends Secure_Controller
         $data['merchant_name'] = $this->supplierName($supplier_id);
 
         // SAVE receiving to database
-        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], $supplier_id, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate'], $data['currency'], $data['mode'] == 'requisition');
+        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], $supplier_id, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate'], $data['currency'], $data['mode'] == 'requisition', $data['mode'] == 'return');
 
         if ($data['receiving_id'] == 'RECV -1') {
             $data['error_message'] = lang('Receivings.transaction_failed');
@@ -872,14 +869,38 @@ class Receivings extends Secure_Controller
         $data['subtotal']             = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['net'] ?? 0), 0.0);
         $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
         $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
-        $data['comment']              = $this->receiving_lib->get_comment();
         $data['reference']            = $this->receiving_lib->get_reference();
         $data['supplier_id']          = $this->receiving_lib->get_supplier_id();
-        $data['supplier_options']     = $this->supplierOptions($data['supplier_id']);
-        $data['payment_options']      = $this->receiving->get_payment_options();
+        $data['print_after_sale']     = $this->receiving_lib->is_print_after_sale();
+        $data['merchants']            = [];
 
-        $data['print_after_sale'] = $this->receiving_lib->is_print_after_sale();
-        $data['last_op']          = $this->receiving_lib->highest_processed_op();
+        foreach ($this->supplier->get_all_merchants()->getResult() as $merchant) {
+            $data['merchants'][] = [
+                'id'     => (int) $merchant->person_id,
+                'name'   => $this->decodedSupplierName($merchant->company_name),
+                'agency' => $this->decodedSupplierName($merchant->agency_name ?? ''),
+            ];
+        }
+        $data['recent_merchant_ids'] = $this->receiving->get_recent_supplier_ids(5);
+        $data['selected_merchant']   = null;
+        if ($data['supplier_id'] !== null && $this->supplier->exists((int) $data['supplier_id'])) {
+            $selected = $this->supplier->get_info((int) $data['supplier_id']);
+            if ((int) ($selected->person_id ?? 0) === (int) $data['supplier_id']) {
+                $selected_name = $this->decodedSupplierName($selected->company_name ?? '');
+                if ((int) ($selected->deleted ?? 0) !== 0) {
+                    $selected_name .= ' (' . lang('Reports.deleted') . ')';
+                }
+                $data['selected_merchant'] = [
+                    'id'      => (int) $selected->person_id,
+                    'name'    => $selected_name,
+                    'agency'  => $this->decodedSupplierName($selected->agency_name ?? ''),
+                    'deleted' => (int) ($selected->deleted ?? 0) !== 0,
+                ];
+            }
+        }
+        $data['payment_options'] = $this->receiving->get_payment_options();
+
+        $data['last_op'] = $this->receiving_lib->highest_processed_op();
 
         echo $this->request->isAJAX()
             ? view('receivings/register_content', $data)

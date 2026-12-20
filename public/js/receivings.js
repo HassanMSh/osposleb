@@ -16,8 +16,10 @@
         var cancelRequested = false;
         var modeSubmitRequested = false;
         var allowUnload = false;
-        var moreOpen = root.getAttribute('data-mode') !== 'receive';
-        var lineMoreOpen = {};
+        var currencyFocusRequested = false;
+        var merchantActiveIndex = -1;
+        var merchantShown = [];
+        var merchantSearching = false;
         var failedLines = {};
         var failedScans = {};
         var failedSmall = {};
@@ -242,6 +244,169 @@
             $('#finish_supplier_id').val(value || '');
         };
 
+        var normalizeMerchant = function(value) {
+            return String(value || '')
+                .normalize('NFC')
+                .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+                .replace(/[أإآٱ]/g, 'ا')
+                .replace(/ى/g, 'ي')
+                .replace(/ة/g, 'ه')
+                .replace(/ؤ/g, 'و')
+                .replace(/ئ/g, 'ي')
+                .toLowerCase()
+                .replace(/\s+/g, ' ')
+                .trim();
+        };
+
+        var merchantById = function(id) {
+            var selected = config.selectedMerchant;
+            if (selected && String(selected.id) === String(id)) {
+                return selected;
+            }
+            var merchants = config.merchants || [];
+            for (var i = 0; i < merchants.length; i++) {
+                if (String(merchants[i].id) === String(id)) {
+                    return merchants[i];
+                }
+            }
+            return null;
+        };
+
+        var updateNewItemSupplierUrl = function(id) {
+            var button = document.getElementById('new_item_button');
+            if (button) {
+                button.setAttribute('data-href', 'items/view' + (id ? '?supplier_id=' + encodeURIComponent(id) : ''));
+            }
+        };
+
+        var syncMerchantInput = function(id) {
+            var hidden = document.getElementById('receiving_supplier_id');
+            var input = document.getElementById('receiving_supplier_name');
+            var value = id || '';
+            if (hidden) {
+                hidden.value = value;
+            }
+            var selected = value ? merchantById(value) : null;
+            if (input) {
+                input.value = selected ? selected.name : '';
+            }
+            updateNewItemSupplierUrl(value);
+        };
+
+        var closeMerchantList = function(restoreChosen) {
+            var input = document.getElementById('receiving_supplier_name');
+            var list = document.getElementById('receiving_merchant_list');
+            if (!input || !list) {
+                return;
+            }
+            list.hidden = true;
+            input.setAttribute('aria-expanded', 'false');
+            $('.receiving-merchant-caret').attr('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+            if (restoreChosen) {
+                syncMerchantInput($('#receiving_supplier_id').val() || '');
+            }
+        };
+
+        var renderMerchantList = function(activeIndex) {
+            var input = document.getElementById('receiving_supplier_name');
+            var list = document.getElementById('receiving_merchant_list');
+            if (!input || !list) {
+                return [];
+            }
+
+            var query = normalizeMerchant(input.value);
+            var chosen = merchantById($('#receiving_supplier_id').val() || '');
+            var searching = query !== '' && !(chosen && normalizeMerchant(chosen.name) === query);
+            var merchants = config.merchants || [];
+            var shown = [];
+            if (searching) {
+                shown = merchants.filter(function(merchant) {
+                    return normalizeMerchant(merchant.name).indexOf(query) !== -1
+                        || normalizeMerchant(merchant.agency).indexOf(query) !== -1;
+                }).slice(0, 50);
+            } else {
+                var recent = config.recentMerchantIds || [];
+                for (var i = 0; i < recent.length && shown.length < 5; i++) {
+                    var merchant = merchants.find(function(entry) { return String(entry.id) === String(recent[i]); });
+                    if (merchant) {
+                        shown.push(merchant);
+                    }
+                }
+            }
+
+            list.innerHTML = '';
+            if (!searching) {
+                var heading = document.createElement('div');
+                heading.className = 'receiving-merchant-heading';
+                heading.textContent = message('recentMerchants');
+                list.appendChild(heading);
+            }
+
+            shown.forEach(function(merchant, index) {
+                var option = document.createElement('div');
+                option.className = 'receiving-merchant-option';
+                option.id = 'receiving_merchant_option_' + merchant.id;
+                option.setAttribute('role', 'option');
+                option.setAttribute('aria-selected', index === activeIndex ? 'true' : 'false');
+                option.setAttribute('data-merchant-id', String(merchant.id));
+                var name = document.createElement('span');
+                name.textContent = merchant.name;
+                option.appendChild(name);
+                if (merchant.agency && normalizeMerchant(merchant.agency) !== normalizeMerchant(merchant.name)) {
+                    var agency = document.createElement('small');
+                    agency.textContent = merchant.agency;
+                    option.appendChild(agency);
+                }
+                list.appendChild(option);
+            });
+
+            if (!searching) {
+                var none = document.createElement('div');
+                none.className = 'receiving-merchant-option';
+                none.id = 'receiving_merchant_option_none';
+                none.setAttribute('role', 'option');
+                none.setAttribute('aria-selected', activeIndex === shown.length ? 'true' : 'false');
+                none.setAttribute('data-merchant-id', '');
+                none.textContent = message('noMerchant');
+                list.appendChild(none);
+            } else if (!shown.length) {
+                var empty = document.createElement('div');
+                empty.className = 'receiving-merchant-empty';
+                empty.textContent = message('noMerchant');
+                list.appendChild(empty);
+            }
+
+            input.setAttribute('aria-expanded', 'true');
+            $('.receiving-merchant-caret').attr('aria-expanded', 'true');
+            var active = list.querySelector('[aria-selected="true"]');
+            if (active) {
+                input.setAttribute('aria-activedescendant', active.id);
+                active.scrollIntoView({ block: 'nearest' });
+            } else {
+                input.removeAttribute('aria-activedescendant');
+            }
+            list.hidden = false;
+            merchantShown = shown;
+            merchantSearching = searching;
+            return shown;
+        };
+
+        var chooseMerchant = function(id) {
+            var value = id || '';
+            var selected = value ? merchantById(value) : null;
+            config.selectedMerchant = selected;
+            $('#receiving_supplier_id').val(value);
+            $('#receiving_supplier_name').val(selected ? selected.name : '');
+            syncFinishSupplier(value);
+            updateNewItemSupplierUrl(value);
+            closeMerchantList(false);
+            enqueueSmall('supplier', value);
+            if (document.getElementById('receiving_currency')) {
+                document.getElementById('receiving_currency').focus();
+            }
+        };
+
         var addRetryButton = function($target, action) {
             var $button = $('<button type="button" class="btn btn-link btn-xs receiving-retry" data-retry="1"></button>');
             $button.text(message('tryAgain'));
@@ -265,7 +430,6 @@
             $status.empty().removeClass('receiving-error');
             $row.removeClass('receiving-line-unsaved');
             $row.find('[aria-invalid="true"]').removeAttr('aria-invalid');
-            $('.receiving-line-more[data-line="' + line + '"][data-item-id="' + itemId + '"]').find('[aria-invalid="true"]').removeAttr('aria-invalid');
             if (text) {
                 $status.text(text);
                 if (kind === 'error') {
@@ -468,8 +632,6 @@
                 itemValue: $('#item').val() || '',
                 paymentType: $('#payment_types').val(),
                 amountTendered: $('#amount_tendered').val(),
-                moreOpen: moreOpen,
-                lineMore: $.extend({}, lineMoreOpen),
             };
             if (active && typeof active.selectionStart === 'number') {
                 state.selectionStart = active.selectionStart;
@@ -514,31 +676,31 @@
             }
         };
 
-        var syncLine = function(serverRow, serverMore, job, $partial) {
+        var markReceivingFades = function(scope) {
+            var container = scope || document;
+            $(container).find('.receiving-item-name, .receiving-stock-line').each(function() {
+                this.classList.toggle('mk-fade', this.scrollWidth > this.clientWidth);
+            });
+        };
+
+        var syncLine = function(serverRow, job, $partial) {
             var line = serverRow.getAttribute('data-line');
             var itemId = serverRow.getAttribute('data-item-id');
             var key = lineKey(line, itemId);
             var $current = getLineRow(line, itemId);
             var currentRow = $current[0];
-            var currentMore = document.getElementById('line_more_' + line);
             var serverForm = document.getElementById('cart_' + line);
             var otherForm = $partial.find('#cart_' + line)[0];
-            var hadMoreOpen = !!(currentMore && !currentMore.hidden);
 
-            if (!currentRow || !currentMore) {
-                var newRow = serverRow.cloneNode(true);
-                var newMore = serverMore.cloneNode(true);
-                newMore.hidden = true;
-                $('#cart_contents').append(newRow).append(newMore);
-                currentRow = newRow;
-                currentMore = newMore;
+            if (!currentRow) {
+                currentRow = serverRow.cloneNode(true);
+                $('#cart_contents').append(currentRow);
                 if (!serverForm && otherForm) {
                     $('.receiving-line-forms').append(otherForm.cloneNode(true));
                     serverForm = document.getElementById('cart_' + line);
                 }
             } else {
                 syncLiveMarkup(currentRow, serverRow);
-                syncLiveMarkup(currentMore, serverMore);
             }
 
             if (otherForm && serverForm) {
@@ -577,10 +739,28 @@
 
             currentRow.setAttribute('data-line', line);
             currentRow.setAttribute('data-item-id', itemId);
-            currentMore.setAttribute('data-item-id', itemId);
-            if (serverMore) {
-                currentMore.id = serverMore.id;
-                currentMore.setAttribute('colspan', serverMore.getAttribute('colspan') || '');
+            ['.receiving-item-name', '.receiving-stock-line'].forEach(function(selector) {
+                var current = currentRow.querySelector(selector);
+                var updated = serverRow.querySelector(selector);
+                if (current && updated && updated.hasAttribute('title')) {
+                    current.setAttribute('title', updated.getAttribute('title'));
+                }
+            });
+            var currentDiscountButton = currentRow.querySelector('.receiving-discount-type');
+            var serverDiscountButton = serverRow.querySelector('.receiving-discount-type');
+            if (currentDiscountButton && serverDiscountButton) {
+                // Follow the hidden type, which keeps a newer unsaved click instead of the older server answer.
+                var currentTypeInput = currentRow.querySelector('[name="discount_type"]');
+                var percentValue = String((config.discountTypes || {}).percent);
+                var fixedValue = String((config.discountTypes || {}).fixed);
+                if (currentTypeInput) {
+                    var shownType = String(currentTypeInput.value);
+                    currentDiscountButton.setAttribute('data-next-type', shownType === percentValue ? fixedValue : percentValue);
+                    currentDiscountButton.textContent = shownType === percentValue ? '%' : (root.getAttribute('data-currency') === 'LBP' ? 'LL' : '$');
+                } else {
+                    currentDiscountButton.setAttribute('data-next-type', serverDiscountButton.getAttribute('data-next-type') || '');
+                    currentDiscountButton.textContent = serverDiscountButton.textContent;
+                }
             }
             var serverActions = serverRow.querySelectorAll('.receiving-icon-button');
             var currentActions = currentRow.querySelectorAll('.receiving-icon-button');
@@ -594,14 +774,7 @@
                     currentActions[a].setAttribute('data-item-id', itemId);
                 }
             }
-            currentMore.hidden = hadMoreOpen || lineMoreOpen[line] !== false ? false : true;
-            if (lineMoreOpen[line] === undefined) {
-                currentMore.hidden = true;
-            }
-            var toggle = currentRow.querySelector('.receiving-line-more-toggle');
-            if (toggle) {
-                toggle.setAttribute('aria-expanded', currentMore.hidden ? 'false' : 'true');
-            }
+            markReceivingFades(currentRow);
         };
 
         var updateGlobalDisplays = function($partial) {
@@ -627,7 +800,7 @@
                 var currentFinish = side.querySelector('.receiving-finish-form');
                 var serverFinishForm = serverSide.querySelector('.receiving-finish-form');
                 if (serverFinishForm && !currentFinish) {
-                    side.appendChild(serverFinishForm.cloneNode(true));
+                    (side.querySelector('.receiving-summary-panel') || side).appendChild(serverFinishForm.cloneNode(true));
                 } else if (!serverFinishForm && currentFinish) {
                     currentFinish.parentNode.removeChild(currentFinish);
                 }
@@ -655,36 +828,28 @@
                 currentHeader.innerHTML = serverHeader.innerHTML;
             }
             var supplier = $partial.find('#receiving_supplier_id');
-            if (supplier.length && !hasPendingSmall('supplier') && $('#receiving_supplier_id').length && document.activeElement !== document.getElementById('receiving_supplier_id')) {
-                $('#receiving_supplier_id').val(supplier.val()).selectpicker('refresh');
+            if (supplier.length && !hasPendingSmall('supplier') && $('#receiving_supplier_id').length && document.activeElement !== document.getElementById('receiving_supplier_name')) {
+                syncMerchantInput(supplier.val());
                 syncFinishSupplier(supplier.val());
-                smallServerValues.supplier = supplier.val();
+                smallServerValues.supplier = supplier.val() || '';
             }
             var currency = $partial.find('#receiving_currency');
             if (currency.length && $('#receiving_currency').length && document.activeElement !== document.getElementById('receiving_currency')) {
                 $('#receiving_currency').val(currency.val());
             }
-            var serverFinish = $partial.find('#finish_receiving_form');
-            $.each(['comment', 'recv_reference', 'recv_print_after_sale'], function(index, fieldName) {
-                var serverField = serverFinish.find('[name="' + fieldName + '"]')[0]
-                    || $partial.find('[form="finish_receiving_form"][name="' + fieldName + '"]')[0];
-                var currentField = document.querySelector('[name="' + fieldName + '"]');
-                if (!serverField || !currentField || currentField === document.activeElement) {
-                    return;
-                }
-                var fieldKey = fieldName === 'recv_reference' ? 'reference' : (fieldName === 'recv_print_after_sale' ? 'print' : 'comment');
-                if (queue.some(function(job) { return job.type === 'small' && job.field === fieldKey; }) || failedSmall[fieldKey]) {
-                    return;
-                }
-                if (fieldName === 'recv_print_after_sale') {
-                    currentField.checked = serverField.defaultChecked;
-                    smallServerValues.print = currentField.checked;
-                } else {
-                    currentField.value = serverField.value;
-                    currentField.defaultValue = serverField.defaultValue;
-                    smallServerValues[fieldKey] = serverField.value;
-                }
-            });
+            var serverReference = $partial.find('[form="finish_receiving_form"][name="recv_reference"]')[0];
+            var currentReference = document.getElementById('recv_reference');
+            if (serverReference && currentReference && currentReference !== document.activeElement && !hasPendingSmall('reference')) {
+                currentReference.value = serverReference.value;
+                currentReference.defaultValue = serverReference.defaultValue;
+                smallServerValues.reference = serverReference.value;
+            }
+            var serverPrint = $partial.find('#recv_print_after_sale')[0];
+            var currentPrint = document.getElementById('recv_print_after_sale');
+            if (serverPrint && currentPrint && currentPrint !== document.activeElement && !hasPendingSmall('print') && !failedSmall.print) {
+                currentPrint.checked = serverPrint.defaultChecked;
+                smallServerValues.print = currentPrint.checked;
+            }
             if (serverRoot) {
                 var serverMode = serverRoot.getAttribute('data-mode') || 'receive';
                 if (lastModeValues.mode !== undefined) {
@@ -723,12 +888,8 @@
             $tbody.find('.receiving-line').each(function() {
                 var key = lineKey(this.getAttribute('data-line'), this.getAttribute('data-item-id'));
                 if (!currentKeys[key]) {
-                    var line = this.getAttribute('data-line');
-                    var more = document.getElementById('line_more_' + line);
                     this.parentNode.removeChild(this);
-                    if (more && more.parentNode) {
-                        more.parentNode.removeChild(more);
-                    }
+                    var line = this.getAttribute('data-line');
                     var form = document.getElementById('cart_' + line);
                     if (form && form.parentNode) {
                         form.parentNode.removeChild(form);
@@ -739,18 +900,13 @@
             var nextPlace = $tbody.children('.receiving-line')[0] || null;
             $serverRows.each(function() {
                 var line = this.getAttribute('data-line');
-                var more = $partial.find('#line_more_' + line)[0];
-                if (more) {
-                    syncLine(this, more, job, $partial);
-                    var currentRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
-                    var currentMore = document.getElementById('line_more_' + line);
-                    if (currentRow && currentMore) {
-                        if (currentRow === nextPlace) {
-                            nextPlace = currentMore.nextElementSibling;
-                        } else {
-                            $tbody[0].insertBefore(currentRow, nextPlace);
-                            $tbody[0].insertBefore(currentMore, nextPlace);
-                        }
+                syncLine(this, job, $partial);
+                var currentRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
+                if (currentRow) {
+                    if (currentRow === nextPlace) {
+                        nextPlace = currentRow.nextElementSibling;
+                    } else {
+                        $tbody[0].insertBefore(currentRow, nextPlace);
                     }
                 }
             });
@@ -789,9 +945,6 @@
                 }
             }
 
-            $('#receiving_more').prop('hidden', !moreOpen);
-            $('.receiving-more-toggle').attr('aria-expanded', moreOpen ? 'true' : 'false');
-            $('.receiving-more-label').text(message(moreOpen ? 'less' : 'more'));
             if (preservePayment) {
                 if (state.paymentType !== undefined && $('#payment_types').length) {
                     $('#payment_types').val(state.paymentType);
@@ -811,6 +964,7 @@
             bindSelectPickers();
             bindReceivingHandlers();
             renderLineFailures();
+            markReceivingFades(getCurrentRoot());
         };
 
         var recoverReceiving = function() {
@@ -912,13 +1066,11 @@
                 }
                 var serverSupplier = $partial.find('#receiving_supplier_id');
                 if (serverSupplier.length && $('#receiving_supplier_id').length) {
-                    $('#receiving_supplier_id').val(serverSupplier.val());
-                    if ($('#receiving_supplier_id').hasClass('selectpicker')) {
-                        $('#receiving_supplier_id').selectpicker('refresh');
-                    }
+                    syncMerchantInput(serverSupplier.val());
                     syncFinishSupplier(serverSupplier.val());
+                    smallServerValues.supplier = serverSupplier.val() || '';
                 }
-            } else if (job.field === 'comment' || job.field === 'reference') {
+            } else if (job.field === 'reference') {
                 smallServerValues[job.field] = job.value;
             } else if (job.field === 'print') {
                 smallServerValues.print = !!job.value;
@@ -929,7 +1081,6 @@
             var state = preservePageState();
             var requestedMode = modeSubmitRequested ? readModeValues() : null;
             var typed = {
-                comment: $('#comment').val(),
                 reference: $('#recv_reference').val(),
                 supplier: $('#receiving_supplier_id').val(),
                 print: $('#recv_print_after_sale').is(':checked'),
@@ -964,19 +1115,6 @@
             if (state.itemValue !== undefined) {
                 $('#item').val(state.itemValue);
             }
-            lineMoreOpen = state.lineMore;
-            moreOpen = state.moreOpen;
-            $('#receiving_more').prop('hidden', !moreOpen);
-            $('.receiving-more-toggle').attr('aria-expanded', moreOpen ? 'true' : 'false');
-            $('.receiving-more-label').text(message(moreOpen ? 'less' : 'more'));
-            $('.receiving-line-more').each(function() {
-                var line = this.getAttribute('data-line');
-                this.hidden = lineMoreOpen[line] !== true;
-                var toggle = document.querySelector('.receiving-line-more-toggle[data-line="' + line + '"]');
-                if (toggle) {
-                    toggle.setAttribute('aria-expanded', this.hidden ? 'false' : 'true');
-                }
-            });
             bindSelectPickers();
             bindReceivingHandlers();
             lastModeValues = readModeValues();
@@ -984,21 +1122,23 @@
                 setModeValues(requestedMode);
             }
             // Text typed or choices made while the currency was changing stay on the page and are saved next.
-            if (typed.comment !== undefined) {
-                $('#comment').val(typed.comment);
-            }
             if (typed.reference !== undefined) {
                 $('#recv_reference').val(typed.reference);
             }
             if (typed.supplier !== undefined && hasPendingSmall('supplier')) {
-                $('#receiving_supplier_id').val(typed.supplier).selectpicker('refresh');
+                syncMerchantInput(typed.supplier);
                 syncFinishSupplier(typed.supplier);
             }
-            if (hasPendingSmall('print')) {
+            if (hasPendingSmall('print') && $('#recv_print_after_sale').length) {
                 $('#recv_print_after_sale').prop('checked', typed.print);
             }
             updateReceivingChangeDue();
             restoreFocusAndPage(state);
+            if (currencyFocusRequested) {
+                currencyFocusRequested = false;
+                $('#item').focus();
+            }
+            markReceivingFades(getCurrentRoot());
             $('.receiving-table-scroll, #register').removeAttr('inert');
             $(document.getElementById('register')).prop('inert', false);
             if (job.paymentChangedAfterSend && $('#amount_tendered').length) {
@@ -1107,7 +1247,6 @@
             } else if (job.type === 'delete') {
                 var deletedKey = lineKey(job.line, job.itemId);
                 delete failedLines[deletedKey];
-                delete lineMoreOpen[job.line];
             } else if (job.type === 'small') {
                 syncSmallField(job, $partial);
             } else if (job.type === 'currency') {
@@ -1180,7 +1319,6 @@
                 data = {
                     item_id: job.itemId,
                     supplier_id: $('#receiving_supplier_id').val() || '',
-                    comment: $('#comment').val() || '',
                     recv_reference: $('#recv_reference').val() || '',
                     op: job.op,
                 };
@@ -1193,7 +1331,6 @@
                     currency: job.currency,
                     supplier_id: $('#receiving_supplier_id').val() || '',
                     amount_tendered: job.latestTendered,
-                    comment: $('#comment').val() || '',
                     recv_reference: $('#recv_reference').val() || '',
                     op: job.op,
                 };
@@ -1201,8 +1338,6 @@
                 url = config.urls[job.field];
                 if (job.field === 'supplier') {
                     data = { supplier_id: job.value };
-                } else if (job.field === 'comment') {
-                    data = { comment: job.value };
                 } else if (job.field === 'reference') {
                     data = { recv_reference: job.value };
                 } else if (job.field === 'print') {
@@ -1338,9 +1473,7 @@
                 delete debounceTimers[field];
             }
             var value;
-            if (field === 'comment') {
-                value = $('#comment').val() || '';
-            } else if (field === 'reference') {
+            if (field === 'reference') {
                 value = $('#recv_reference').val() || '';
             } else if (field === 'supplier') {
                 value = $('#receiving_supplier_id').val() || '';
@@ -1355,13 +1488,10 @@
             enqueueSmall(field, value);
         };
 
-        var flushSmallFields = function(includePrint) {
-            flushSmallField('comment');
+        var flushSmallFields = function() {
             flushSmallField('reference');
             flushSmallField('supplier');
-            if (includePrint) {
-                flushSmallField('print');
-            }
+            flushSmallField('print');
         };
 
         var enqueueScan = function(item) {
@@ -1421,7 +1551,7 @@
                 return;
             }
             lineGoneReason = '';
-            flushSmallFields(false);
+            flushSmallFields();
             $('#register').prop('inert', true).attr('inert', '');
             queue.push({ type: 'currency', currency: currency });
             runQueue();
@@ -1501,7 +1631,7 @@
             }
             finishRequested = true;
             $('.receiving-finish-error').text(message('finishWaiting'));
-            flushSmallFields(true);
+            flushSmallFields();
             if (hasFailures()) {
                 finishRequested = false;
                 $('.receiving-finish-error').text(message('finishFailed'));
@@ -1570,7 +1700,7 @@
                 return;
             }
             modeSubmitRequested = true;
-            flushSmallFields(false);
+            flushSmallFields();
             runQueue();
             if (!inFlight && queue.length === 0) {
                 if (hasFailures()) {
@@ -1620,8 +1750,7 @@
 
         var bindReceivingHandlers = function() {
             bindSelectPickers();
-            $('#receiving_more').prop('hidden', !moreOpen);
-            $('.receiving-more-toggle').attr('aria-expanded', moreOpen ? 'true' : 'false');
+            syncMerchantInput($('#receiving_supplier_id').val() || '');
 
             if ($('#item').length && !$('#item').data('ui-autocomplete')) {
                 $('#item').autocomplete({
@@ -1657,12 +1786,98 @@
             });
             $('#receiving_currency').off('change.receiving').on('change.receiving', function() {
                 var currency = String($(this).val() || 'USD');
+                currencyFocusRequested = true;
                 enqueueCurrency(currency);
             });
-            $('#receiving_supplier_id').off('change.receiving').on('change.receiving', function() {
-                syncFinishSupplier($(this).val());
-                enqueueSmall('supplier', String($(this).val() || ''));
+            $('#receiving_currency').off('keydown.receivingfocus').on('keydown.receivingfocus', function(event) {
+                if (event.key === 'Enter' || event.key === 'Tab' || event.which === 13 || event.which === 9) {
+                    event.preventDefault();
+                    $('#item').focus();
+                }
             });
+
+            var merchantInput = document.getElementById('receiving_supplier_name');
+            var merchantList = document.getElementById('receiving_merchant_list');
+            if (merchantInput && merchantList) {
+                $(merchantInput).off('focus.receiving click.receiving input.receiving keydown.receiving')
+                    .on('focus.receiving', function() {
+                        merchantActiveIndex = -1;
+                        if (this.value && this.select) {
+                            this.select();
+                        }
+                        renderMerchantList(merchantActiveIndex);
+                    })
+                    .on('click.receiving', function() {
+                        if (merchantList.hidden) {
+                            merchantActiveIndex = -1;
+                            renderMerchantList(merchantActiveIndex);
+                        }
+                    })
+                    .on('input.receiving', function() {
+                        merchantActiveIndex = -1;
+                        renderMerchantList(merchantActiveIndex);
+                    })
+                    .on('keydown.receiving', function(event) {
+                        if (event.key === 'ArrowDown' || event.which === 40) {
+                            event.preventDefault();
+                            var count = merchantShown.length + (merchantSearching ? 0 : 1);
+                            if (count > 0) {
+                                merchantActiveIndex = Math.min(merchantActiveIndex + 1, count - 1);
+                                renderMerchantList(merchantActiveIndex);
+                            }
+                        } else if (event.key === 'ArrowUp' || event.which === 38) {
+                            event.preventDefault();
+                            var countUp = merchantShown.length + (merchantSearching ? 0 : 1);
+                            if (countUp > 0) {
+                                merchantActiveIndex = merchantActiveIndex < 0 ? countUp - 1 : Math.max(merchantActiveIndex - 1, 0);
+                                renderMerchantList(merchantActiveIndex);
+                            }
+                        } else if (event.key === 'Enter' || event.which === 13) {
+                            if (!merchantList.hidden) {
+                                event.preventDefault();
+                                if (merchantActiveIndex < 0) {
+                                    merchantActiveIndex = 0;
+                                }
+                                if (!merchantSearching && merchantActiveIndex === merchantShown.length) {
+                                    chooseMerchant('');
+                                } else if (merchantShown[merchantActiveIndex]) {
+                                    chooseMerchant(String(merchantShown[merchantActiveIndex].id));
+                                }
+                            }
+                        } else if (event.key === 'Escape' || event.which === 27) {
+                            event.preventDefault();
+                            closeMerchantList(true);
+                        } else if (event.key === 'Tab' || event.which === 9) {
+                            closeMerchantList(true);
+                        }
+                    });
+
+                $(merchantList).off('mousedown.receiving click.receiving')
+                    .on('mousedown.receiving', '.receiving-merchant-option', function(event) {
+                        event.preventDefault();
+                    })
+                    .on('click.receiving', '.receiving-merchant-option', function() {
+                        chooseMerchant(this.getAttribute('data-merchant-id') || '');
+                    });
+
+                $('.receiving-merchant-caret').off('mousedown.receiving click.receiving')
+                    .on('mousedown.receiving', function(event) { event.preventDefault(); })
+                    .on('click.receiving', function() {
+                        if (!merchantList.hidden) {
+                            closeMerchantList(true);
+                        } else {
+                            merchantInput.focus();
+                            merchantActiveIndex = -1;
+                            renderMerchantList(merchantActiveIndex);
+                        }
+                    });
+
+                $(document).off('mousedown.receivingMerchant').on('mousedown.receivingMerchant', function(event) {
+                    if (!event.target.closest('.receiving-merchant-combo')) {
+                        closeMerchantList(true);
+                    }
+                });
+            }
 
             $('#add_item_form').off('submit.receiving').on('submit.receiving', function(event) {
                 event.preventDefault();
@@ -1691,23 +1906,20 @@
                 $(this).autocomplete('option', 'minLength', 1);
             });
 
-            $('.receiving-more-toggle').off('click.receiving').on('click.receiving', function() {
-                moreOpen = !moreOpen;
-                $('#receiving_more').prop('hidden', !moreOpen);
-                $(this).attr('aria-expanded', moreOpen ? 'true' : 'false');
-                $('.receiving-more-label').text(message(moreOpen ? 'less' : 'more'));
-                $(this).find('.glyphicon').toggleClass('glyphicon-chevron-down', !moreOpen).toggleClass('glyphicon-chevron-up', moreOpen);
-            });
-
-            $('.receiving-line-more-toggle').off('click.receiving').on('click.receiving', function() {
-                var line = String(this.getAttribute('data-line'));
-                var more = document.getElementById('line_more_' + line);
-                if (!more) {
+            $('#register').off('click.receivingdiscount', '.receiving-discount-type').on('click.receivingdiscount', '.receiving-discount-type', function() {
+                var form = this.form;
+                var type = getControl(form, 'discount_type');
+                if (!form || !type) {
                     return;
                 }
-                more.hidden = !more.hidden;
-                lineMoreOpen[line] = !more.hidden;
-                this.setAttribute('aria-expanded', more.hidden ? 'false' : 'true');
+                var nextType = String(this.getAttribute('data-next-type') || '');
+                var percentType = String((config.discountTypes || {}).percent);
+                var fixedType = String((config.discountTypes || {}).fixed);
+                // Queue first: writing a hidden input also rewrites its default value, which the queue compares against.
+                enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), 'discount_type', nextType);
+                type.value = nextType;
+                this.setAttribute('data-next-type', nextType === percentType ? fixedType : percentType);
+                this.textContent = nextType === percentType ? '%' : (root.getAttribute('data-currency') === 'LBP' ? 'LL' : '$');
             });
 
             $('.receiving-delete').off('click.receiving').on('click.receiving', function(event) {
@@ -1747,8 +1959,8 @@
                 }
             });
 
-            $('#comment, #recv_reference').off('input.receiving blur.receiving').on('input.receiving', function() {
-                var field = this.id === 'comment' ? 'comment' : 'reference';
+            $('#recv_reference').off('input.receiving blur.receiving').on('input.receiving', function() {
+                var field = 'reference';
                 if (debounceTimers[field]) {
                     window.clearTimeout(debounceTimers[field]);
                 }
@@ -1756,7 +1968,7 @@
                     flushSmallField(field);
                 }, 350);
             }).on('blur.receiving', function() {
-                flushSmallField(this.id === 'comment' ? 'comment' : 'reference');
+                flushSmallField('reference');
             }).on('focus.receiving', function() {
                 if (this.select) {
                     this.select();
@@ -1786,14 +1998,14 @@
             $('#cancel_receiving_button').off('click.receiving').on('click.receiving', requestCancel);
         };
 
-        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, .receiving-line-more input, .receiving-line-more textarea, #amount_tendered, #recv_reference', function(event) {
+        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference', function(event) {
             if (!scanKeyState || scanKeyState.target !== this) {
                 return;
             }
             var elapsed = new Date().getTime() - scanKeyState.lastTime;
             scanKeyState.valid = scanKeyState.valid && elapsed < 50;
             scanKeyState.lastTime = new Date().getTime();
-        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, .receiving-line-more input, .receiving-line-more textarea, #amount_tendered, #recv_reference', function(event) {
+        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference', function(event) {
             if (event.which === 13 || event.key === 'Enter') {
                 if (scanKeyState && scanKeyState.target === this && scanKeyState.count >= 6 && scanKeyState.valid) {
                     event.preventDefault();
@@ -1938,9 +2150,7 @@
             }
         };
 
-        var bootstrapComment = $('#comment').val() || '';
         var bootstrapReference = $('#recv_reference').val() || '';
-        smallServerValues.comment = bootstrapComment;
         smallServerValues.reference = bootstrapReference;
         smallServerValues.supplier = $('#receiving_supplier_id').val() || '';
         smallServerValues.print = $('#recv_print_after_sale').is(':checked');
@@ -1949,6 +2159,14 @@
         showRecoveryNotice();
         bindReceivingHandlers();
         updateReceivingChangeDue();
-        $('#item').focus();
+        markReceivingFades(getCurrentRoot());
+        $(window).off('resize.receivingFades').on('resize.receivingFades', function() {
+            markReceivingFades(getCurrentRoot());
+        });
+        if ($('#receiving_supplier_name').length && !$('#receiving_supplier_id').val() && !$('.receiving-line').length) {
+            $('#receiving_supplier_name').focus();
+        } else {
+            $('#item').focus();
+        }
     });
 }(jQuery));

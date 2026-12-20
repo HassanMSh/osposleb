@@ -183,10 +183,13 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
 
         $this->assertStringContainsString('class="receivings-page"', $html);
         $this->assertStringNotContainsString('<!DOCTYPE html', $html);
-        $this->assertSame(43.2, (float) $cart[1]['net']);
-        $this->assertSame('4.75', $cart[1]['vat']);
-        $this->assertSame(47.95, (float) $cart[1]['total']);
-        $this->assertSame(4_316_000, $pounds['total']);
+        $this->assertStringContainsString('receiving-discount-type" form="cart_1"', $html);
+        $this->assertStringContainsString('name="discount_type" value="' . (string) PERCENT . '" form="cart_1"', $html);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertSame(3.6, (float) $cart[1]['net']);
+        $this->assertSame('0.40', $cart[1]['vat']);
+        $this->assertSame(4.0, (float) $cart[1]['total']);
+        $this->assertSame(360_000, $pounds['total']);
 
         $reference = 'background-save-' . bin2hex(random_bytes(4));
         $library->set_reference($reference);
@@ -202,13 +205,13 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $line = $this->database->table('receivings_items')->where('item_id', $item_id)->orderBy('receiving_id', 'desc')->get()->getRowArray();
         $this->assertNotNull($line);
         $this->assertSame('3.000', $line['quantity_purchased']);
-        $this->assertSame('12.000', $line['receiving_quantity']);
+        $this->assertSame('1.000', $line['receiving_quantity']);
         $this->assertSame('1.000', $line['free_quantity']);
         $this->assertSame((float) $direct_cart[1]['discount'], (float) $line['discount']);
         $this->assertSame((string) $direct_cart[1]['discount_type'], (string) $line['discount_type']);
         $this->assertSame('2.00', $line['item_unit_price']);
         $this->assertSame('11.000', $line['vat_rate']);
-        $this->assertSame('4.75', $line['vat_amount']);
+        $this->assertSame('0.40', $line['vat_amount']);
         $direct->clear_all();
         $library->clear_all();
     }
@@ -322,10 +325,11 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $pounds = get_receiving_lbp_totals($cart, 90000, 'LBP');
 
         $this->assertStringNotContainsString('<!DOCTYPE html', $html);
-        $this->assertSame(47.9, (float) $cart[1]['net']);
-        $this->assertSame('5.27', $cart[1]['vat']);
-        $this->assertSame(53.17, (float) $cart[1]['total']);
-        $this->assertSame(4_785_210, $pounds['total']);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertSame(3.9, (float) $cart[1]['net']);
+        $this->assertSame('0.43', $cart[1]['vat']);
+        $this->assertSame(4.33, (float) $cart[1]['total']);
+        $this->assertSame(389_610, $pounds['total']);
 
         $library->clear_all();
         $this->prepareReceiving('return', 'USD');
@@ -344,9 +348,10 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         ]);
         $return_cart = $return_library->get_cart();
         $this->assertStringContainsString('data-op-status="ok"', $return_html);
-        $this->assertSame(-47.9, (float) $return_cart[1]['net']);
-        $this->assertSame('-5.27', $return_cart[1]['vat']);
-        $this->assertSame(-53.17, (float) $return_cart[1]['total']);
+        $this->assertSame(1.0, (float) $return_cart[1]['receiving_quantity']);
+        $this->assertSame(-3.9, (float) $return_cart[1]['net']);
+        $this->assertSame('-0.43', $return_cart[1]['vat']);
+        $this->assertSame(-4.33, (float) $return_cart[1]['total']);
 
         $before = $return_cart[1];
         $stale  = $this->edit($return_library, 1, $item_id, [
@@ -379,7 +384,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Refuses negative pack sizes on the add and background edit paths in both till layouts and modes.
+     * Piece-based new lines ignore item pack defaults, while negative line edits remain refused.
      */
     public function testNegativeReceivingPackSizeIsRefusedWithoutBlockingFinish(): void
     {
@@ -420,28 +425,30 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
             $this->prepareReceiving('receive', 'USD');
             $library = new Receiving_lib();
 
-            $this->assertFalse($library->add_item((string) $negative_pack_item, 1, $this->location_id));
-            $this->assertSame([], $library->get_cart());
+            $this->assertTrue($library->add_item((string) $negative_pack_item, 1, $this->location_id));
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+            $library->clear_all();
 
             $kit_items = $this->createMock(Item_kit_items::class);
             $kit_items->method('get_info')->willReturn([['item_id' => $negative_pack_item, 'quantity' => '1.000']]);
             $this->setControllerProperty($library, 'item_kit_items', $kit_items);
-            $this->assertFalse($library->add_item_kit('KIT 1', $this->location_id, 0, FIXED));
-            $this->assertSame([], $library->get_cart());
+            $this->assertTrue($library->add_item_kit('KIT 1', $this->location_id, 0, FIXED));
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+            $library->clear_all();
 
             $kit_controller = $this->makeController($library, ['item' => 'KIT 1', 'op' => $layout === 'shop' ? '9421' : '9422']);
             $item_kit       = $this->createMock(Item_kit::class);
             $item_kit->method('is_valid_item_kit')->willReturn(true);
             $this->setControllerProperty($kit_controller, 'item_kit', $item_kit);
             $kit_reply = $this->captureAction($kit_controller, 'postAdd');
-            $this->assertStringContainsString('data-op-status="error"', $kit_reply);
-            $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $kit_reply);
-            $this->assertSame([], $library->get_cart());
+            $this->assertStringContainsString('data-op-status="ok"', $kit_reply);
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+            $library->clear_all();
 
             $reply = $this->captureAction($this->makeController($library, ['item' => (string) $negative_pack_item, 'op' => $layout === 'shop' ? '9411' : '9412']), 'postAdd');
-            $this->assertStringContainsString('data-op-status="error"', $reply);
-            $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_size_non_negative')) . '"', $reply);
-            $this->assertSame([], $library->get_cart());
+            $this->assertStringContainsString('data-op-status="ok"', $reply);
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['receiving_quantity']);
+            $library->clear_all();
 
             $zero_pack_item = $this->createItem(0, 0);
             $this->assertTrue($library->add_item((string) $zero_pack_item, 1, $this->location_id));
@@ -510,7 +517,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     /**
      * Keeps requisition lines in the cart if the new item default prevents a safe transfer.
      */
-    public function testRequisitionKeepsOriginalLinesWhenPackSizeBecomesNegative(): void
+    public function testRequisitionCompletesWhenItemPackDefaultBecomesNegative(): void
     {
         $item_id = $this->createItem(1, 0);
         $name    = 'Background destination ' . bin2hex(random_bytes(4));
@@ -530,12 +537,15 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
 
         $reply = $this->captureAction($this->makeController($library, []), 'postRequisitionComplete');
         $cart  = $library->get_cart();
-        $this->assertStringContainsString(lang('Receivings.pack_size_non_negative'), $reply);
-        $this->assertCount(1, $cart);
-        $this->assertSame($item_id, (int) $cart[1]['item_id']);
-        $this->assertSame($this->location_id, (int) $cart[1]['item_location']);
-        $this->assertSame(1.0, (float) $cart[1]['quantity']);
-        $this->assertSame(0, $this->database->table('receivings')->where('reference', $reference)->countAllResults());
+        $this->assertStringContainsString('RECV ', $reply);
+        $this->assertSame([], $cart);
+        $header = $this->database->table('receivings')->where('reference', $reference)->get()->getRowArray();
+        $this->assertNotNull($header);
+        $this->receiving_ids[] = (int) $header['receiving_id'];
+        $rows                  = $this->database->table('receivings_items')->where('receiving_id', $header['receiving_id'])->orderBy('line')->get()->getResultArray();
+        $this->assertCount(2, $rows);
+        $this->assertSame(['1.000', '-1.000'], array_column($rows, 'quantity_purchased'));
+        $this->assertSame(['1.000', '1.000'], array_column($rows, 'receiving_quantity'));
         $library->clear_all();
     }
 

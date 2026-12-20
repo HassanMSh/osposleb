@@ -112,6 +112,20 @@ final class AuditLogFormatTest extends CIUnitTestCase
     }
 
     /**
+     * Shows item supplier changes by merchant name and id in the item history.
+     */
+    public function testSupplierChangesShowReadableMerchantNames(): void
+    {
+        $this->assertSame(
+            [lang('Audit_logs.field_supplier') . ': Old merchant (#41) → New merchant (#42)'],
+            Audit_log_format::describe(
+                ['supplier' => ['id' => 41, 'name' => 'Old merchant']],
+                ['supplier' => ['id' => 42, 'name' => 'New merchant']],
+            ),
+        );
+    }
+
+    /**
      * Grant lists read as words, and a password change shows only that it changed.
      */
     public function testGrantListsAndFlagsReadAsWords(): void

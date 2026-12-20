@@ -958,6 +958,9 @@ class Sales extends Secure_Controller
                         $this->sale_lib->add_payment($payment_type, $amount_tendered);
                     }
                 }
+            } elseif ($payment_type === lang('Sales.cash') && $this->isPositiveAmountOnReturn()) {
+                // A positive amount on a return would raise the refund still due, so the till only reloaded (#413).
+                $data['error'] = lang('Sales.return_refund_must_be_negative');
             } elseif ($payment_type === lang('Sales.cash')) {
                 $amount_due      = $this->sale_lib->get_total();
                 $sales_total     = $this->sale_lib->get_total(false);
@@ -975,6 +978,20 @@ class Sales extends Secure_Controller
         }
 
         return $data;
+    }
+
+    /**
+     * Tells whether the posted amount is above zero while the till is in Return mode, where the refund is entered as a negative amount.
+     */
+    private function isPositiveAmountOnReturn(): bool
+    {
+        if (! $this->sale_lib->is_return_mode()) {
+            return false;
+        }
+
+        $amount_tendered = parse_decimals((string) $this->request->getPost('amount_tendered'));
+
+        return is_float($amount_tendered) && $amount_tendered > 0;
     }
 
     /**

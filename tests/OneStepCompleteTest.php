@@ -154,6 +154,45 @@ final class OneStepCompleteTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses a positive amount on a return with a message, and records no payment (issue #413).
+     * Before the fix the payment raised the refund still due, so the till reloaded with the return lines and no message.
+     */
+    public function testPositiveAmountOnReturnIsRefusedWithoutPayment(): void
+    {
+        $controller  = $this->makeReturnPaymentController('1.00');
+        $saleLibrary = $this->readSaleLibrary($controller);
+        $saleLibrary->set_mode('return');
+
+        $saleLibrary->expects($this->never())->method('add_payment');
+        $saleLibrary->expects($this->never())->method('get_total');
+        $controller->expects($this->never())->method('postComplete');
+
+        $data = $this->invokeRecordPayment($controller);
+
+        $this->assertSame(lang('Sales.return_refund_must_be_negative'), $data['error']);
+        $this->assertSame('return', $saleLibrary->get_mode());
+    }
+
+    /**
+     * Keeps a positive amount in Sale mode, so the check reaches returns only (issue #413).
+     */
+    public function testPositiveAmountInSaleModeIsStillRecorded(): void
+    {
+        $controller  = $this->makeReturnPaymentController('1.00');
+        $saleLibrary = $this->readSaleLibrary($controller);
+        $saleLibrary->set_mode('sale');
+
+        $saleLibrary->method('get_total')->willReturn('1.00');
+        $saleLibrary->expects($this->once())
+            ->method('add_payment')
+            ->with(lang('Sales.cash'), '1');
+
+        $data = $this->invokeRecordPayment($controller);
+
+        $this->assertArrayNotHasKey('error', $data);
+    }
+
+    /**
      * Refuses a cart with a zero-quantity line before recording the payment (issue #47).
      */
     public function testZeroQuantityLineReloadsWithoutPaymentOrCompletion(): void
@@ -306,5 +345,51 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection->getProperty('employee')->setValue($controller, $employee);
 
         return [$controller, $saleLibrary];
+    }
+
+    /**
+     * Builds a controller whose payment request carries the given amount, for calling recordPayment() alone.
+     */
+    private function makeReturnPaymentController(string $amount): SalesController
+    {
+        $saleLibrary = $this->getMockBuilder(Sale_lib::class)
+            ->onlyMethods(['get_total', 'add_payment'])
+            ->getMock();
+
+        $controller = $this->getMockBuilder(SalesController::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['validate', 'postComplete'])
+            ->getMock();
+        $controller->method('validate')->willReturn(true);
+
+        $request = new IncomingRequest(new App(), new URI('/sales/addPaymentAndComplete'), null, new UserAgent());
+        $request->setGlobal('post', ['amount_tendered' => $amount]);
+        $request->setGlobal('request', ['amount_tendered' => $amount]);
+
+        $reflection = new ReflectionClass(SalesController::class);
+        $reflection->getProperty('request')->setValue($controller, $request);
+        $reflection->getProperty('session')->setValue($controller, session());
+        $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+
+        return $controller;
+    }
+
+    /**
+     * Returns the mocked Sale_lib set on the controller.
+     */
+    private function readSaleLibrary(SalesController $controller): Sale_lib
+    {
+        return (new ReflectionClass(SalesController::class))->getProperty('sale_lib')->getValue($controller);
+    }
+
+    /**
+     * Calls the private recordPayment() and returns its errors and warnings.
+     */
+    private function invokeRecordPayment(SalesController $controller): array
+    {
+        $method = (new ReflectionClass(SalesController::class))->getMethod('recordPayment');
+        $method->setAccessible(true);
+
+        return $method->invoke($controller);
     }
 }

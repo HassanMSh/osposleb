@@ -11,17 +11,25 @@
  * @var array<int, string>                                                             $names
  * @var list<string>                                                                   $record_types
  * @var bool                                                                           $right_to_left
+ * @var int|null                                                                       $item_id
+ * @var string|null                                                                    $item_history_name
  */
 
 use App\Libraries\Audit_log_format;
 
-$page_link = static fn (int $target): string => site_url('audit_logs') . '?' . http_build_query([
-    'start_date'  => $filters['start'],
-    'end_date'    => $filters['end'],
-    'employee_id' => $filters['employee_id'] ?? '',
-    'record_type' => $filters['record_type'] ?? '',
-    'page'        => $target,
-]);
+$page_link = static function (int $target) use ($filters, $item_id): string {
+    $query = $item_id === null
+        ? [
+            'start_date'  => $filters['start'],
+            'end_date'    => $filters['end'],
+            'employee_id' => $filters['employee_id'] ?? '',
+            'record_type' => $filters['record_type'] ?? '',
+            'page'        => $target,
+        ]
+        : ['item_id' => $item_id, 'page' => $target];
+
+    return site_url('audit_logs') . '?' . http_build_query($query);
+};
 ?>
 
 <?= view('partial/header') ?>
@@ -30,6 +38,13 @@ $page_link = static fn (int $target): string => site_url('audit_logs') . '?' . h
     <h3 class="audit-log-title"><?= esc(lang('Audit_logs.title')) ?></h3>
     <p class="text-muted"><?= esc(lang('Audit_logs.read_only_note')) ?></p>
 
+    <?php if ($item_id !== null) { ?>
+        <h4><?= esc(lang('Audit_logs.item_history')) ?> <bdi dir="auto"><?= esc($item_history_name ?? (string) $item_id) ?></bdi></h4>
+        <p class="text-muted"><?= esc(lang('Audit_logs.all_dates')) ?></p>
+        <p><a href="<?= esc(site_url('audit_logs'), 'attr') ?>"><?= esc(lang('Audit_logs.show_all_lines')) ?></a></p>
+    <?php } ?>
+
+    <?php if ($item_id === null) { ?>
     <form method="get" action="<?= esc(site_url('audit_logs'), 'attr') ?>" class="form-inline audit-log-filters">
         <div class="form-group">
             <label for="audit_start_date"><?= esc(lang('Audit_logs.from')) ?></label>
@@ -59,6 +74,7 @@ $page_link = static fn (int $target): string => site_url('audit_logs') . '?' . h
         </div>
         <button type="submit" class="btn btn-primary btn-sm"><?= esc(lang('Audit_logs.show')) ?></button>
     </form>
+    <?php } ?>
 
     <p class="audit-log-count"><?= esc(lang('Audit_logs.line_count', [$total])) ?></p>
 

@@ -3246,9 +3246,10 @@ class Sales extends Secure_Controller
      */
     public function postChangeItemNumber(): void
     {
-        $item_id     = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
-        $item_number = $this->request->getPost('item_number');
-        $item_data   = ['item_number' => $item_number];
+        $item_id            = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_number        = $this->request->getPost('item_number');
+        $posted_item_number = $item_number;
+        $item_data          = ['item_number' => $item_number];
 
         if ($this->refuseItemChangeFromTill($item_id)) {
             return;
@@ -3290,7 +3291,13 @@ class Sales extends Secure_Controller
             $cart[$x]['item_number'] = $item_number;
         }
         $this->sale_lib->set_cart($cart);
-        echo json_encode(['success' => true, 'message' => lang('Items.successful_updating'), 'item_number' => $item_number]);
+        $message        = lang('Items.successful_updating');
+        $barcode_notice = Items::automaticBarcodeNotice($posted_item_number, $item_number);
+        $response       = ['success' => true, 'message' => $message, 'item_number' => $item_number];
+        if ($barcode_notice !== null) {
+            $response['barcode_notice'] = $barcode_notice;
+        }
+        echo json_encode($response);
     }
 
     /**

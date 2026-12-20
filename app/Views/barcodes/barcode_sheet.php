@@ -21,6 +21,12 @@ $barcode_lib = new Barcode_lib();
             height: <?= $barcode_config['barcode_height'] ?>px;
             width: <?= $barcode_config['barcode_width'] ?>px;
         }
+        @media print {
+            tr, td {
+                page-break-inside: avoid;
+                break-inside: avoid;
+            }
+        }
     </style>
 </head>
 

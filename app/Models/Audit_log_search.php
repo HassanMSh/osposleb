@@ -26,7 +26,7 @@ class Audit_log_search
     /**
      * Returns one page of audit lines, newest first.
      *
-     * @param array{start:string, end:string, employee_id?:int|null, record_type?:string|null, action?:string|null} $filters Dates as Y-m-d, both days included.
+     * @param array{start?:string, end?:string, employee_id?:int|null, record_type?:string|null, action?:string|null, item_id?:int|null} $filters Dates as Y-m-d, both days included.
      *
      * @return list<array<string, mixed>> Lines with old_values and new_values decoded.
      */
@@ -50,7 +50,7 @@ class Audit_log_search
     /**
      * Counts the audit lines that match the filters.
      *
-     * @param array{start:string, end:string, employee_id?:int|null, record_type?:string|null, action?:string|null} $filters
+     * @param array{start?:string, end?:string, employee_id?:int|null, record_type?:string|null, action?:string|null, item_id?:int|null} $filters
      */
     public function count(array $filters): int
     {
@@ -111,8 +111,15 @@ class Audit_log_search
      */
     private function filtered(array $filters): BaseBuilder
     {
-        $builder = $this->db->table('audit_log')
-            ->where('created_at >=', $filters['start'] . ' 00:00:00')
+        $builder = $this->db->table('audit_log');
+
+        if (! empty($filters['item_id'])) {
+            return $builder
+                ->where('record_id', (int) $filters['item_id'])
+                ->whereIn('record_type', ['item', 'stock']);
+        }
+
+        $builder->where('created_at >=', $filters['start'] . ' 00:00:00')
             ->where('created_at <=', $filters['end'] . ' 23:59:59');
 
         if (! empty($filters['employee_id'])) {

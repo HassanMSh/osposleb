@@ -439,6 +439,38 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Item history includes item and stock lines across all dates and ignores the general filters.
+     */
+    public function testItemHistorySearchIncludesItemAndStockAcrossAllDates(): void
+    {
+        foreach ([
+            ['created_at' => '2001-01-01 08:00:00', 'record_type' => 'item', 'record_id' => $this->item_id, 'action' => 'create'],
+            ['created_at' => '2026-12-16 08:00:00', 'record_type' => 'stock', 'record_id' => $this->item_id, 'action' => 'adjust'],
+            ['created_at' => '2026-12-16 09:00:00', 'record_type' => 'sale', 'record_id' => $this->item_id, 'action' => 'finish'],
+            ['created_at' => '2026-12-16 10:00:00', 'record_type' => 'item', 'record_id' => $this->item_id + 1000, 'action' => 'edit'],
+        ] as $line) {
+            $this->database->table('audit_log')->insert(array_replace([
+                'employee_id'   => $this->employee_id,
+                'employee_name' => 'Audit test employee',
+            ], $line));
+        }
+
+        $search  = new Audit_log_search($this->database);
+        $filters = [
+            'item_id'     => $this->item_id,
+            'start'       => '2099-01-01',
+            'end'         => '2099-01-02',
+            'employee_id' => $this->employee_id + 1000,
+            'record_type' => 'sale',
+            'action'      => 'delete',
+        ];
+        $rows = $search->search($filters, 50, 0);
+
+        $this->assertSame(['stock', 'item'], array_column($rows, 'record_type'));
+        $this->assertSame(2, $search->count($filters));
+    }
+
+    /**
      * Saves one sale with one Whisky line, a $55.50 cash payment and its stock line.
      */
     private function createSale(int $status): int

@@ -20,6 +20,8 @@
  * @var string       $hsn_code
  * @var array        $stock_locations
  * @var bool         $logo_exists
+ * @var bool         $can_view_item_history
+ * @var string       $new_item_url
  * @var string       $image_path
  * @var string       $selected_low_sell_item
  * @var int          $selected_low_sell_item_id
@@ -43,6 +45,9 @@ $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_ra
 
 <div id="required_fields_message"><?= lang('Common.fields_required_message') ?></div>
 <ul id="error_message_box" class="error_message_box"></ul>
+<?php if ($can_view_item_history) { ?>
+    <p class="text-muted text-right"><a href="<?= esc(site_url('audit_logs') . '?' . http_build_query(['item_id' => (int) $item_info->item_id]), 'attr') ?>" target="_blank" rel="noopener"><?= esc(lang('Audit_logs.history_link')) ?></a></p>
+<?php } ?>
 
 <?php
 // Unused fields are hidden, not removed, so their saved values are posted back unchanged (#367).
@@ -61,6 +66,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                         'name'  => 'item_number',
                         'id'    => 'item_number',
                         'class' => 'form-control input-sm',
+                        'dir'   => 'ltr',
                         'value' => $item_info->item_number,
                     ]) ?>
                 </div>
@@ -507,13 +513,8 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
 <script type="text/javascript">
     // Validation and submit handling
     $(document).ready(function() {
-        $('#new').click(function() {
-            let stay_open = true;
+        $('#new').off('click.itemForm').on('click.itemForm', function() {
             $('#item_form').submit();
-        });
-
-        $('#submit').click(function() {
-            let stay_open = false;
         });
 
         $("input[name='tax_category']").change(function() {
@@ -629,24 +630,32 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                     $(form).ajaxSubmit({
                         success: function(response) {
                             let stay_open = dialog_support.clicked_id() != 'submit';
+                            if (response.success && response.barcode_notice) {
+                                var notice_html = '<bdi dir="auto">' + $('<div>').text(response.barcode_notice).html().replace(/\d[\d.,]*/g, '<bdi dir="ltr">$&</bdi>') + '</bdi>';
+                                $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
+                            }
+                            table_support.handle_submit('<?= 'items' ?>', response, stay_open);
                             if (stay_open) {
-                                // Set action of item_form to url without item id, so a new one can be created
-                                $('#item_form').attr('action', "<?= 'items/save/' ?>");
-                                // Use a whitelist of fields to minimize unintended side effects
-                                $(':text, :password, :file, #description, #item_form').not('.quantity, #reorder_level, #tax_name_1, #receiving_quantity, ' +
-                                    '#tax_percent_name_1, #category, #reference_number, #name, #cost_price, #unit_price, #taxed_cost_price, #taxed_unit_price, #definition_name, [name^="attribute_links"]').val('');
-                                // De-select any checkboxes, radios and drop-down menus
-                                $(':input', '#item_form').removeAttr('checked').removeAttr('selected');<?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? "\n                                $('.shop-item-date').datetimepicker('reset');\n                                $('#show_in_quick_categories').prop('checked', false);" : '' ?>
-                                $('input[name="original_cost_price"]').val('0');
-                                $('input[name^="original_quantity_"]').val('<?= esc(to_quantity_decimals('0'), 'js') ?>');
-                                if (typeof resetItemOfferRows === 'function') {
-                                    resetItemOfferRows();
+                                if (! response.success) {
+                                    return;
                                 }
+                                var $form_container = $('#item_form').closest('.bootstrap-dialog-message');
+                                if ($form_container.length === 0) {
+                                    $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
+                                    dialog_support.hide();
+                                    return;
+                                }
+                                $form_container.load('<?= esc($new_item_url, 'js') ?>', function(_response, status) {
+                                    if (status !== 'success') {
+                                        $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
+                                        dialog_support.hide();
+                                        return;
+                                    }
+                                    $('#item_number').trigger('focus');
+                                });
                             } else {
                                 dialog_support.hide();
                             }
-                            table_support.handle_submit('<?= 'items' ?>', response, stay_open);
-                            init_validation();
                         },
                         dataType: 'json'
                     });

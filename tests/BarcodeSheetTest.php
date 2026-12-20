@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Controllers\Items as ItemsController;
 use App\Libraries\Barcode_lib;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -37,6 +38,7 @@ final class BarcodeSheetTest extends CIUnitTestCase
         );
 
         $this->assertStringContainsString('NUMBER-CODE', $markup);
+        $this->assertStringContainsString('<bdi dir="ltr">NUMBER-CODE</bdi>', $markup);
         $this->assertStringContainsString('<desc>NUMBER-CODE</desc>', $markup);
         $this->assertStringNotContainsString('INTERNAL-ID', $markup);
     }
@@ -84,6 +86,7 @@ final class BarcodeSheetTest extends CIUnitTestCase
         $this->assertStringContainsString('…', $markup);
         $this->assertStringNotContainsString('&amp;#8230;', $markup);
         $this->assertStringNotContainsString('&#8230;', $markup);
+        $this->assertStringContainsString('<bdi dir="auto">', $markup);
     }
 
     /**
@@ -125,6 +128,20 @@ final class BarcodeSheetTest extends CIUnitTestCase
         $this->assertStringContainsString('window.close();', $viewSource);
         $this->assertStringContainsString("if (window.posApp && typeof window.posApp.print === 'function')", $viewSource);
         $this->assertStringContainsString('catch(function(error)', $viewSource);
+        $this->assertStringContainsString('break-inside: avoid;', $viewSource);
+    }
+
+    /**
+     * Validates copies in order and defaults old links to one label per item.
+     */
+    public function testCopiesParserValidatesPerItemCounts(): void
+    {
+        $this->assertSame([1, 1, 1], ItemsController::parseBarcodeCopies(null, 3));
+        $this->assertSame([2, 500, 1], ItemsController::parseBarcodeCopies('2:500:1', 3));
+
+        foreach (['', '1:2', '1:2:3:4', '0:1:1', '-1:1:1', '1.5:1:1', '501:1:1', '1:x:1'] as $invalid) {
+            $this->assertFalse(ItemsController::parseBarcodeCopies($invalid, 3), $invalid);
+        }
     }
 
     /**

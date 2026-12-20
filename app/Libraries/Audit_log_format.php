@@ -136,7 +136,7 @@ class Audit_log_format
         if ($key === 'payments' && is_array($value)) {
             return $value === [] ? '—' : implode(', ', array_map(
                 static fn ($payment): string => is_array($payment)
-                    ? ($payment['payment_type'] ?? '') . ' ' . self::number($payment['payment_amount'] ?? '0')
+                    ? localize_payment_type((string) ($payment['payment_type'] ?? '')) . ' ' . self::number($payment['payment_amount'] ?? '0')
                         . ((float) ($payment['cash_refund'] ?? 0) !== 0.0 ? ' (−' . self::number($payment['cash_refund']) . ')' : '')
                     : (string) $payment,
                 $value,

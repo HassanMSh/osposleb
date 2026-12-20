@@ -3,6 +3,7 @@ import { settle, beirutDate } from "./lib.mjs";
 import { receivings } from "./receivings.mjs";
 import { sales, returns } from "./sales.mjs";
 import { reports, receivingEdit, inventory } from "./reports.mjs";
+import { saleEdit } from "./saleedit.mjs";
 import { restaurant } from "./restaurant.mjs";
 
 const q = (value) => `'${String(value).replaceAll("'", "''")}'`;
@@ -186,5 +187,6 @@ export const ORDER = {
     reports,
     inventory: (ctx) => inventory(ctx, "S7"),
     receivingEdit,
+    saleEdit,
     restaurant,
 };

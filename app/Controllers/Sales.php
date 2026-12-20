@@ -2336,7 +2336,8 @@ class Sales extends Secure_Controller
             foreach (get_object_vars($payment) as $property => $value) {
                 $payment->{$property} = $value;
             }
-            $data['payments'][] = $payment;
+            $payment->payment_type = localize_payment_type((string) $payment->payment_type);
+            $data['payments'][]    = $payment;
         }
 
         $data['payment_type_new']   = PAYMENT_TYPE_UNASSIGNED;
@@ -2472,7 +2473,7 @@ class Sales extends Secure_Controller
             // normalization for compatibility with the upstream update shape.
             if ($refund_type !== null && empty(strstr($refund_type, lang('Sales.cash'))) && $cash_refund > 0) {
                 // Change it to be a new negative payment (a "non-cash refund")
-                $payment_type = $refund_type;
+                $payment_type = stored_payment_type($refund_type);
                 $payment_amount -= $cash_refund;
                 $cash_refund = 0.00;
             }

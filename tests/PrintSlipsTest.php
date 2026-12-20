@@ -158,8 +158,8 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertSame(1, $totals['returns_count']);
         $this->assertSame(630000, $totals['lbp_total']);
         $this->assertSame('7.00', $totals['payments'][0]['payment_amount']);
-        $this->assertSame([['type' => 'Cash', 'amount' => '10.00']], $totals['payments_by_sale'][1]);
-        $this->assertSame([['type' => 'Cash', 'amount' => '-3.00']], $totals['payments_by_sale'][2]);
+        $this->assertSame([['type' => lang('Sales.cash'), 'amount' => '10.00']], $totals['payments_by_sale'][1]);
+        $this->assertSame([['type' => lang('Sales.cash'), 'amount' => '-3.00']], $totals['payments_by_sale'][2]);
 
         $metadata[1]['lbp_total'] = null;
         $totals                   = $summarize->invoke($controller, $sales, [1, 2], $metadata, $payments, []);

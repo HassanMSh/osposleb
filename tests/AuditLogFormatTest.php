@@ -24,7 +24,7 @@ final class AuditLogFormatTest extends CIUnitTestCase
         $this->assertSame([
             lang('Audit_logs.field_sale_time') . ': 2026-12-16 10:00:00 → 2026-12-15 10:00:00',
             lang('Audit_logs.field_employee_id') . ': Manager (5) → Cashier (2)',
-            lang('Audit_logs.field_payments') . ': Cash 5.55 → Cash 0.50',
+            lang('Audit_logs.field_payments') . ': ' . lang('Sales.cash') . ' 5.55 → ' . lang('Sales.cash') . ' 0.50',
         ], Audit_log_format::describe($old, $new, [5 => 'Manager', 2 => 'Cashier']));
 
         // In Arabic the arrow points left, from the old value on the right to the new one.
@@ -48,7 +48,7 @@ final class AuditLogFormatTest extends CIUnitTestCase
         $this->assertSame([
             lang('Audit_logs.field_sale_status') . ': ' . lang('Audit_logs.sale_status_0') . ' → ' . lang('Audit_logs.sale_status_2'),
             '2 × Whisky @ 50.00 −10%',
-            lang('Audit_logs.field_payments') . ': Cash 99.90',
+            lang('Audit_logs.field_payments') . ': ' . lang('Sales.cash') . ' 99.90',
         ], Audit_log_format::describe($old, ['sale_status' => CANCELED]));
     }
 

@@ -4,6 +4,18 @@ use App\Models\Employee;
 use Config\App;
 use Config\OSPOS;
 
+const FIXED_SALE_PAYMENT_TYPES = [
+    'Sales.cash'            => 'Cash',
+    'Sales.cash_adjustment' => 'Cash Adjustment',
+    'Sales.cash_deposit'    => 'Cash Deposit',
+    'Sales.credit_deposit'  => 'Credit Deposit',
+    'Sales.due'             => 'Due',
+    'Sales.debit'           => 'Debit Card',
+    'Sales.credit'          => 'Credit Card',
+    'Sales.check'           => 'Check',
+    'Sales.rewards'         => 'Reward Points',
+];
+
 /**
  * Returns the currently configured language code.
  *
@@ -284,9 +296,9 @@ function get_payment_options(): array
 /**
  * Returns every stored label that means cash, in all installed languages.
  *
- * Payment types are stored as translated labels, so a sale taken by an Arabic
- * cashier is stored as the Arabic word. An English-speaking owner editing that
- * sale posts the stored label back, which would not match the current locale.
+ * Legacy payment types were stored as translated labels, so an Arabic sale may
+ * still contain its Arabic word. New rows use the fixed English value, and all
+ * those values are also included in the cross-language label list.
  *
  * @param string $line Language line to resolve, 'Sales.cash' or 'Sales.cash_adjustment'.
  *
@@ -338,12 +350,28 @@ function get_payment_type_lines(): array
 }
 
 /**
- * Returns a saved payment type in the current language.
+ * Returns a fixed English storage value for every standard sale payment type.
  *
- * The till saves the payment type in the cashier's language, so cash taken by an Arabic cashier
- * is saved as نقدي and cash taken in English as Cash. Reports, filters and the cash-up must treat
- * both as one type, so any installed language's label for a fixed payment type becomes the current
- * language's label. Any other value, such as a gift card payment, is returned unchanged.
+ * Gift card payments include a card number and remain unchanged; the gift card module is disabled in the shop.
+ */
+function stored_payment_type(string $payment_type): string
+{
+    $trimmed = trim($payment_type);
+
+    foreach (FIXED_SALE_PAYMENT_TYPES as $line => $fixed_value) {
+        if (in_array($trimmed, get_translated_payment_labels($line), true)) {
+            return $fixed_value;
+        }
+    }
+
+    return $payment_type;
+}
+
+/**
+ * Returns a legacy or fixed payment type in the current language.
+ *
+ * Existing rows may use any installed language's label; new rows use fixed English values. Any
+ * matching label becomes the current language's word, while other values such as gift cards stay as-is.
  *
  * @param string $payment_type The payment type saved with the sale.
  */
@@ -358,6 +386,25 @@ function localize_payment_type(string $payment_type): string
     }
 
     return $payment_type;
+}
+
+/**
+ * Localizes the known payment labels inside a report string such as "Cash 10.00, Due 2.00".
+ */
+function localize_payment_type_summary(string $payment_summary): string
+{
+    $parts = explode(', ', $payment_summary);
+
+    foreach ($parts as &$part) {
+        if (preg_match('/^(.*)\s+(-?\d+(?:\.\d+)?)$/u', $part, $matches) === 1) {
+            $part = localize_payment_type($matches[1]) . ' ' . $matches[2];
+        } else {
+            $part = localize_payment_type($part);
+        }
+    }
+    unset($part);
+
+    return implode(', ', $parts);
 }
 
 /**

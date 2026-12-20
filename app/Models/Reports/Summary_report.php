@@ -187,7 +187,16 @@ abstract class Summary_report extends Report
         $this->_where($inputs, $builder);
         $this->_group_order($builder);
 
-        return $builder->get()->getResultArray();
+        $rows = $builder->get()->getResultArray();
+
+        foreach ($rows as &$row) {
+            if (isset($row['payment_type'])) {
+                $row['payment_type'] = localize_payment_type_summary((string) $row['payment_type']);
+            }
+        }
+        unset($row);
+
+        return $rows;
     }
 
     public function getSummaryData(array $inputs): array

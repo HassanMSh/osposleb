@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Controllers\Sales as SalesController;
+use App\Libraries\Audit_log_format;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Audit_log_search;
@@ -45,6 +46,8 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
     private string $audit_backup      = '';
     private bool $audit_renamed       = false;
     private int $saved_bcscale        = 0;
+    private string $saved_locale      = '';
+    private mixed $saved_till_layout  = null;
 
     /**
      * Connects to the test database, applies the audit migrations and creates one stocked item.
@@ -65,6 +68,8 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
         (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
         helper(['locale', 'sale']);
+        $this->saved_locale      = service('language')->getLocale();
+        $this->saved_till_layout = config(OSPOS::class)->settings['till_layout'] ?? null;
         // The app sets this when it starts (Load_config); line totals depend on it.
         $this->saved_bcscale = bcscale();
         bcscale(8);
@@ -128,7 +133,10 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         }
 
         bcscale($this->saved_bcscale);
-        $this->database = null;
+        service('request')->setLocale($this->saved_locale);
+        service('language')->setLocale($this->saved_locale);
+        config(OSPOS::class)->settings['till_layout'] = $this->saved_till_layout;
+        $this->database                               = null;
         parent::tearDown();
     }
 
@@ -165,6 +173,71 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
 
         $this->assertTrue(model(Sale::class)->update_with_audit($sale_id, $this->editData('2026-12-16 09:00:00', '', '55.50'), $this->employee_id));
         $this->assertSame([], $this->newLines());
+    }
+
+    /**
+     * Editing only the comment from English keeps a legacy Arabic payment untouched and logs no payment change.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testEnglishEditPreservesLegacyArabicPayment(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $sale_id    = $this->createSale(COMPLETED);
+        $payment_id = (int) $this->database->table('sales_payments')->where('sale_id', $sale_id)->get()->getRow()->payment_id;
+        $this->useLocale('en');
+
+        $this->assertTrue(model(Sale::class)->update_with_audit($sale_id, $this->editData('2026-12-16 09:00:00', 'comment only', '55.50'), $this->employee_id));
+        $this->assertSame('نقدي', $this->database->table('sales_payments')->where('payment_id', $payment_id)->get()->getRow()->payment_type);
+
+        $line = $this->newLines()[0];
+        $this->assertStringNotContainsString('Payments:', implode(' ', Audit_log_format::describe(
+            json_decode($line['old_values'], true),
+            json_decode($line['new_values'], true),
+        )));
+    }
+
+    /**
+     * Editing only the comment from Arabic keeps a fixed English payment untouched.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testArabicEditPreservesFixedCashPayment(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('en');
+        $sale_id    = $this->createSale(COMPLETED);
+        $payment_id = (int) $this->database->table('sales_payments')->where('sale_id', $sale_id)->get()->getRow()->payment_id;
+        $this->useLocale('ar-LB');
+
+        $this->assertTrue(model(Sale::class)->update_with_audit($sale_id, $this->editData('2026-12-16 09:00:00', 'تعليق فقط', '55.50'), $this->employee_id));
+        $this->assertSame('Cash', $this->database->table('sales_payments')->where('payment_id', $payment_id)->get()->getRow()->payment_type);
+
+        $line = $this->newLines()[0];
+        $this->assertStringNotContainsString('الدفعات:', implode(' ', Audit_log_format::describe(
+            json_decode($line['old_values'], true),
+            json_decode($line['new_values'], true),
+        )));
+    }
+
+    /**
+     * A real amount change writes the fixed payment value and is still shown as a payment change.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testChangedPaymentAmountStoresFixedTypeAndLogsChange(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $sale_id = $this->createSale(COMPLETED);
+        $this->useLocale('en');
+
+        $this->assertTrue(model(Sale::class)->update_with_audit($sale_id, $this->editData('2026-12-16 09:00:00', '', '54.50'), $this->employee_id));
+        $payment = $this->database->table('sales_payments')->where('sale_id', $sale_id)->get()->getRow();
+        $this->assertSame('Cash', $payment->payment_type);
+        $this->assertSame(0, bccomp('54.50', (string) $payment->payment_amount, 2));
+
+        $line      = $this->newLines()[0];
+        $formatted = Audit_log_format::describe(json_decode($line['old_values'], true), json_decode($line['new_values'], true));
+        $this->assertStringContainsString('Payments: Cash 55.50 → Cash 54.50', implode(' ', $formatted));
     }
 
     /**
@@ -547,6 +620,12 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
             ->whereIn('action', Audit_log_search::VOID_ACTIONS)
             ->where('created_at >=', date('Y-m-d 00:00:00'))
             ->countAllResults();
+    }
+
+    private function useLocale(string $locale): void
+    {
+        service('request')->setLocale($locale);
+        service('language')->setLocale($locale);
     }
 
     /**

@@ -4,16 +4,19 @@ namespace Tests;
 
 use App\Models\Item;
 use App\Models\Reports\Summary_payments;
+use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
+use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
 /**
- * Covers saved sales whose cash was taken in Arabic and in English (#371).
+ * Covers historical multilingual payment rows and fixed-value sales (#371, #425).
  *
- * Sales saved before the fix keep the cashier's word, so the reports must read both words.
+ * Historical rows keep the cashier's word, while newly saved rows use the fixed English value.
  *
  * @internal
  */
@@ -26,6 +29,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     private ?int $itemId   = null;
     private string $savedLocale;
     private mixed $savedDateFormat = null;
+    private mixed $savedTillLayout = null;
 
     protected function setUp(): void
     {
@@ -43,6 +47,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         }
 
         $this->savedDateFormat                                = config(OSPOS::class)->settings['date_or_time_format'] ?? null;
+        $this->savedTillLayout                                = config(OSPOS::class)->settings['till_layout'] ?? null;
         config(OSPOS::class)->settings['date_or_time_format'] = '';
     }
 
@@ -66,6 +71,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             }
 
             config(OSPOS::class)->settings['date_or_time_format'] = $this->savedDateFormat;
+            config(OSPOS::class)->settings['till_layout']         = $this->savedTillLayout;
         }
 
         $this->useLocale($this->savedLocale);
@@ -82,6 +88,9 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         $this->saveSale('Cash', '10.00', '1.25');
         $this->saveSale('نقدي', '20.00', '0.50');
         $this->saveSale('نقدي', '5.00');
+        $this->useLocale('ar-LB');
+        $fixedSaleId = $this->saveSaleThroughModel(false);
+        $this->database->table('sales')->where('sale_id', $fixedSaleId)->update(['sale_time' => self::DAY . ' 10:00:00']);
 
         foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cash) {
             $this->useLocale($locale);
@@ -91,9 +100,18 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             ));
 
             $this->assertSame([$cash], array_column($rows, 'trans_type'), "Payments rows for {$locale}");
-            $this->assertSame(3, (int) $rows[0]['trans_sales']);
-            $this->assertEqualsWithDelta(33.25, (float) $rows[0]['trans_amount'], 0.001);
+            $this->assertSame(4, (int) $rows[0]['trans_sales']);
+            $this->assertEqualsWithDelta(43.25, (float) $rows[0]['trans_amount'], 0.001);
+            $this->assertEqualsWithDelta(45.00, (float) $rows[0]['trans_payments'], 0.001);
             $this->assertEqualsWithDelta(1.75, (float) $rows[0]['trans_refunded'], 0.001);
+
+            $now      = new DateTimeImmutable(self::DAY . ' 12:00:00');
+            $overview = (new ReportsOverview())->getOverview($now, true);
+            $receipt  = (new ReportsOverview())->getTodayReceiptData($now, true);
+            $this->assertSame(43.25, $overview['drawer_cash']['total'], "Drawer cash for {$locale}");
+            $this->assertSame(43.25, $overview['drawer_cash']['cash_in']['total'], "Cash sales for {$locale}");
+            $this->assertSame(43.25, $receipt['drawer_cash']['total'], "Receipt drawer cash for {$locale}");
+            $this->assertSame(43.25, $receipt['payments'][$cash]['total'], "Receipt cash total for {$locale}");
         }
     }
 
@@ -104,6 +122,9 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     {
         $this->saveSale('Cash', '10.00');
         $this->saveSale('نقدي', '20.00');
+        $this->useLocale('ar-LB');
+        $fixedSaleId = $this->saveSaleThroughModel(false);
+        $this->database->table('sales')->where('sale_id', $fixedSaleId)->update(['sale_time' => self::DAY . ' 10:00:00']);
 
         foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cash) {
             $this->useLocale($locale);
@@ -112,10 +133,36 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
                 $rows = (new Sale())->get_payments_summary('', $this->filters($onlyCash));
 
                 $this->assertSame([$cash], array_column($rows, 'payment_type'), "{$locale}, only cash: " . var_export($onlyCash, true));
-                $this->assertSame(2, (int) $rows[0]['count']);
-                $this->assertEqualsWithDelta(30.00, (float) $rows[0]['payment_amount'], 0.001);
+                $this->assertSame(3, (int) $rows[0]['count']);
+                $this->assertEqualsWithDelta(40.00, (float) $rows[0]['payment_amount'], 0.001);
             }
         }
+    }
+
+    /**
+     * Saves the till's Arabic cash and cash adjustment as fixed English values in both till layouts.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testSaleSavedInArabicUsesFixedPaymentValues(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $sale_id = $this->saveSaleThroughModel();
+
+        $types = array_column(
+            $this->database->table('sales_payments')->select('payment_type')->where('sale_id', $sale_id)->orderBy('payment_id')->get()->getResultArray(),
+            'payment_type',
+        );
+
+        $this->assertSame(['Cash', 'Cash Adjustment'], $types);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function tillLayouts(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
     }
 
     /**
@@ -125,11 +172,14 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     {
         $this->saveSale('Cash', '10.00', '0.00', true);
         $this->saveSale('نقدي', '20.00', '0.00', true);
+        $this->useLocale('ar-LB');
+        $fixedSaleId = $this->saveSaleThroughModel(false);
+        $this->database->table('sales')->where('sale_id', $fixedSaleId)->update(['sale_time' => self::DAY . ' 10:00:00']);
 
         foreach (['en', 'ar-LB'] as $locale) {
             $this->useLocale($locale);
 
-            $this->assertSame(2, (new Sale())->get_found_rows('', $this->filters(true)), $locale);
+            $this->assertSame(3, (new Sale())->get_found_rows('', $this->filters(true)), $locale);
         }
     }
 
@@ -172,6 +222,49 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
                 'print_option'       => PRINT_YES,
             ]);
         }
+    }
+
+    /**
+     * Saves a complete sale through the model in the current locale and returns its id.
+     */
+    private function saveSaleThroughModel(bool $withAdjustment = true): int
+    {
+        $location_id = (int) $this->database->table('stock_locations')->where('deleted', 0)->get()->getRow()->location_id;
+        $items       = [[
+            'item_id'       => $this->getItemId(),
+            'line'          => 1,
+            'description'   => 'Fixed payment language fixture',
+            'serialnumber'  => '',
+            'quantity'      => 1,
+            'discount'      => '0.00',
+            'discount_type' => PERCENT,
+            'cost_price'    => '0.50',
+            'price'         => '10.00',
+            'item_location' => $location_id,
+            'print_option'  => PRINT_YES,
+        ]];
+        $payments = [[
+            'payment_type'    => lang('Sales.cash'),
+            'payment_amount'  => '10.00',
+            'cash_refund'     => '0.00',
+            'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+        ]];
+        if ($withAdjustment) {
+            $payments[] = [
+                'payment_type'    => lang('Sales.cash_adjustment'),
+                'payment_amount'  => '0.05',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_TRUE,
+            ];
+        }
+        $sale_status = (string) COMPLETED;
+        $taxes       = [[], []];
+        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, $items, NEW_ENTRY, 1, 'Fixed payment fixture', null, null, null, SALE_TYPE_POS, $payments, null, $taxes);
+
+        $this->assertGreaterThan(0, $sale_id);
+        $this->saleIds[] = $sale_id;
+
+        return $sale_id;
     }
 
     /**

@@ -217,6 +217,7 @@ return [
     'receipt_return_empty'             => 'Nothing is left to return from this receipt.',
     'return_quantity_invalid'          => 'The quantity must be negative and no greater than the quantity still available on the receipt.',
     'return_receipt_changed'           => 'The receipt quantity is no longer available. Nothing was saved. Reload the receipt and check what remains.',
+    'return_refund_must_be_negative'   => 'In Return mode, enter the refund as a negative amount, with a minus sign. No payment was added.',
     'delete_return_first'              => 'Sale POS {0} has a completed return. Delete the return first.',
     'price_change_not_allowed'         => 'You cannot change item prices.',
     'restaurant_menu_empty'            => 'No active menu items are available.',

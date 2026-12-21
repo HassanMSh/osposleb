@@ -67,7 +67,7 @@ return [
     'form_item_type_standard'                 => 'Standard',
     'form_item_type_temp'                     => 'Temporary',
     'form_reorder_level'                      => 'Remind when stock falls to',
-    'form_reorder_level_help'                 => 'When stock goes below this number, the till shows a warning and the item is listed in the Low Inventory report. Leave 0 for no reminder.',
+    'form_reorder_level_help'                 => 'The till warns when a sale takes the stock below this number, and the Low Inventory report lists the item when its stock is at this number or lower.',
     'form_stock_help'                         => 'Choose No for a service or an item you do not count, such as a bag or delivery. Its quantity is not counted or lowered when it is sold.',
     'form_stock_no'                           => 'No',
     'form_stock_type'                         => 'Track stock?',

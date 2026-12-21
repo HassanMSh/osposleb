@@ -314,7 +314,7 @@
     color: var(--ospos-text, inherit);
 }
 
-.till-restaurant #register tr.restaurant-target-line > td:first-child {
+.till-restaurant #register tr.restaurant-target-line > td:nth-child(2) {
     border-inline-start: 4px solid #25833d;
 }
 
@@ -336,7 +336,7 @@
     outline-offset: 2px;
 }
 
-.till-restaurant #register tr.restaurant-addon-line td:nth-child(3) {
+.till-restaurant #register tr.restaurant-addon-line td:nth-child(2) {
     padding-inline-start: 12px;
 }
 
@@ -486,6 +486,11 @@
         padding: 1px 3px !important;
     }
 
+    .restaurant-cart #register th:last-child,
+    .restaurant-cart #register td:last-child {
+        padding-inline: 0 !important;
+    }
+
     .restaurant-cart #register input:not([type="hidden"]),
     .restaurant-cart #register button,
     .restaurant-cart #register .btn,
@@ -515,21 +520,21 @@
         line-height: 12px;
     }
 
-    .till-restaurant #register thead th:nth-child(2),
-    .till-restaurant #register tbody#cart_contents tr:not(:has(> td[colspan])) > :nth-child(2) {
+    .till-restaurant #register thead th:nth-child(1),
+    .till-restaurant #register tbody#cart_contents tr:not(:has(> td[colspan])) > :nth-child(1) {
         display: none;
     }
 
-    /* The item name gets the most room (#356); the step groups only need their buttons and box. */
-    .till-restaurant #register thead th:nth-child(1) { width: 6% !important; }
-    .till-restaurant #register thead th:nth-child(3) { width: 29% !important; }
-    .till-restaurant #register thead th:nth-child(4) { width: 11% !important; }
-    .till-restaurant #register thead th:nth-child(5) { width: 18% !important; }
-    .till-restaurant #register thead th:nth-child(6) { width: 19% !important; }
-    .till-restaurant #register thead th:nth-child(7) { width: 11% !important; }
-    .till-restaurant #register thead th:nth-child(8) { width: 6% !important; }
+    /* The restaurant keeps its own compact line layout; only the item number is hidden. */
+    .till-restaurant #register thead th:nth-child(1) { width: 0 !important; }
+    .till-restaurant #register thead th:nth-child(2) { width: 29% !important; }
+    .till-restaurant #register thead th:nth-child(3) { width: 11% !important; }
+    .till-restaurant #register thead th:nth-child(4) { width: 18% !important; }
+    .till-restaurant #register thead th:nth-child(5) { width: 19% !important; }
+    .till-restaurant #register thead th:nth-child(6) { width: 17% !important; }
+    .till-restaurant #register thead th:nth-child(7) { width: 6% !important; }
 
-    .till-restaurant #register #cart_contents > tr > td:nth-child(7) > [dir="ltr"] {
+    .till-restaurant #register #cart_contents > tr > td:nth-child(6) > [dir="ltr"] {
         white-space: nowrap;
     }
 
@@ -549,13 +554,13 @@
         padding: 4px;
     }
 
-    .restaurant-till-layout #overall_sale .panel-body > table {
+    .restaurant-till-layout #overall_sale .panel-body > .shop-sale-box > table {
         margin-bottom: 4px;
         width: 100%;
     }
 
-    .restaurant-till-layout #overall_sale .panel-body > table th,
-    .restaurant-till-layout #overall_sale .panel-body > table td {
+    .restaurant-till-layout #overall_sale .panel-body > .shop-sale-box > table th,
+    .restaurant-till-layout #overall_sale .panel-body > .shop-sale-box > table td {
         padding: 2px 3px;
     }
 
@@ -565,6 +570,64 @@
 
     .restaurant-till-layout #overall_sale .container-fluid > .row {
         margin-inline: 0;
+    }
+
+    .restaurant-till-layout #overall_sale .shop-payment-box {
+        padding: 8px;
+    }
+
+    .restaurant-till-layout #overall_sale #payment_details {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        float: none;
+        clear: both;
+        width: 100%;
+        margin: 4px 0 0;
+        padding: 4px 0 0;
+    }
+
+    .restaurant-till-layout #overall_sale #payment_details > form {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        margin: 0;
+    }
+
+    .restaurant-till-layout #overall_sale #payment_details > form > table {
+        flex: 1 1 auto;
+        width: auto;
+        margin: 0;
+    }
+
+    .restaurant-till-layout #overall_sale #payment_details > button,
+    .restaurant-till-layout #overall_sale #payment_details > form > button {
+        flex: 0 0 auto;
+        margin: 0;
+    }
+
+    .restaurant-till-layout #overall_sale #buttons_form {
+        margin: 6px 0 0;
+    }
+
+    .restaurant-till-layout #overall_sale #buttons_sale {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin: 0;
+    }
+
+    .restaurant-till-layout #overall_sale #buttons_sale > .btn {
+        display: flex;
+        float: none !important;
+        min-height: 44px;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+        text-align: center;
+        white-space: normal;
     }
 
     .restaurant-till-layout #overall_sale #comment {
@@ -750,8 +813,8 @@ body:has(.restaurant-change-helper-overlay:not([hidden])) .restaurant-till-layou
         width: 100%;
     }
 
-    .till-restaurant #register thead th:nth-child(2),
-    .till-restaurant #register tbody#cart_contents tr:not(:has(> td[colspan])) > :nth-child(2) {
+    .till-restaurant #register thead th:nth-child(1),
+    .till-restaurant #register tbody#cart_contents tr:not(:has(> td[colspan])) > :nth-child(1) {
         display: none;
     }
 

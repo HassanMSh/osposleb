@@ -12,6 +12,9 @@ $discount_type  = (int) ($item['discount_type'] ?? PERCENT);
 $discount       = (string) ($item['discount'] ?? '0');
 $discount_lbp   = round_lbp_to_thousand(bcmul($discount, (string) ($config['lbp_exchange_rate'] ?? 0), 4));
 $discount_value = $discount_type === FIXED ? format_lbp_input($discount_lbp) : to_decimals($discount);
+if ($discount_type === PERCENT && str_contains($discount_value, '.')) {
+    $discount_value = rtrim(rtrim($discount_value, '0'), '.');
+}
 $discount_label = $discount_type === FIXED ? format_lbp($discount_lbp) : to_decimals($discount) . '%';
 ?>
 <?php if (! $give_discount || ! empty($locked)) { ?>

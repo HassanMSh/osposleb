@@ -828,7 +828,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertCount(1, $taxes);
     }
 
-    public function testTillShowsTheOfferPriceOnceWithLockedPriceAndQuantity(): void
+    public function testTillShowsTheOfferPriceOnceAndEditsOfferPackCount(): void
     {
         $cart = [1 => array_merge($this->offerLine('6.000', '0.45', '3.000', '1.12'), [
             'line'                  => 1,
@@ -901,11 +901,15 @@ final class ItemOfferTest extends CIUnitTestCase
             Factories::reset('models');
         }
 
-        $this->assertStringContainsString(to_quantity_decimals('2') . ' × ' . to_quantity_decimals('3'), $html);
-        $this->assertSame(2, substr_count($html, '100,000 LL'));
+        $this->assertStringContainsString('value="2"', $html);
+        $this->assertStringContainsString('× ' . to_quantity_decimals('3'), $html);
+        $this->assertStringContainsString(lang('Sales.quick_offer_pieces', ['6']), $html);
+        $this->assertStringContainsString(lang('Sales.offer_tag'), $html);
+        $this->assertSame(1, substr_count($html, '100,000 LL'));
         $this->assertSame(1, substr_count($html, '>' . to_currency('1.12') . '<'));
         $this->assertStringNotContainsString('>' . to_currency('0.45') . '<', $html);
-        $this->assertDoesNotMatchRegularExpression('/<input[^>]*name="(price|quantity)"/', $html);
+        $this->assertDoesNotMatchRegularExpression('/<input[^>]*name="price"/', $html);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*name="quantity")(?=[^>]*type="number")[^>]*>/', $html);
         $this->assertMatchesRegularExpression('/<input[^>]*name="discount"/', $html);
     }
 
@@ -1118,7 +1122,7 @@ final class ItemOfferTest extends CIUnitTestCase
             $controller = $this->makeSalesController([
                 'description'      => 'Forged description',
                 'serialnumber'     => 'FORGED',
-                'quantity'         => '99',
+                'quantity'         => '2',
                 'price'            => '888888',
                 'discount'         => $discount,
                 'discount_type'    => (string) $discount_type,

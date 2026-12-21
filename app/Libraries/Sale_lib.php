@@ -1874,10 +1874,19 @@ class Sale_lib
             $line       = &$items[$line];
             $offer_line = ($line['offer_id'] ?? null) !== null;
             if ($offer_line) {
-                $quantity         = (string) $line['quantity'];
                 $price            = (string) $line['price'];
                 $discounted_total = null;
                 $serialnumber     = (string) $line['serialnumber'];
+                if (Till_layout::get_layout($this->config) === 'shop' && $this->get_mode() !== 'return' && empty($line['return_sale_id'])) {
+                    $line['offer_discount'] = $this->calculate_offer_discount(
+                        $quantity,
+                        $price,
+                        (string) $line['offer_quantity'],
+                        (string) $line['offer_price'],
+                    );
+                } else {
+                    $quantity = (string) $line['quantity'];
+                }
             }
             if ($discounted_total != null && $discounted_total != $line['discounted_total']) {
                 // Note when entered the "discounted_total" is expected to be entered without a discount

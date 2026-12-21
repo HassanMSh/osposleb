@@ -963,7 +963,10 @@ class Items extends Secure_Controller
             $existing_item = $this->item->get_item_number_owner((string) $item_data['item_number'], (string) $item_id);
 
             if ($existing_item !== null) {
-                $message = lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
+                $message_key = (int) $existing_item->deleted === 1
+                    ? 'Items.item_number_duplicate_deleted'
+                    : 'Items.item_number_duplicate';
+                $message = lang($message_key, [$existing_item->name, $existing_item->item_id]);
                 echo json_encode(['success' => false, 'message' => $message, 'id' => $item_id]);
 
                 return;
@@ -1102,10 +1105,6 @@ class Items extends Secure_Controller
                 $existing_item    = null;
                 $duplicate_number = $item_data['item_number'] ?? null;
 
-                if (($duplicate_number === null || $duplicate_number === '') && ($this->config['barcode_generate_if_empty'] ?? '0') == '1' && isset($item_data['item_id']) && (int) $item_data['item_id'] > 0) {
-                    $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
-                }
-
                 $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : $offer_model->get_live_offer((string) $duplicate_number);
 
                 if ($duplicate_number !== null && $duplicate_number !== '') {
@@ -1116,7 +1115,7 @@ class Items extends Secure_Controller
                     ? lang('Items.offer_barcode_taken', [$duplicate_offer->name])
                     : ($existing_item === null
                         ? lang('Items.error_adding_updating') . ' ' . $item_data['name']
-                        : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
+                        : lang((int) $existing_item->deleted === 1 ? 'Items.item_number_duplicate_deleted' : 'Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
                 echo json_encode(['success' => false, 'message' => $message, 'id' => NEW_ENTRY]);
 
                 return;
@@ -1559,7 +1558,9 @@ class Items extends Secure_Controller
 
         $existing_item = $this->item->get_item_number_owner($item_number, $this->request->getPost('item_id'));
 
-        echo json_encode($existing_item === null ? true : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
+        echo json_encode($existing_item === null
+            ? true
+            : lang((int) $existing_item->deleted === 1 ? 'Items.item_number_duplicate_deleted' : 'Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]));
     }
 
     /**
@@ -1927,12 +1928,8 @@ class Items extends Secure_Controller
                         } else {
                             $duplicate_number = $item_data['item_number'] ?? null;
 
-                            if (($duplicate_number === null || $duplicate_number === '')
-                                && ($this->config['barcode_generate_if_empty'] ?? '0') == '1'
-                                && isset($item_data['item_id'])
-                                && (int) $item_data['item_id'] > 0) {
-                                $duplicate_number = $this->item->generate_item_number((int) $item_data['item_id']);
-                                $duplicate_item   = $this->item->get_item_number_owner($duplicate_number, (string) $item_id);
+                            if ($duplicate_item === null && $duplicate_number !== null && $duplicate_number !== '') {
+                                $duplicate_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
                             }
 
                             $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_offer((string) $duplicate_number);
@@ -1946,7 +1943,7 @@ class Items extends Secure_Controller
                                 ? "{$failed_row}: {$row_error}"
                                 : ($duplicate_item === null
                                     ? (string) $failed_row
-                                    : lang('Items.csv_import_barcode_duplicate', [
+                                    : lang((int) $duplicate_item->deleted === 1 ? 'Items.csv_import_barcode_duplicate_deleted' : 'Items.csv_import_barcode_duplicate', [
                                         $failed_row,
                                         $duplicate_number,
                                         $duplicate_item->name,

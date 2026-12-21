@@ -122,10 +122,22 @@ class Item_offer extends Model
 
     public function generate_offer_number(): ?string
     {
+        return $this->generate_free_barcode('22');
+    }
+
+    /**
+     * Generates an EAN-13 barcode with the requested two-digit prefix when it has no owner.
+     */
+    public function generate_free_barcode(string $prefix): ?string
+    {
+        if (preg_match('/^\d{2}$/', $prefix) !== 1) {
+            return null;
+        }
+
         $counter = random_int(0, 9999999999);
 
         for ($attempt = 0; $attempt < 10000; $attempt++) {
-            $digits = '22' . str_pad((string) (($counter + $attempt) % 10000000000), 10, '0', STR_PAD_LEFT);
+            $digits = $prefix . str_pad((string) (($counter + $attempt) % 10000000000), 10, '0', STR_PAD_LEFT);
             $sum    = 0;
 
             for ($position = 0; $position < 12; $position++) {

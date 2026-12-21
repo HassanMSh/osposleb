@@ -3307,11 +3307,6 @@ class Sales extends Secure_Controller
         if (! $this->item->save_value($item_data, $item_id)) {
             $duplicate_number = $item_number;
 
-            if (($duplicate_number === null || $duplicate_number === '')
-                && ($this->config['barcode_generate_if_empty'] ?? '0') == '1') {
-                $duplicate_number = $this->item->generate_item_number($item_id);
-            }
-
             $existing_item = $duplicate_number === null || $duplicate_number === ''
                 ? null
                 : $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
@@ -3320,7 +3315,7 @@ class Sales extends Secure_Controller
                 ? lang('Items.offer_barcode_taken', [isolate_direction((string) $existing_offer->name)])
                 : ($existing_item === null
                     ? lang('Items.error_adding_updating')
-                    : lang('Items.item_number_duplicate', [isolate_direction((string) $existing_item->name), $existing_item->item_id]));
+                    : lang((int) $existing_item->deleted === 1 ? 'Items.item_number_duplicate_deleted' : 'Items.item_number_duplicate', [isolate_direction((string) $existing_item->name), $existing_item->item_id]));
 
             echo json_encode(['success' => false, 'message' => $message]);
 

@@ -1207,18 +1207,32 @@ class Sales extends Secure_Controller
     {
         $data = [];
 
-        $cart          = $this->sale_lib->get_cart();
-        $line_item     = $cart[$line] ?? [];
-        $linked_return = isset($line_item['return_sale_id'], $line_item['return_line']);
-        $offer_line    = ($line_item['offer_id'] ?? null) !== null;
-        $posted_fields = $this->request->getPost();
+        $cart                = $this->sale_lib->get_cart();
+        $line_item           = $cart[$line] ?? [];
+        $linked_return       = isset($line_item['return_sale_id'], $line_item['return_line']);
+        $offer_line          = ($line_item['offer_id'] ?? null) !== null;
+        $posted_fields       = $this->request->getPost();
+        $offer_pack_editable = $offer_line
+            && Till_layout::get_layout($this->config) === 'shop'
+            && $this->sale_lib->get_mode() !== 'return'
+            && ! $linked_return;
+
+        if ($offer_pack_editable) {
+            $posted_offer_count = is_array($posted_fields) ? ($posted_fields['quantity'] ?? null) : null;
+            if (! is_string($posted_offer_count) || preg_match('/^[0-9]+$/', $posted_offer_count) !== 1 || bccomp($posted_offer_count, '1', 0) < 0) {
+                $this->_reload(['error' => lang('Sales.offer_pack_quantity_invalid')]);
+
+                return;
+            }
+        }
+
         if (! $linked_return && is_array($posted_fields) && isset($posted_fields['discount_type']) && filter_var($posted_fields['discount_type'], FILTER_VALIDATE_INT) === FIXED) {
             $this->_reload(['error' => lang('Sales.discount_percent_only')]);
 
             return;
         }
         $price    = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
-        $quantity = $offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity');
+        $quantity = $offer_pack_editable ? $posted_offer_count : ($offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity'));
 
         if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
@@ -1251,10 +1265,12 @@ class Sales extends Secure_Controller
         }
 
         if ($this->validate($rules)) {
-            $description       = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $serialnumber      = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp         = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
-            $quantity          = $offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity'));
+            $description  = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $serialnumber = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $price_lbp    = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
+            $quantity     = $offer_pack_editable
+                ? bcmul($posted_offer_count, (string) $line_item['offer_quantity'], quantity_decimals())
+                : ($offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity')));
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
             $discount_posted   = is_array($posted_fields) && array_key_exists('discount', $posted_fields);
             $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
@@ -1403,6 +1419,14 @@ class Sales extends Secure_Controller
                 'discount'      => $discount,
                 'discount_type' => $result_discount_type,
             ]);
+            if ($offer_pack_editable) {
+                $result_line['offer_discount'] = $this->sale_lib->calculate_offer_discount(
+                    (string) $result_quantity,
+                    (string) $price,
+                    (string) $line_item['offer_quantity'],
+                    (string) $line_item['offer_price'],
+                );
+            }
             $result_total            = $this->sale_lib->get_cart_item_total($result_line);
             $result_discounted_total = $this->sale_lib->get_cart_item_total($result_line, true);
 

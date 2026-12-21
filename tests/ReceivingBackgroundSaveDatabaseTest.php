@@ -388,8 +388,8 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
      */
     public function testNegativeReceivingPackSizeIsRefusedWithoutBlockingFinish(): void
     {
-        $this->assertSame('Pack size cannot be negative. Use zero for one piece.', lang('Receivings.pack_size_non_negative', [], 'en'));
-        $this->assertSame('حجم الحزمة ما بيكون سالب. استخدم صفر لقطعة واحدة.', lang('Receivings.pack_size_non_negative', [], 'ar-LB'));
+        $this->assertSame('Pieces per carton cannot be negative. Use 1 if you buy by the piece.', lang('Receivings.pack_size_non_negative', [], 'en'));
+        $this->assertSame('عدد القطع في الكرتونة لا يمكن أن يكون سالباً. اترك 1 إذا كنت تشتري بالقطعة.', lang('Receivings.pack_size_non_negative', [], 'ar-LB'));
         $item_id = $this->createItem(12, 11);
 
         foreach (['shop', 'restaurant'] as $layout) {

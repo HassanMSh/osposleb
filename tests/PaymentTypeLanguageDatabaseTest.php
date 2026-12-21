@@ -2,15 +2,27 @@
 
 namespace Tests;
 
+use App\Controllers\Expenses as ExpensesController;
+use App\Libraries\Audit_log_format;
+use App\Models\Employee;
+use App\Models\Expense;
 use App\Models\Item;
+use App\Models\Receiving;
+use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Summary_payments;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\URI;
+use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
 use Config\Database;
 use Config\OSPOS;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -25,8 +37,11 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     private const DAY = '2032-07-01';
 
     private $database;
-    private array $saleIds = [];
-    private ?int $itemId   = null;
+    private array $saleIds          = [];
+    private array $expenseIds       = [];
+    private array $receivingIds     = [];
+    private ?int $expenseCategoryId = null;
+    private ?int $itemId            = null;
     private string $savedLocale;
     private mixed $savedDateFormat = null;
     private mixed $savedTillLayout = null;
@@ -54,6 +69,20 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         if ($this->database !== null) {
+            if ($this->receivingIds !== []) {
+                $this->database->table('audit_log')->where('record_type', 'receiving')->whereIn('record_id', $this->receivingIds)->delete();
+                $this->database->table('receivings_items')->whereIn('receiving_id', $this->receivingIds)->delete();
+                $this->database->table('receivings')->whereIn('receiving_id', $this->receivingIds)->delete();
+            }
+
+            if ($this->expenseIds !== []) {
+                $this->database->table('expenses')->whereIn('expense_id', $this->expenseIds)->delete();
+            }
+
+            if ($this->expenseCategoryId !== null) {
+                $this->database->table('expense_categories')->where('expense_category_id', $this->expenseCategoryId)->delete();
+            }
+
             if ($this->saleIds !== []) {
                 $this->database->table('sales_payments')->whereIn('sale_id', $this->saleIds)->delete();
                 $this->database->table('sales_items')->whereIn('sale_id', $this->saleIds)->delete();
@@ -61,12 +90,14 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             }
 
             if ($this->itemId !== null) {
+                $this->database->table('inventory')->where('trans_items', $this->itemId)->delete();
+
                 foreach (['item_quantities', 'items_taxes', 'items'] as $table) {
                     $this->database->table($table)->where('item_id', $this->itemId)->delete();
                 }
             }
 
-            foreach (['sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp', 'sales_payments_temp', 'sales_items_taxes_temp'] as $table) {
+            foreach (['sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp', 'sales_payments_temp', 'sales_items_taxes_temp', 'receivings_items_temp'] as $table) {
                 $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
             }
 
@@ -75,8 +106,10 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         }
 
         $this->useLocale($this->savedLocale);
-        $this->saleIds = [];
-        $this->itemId  = null;
+        $this->saleIds      = [];
+        $this->expenseIds   = [];
+        $this->receivingIds = [];
+        $this->itemId       = null;
         parent::tearDown();
     }
 
@@ -180,6 +213,135 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             $this->useLocale($locale);
 
             $this->assertSame(3, (new Sale())->get_found_rows('', $this->filters(true)), $locale);
+        }
+    }
+
+    /**
+     * Saves new Arabic expenses as Cash and leaves historical Arabic cash words untouched on an unchanged edit.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testArabicExpenseSaveUsesFixedValueAndUnchangedLegacyCashKeepsItsWord(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $newExpenseId = $this->saveExpenseThroughController(NEW_ENTRY, lang('Expenses.cash'));
+        $this->assertSame('Cash', $this->database->table('expenses')->select('payment_type')->where('expense_id', $newExpenseId)->get()->getRow()->payment_type);
+
+        foreach (['نقدي', 'نقدا'] as $legacyType) {
+            $expenseId = $this->insertExpense($legacyType, '10.00');
+            $this->saveExpenseThroughController($expenseId, 'Cash');
+
+            $this->assertSame($legacyType, $this->database->table('expenses')->select('payment_type')->where('expense_id', $expenseId)->get()->getRow()->payment_type);
+        }
+    }
+
+    /**
+     * Finds every Arabic and fixed payment value from either UI language and merges expense cash totals.
+     */
+    public function testExpenseFiltersSummaryRowsAndPrintTotalsMergeLegacyAndFixedTypes(): void
+    {
+        helper('tabular');
+        $this->insertExpense('نقدي', '10.00');
+        $this->insertExpense('نقدا', '20.00');
+        $this->insertExpense('Cash', '30.00');
+
+        foreach (['due' => 'Due', 'check' => 'Check', 'credit' => 'Credit Card', 'debit' => 'Debit Card'] as $filter => $fixed) {
+            $salesLine = 'Sales.' . $filter;
+            $this->insertExpense((string) lang($salesLine, [], 'ar-LB'), '1.00');
+            $this->insertExpense($fixed, '2.00');
+        }
+
+        foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cashLabel) {
+            $this->useLocale($locale);
+            $cashFilters = $this->expenseFilters(['only_cash' => true]);
+            $cashRows    = (new Expense())->search('', $cashFilters, 0, 0)->getResult();
+            $cashSummary = (new Expense())->get_payments_summary('', $cashFilters);
+            $htmlSummary = get_expenses_manage_payments_summary($cashSummary, (new Expense())->search('', $cashFilters, 0, 0));
+            $printTotals = get_expenses_payment_totals($cashRows);
+
+            $this->assertCount(3, $cashRows, "Cash rows for {$locale}");
+            $this->assertCount(3, $cashSummary, "Raw cash groups for {$locale}");
+            $this->assertSame(['Cash' => '60.00'], $printTotals, "Print cash total for {$locale}");
+            $this->assertSame(1, substr_count($htmlSummary, $cashLabel . ':'));
+            $this->assertStringContainsString(to_currency(60), $htmlSummary);
+
+            foreach (['due', 'check', 'credit', 'debit'] as $filter) {
+                $rows = (new Expense())->search('', $this->expenseFilters(['only_' . $filter => true]), 0, 0)->getResult();
+                $this->assertCount(2, $rows, "{$filter} rows for {$locale}");
+            }
+        }
+    }
+
+    /**
+     * Stores new Arabic receiving cash as Cash, translates report and audit output, and counts both in cash-up.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testArabicReceivingCashIsFixedLocalizedAndCountedByCashUp(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $expenseId = $this->insertExpense('Cash', '7.00');
+
+        $locationId  = (int) $this->database->table('stock_locations')->where('deleted', 0)->get()->getRow()->location_id;
+        $receivingId = (new Receiving())->save_value([[
+            'item_id'            => $this->getItemId(),
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 1,
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => '5.00',
+            'item_location'      => $locationId,
+            'free_quantity'      => 0,
+            'vat_rate'           => 0,
+        ]], null, 1, 'Fixed receiving fixture', 'payment-language-receiving', lang('Sales.cash'), NEW_ENTRY, null, null, 'USD');
+
+        $this->assertGreaterThan(0, $receivingId);
+        $this->receivingIds[] = $receivingId;
+        $this->database->table('receivings')->where('receiving_id', $receivingId)->update(['receiving_time' => self::DAY . ' 10:00:00']);
+        $this->assertSame('Cash', $this->database->table('receivings')->select('payment_type')->where('receiving_id', $receivingId)->get()->getRow()->payment_type);
+
+        $audit = $this->database->table('audit_log')->where('record_type', 'receiving')->where('record_id', $receivingId)->get()->getRowArray();
+        $this->assertNotNull($audit);
+        $snapshot = json_decode((string) $audit['new_values'], true);
+        $this->assertSame('Cash', $snapshot['receiving']['payment_type']);
+
+        $report = new Detailed_receivings();
+        $report->create(['receiving_id' => $receivingId]);
+
+        foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cashLabel) {
+            $this->useLocale($locale);
+            $row = $report->getDataByReceivingId((string) $receivingId);
+
+            $this->assertSame($cashLabel, $row['payment_type'], "Detailed receiving for {$locale}");
+            $auditLines    = Audit_log_format::describe(null, $snapshot);
+            $receivingLine = current(array_filter(
+                $auditLines,
+                static fn (string $line): bool => str_starts_with($line, 'receiving: '),
+            ));
+            $this->assertIsString($receivingLine);
+            $this->assertStringContainsString('"payment_type":"' . $cashLabel . '"', $receivingLine, "Receiving audit for {$locale}");
+
+            $overview = (new ReportsOverview())->getOverview(new DateTimeImmutable(self::DAY . ' 12:00:00'), true);
+            $this->assertSame(5.0, $overview['drawer_cash']['receivings']['total'], "Receiving drawer cash for {$locale}");
+            $this->assertSame(7.0, $overview['drawer_cash']['expenses']['total'], "Expense drawer cash for {$locale}");
+        }
+
+        // A receiving and an expense saved before this fix keep their Arabic word and read the same way.
+        $this->database->table('receivings')->where('receiving_id', $receivingId)->update(['payment_type' => 'نقدي']);
+        $this->insertExpense('نقدا', '3.00');
+        $report->create(['receiving_id' => $receivingId]);
+
+        foreach (['en' => 'Cash', 'ar-LB' => 'نقدي'] as $locale => $cashLabel) {
+            $this->useLocale($locale);
+
+            $this->assertSame($cashLabel, $report->getDataByReceivingId((string) $receivingId)['payment_type'], "Old detailed receiving for {$locale}");
+
+            $overview = (new ReportsOverview())->getOverview(new DateTimeImmutable(self::DAY . ' 12:00:00'), true);
+            $this->assertSame(5.0, $overview['drawer_cash']['receivings']['total'], "Old receiving drawer cash for {$locale}");
+            $this->assertSame(10.0, $overview['drawer_cash']['expenses']['total'], "Old and new expense drawer cash for {$locale}");
         }
     }
 
@@ -304,6 +466,122 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         $this->itemId = (int) $item['item_id'];
 
         return $this->itemId;
+    }
+
+    /**
+     * Saves one expense through the same controller path used by the form and returns its id.
+     */
+    private function saveExpenseThroughController(int $expenseId, string $paymentType): int
+    {
+        helper('locale');
+        $settings = config(OSPOS::class)->settings;
+        $post     = [
+            'date'                => date($settings['dateformat'] . ' ' . $settings['timeformat']),
+            'supplier_id'         => '',
+            'supplier_tax_code'   => '',
+            'amount'              => '10.00',
+            'tax_amount'          => '0.00',
+            'payment_type'        => $paymentType,
+            'expense_category_id' => (string) $this->getExpenseCategoryId(),
+            'description'         => 'Payment language fixture',
+        ];
+        $request = new IncomingRequest(new App(), new URI('/expenses/save/' . $expenseId), null, new UserAgent());
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 1]);
+        $controller = (new ReflectionClass(ExpensesController::class))->newInstanceWithoutConstructor();
+        $this->setControllerProperty($controller, 'request', $request);
+        $this->setControllerProperty($controller, 'employee', $employee);
+        $this->setControllerProperty($controller, 'expense', new Expense());
+
+        ob_start();
+
+        try {
+            $controller->postSave($expenseId);
+            $response = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $result = json_decode($response, true);
+        $this->assertIsArray($result);
+        $this->assertTrue($result['success'] ?? false, (string) ($result['message'] ?? $response));
+        $savedId            = (int) $result['id'];
+        $this->expenseIds[] = $savedId;
+
+        return $savedId;
+    }
+
+    /**
+     * Inserts a historical expense with its original payment word.
+     */
+    private function insertExpense(string $paymentType, string $amount, string $date = self::DAY . ' 10:00:00'): int
+    {
+        $this->database->table('expenses')->insert([
+            'date'                => $date,
+            'amount'              => $amount,
+            'payment_type'        => $paymentType,
+            'expense_category_id' => $this->getExpenseCategoryId(),
+            'description'         => 'Payment language fixture',
+            'employee_id'         => 1,
+            'deleted'             => 0,
+        ]);
+        $expenseId          = (int) $this->database->insertID();
+        $this->expenseIds[] = $expenseId;
+
+        return $expenseId;
+    }
+
+    private function getExpenseCategoryId(): int
+    {
+        if ($this->expenseCategoryId !== null) {
+            return $this->expenseCategoryId;
+        }
+
+        $this->database->table('expense_categories')->insert([
+            'category_name'        => 'Payment language fixture ' . bin2hex(random_bytes(4)),
+            'category_description' => '',
+            'deleted'              => 0,
+        ]);
+        $this->expenseCategoryId = (int) $this->database->insertID();
+
+        return $this->expenseCategoryId;
+    }
+
+    /**
+     * @param array<string, bool> $selected
+     *
+     * @return array<string, mixed>
+     */
+    private function expenseFilters(array $selected = []): array
+    {
+        return array_merge([
+            'start_date'  => self::DAY,
+            'end_date'    => self::DAY,
+            'is_deleted'  => 0,
+            'only_cash'   => false,
+            'only_due'    => false,
+            'only_check'  => false,
+            'only_credit' => false,
+            'only_debit'  => false,
+        ], $selected);
+    }
+
+    private function setControllerProperty(object $controller, string $property, mixed $value): void
+    {
+        $reflection = new ReflectionClass($controller);
+
+        do {
+            if ($reflection->hasProperty($property)) {
+                $reflection->getProperty($property)->setValue($controller, $value);
+
+                return;
+            }
+            $reflection = $reflection->getParentClass();
+        } while ($reflection !== false);
+
+        throw new RuntimeException('The controller property ' . $property . ' was not found.');
     }
 
     /**

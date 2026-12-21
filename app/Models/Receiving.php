@@ -132,7 +132,7 @@ class Receiving extends Model
             'receiving_time'    => date('Y-m-d H:i:s'),
             'supplier_id'       => $supplier_id,
             'employee_id'       => $employee_id,
-            'payment_type'      => $payment_type,
+            'payment_type'      => $payment_type === null ? null : stored_payment_type($payment_type),
             'comment'           => $comment,
             'reference'         => $reference,
             'lbp_total'         => $lbp_total,
@@ -535,7 +535,7 @@ class Receiving extends Model
                     'id'   => $receiving['supplier_id'] === null ? null : (int) $receiving['supplier_id'],
                     'name' => $receiving['merchant_name'] === null ? null : html_entity_decode((string) $receiving['merchant_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 ],
-                'payment_type'      => $receiving['payment_type'],
+                'payment_type'      => $receiving['payment_type'] === null ? null : stored_payment_type((string) $receiving['payment_type']),
                 'comment'           => $receiving['comment'],
                 'reference'         => $receiving['reference'] === '' ? null : $receiving['reference'],
                 'currency'          => $receiving['currency'],
@@ -575,13 +575,13 @@ class Receiving extends Model
 
     public function get_payment_options(): array
     {
-        return [
-            lang('Sales.cash')   => lang('Sales.cash'),
-            lang('Sales.check')  => lang('Sales.check'),
-            lang('Sales.debit')  => lang('Sales.debit'),
-            lang('Sales.credit') => lang('Sales.credit'),
-            lang('Sales.due')    => lang('Sales.due'),
-        ];
+        return get_fixed_payment_options([
+            'Sales.cash'   => FIXED_SALE_PAYMENT_TYPES['Sales.cash'],
+            'Sales.check'  => FIXED_SALE_PAYMENT_TYPES['Sales.check'],
+            'Sales.debit'  => FIXED_SALE_PAYMENT_TYPES['Sales.debit'],
+            'Sales.credit' => FIXED_SALE_PAYMENT_TYPES['Sales.credit'],
+            'Sales.due'    => FIXED_SALE_PAYMENT_TYPES['Sales.due'],
+        ]);
     }
 
     /**

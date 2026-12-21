@@ -125,6 +125,75 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     }
 
     /**
+     * Uses form-only labels and shows one editable VAT rate for a new item.
+     */
+    public function testItemFormUsesClearLabelsAndConditionalItemTypes(): void
+    {
+        $this->injectSettings();
+        $item_form = $this->renderNewItemForm($this->makeItemsController());
+        $view      = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+
+        foreach ([
+            'Items.form_stock_type',
+            'Items.form_stock_yes',
+            'Items.form_stock_no',
+            'Items.form_stock_help',
+            'Items.form_item_type_standard',
+            'Items.form_item_type_kit',
+            'Items.form_item_type_temp',
+            'Items.form_item_type_help',
+        ] as $key) {
+            $this->assertStringContainsString("lang('{$key}')", $view);
+        }
+
+        $this->assertStringContainsString(esc(lang('Items.form_stock_type')), $item_form);
+        $this->assertStringContainsString(esc(lang('Items.form_stock_help')), $item_form);
+        $this->assertStringContainsString(esc(lang('Items.form_item_type_help')), $item_form);
+        $this->assertStringContainsString(esc(lang('Items.tax_own_rate')), $item_form);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*name="item_type")(?=[^>]*value="1")[^>]*>/', $item_form);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*name="item_type")(?=[^>]*value="3")[^>]*>/', $item_form);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*name="tax_names\[\]")(?=[^>]*id="tax_name_1")(?=[^>]*type="hidden")[^>]*>/', $item_form);
+
+        preg_match('/<input[^>]*id="tax_percent_name_1"[^>]*>/', $item_form, $percent_input);
+        $this->assertNotEmpty($percent_input);
+        $this->assertStringNotContainsString('type="hidden"', $percent_input[0]);
+        $this->assertStringNotContainsString('id="tax_percent_name_2"', $item_form);
+
+        $this->assertStringContainsString('if ($item_kit_disabled)', $view);
+        $this->assertStringContainsString("if (\$config['derive_sale_quantity'] === '1')", $view);
+        $this->assertStringContainsString('if ($allow_temp_item === 1)', $view);
+        $this->assertStringContainsString("'Items.tax_own_rate'", $view);
+        $this->assertMatchesRegularExpression('/\$has_second_tax\s+= isset\(\$item_tax_info\[1\]\);/', $view);
+        $this->assertStringContainsString('if ($has_second_tax) {', $view);
+    }
+
+    /**
+     * An existing item with one own rate keeps its tax name hidden; one with two taxes shows both rows and names.
+     */
+    public function testExistingItemKeepsASecondTaxVisible(): void
+    {
+        $this->injectSettings();
+
+        $one_tax = $this->renderItemForm($this->makeItemsController(itemTaxes: [
+            ['item_id' => 1, 'name' => 'Local', 'percent' => '2.000'],
+        ]), 1);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*type="hidden")(?=[^>]*name="tax_names\[\]")(?=[^>]*value="Local")[^>]*>/', $one_tax);
+        $this->assertStringContainsString(esc(lang('Items.tax_own_rate')), $one_tax);
+        $this->assertStringNotContainsString('id="tax_percent_name_2"', $one_tax);
+
+        $two_taxes = $this->renderItemForm($this->makeItemsController(itemTaxes: [
+            ['item_id' => 1, 'name' => 'Local', 'percent' => '2.000'],
+            ['item_id' => 1, 'name' => 'TVA', 'percent' => '5.000'],
+        ]), 1);
+        $this->assertDoesNotMatchRegularExpression('/<input(?=[^>]*type="hidden")(?=[^>]*name="tax_names\[\]")[^>]*>/', $two_taxes);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*id="tax_name_1")(?=[^>]*value="Local")[^>]*>/', $two_taxes);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*id="tax_name_2")(?=[^>]*value="TVA")[^>]*>/', $two_taxes);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*id="tax_percent_name_2")(?=[^>]*value="5\.00")[^>]*>/', $two_taxes);
+        $this->assertStringContainsString(esc(lang('Items.tax_1')), $two_taxes);
+        $this->assertStringContainsString(esc(lang('Items.tax_2')), $two_taxes);
+    }
+
+    /**
      * Prefills only an existing active supplier on the new-item form.
      */
     public function testNewItemFormPrefillsOnlyAnExistingActiveSupplier(): void
@@ -139,6 +208,22 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
 
         $deleted_form = $this->renderNewItemForm($this->makeItemsController('11', 43, 43, true));
         $this->assertDoesNotMatchRegularExpression('/<option value="43" selected="selected">/', $deleted_form);
+    }
+
+    /**
+     * Renders an item form while capturing its HTML output.
+     */
+    private function renderItemForm(Items $controller, int $item_id): string
+    {
+        ob_start();
+
+        try {
+            $controller->getView($item_id);
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
     }
 
     /**
@@ -167,6 +252,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         int|string|null $requestedSupplier = null,
         ?int $supplierInfoId = null,
         bool $supplierDeleted = false,
+        array $itemTaxes = [],
     ): Items {
         $stock_result = $this->createMock(ResultInterface::class);
         $stock_result->method('getResultArray')->willReturn([
@@ -198,7 +284,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         );
 
         $item_taxes = $this->createMock(Item_taxes::class);
-        $item_taxes->method('get_info')->willReturn([]);
+        $item_taxes->method('get_info')->willReturn($itemTaxes);
 
         $item_offer = $this->createMock(Item_offer::class);
         $item_offer->method('get_for_item')->willReturn([]);

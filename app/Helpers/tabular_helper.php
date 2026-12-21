@@ -856,7 +856,7 @@ function get_expenses_data_row(object $expense): array
         'supplier_tax_code' => $expense->supplier_tax_code,
         'amount'            => to_currency($expense->amount),
         'tax_amount'        => to_currency($expense->tax_amount),
-        'payment_type'      => $expense->payment_type,
+        'payment_type'      => localize_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES),
         'category_name'     => $expense->category_name,
         'description'       => $expense->description,
         'created_by'        => $expense->first_name . ' ' . $expense->last_name,
@@ -895,15 +895,43 @@ function get_expenses_data_last_row(object $expense): array
 }
 
 /**
+ * Groups print-list expense amounts by fixed payment type, treating NULL as cash.
+ *
+ * @param list<object> $expenses
+ *
+ * @return array<string, string> Amounts by fixed English payment type.
+ */
+function get_expenses_payment_totals(array $expenses): array
+{
+    $totals = [];
+
+    foreach ($expenses as $expense) {
+        $type          = stored_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+        $totals[$type] = bcadd($totals[$type] ?? '0', (string) $expense->amount, totals_decimals());
+    }
+
+    ksort($totals, SORT_STRING);
+
+    return $totals;
+}
+
+/**
  * Get the expenses payments summary
  */
 function get_expenses_manage_payments_summary(array $payments, ResultInterface $expenses): string    // TODO: $expenses is passed but never used.
 {
-    $table = '<div id="report_summary">';
+    $table  = '<div id="report_summary">';
+    $merged = [];
 
-    foreach ($payments as $key => $payment) {
-        $amount = $payment['amount'];
-        $table .= '<div class="summary_row">' . $payment['payment_type'] . ': ' . to_currency($amount) . '</div>';
+    foreach ($payments as $payment) {
+        $payment_type          = localize_payment_type((string) ($payment['payment_type'] ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+        $merged[$payment_type] = bcadd($merged[$payment_type] ?? '0', (string) $payment['amount'], totals_decimals());
+    }
+
+    ksort($merged, SORT_STRING);
+
+    foreach ($merged as $payment_type => $amount) {
+        $table .= '<div class="summary_row">' . esc($payment_type) . ': ' . to_currency($amount) . '</div>';
     }
 
     $table .= '</div>';

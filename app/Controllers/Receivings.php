@@ -687,7 +687,8 @@ class Receivings extends Secure_Controller
         $data['currency']             = $data['mode'] == 'requisition' ? null : $this->receiving_lib->get_currency();
         $data['comment']              = '';
         $data['reference']            = $this->receiving_lib->get_reference();
-        $data['payment_type']         = $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $posted_payment_type          = $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $data['payment_type']         = $posted_payment_type === null ? null : localize_payment_type((string) $posted_payment_type);
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
         $data['stock_location']       = $this->receiving_lib->get_stock_source();
         $amount_tendered_input        = $this->request->getPost('amount_tendered');
@@ -798,7 +799,7 @@ class Receivings extends Secure_Controller
         $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
         $data['transaction_time']     = to_datetime(strtotime($receiving_info['receiving_time']));
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
-        $data['payment_type']         = $receiving_info['payment_type'];
+        $data['payment_type']         = localize_payment_type((string) $receiving_info['payment_type']);
         $data['reference']            = $receiving_info['reference'] ?? '';
         $data['merchant_name']        = $this->supplierName(isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null);
         $data['receiving_id']         = 'RECV ' . $receiving_id;

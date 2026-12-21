@@ -77,7 +77,13 @@ class Detailed_receivings extends Report
         $builder->where('receiving_id', $receiving_id);
         $builder->groupBy('receiving_id');
 
-        return $builder->get()->getRowArray();
+        $row = $builder->get()->getRowArray();
+
+        if ($row !== null && isset($row['payment_type'])) {
+            $row['payment_type'] = localize_payment_type((string) $row['payment_type']);
+        }
+
+        return $row;
     }
 
     /**
@@ -121,6 +127,14 @@ class Detailed_receivings extends Report
 
         $data            = [];
         $data['summary'] = $this->clearIncompleteLbpTotals($builder->get()->getResultArray());
+
+        foreach ($data['summary'] as &$summary_row) {
+            if (isset($summary_row['payment_type'])) {
+                $summary_row['payment_type'] = localize_payment_type((string) $summary_row['payment_type']);
+            }
+        }
+        unset($summary_row);
+
         $data['details'] = [];
 
         $builder = $this->db->table('receivings_items_temp');

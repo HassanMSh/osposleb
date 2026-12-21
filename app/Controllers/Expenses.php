@@ -68,18 +68,15 @@ class Expenses extends Secure_Controller
             return redirect()->to(site_url('no_access/expenses'));
         }
 
-        $query         = $this->getExpenseSearchParameters();
-        $expenses      = $this->expense->search($query['search'], $query['filters'], 0, 0, $query['sort'], $query['order'])->getResult();
-        $total         = '0';
-        $paymentTotals = [];
+        $query    = $this->getExpenseSearchParameters();
+        $expenses = $this->expense->search($query['search'], $query['filters'], 0, 0, $query['sort'], $query['order'])->getResult();
+        $total    = '0';
 
         foreach ($expenses as $expense) {
-            $amount               = (string) $expense->amount;
-            $total                = bcadd($total, $amount, totals_decimals());
-            $type                 = (string) ($expense->payment_type ?: lang('Expenses.cash'));
-            $paymentTotals[$type] = bcadd($paymentTotals[$type] ?? '0', $amount, totals_decimals());
+            $amount = (string) $expense->amount;
+            $total  = bcadd($total, $amount, totals_decimals());
         }
-        ksort($paymentTotals, SORT_STRING);
+        $paymentTotals = get_expenses_payment_totals($expenses);
 
         $employeeInfo = $this->employee->get_info((int) $this->session->get('person_id'));
         $startDate    = strtotime(rawurldecode((string) $query['filters']['start_date']));
@@ -136,8 +133,12 @@ class Expenses extends Secure_Controller
 
     public function getView(int $expense_id = NEW_ENTRY): void
     {
-        $data                  = [];    // TODO: Duplicated code
-        $data['expenses_info'] = $this->expense->get_info($expense_id);
+        $data                          = [];    // TODO: Duplicated code
+        $data['expenses_info']         = $this->expense->get_info($expense_id);
+        $data['payment_type_selected'] = stored_payment_type(
+            (string) ($data['expenses_info']->payment_type ?: 'Cash'),
+            FIXED_EXPENSE_PAYMENT_TYPES,
+        );
 
         $expense_categories = [];
 
@@ -194,7 +195,7 @@ class Expenses extends Secure_Controller
             'supplier_tax_code'   => $this->request->getPost('supplier_tax_code', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
             'amount'              => parse_decimals($this->request->getPost('amount')),
             'tax_amount'          => parse_decimals($this->request->getPost('tax_amount')),
-            'payment_type'        => $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+            'payment_type'        => stored_payment_type((string) $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS), FIXED_EXPENSE_PAYMENT_TYPES),
             'expense_category_id' => $this->request->getPost('expense_category_id', FILTER_SANITIZE_NUMBER_INT),
             'description'         => $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
             'deleted'             => $this->request->getPost('deleted') != null,
@@ -202,6 +203,13 @@ class Expenses extends Secure_Controller
 
         if ($is_new_expense) {
             $expense_data['employee_id'] = $this->employee->get_logged_in_employee_info()->person_id;
+        } else {
+            $existing_payment_type = $this->expense->get_info($expense_id)->payment_type;
+            $existing_payment_type = stored_payment_type((string) ($existing_payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+
+            if ($existing_payment_type === $expense_data['payment_type']) {
+                unset($expense_data['payment_type']);
+            }
         }
 
         if ($this->expense->save_value($expense_data, $expense_id)) {

@@ -2,6 +2,9 @@
 
 namespace Tests;
 
+use App\Libraries\Audit_log_format;
+use App\Models\Expense;
+use App\Models\Receiving;
 use App\Models\Reports\Summary_payments;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -106,6 +109,70 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
 
         $this->assertSame(' Gift Card:12 ', stored_payment_type(' Gift Card:12 '));
         $this->assertSame('Something else', stored_payment_type('Something else'));
+    }
+
+    /**
+     * Offers only cash for expenses, as before, and shows every expense cash word as the till's cash word.
+     */
+    public function testExpensePaymentOptionsUseFixedCashAndSalesLabel(): void
+    {
+        foreach (['en', 'ar-LB'] as $locale) {
+            $this->useLocale($locale);
+            $options = (new Expense())->get_payment_options();
+
+            $this->assertSame(['Cash' => lang('Sales.cash')], $options);
+            $this->assertSame('Cash', stored_payment_type(lang('Sales.cash'), FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame('Cash', stored_payment_type(lang('Expenses.cash'), FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame(lang('Sales.cash'), localize_payment_type('Cash', FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame(lang('Sales.due'), localize_payment_type('Due', FIXED_EXPENSE_PAYMENT_TYPES));
+        }
+
+        $this->useLocale('en');
+        $this->assertSame('Cash', localize_payment_type('نقدي', FIXED_EXPENSE_PAYMENT_TYPES));
+        $this->assertSame('Cash', localize_payment_type('نقدا', FIXED_EXPENSE_PAYMENT_TYPES));
+
+        $this->useLocale('ar-LB');
+        $this->assertSame('نقدي', localize_payment_type('نقدا', FIXED_EXPENSE_PAYMENT_TYPES));
+        $this->assertSame('نقدي', localize_payment_type('نقدي', FIXED_EXPENSE_PAYMENT_TYPES));
+    }
+
+    /**
+     * Preselects cash for every legacy/current row value in the expense edit dropdown, including NULL.
+     */
+    public function testExpenseEditDropdownPreselectsCashForBothLanguages(): void
+    {
+        helper('form');
+
+        foreach (['en', 'ar-LB'] as $locale) {
+            $this->useLocale($locale);
+            $options = (new Expense())->get_payment_options();
+
+            foreach (['نقدي', 'نقدا', 'Cash', null] as $storedType) {
+                $selected = stored_payment_type((string) ($storedType ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+                $html     = form_dropdown('payment_type', $options, $selected);
+
+                $this->assertArrayHasKey($selected, $options, 'Expense edit selection for ' . var_export($storedType, true) . " in {$locale}");
+                $this->assertStringContainsString('<option value="Cash" selected="selected">', $html, 'Expense dropdown for ' . var_export($storedType, true) . " in {$locale}");
+            }
+        }
+    }
+
+    /**
+     * Receiving options submit fixed English values, and their audit display follows the viewer's language.
+     */
+    public function testReceivingOptionsAndAuditPaymentDisplayUseCurrentLanguage(): void
+    {
+        foreach (['en', 'ar-LB'] as $locale) {
+            $this->useLocale($locale);
+            $options = (new Receiving())->get_payment_options();
+
+            $this->assertSame(['Cash', 'Check', 'Debit Card', 'Credit Card', 'Due'], array_keys($options));
+            $this->assertSame(lang('Sales.cash'), $options['Cash']);
+            $this->assertSame(
+                ['payment_type: ' . lang('Sales.cash')],
+                Audit_log_format::describe(null, ['payment_type' => 'Cash']),
+            );
+        }
     }
 
     /**

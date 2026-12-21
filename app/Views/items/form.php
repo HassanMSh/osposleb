@@ -380,14 +380,20 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
 
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.receiving_quantity'), 'receiving_quantity', ['class' => 'required control-label col-xs-3']) ?>
-            <div class="col-xs-4">
-                <?= form_input([
-                    'name'    => 'receiving_quantity',
-                    'id'      => 'receiving_quantity',
-                    'class'   => 'required form-control input-sm',
-                    'onClick' => 'this.select();',
-                    'value'   => isset($item_info->item_id) ? to_quantity_decimals($item_info->receiving_quantity) : to_quantity_decimals(0),
-                ]) ?>
+            <div class="col-xs-8">
+                <div class="row">
+                    <div class="col-xs-6">
+                        <?= form_input([
+                            'name'             => 'receiving_quantity',
+                            'id'               => 'receiving_quantity',
+                            'class'            => 'required form-control input-sm',
+                            'onClick'          => 'this.select();',
+                            'aria-describedby' => 'receiving_quantity_help',
+                            'value'            => isset($item_info->item_id) ? to_quantity_decimals($item_info->receiving_quantity) : to_quantity_decimals(0),
+                        ]) ?>
+                    </div>
+                </div>
+                <div class="help-block" id="receiving_quantity_help"><?= esc(lang('Items.receiving_quantity_help')) ?></div>
             </div>
         </div>
 

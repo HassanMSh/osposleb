@@ -30,15 +30,14 @@ $date_value = static function (mixed $value) use ($config): string {
 <?php } ?>
 
 <div class="form-group form-group-sm">
-    <div class="col-xs-8 col-xs-offset-3">
-        <label class="checkbox-inline">
-            <?= form_checkbox([
-                'name'    => 'show_in_quick_categories',
-                'id'      => 'show_in_quick_categories',
-                'value'   => 1,
-                'checked' => ! empty($item_info->show_in_quick_categories),
-            ]) ?> <?= lang('Items.show_in_quick_categories') ?>
-        </label>
+    <?= form_label(lang('Items.show_in_quick_categories'), 'show_in_quick_categories', ['class' => 'control-label col-xs-3']) ?>
+    <div class="col-xs-1">
+        <?= form_checkbox([
+            'name'    => 'show_in_quick_categories',
+            'id'      => 'show_in_quick_categories',
+            'value'   => 1,
+            'checked' => ! empty($item_info->show_in_quick_categories),
+        ]) ?>
     </div>
 </div>
 

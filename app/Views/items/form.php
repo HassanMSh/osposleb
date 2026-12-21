@@ -110,103 +110,6 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
             </div>
         </div>
 
-        <div id="attributes">
-            <script type="text/javascript">
-                $('#attributes').load('<?= "items/attributes/{$item_info->item_id}" ?>');
-            </script>
-        </div><?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? view('items/shop_fields', ['item_info' => $item_info, 'config' => $config]) : '' ?>
-
-        <div class="form-group form-group-sm">
-            <?= form_label(esc(lang('Items.form_stock_type')), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
-            <div class="col-xs-8">
-                <label class="radio-inline">
-                    <?= form_radio([
-                        'name'    => 'stock_type',
-                        'type'    => 'radio',
-                        'id'      => 'stock_type',
-                        'value'   => 0,
-                        'checked' => (int) $item_info->stock_type === HAS_STOCK,
-                    ]) ?> <?= esc(lang('Items.form_stock_yes')) ?>
-                </label>
-                <label class="radio-inline">
-                    <?= form_radio([
-                        'name'    => 'stock_type',
-                        'type'    => 'radio',
-                        'id'      => 'stock_type',
-                        'value'   => 1,
-                        'checked' => (int) $item_info->stock_type === HAS_NO_STOCK,
-                    ]) ?> <?= esc(lang('Items.form_stock_no')) ?>
-                </label>
-                <div class="help-block"><?= esc(lang('Items.form_stock_help')) ?></div>
-            </div>
-        </div>
-
-        <div class="form-group form-group-sm">
-            <?= form_label(lang('Items.type'), 'item_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
-            <div class="col-xs-8">
-                <label class="radio-inline">
-                    <?php
-$radio_button = [
-    'name'    => 'item_type',
-    'type'    => 'radio',
-    'id'      => 'item_type',
-    'value'   => 0,
-    'checked' => (int) $item_info->item_type === ITEM,
-];
-
-if ($standard_item_locked) {
-    $radio_button['disabled'] = true;
-}
-echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_standard')) ?>
-                </label>
-                <label class="radio-inline">
-                    <?php
-$radio_button = [
-    'name'    => 'item_type',
-    'type'    => 'radio',
-    'id'      => 'item_type',
-    'value'   => 1,
-    'checked' => (int) $item_info->item_type === ITEM_KIT,
-];
-
-if ($item_kit_disabled) {
-    $radio_button['disabled'] = true;
-}
-echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
-                </label>
-                <?php if ($config['derive_sale_quantity'] === '1') { ?>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'item_type',
-                            'type'    => 'radio',
-                            'id'      => 'item_type',
-                            'value'   => 2,
-                            'checked' => (int) $item_info->item_type === ITEM_AMOUNT_ENTRY,
-                        ]) ?><?= lang('Items.amount_entry') ?>
-                    </label>
-                <?php } ?>
-                <?php if ($allow_temp_item === 1) { ?>
-                    <label class="radio-inline">
-                        <?= form_radio([
-                            'name'    => 'item_type',
-                            'type'    => 'radio',
-                            'id'      => 'item_type',
-                            'value'   => 3,
-                            'checked' => (int) $item_info->item_type === ITEM_TEMP,
-                        ]) ?> <?= esc(lang('Items.form_item_type_temp')) ?>
-                    </label>
-                <?php } ?>
-                <div class="help-block"><?= esc(lang('Items.form_item_type_help')) ?></div>
-            </div>
-        </div>
-
-        <div class="form-group form-group-sm">
-            <?= form_label(lang('Items.supplier'), 'supplier', ['class' => 'control-label col-xs-3']) ?>
-            <div class="col-xs-8">
-                <?= form_dropdown('supplier_id', $suppliers, $selected_supplier, ['class' => 'form-control']) ?>
-            </div>
-        </div>
-
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.cost_price'), 'cost_price', ['class' => 'required control-label col-xs-3']) ?>
             <div class="col-xs-4">
@@ -250,10 +153,6 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                 </div>
             </div>
         </div>
-
-        <?php if ($show_offers) { ?>
-            <?= view('items/offers_fields', ['offer_rows' => $offer_rows, 'lbp_rate' => $lbp_rate]) ?>
-        <?php } ?>
 
         <?php if (! $use_destination_based_tax) { ?>
             <div class="form-group form-group-sm">
@@ -362,6 +261,35 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
             </div>
         <?php endif; ?>
 
+        <?php if ($show_offers) { ?>
+            <?= view('items/offers_fields', ['offer_rows' => $offer_rows, 'lbp_rate' => $lbp_rate]) ?>
+        <?php } ?>
+
+        <div class="form-group form-group-sm">
+            <?= form_label(esc(lang('Items.form_stock_type')), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
+            <div class="col-xs-8">
+                <label class="radio-inline">
+                    <?= form_radio([
+                        'name'    => 'stock_type',
+                        'type'    => 'radio',
+                        'id'      => 'stock_type',
+                        'value'   => 0,
+                        'checked' => (int) $item_info->stock_type === HAS_STOCK,
+                    ]) ?> <?= esc(lang('Items.form_stock_yes')) ?>
+                </label>
+                <label class="radio-inline">
+                    <?= form_radio([
+                        'name'    => 'stock_type',
+                        'type'    => 'radio',
+                        'id'      => 'stock_type',
+                        'value'   => 1,
+                        'checked' => (int) $item_info->stock_type === HAS_NO_STOCK,
+                    ]) ?> <?= esc(lang('Items.form_stock_no')) ?>
+                </label>
+                <div class="help-block"><?= esc(lang('Items.form_stock_help')) ?></div>
+            </div>
+        </div>
+
         <?php foreach ($stock_locations as $key => $location_detail) { ?>
             <div class="form-group form-group-sm">
                 <?= form_label(lang('Items.quantity') . ' ' . $location_detail['location_name'], "quantity_{$key}", ['class' => 'required control-label col-xs-3']) ?>
@@ -377,6 +305,25 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
             </div>
             <?= form_hidden("original_quantity_{$key}", $is_new_item ? to_quantity_decimals('0') : to_quantity_decimals((string) $location_detail['quantity'])) ?>
         <?php } ?>
+
+        <div class="form-group form-group-sm">
+            <?= form_label(esc(lang('Items.form_reorder_level')), 'reorder_level', ['class' => 'required control-label col-xs-3']) ?>
+            <div class="col-xs-8">
+                <div class="row">
+                    <div class="col-xs-6">
+                        <?= form_input([
+                            'name'             => 'reorder_level',
+                            'id'               => 'reorder_level',
+                            'class'            => 'form-control input-sm',
+                            'onClick'          => 'this.select();',
+                            'aria-describedby' => 'form_reorder_level_help',
+                            'value'            => isset($item_info->item_id) ? to_quantity_decimals($item_info->reorder_level) : to_quantity_decimals(0),
+                        ]) ?>
+                    </div>
+                </div>
+                <div class="help-block" id="form_reorder_level_help"><?= esc(lang('Items.form_reorder_level_help')) ?></div>
+            </div>
+        </div>
 
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.receiving_quantity'), 'receiving_quantity', ['class' => 'required control-label col-xs-3']) ?>
@@ -398,15 +345,70 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
         </div>
 
         <div class="form-group form-group-sm">
-            <?= form_label(lang('Items.reorder_level'), 'reorder_level', ['class' => 'required control-label col-xs-3']) ?>
-            <div class="col-xs-4">
-                <?= form_input([
-                    'name'    => 'reorder_level',
-                    'id'      => 'reorder_level',
-                    'class'   => 'form-control input-sm',
-                    'onClick' => 'this.select();',
-                    'value'   => isset($item_info->item_id) ? to_quantity_decimals($item_info->reorder_level) : to_quantity_decimals(0),
-                ]) ?>
+            <?= form_label(lang('Items.supplier'), 'supplier', ['class' => 'control-label col-xs-3']) ?>
+            <div class="col-xs-8">
+                <?= form_dropdown('supplier_id', $suppliers, $selected_supplier, ['class' => 'form-control']) ?>
+            </div>
+        </div>
+
+        <?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? view('items/shop_fields', ['item_info' => $item_info, 'config' => $config]) : '' ?>
+
+        <div class="form-group form-group-sm">
+            <?= form_label(lang('Items.type'), 'item_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
+            <div class="col-xs-8">
+                <label class="radio-inline">
+                    <?php
+$radio_button = [
+    'name'    => 'item_type',
+    'type'    => 'radio',
+    'id'      => 'item_type',
+    'value'   => 0,
+    'checked' => (int) $item_info->item_type === ITEM,
+];
+
+if ($standard_item_locked) {
+    $radio_button['disabled'] = true;
+}
+echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_standard')) ?>
+                </label>
+                <label class="radio-inline">
+                    <?php
+$radio_button = [
+    'name'    => 'item_type',
+    'type'    => 'radio',
+    'id'      => 'item_type',
+    'value'   => 1,
+    'checked' => (int) $item_info->item_type === ITEM_KIT,
+];
+
+if ($item_kit_disabled) {
+    $radio_button['disabled'] = true;
+}
+echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
+                </label>
+                <?php if ($config['derive_sale_quantity'] === '1') { ?>
+                    <label class="radio-inline">
+                        <?= form_radio([
+                            'name'    => 'item_type',
+                            'type'    => 'radio',
+                            'id'      => 'item_type',
+                            'value'   => 2,
+                            'checked' => (int) $item_info->item_type === ITEM_AMOUNT_ENTRY,
+                        ]) ?><?= lang('Items.amount_entry') ?>
+                    </label>
+                <?php } ?>
+                <?php if ($allow_temp_item === 1) { ?>
+                    <label class="radio-inline">
+                        <?= form_radio([
+                            'name'    => 'item_type',
+                            'type'    => 'radio',
+                            'id'      => 'item_type',
+                            'value'   => 3,
+                            'checked' => (int) $item_info->item_type === ITEM_TEMP,
+                        ]) ?> <?= esc(lang('Items.form_item_type_temp')) ?>
+                    </label>
+                <?php } ?>
+                <div class="help-block"><?= esc(lang('Items.form_item_type_help')) ?></div>
             </div>
         </div>
 
@@ -420,6 +422,12 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     'value' => $item_info->description,
                 ]) ?>
             </div>
+        </div>
+
+        <div id="attributes">
+            <script type="text/javascript">
+                $('#attributes').load('<?= "items/attributes/{$item_info->item_id}" ?>');
+            </script>
         </div>
 
         <div class="form-group form-group-sm">

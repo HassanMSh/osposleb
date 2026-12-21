@@ -2,6 +2,7 @@
 /**
  * @var object $expenses_info
  * @var array  $payment_options
+ * @var string $payment_type_selected
  * @var array  $expense_categories
  * @var string $employee_name
  * @var string $controller_name
@@ -112,7 +113,7 @@
         <div class="form-group form-group-sm">
             <?= form_label(lang('Expenses.payment'), 'payment_type', ['class' => 'control-label col-xs-3']) ?>
             <div class="col-xs-6">
-                <?= form_dropdown('payment_type', $payment_options, $expenses_info->payment_type, ['class' => 'form-control', 'id' => 'payment_type']) ?>
+                <?= form_dropdown('payment_type', $payment_options, $payment_type_selected, ['class' => 'form-control', 'id' => 'payment_type']) ?>
             </div>
         </div>
 

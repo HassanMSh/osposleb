@@ -58,7 +58,7 @@
                 <tr>
                     <td class="receipt-slip-id"><span dir="ltr"><?= esc((string) $expense->expense_id) ?></span></td>
                     <td><span dir="ltr"><?= esc(date($config['dateformat'], $expenseTimestamp)) ?></span></td>
-                    <td><bdi dir="auto"><?= esc((string) ($expense->payment_type ?: lang('Expenses.cash'))) ?></bdi></td>
+                    <td><bdi dir="auto"><?= esc(localize_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES)) ?></bdi></td>
                     <td class="total-value receipt-slip-amount"><span dir="ltr"><?= esc(to_currency($expense->amount)) ?></span></td>
                 </tr>
                 <?php if ($expenseName !== '') { ?>
@@ -70,7 +70,7 @@
             <?php } ?>
             <?php foreach ($payment_totals as $paymentType => $amount) { ?>
                 <tr>
-                    <td colspan="2"><bdi dir="auto"><?= esc($paymentType) ?></bdi></td>
+                    <td colspan="2"><bdi dir="auto"><?= esc(localize_payment_type((string) $paymentType, FIXED_EXPENSE_PAYMENT_TYPES)) ?></bdi></td>
                     <td colspan="2" class="total-value receipt-slip-amount"><span dir="ltr"><?= esc(to_currency($amount)) ?></span></td>
                 </tr>
             <?php } ?>

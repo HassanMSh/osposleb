@@ -16,6 +16,14 @@ const FIXED_SALE_PAYMENT_TYPES = [
     'Sales.rewards'         => 'Reward Points',
 ];
 
+const FIXED_EXPENSE_PAYMENT_TYPES = [
+    'Expenses.cash'   => 'Cash',
+    'Expenses.due'    => 'Due',
+    'Expenses.check'  => 'Check',
+    'Expenses.credit' => 'Credit Card',
+    'Expenses.debit'  => 'Debit Card',
+];
+
 /**
  * Returns the currently configured language code.
  *
@@ -294,6 +302,24 @@ function get_payment_options(): array
 }
 
 /**
+ * Builds payment options whose submitted value is fixed while the displayed label follows the current language.
+ *
+ * @param array<string, string> $line_to_value Language line to fixed English value.
+ *
+ * @return array<string, string> Fixed values to translated labels.
+ */
+function get_fixed_payment_options(array $line_to_value): array
+{
+    $options = [];
+
+    foreach ($line_to_value as $line => $value) {
+        $options[$value] = lang($line);
+    }
+
+    return $options;
+}
+
+/**
  * Returns every stored label that means cash, in all installed languages.
  *
  * Legacy payment types were stored as translated labels, so an Arabic sale may
@@ -304,27 +330,34 @@ function get_payment_options(): array
  *
  * @return list<string> The distinct labels for that line across installed languages.
  */
-function get_translated_payment_labels(string $line): array
+function get_translated_payment_labels(string $line, array $additional_lines = []): array
 {
     static $cache = [];
 
-    if (isset($cache[$line])) {
-        return $cache[$line];
+    $lines = array_values(array_unique(array_merge([$line], $additional_lines)));
+    $key   = implode('|', $lines);
+
+    if (isset($cache[$key])) {
+        return $cache[$key];
     }
 
-    $labels = [lang($line)];
+    $labels = [];
 
-    foreach (config(App::class)->supportedLocales as $locale) {
-        $translated = lang($line, [], $locale);
+    foreach ($lines as $payment_line) {
+        $labels[] = lang($payment_line);
 
-        if (is_string($translated) && $translated !== '' && $translated !== $line) {
-            $labels[] = $translated;
+        foreach (config(App::class)->supportedLocales as $locale) {
+            $translated = lang($payment_line, [], $locale);
+
+            if (is_string($translated) && $translated !== '' && $translated !== $payment_line) {
+                $labels[] = $translated;
+            }
         }
     }
 
-    $cache[$line] = array_values(array_unique($labels));
+    $cache[$key] = array_values(array_unique(array_filter($labels, static fn (string $label): bool => $label !== '')));
 
-    return $cache[$line];
+    return $cache[$key];
 }
 
 /**
@@ -354,9 +387,18 @@ function get_payment_type_lines(): array
  *
  * Gift card payments include a card number and remain unchanged; the gift card module is disabled in the shop.
  */
-function stored_payment_type(string $payment_type): string
+function stored_payment_type(string $payment_type, array $additional_payment_types = []): string
 {
     $trimmed = trim($payment_type);
+
+    foreach ($additional_payment_types as $line => $fixed_value) {
+        $sale_line = array_search($fixed_value, FIXED_SALE_PAYMENT_TYPES, true);
+        $lines     = $sale_line === false ? [$line] : [$line, $sale_line];
+
+        if (in_array($trimmed, get_translated_payment_labels($line, array_slice($lines, 1)), true)) {
+            return $fixed_value;
+        }
+    }
 
     foreach (FIXED_SALE_PAYMENT_TYPES as $line => $fixed_value) {
         if (in_array($trimmed, get_translated_payment_labels($line), true)) {
@@ -375,9 +417,18 @@ function stored_payment_type(string $payment_type): string
  *
  * @param string $payment_type The payment type saved with the sale.
  */
-function localize_payment_type(string $payment_type): string
+function localize_payment_type(string $payment_type, array $additional_payment_types = []): string
 {
     $trimmed = trim($payment_type);
+
+    foreach ($additional_payment_types as $line => $fixed_value) {
+        $sale_line = array_search($fixed_value, FIXED_SALE_PAYMENT_TYPES, true);
+        $lines     = $sale_line === false ? [$line] : [$line, $sale_line];
+
+        if (in_array($trimmed, get_translated_payment_labels($line, array_slice($lines, 1)), true)) {
+            return lang($sale_line === false ? $line : $sale_line);
+        }
+    }
 
     foreach (get_payment_type_lines() as $line) {
         if (in_array($trimmed, get_translated_payment_labels($line), true)) {

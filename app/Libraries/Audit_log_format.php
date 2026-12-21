@@ -147,6 +147,9 @@ class Audit_log_format
                 $value,
             ));
         }
+        if ($key === 'payment_type') {
+            return localize_payment_type((string) $value);
+        }
         if (in_array($key, ['items', 'lines'], true) && is_array($value)) {
             return implode('; ', array_map(static fn ($item): string => self::item(is_array($item) ? $item : []), $value));
         }
@@ -155,6 +158,10 @@ class Audit_log_format
             return $value === [] ? '—' : implode(', ', array_map('strval', $value));
         }
         if (is_array($value)) {
+            if (isset($value['payment_type']) && is_string($value['payment_type'])) {
+                $value['payment_type'] = localize_payment_type($value['payment_type']);
+            }
+
             return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
         if (is_bool($value)) {

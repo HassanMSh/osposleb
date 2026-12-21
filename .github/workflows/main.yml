@@ -553,6 +553,14 @@ jobs:
           target: ospos
           platforms: linux/amd64
           push: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The GitHub cache keeps the system-package and PHP extension layers between builds.
+          # It drops entries unused for 7 days, so the branch's last published image also
+          # carries its build cache (inline): a rebuild then reuses the same layers, and a
+          # shop update still downloads only the app layers (issue #439).
+          cache-from: |
+            type=gha
+            type=registry,ref=hassanshamseddine/osposlb:${{ github.ref_name }}
+          cache-to: |
+            type=gha,mode=max
+            type=inline
           tags: ${{ steps.tags.outputs.tags }}

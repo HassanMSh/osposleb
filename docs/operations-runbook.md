@@ -330,6 +330,18 @@ Rolling back only the image is not supported, because a newer version may have c
 
 If login keeps returning to the login page with "A database migration to ... will start after login", run `./shop rollback`.
 
+### Update size and base image updates
+
+An ordinary update downloads only the app layers, about 6 MB, because every base image in the `Dockerfile` is pinned by digest. On a phone hotspot that takes seconds.
+
+The pins also hold back upstream security fixes for PHP, Apache and Debian. A maintainer bumps them on purpose: once a month, or soon after a security advisory for PHP, Apache or Debian.
+
+1. Pick the newest exact version tag of each base image, for example `php:8.2.37-apache-trixie`, and read that tag's digest: `docker buildx imagetools inspect php:8.2.37-apache-trixie --format '{{json .Manifest.Digest}}'`.
+2. Replace all four `FROM` lines in the `Dockerfile` together (PHP, Composer, Node and Alpine), each as `<exact tag>@<digest>`.
+3. Open a pull request. Its checks build the image, and the merge publishes it as usual.
+
+The first shop update after a bump downloads the whole image again, about 270 MB, so do it where the shop has a normal connection.
+
 ## Collect logs for support
 
 ```bash

@@ -41,6 +41,9 @@ $is_new_item    = $item_info->item_id === NEW_ENTRY;
 $lbp_rate       = (float) ($config['lbp_exchange_rate'] ?? 0);
 $cost_price_lbp = round_lbp_to_thousand((float) $item_info->cost_price * $lbp_rate);
 $unit_price_lbp = round_lbp_to_thousand((float) $item_info->unit_price * $lbp_rate);
+// One VAT rate box; an item that already has a second tax keeps both rows and both names.
+$has_second_tax   = isset($item_tax_info[1]);
+$tax_name_1_value = $item_tax_info[0]['name'] ?? ((string) $config['default_tax_1_name'] !== '' ? $config['default_tax_1_name'] : lang('Items.sales_tax_1'));
 ?>
 
 <div id="required_fields_message"><?= lang('Common.fields_required_message') ?></div>
@@ -114,7 +117,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
         </div><?= App\Libraries\Till_layout::get_layout($config) !== 'restaurant' ? view('items/shop_fields', ['item_info' => $item_info, 'config' => $config]) : '' ?>
 
         <div class="form-group form-group-sm">
-            <?= form_label(lang('Items.stock_type'), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
+            <?= form_label(esc(lang('Items.form_stock_type')), 'stock_type', ! empty($basic_version) ? ['class' => 'required control-label col-xs-3'] : ['class' => 'control-label col-xs-3']) ?>
             <div class="col-xs-8">
                 <label class="radio-inline">
                     <?= form_radio([
@@ -123,7 +126,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                         'id'      => 'stock_type',
                         'value'   => 0,
                         'checked' => (int) $item_info->stock_type === HAS_STOCK,
-                    ]) ?> <?= lang('Items.stock') ?>
+                    ]) ?> <?= esc(lang('Items.form_stock_yes')) ?>
                 </label>
                 <label class="radio-inline">
                     <?= form_radio([
@@ -132,8 +135,9 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                         'id'      => 'stock_type',
                         'value'   => 1,
                         'checked' => (int) $item_info->stock_type === HAS_NO_STOCK,
-                    ]) ?><?= lang('Items.nonstock') ?>
+                    ]) ?> <?= esc(lang('Items.form_stock_no')) ?>
                 </label>
+                <div class="help-block"><?= esc(lang('Items.form_stock_help')) ?></div>
             </div>
         </div>
 
@@ -153,7 +157,7 @@ $radio_button = [
 if ($standard_item_locked) {
     $radio_button['disabled'] = true;
 }
-echo form_radio($radio_button) ?> <?= lang('Items.standard') ?>
+echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_standard')) ?>
                 </label>
                 <label class="radio-inline">
                     <?php
@@ -168,7 +172,7 @@ $radio_button = [
 if ($item_kit_disabled) {
     $radio_button['disabled'] = true;
 }
-echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
+echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                 </label>
                 <?php if ($config['derive_sale_quantity'] === '1') { ?>
                     <label class="radio-inline">
@@ -189,9 +193,10 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                             'id'      => 'item_type',
                             'value'   => 3,
                             'checked' => (int) $item_info->item_type === ITEM_TEMP,
-                        ]) ?> <?= lang('Items.temp') ?>
+                        ]) ?> <?= esc(lang('Items.form_item_type_temp')) ?>
                     </label>
                 <?php } ?>
+                <div class="help-block"><?= esc(lang('Items.form_item_type_help')) ?></div>
             </div>
         </div>
 
@@ -265,15 +270,14 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
 
             <div id="tax_own_rate_fields">
                 <div class="form-group form-group-sm">
-                    <?= form_label(lang('Items.tax_1'), 'tax_percent_1', ['class' => 'control-label col-xs-3']) ?>
-                    <div class="col-xs-4">
-                        <?= form_input([
-                            'name'  => 'tax_names[]',
-                            'id'    => 'tax_name_1',
-                            'class' => 'form-control input-sm',
-                            'value' => $item_tax_info[0]['name'] ?? $config['default_tax_1_name'],
-                        ]) ?>
-                    </div>
+                    <?= form_label(esc(lang($has_second_tax ? 'Items.tax_1' : 'Items.tax_own_rate')), 'tax_percent_1', ['class' => 'control-label col-xs-3']) ?>
+                    <?php if ($has_second_tax) { ?>
+                        <div class="col-xs-4">
+                            <?= form_input(['name' => 'tax_names[]', 'id' => 'tax_name_1', 'class' => 'form-control input-sm', 'value' => $tax_name_1_value]) ?>
+                        </div>
+                    <?php } else { ?>
+                        <?= form_input(['type' => 'hidden', 'name' => 'tax_names[]', 'id' => 'tax_name_1', 'value' => $tax_name_1_value]) ?>
+                    <?php } ?>
                     <div class="col-xs-4">
                         <div class="input-group input-group-sm">
                             <?= form_input([
@@ -287,28 +291,30 @@ echo form_radio($radio_button) ?> <?= lang('Items.kit') ?>
                     </div>
                 </div>
 
-                <div class="form-group form-group-sm">
-                    <?= form_label(lang('Items.tax_2'), 'tax_percent_2', ['class' => 'control-label col-xs-3']) ?>
-                    <div class="col-xs-4">
-                        <?= form_input([
-                            'name'  => 'tax_names[]',
-                            'id'    => 'tax_name_2',
-                            'class' => 'form-control input-sm',
-                            'value' => $item_tax_info[1]['name'] ?? $config['default_tax_2_name'],
-                        ]) ?>
-                    </div>
-                    <div class="col-xs-4">
-                        <div class="input-group input-group-sm">
+                <?php if ($has_second_tax) { ?>
+                    <div class="form-group form-group-sm">
+                        <?= form_label(lang('Items.tax_2'), 'tax_percent_2', ['class' => 'control-label col-xs-3']) ?>
+                        <div class="col-xs-4">
                             <?= form_input([
-                                'name'  => 'tax_percents[]',
+                                'name'  => 'tax_names[]',
+                                'id'    => 'tax_name_2',
                                 'class' => 'form-control input-sm',
-                                'id'    => 'tax_percent_name_2',
-                                'value' => isset($item_tax_info[1]['percent']) ? to_tax_decimals($item_tax_info[1]['percent']) : '',
+                                'value' => $item_tax_info[1]['name'] ?? $config['default_tax_2_name'],
                             ]) ?>
-                            <span class="input-group-addon input-sm"><b>%</b></span>
+                        </div>
+                        <div class="col-xs-4">
+                            <div class="input-group input-group-sm">
+                                <?= form_input([
+                                    'name'  => 'tax_percents[]',
+                                    'class' => 'form-control input-sm',
+                                    'id'    => 'tax_percent_name_2',
+                                    'value' => isset($item_tax_info[1]['percent']) ? to_tax_decimals($item_tax_info[1]['percent']) : '',
+                                ]) ?>
+                                <span class="input-group-addon input-sm"><b>%</b></span>
+                            </div>
                         </div>
                     </div>
-                </div>
+                <?php } ?>
             </div>
 
             <div id="tax_exemption_reason_fields" class="form-group form-group-sm">

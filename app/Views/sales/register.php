@@ -54,19 +54,26 @@ $click_sound_enabled = $restaurant_till && Till_layout::click_sound_enabled($con
 
 <?php
 if (isset($error)) {
-    echo '<div class="alert alert-dismissible alert-danger">' . esc($error) . '</div>';
+    if ($restaurant_till) {
+        echo '<div class="alert alert-dismissible alert-danger">' . esc($error) . '</div>';
+    }
 }
 
 if (! empty($warning)) {
-    echo '<div class="alert alert-dismissible ' . (empty($item_expired) ? 'alert-warning' : 'alert-danger') . ($restaurant_till ? '' : ' shop-register-warning') . '">' . esc($warning) . '</div>';
+    if ($restaurant_till) {
+        echo '<div class="alert alert-dismissible alert-warning">' . esc($warning) . '</div>';
+    }
 }
 
 if (isset($success)) {
-    echo '<div class="alert alert-dismissible alert-success">' . esc($success) . '</div>';
+    if ($restaurant_till) {
+        echo '<div class="alert alert-dismissible alert-success">' . esc($success) . '</div>';
+    }
 }
 ?>
 
 <?php $return_mode = $mode === 'return'; ?>
+<?php if (! $restaurant_till) { ?><div class="shop-till-layout<?= $return_mode ? ' register-return-mode' : '' ?>"><?php } ?>
 <?php if ($return_mode) { ?>
     <div class="register-return-notice" role="status">
         <span class="glyphicon glyphicon-share-alt" aria-hidden="true"></span> <?= lang('Sales.return_mode_notice') ?>
@@ -132,7 +139,7 @@ if ($restaurant_till) {
 ?>
 
     <?php if (! $restaurant_till) { ?>
-        <?= form_open("{$controller_name}/add", ['id' => 'add_item_form', 'class' => 'form-horizontal panel panel-default']) ?>
+        <?= form_open("{$controller_name}/add", ['id' => 'add_item_form', 'class' => 'form-horizontal shop-scan-panel']) ?>
         <div class="panel-body form-group">
             <ul>
                 <li class="pull-left first_li">
@@ -156,6 +163,11 @@ if ($restaurant_till) {
                 </li>
             </ul>
         </div>
+        <div id="till_notice" class="till-scan-notice" role="status" aria-live="polite">
+            <?php if (isset($error)) { ?><div class="alert alert-dismissible alert-danger"><?= esc($error) ?></div><?php } ?>
+            <?php if (! empty($warning)) { ?><div class="alert alert-dismissible <?= empty($item_expired) ? 'alert-warning' : 'alert-danger' ?> shop-register-warning"><?= esc($warning) ?></div><?php } ?>
+            <?php if (isset($success)) { ?><div class="alert alert-dismissible alert-success"><?= esc($success) ?></div><?php } ?>
+        </div>
         <?= form_close() ?>
     <?php } ?>
 
@@ -164,31 +176,30 @@ if ($restaurant_till) {
         <?= form_close() ?>
     <?php } ?>
 
-    <!-- Sale Items List --><?= $restaurant_till ? '<div class="restaurant-cart">' : "\n" ?>
+    <!-- Sale Items List --><?= $restaurant_till ? '<div class="restaurant-cart">' : '<div class="shop-cart-scroll">' ?>
 
     <table class="sales_table_100" id="register">
         <thead>
             <tr>
-                <th style="width: 5%;"><?= lang('Common.delete') ?></th>
-                <th style="width: 15%;"><?= lang(ucfirst($controller_name) . '.item_number') ?></th>
-                <th style="width: 30%;"><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
-                <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.price') ?></th>
-                <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.quantity') ?></th>
-                <th style="width: 15%;">
+                <?php if ($restaurant_till) { ?><th class="restaurant-item-number-heading"><?= lang(ucfirst($controller_name) . '.item_number') ?></th><?php } ?>
+                <th><?= lang(ucfirst($controller_name) . '.item_name') ?></th>
+                <th><?= lang(ucfirst($controller_name) . '.price') ?></th>
+                <th><?= lang(ucfirst($controller_name) . '.quantity') ?></th>
+                <th>
                     <?= lang(ucfirst($controller_name) . '.discount') ?>
-                    <?php if (($give_discount ?? false) && $discount_limit !== null && ! $discount_limit_exempt) { ?>
+                    <?php if ($restaurant_till && ($give_discount ?? false) && $discount_limit !== null && ! $discount_limit_exempt) { ?>
                         <br><small class="text-muted"><?= lang('Sales.max_discount_short', [Discount_limit::format($discount_limit)]) ?></small>
                     <?php } ?>
                 </th>
-                <th style="width: 10%;"><?= lang(ucfirst($controller_name) . '.total') ?></th>
-                <th style="width: 5%;"><?= lang(ucfirst($controller_name) . '.update') ?></th>
+                <th><?= lang(ucfirst($controller_name) . '.total') ?></th>
+                <th><?= lang('Common.delete') ?></th>
             </tr>
         </thead>
 
         <tbody id="cart_contents">
             <?php if (count($cart) === 0) { ?>
                 <tr>
-                    <td colspan="8">
+                    <td colspan="<?= $restaurant_till ? 7 : 6 ?>">
                         <div class="alert alert-dismissible alert-info"><?= lang(ucfirst($controller_name) . '.no_items_in_cart') ?></div>
                     </td>
                 </tr>
@@ -199,6 +210,7 @@ if ($restaurant_till) {
                 foreach ($cart_display as $line => $item) {
                     $lbp_line                   = $lbp_totals['lines'][$line];
                     $offer_line                 = ($item['offer_id'] ?? null) !== null;
+                    $offer_pack_editable        = $offer_line && ! $restaurant_till && empty($item['return_sale_id']) && ! $return_mode;
                     $display_unit_price         = $offer_line ? (float) $item['offer_price'] : (float) $item['price'];
                     $customer_paid_unit_differs = abs((float) $lbp_line['customer_unit_usd'] - $display_unit_price) > 0.00000001;
                     $is_addon                   = Till_layout::is_addon_category($item['category'] ?? null, $config);
@@ -210,20 +222,18 @@ if ($restaurant_till) {
                     ?>
                     <?= form_open("{$controller_name}/editItem/{$line}", ['class' => 'form-horizontal', 'id' => "cart_{$line}"]) ?>
                         <tr<?= $row_class !== '' ? ' class="' . esc($row_class) . '"' : '' ?><?= $is_target ? ' aria-current="true"' : '' ?>>
-                            <td>
-                                <?= anchor("{$controller_name}/deleteItem/{$line}", '<span class="glyphicon glyphicon-trash"></span>');
-                    echo form_input(['type' => 'hidden', 'name' => 'location', 'value' => (string) $item['item_location'], 'form' => "cart_{$line}"]);
-                    echo form_input(['type' => 'hidden', 'name' => 'item_id', 'value' => $item['item_id'], 'form' => "cart_{$line}"]);
-                    ?>
-                            </td>
+                            <?php if ($restaurant_till) { ?><td class="restaurant-item-number-cell"><?= esc($item['item_number']) ?></td><?php } ?>
                             <?php if ((int) $item['item_type'] === ITEM_TEMP) { ?>
-                                <td><?= form_input(['name' => 'item_number', 'id' => 'item_number', 'class' => 'form-control input-sm', 'value' => $item['item_number'], 'tabindex' => ++$tabindex, 'form' => "cart_{$line}"]) ?></td>
-                                <td style="align: center;">
+                                <td class="shop-item-cell">
+                                    <?= form_input(['type' => 'hidden', 'name' => 'location', 'value' => (string) $item['item_location'], 'form' => "cart_{$line}"]) ?>
+                                    <?= form_input(['type' => 'hidden', 'name' => 'item_id', 'value' => $item['item_id'], 'form' => "cart_{$line}"]) ?>
+                                    <?= form_input(['name' => 'item_number', 'id' => 'item_number', 'class' => 'form-control input-sm', 'value' => $item['item_number'], 'tabindex' => ++$tabindex, 'form' => "cart_{$line}"]) ?>
                                     <?= form_input(['name' => 'name', 'id' => 'name', 'class' => 'form-control input-sm', 'value' => $item['name'], 'data-saved-item-name' => $item['name'], 'tabindex' => ++$tabindex, 'form' => "cart_{$line}"]) ?>
                                 </td>
                             <?php } else { ?>
-                                <td><?= esc($item['item_number']) ?></td>
-                                <td style="align: center;">
+                                <td class="shop-item-cell">
+                                    <?= form_input(['type' => 'hidden', 'name' => 'location', 'value' => (string) $item['item_location'], 'form' => "cart_{$line}"]) ?>
+                                    <?= form_input(['type' => 'hidden', 'name' => 'item_id', 'value' => $item['item_id'], 'form' => "cart_{$line}"]) ?>
                                     <?php
                                     if ($is_addon) {
                                         echo '<bdi dir="auto">+ ' . esc($item['name']) . '</bdi>';
@@ -231,13 +241,12 @@ if ($restaurant_till) {
                                         echo '<button type="submit" class="restaurant-target-button" form="restaurant_target_form" formaction="' . esc(site_url("{$controller_name}/setTargetLine/{$line}")) . '" title="' . esc(lang('Sales.restaurant_target_line'), 'attr') . '" aria-label="' . esc(lang('Sales.restaurant_target_line') . ': ' . $item['name'], 'attr') . '">';
                                         echo '<span class="glyphicon glyphicon-pushpin" aria-hidden="true"></span> ' . esc($item['name']) . '</button>';
                                     } else {
-                                        echo esc($item['name']);
+                                        echo '<span class="shop-item-name" dir="auto" title="' . esc($item['name'], 'attr') . '">' . esc($item['name']) . '</span>';
                                     }
                                 ?> <?= implode(' ', [$item['attribute_values'], $item['attribute_dtvalues']]) ?>
-                                    <br>
-                                    <?php if ((string) $item['stock_type'] === '0'): echo '<span class="cart-stock-hint">[' . lang('Receivings.stock_in_location', ['<bdi dir="ltr">' . esc(to_quantity_decimals($item['in_stock'])) . '</bdi>', esc($item['stock_name'])]) . ']</span>';
-                                    endif; ?>
-                                    <?= $offer_line ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $config['lbp_exchange_rate'] ?? 0]) : '' ?>
+                                    <?php if (! $restaurant_till) { ?>
+                                        <small class="shop-item-number"><bdi dir="ltr"><?= esc($item['item_number']) ?></bdi> <?= $offer_line ? view('sales/offer_summary', ['item' => $item]) : '' ?></small>
+                                    <?php } ?>
                                 </td>
                             <?php } ?>
 
@@ -247,7 +256,7 @@ if ($restaurant_till) {
                                     echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['offer_price']) . '</small>';
                                 } elseif (empty($item['return_sale_id']) && $items_module_allowed && $change_price) {
-                                    echo form_input(['name' => 'price', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
+                                    echo form_input(['name' => 'price', 'class' => 'form-control input-sm', 'value' => format_lbp_input($lbp_line['price_unit_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
                                     echo '<small class="text-muted" dir="ltr">' . to_currency($item['price']) . '</small>';
                                 } else {
                                     echo '<div dir="ltr">' . esc(format_lbp($lbp_line['price_unit_lbp'])) . '</div>';
@@ -259,9 +268,15 @@ if ($restaurant_till) {
 
                             <td>
                                 <?php
-                    if ($offer_line) {
+                    if ($offer_pack_editable) {
                         $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
-                        echo '<span dir="ltr">' . esc(to_quantity_decimals($offer_count) . ' × ' . to_quantity_decimals($item['offer_quantity'])) . '</span>';
+                        echo '<div class="shop-offer-packs input-group input-group-sm" dir="ltr">';
+                        echo form_input(['name' => 'quantity', 'type' => 'number', 'min' => '1', 'step' => '1', 'inputmode' => 'numeric', 'class' => 'form-control', 'value' => (string) (int) $offer_count, 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
+                        echo '<span class="input-group-addon">× ' . esc(to_quantity_decimals((string) $item['offer_quantity'])) . '</span></div>';
+                        echo '<small class="text-muted shop-offer-pieces" dir="auto">' . lang('Sales.quick_offer_pieces', [(int) $item['quantity']]) . '</small>';
+                    } elseif ($offer_line) {
+                        $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
+                        echo '<span dir="ltr">' . esc(to_quantity_decimals((string) $offer_count) . ' × ' . to_quantity_decimals((string) $item['offer_quantity'])) . '</span>';
                     } elseif ($restaurant_till && ! $item['is_serialized']) {
                         echo view('sales/restaurant_quantity_cell', ['item' => $item, 'line' => $line, 'tabindex' => ++$tabindex]);
                     } elseif ($item['is_serialized']) {
@@ -290,64 +305,38 @@ if ($restaurant_till) {
                         echo form_input(['name' => 'discounted_total', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['line_total_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
                         echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['line_total_usd']) . '</small>';
                     } else {
-                        echo '<div dir="ltr">' . esc(format_lbp($lbp_line['line_total_lbp'])) . '</div>';
+                        echo '<strong class="till-line-total" dir="ltr">' . esc(format_lbp($lbp_line['line_total_lbp'])) . '</strong>';
                         echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['line_total_usd']) . '</small>';
                     }
                     ?>
                             </td>
 
-                            <td>
-                                <a href="#" class="cart-line-refresh" data-cart-form="<?= esc("cart_{$line}", 'attr') ?>" title="<?= lang(ucfirst($controller_name) . '.update') ?>">
-                                    <span class="glyphicon glyphicon-refresh"></span>
-                                </a>
+                            <td class="cart-delete-cell">
+                                <?= anchor("{$controller_name}/deleteItem/{$line}", '<span class="glyphicon glyphicon-trash" aria-hidden="true"></span>', ['class' => 'cart-delete-button', 'title' => lang('Common.delete'), 'aria-label' => lang('Common.delete') . ': ' . $item['name']]) ?>
                             </td>
                         </tr>
                         <tr<?= (int) $item['allow_alt_description'] === 0 && (int) $item['item_type'] !== ITEM_TEMP && (string) $item['description'] === '' && ! $item['is_serialized'] ? ' class="cart-description-empty"' : '' ?>>
-                            <?php if ((int) $item['item_type'] === ITEM_TEMP) { ?>
-                                <td><?= form_input(['type' => 'hidden', 'name' => 'item_id', 'value' => $item['item_id'], 'form' => "cart_{$line}"]) ?></td>
-                                <td style="align: center;" colspan="<?= $restaurant_till ? 5 : 6 ?>">
+                            <td colspan="<?= $restaurant_till ? 7 : 6 ?>" class="cart-description-cell">
+                                <?php if ((int) $item['item_type'] === ITEM_TEMP) { ?>
                                     <?= form_input(['name' => 'item_description', 'id' => 'item_description', 'class' => 'form-control input-sm', 'value' => $item['description'], 'tabindex' => ++$tabindex, 'form' => "cart_{$line}"]) ?>
-                                </td>
-                                <td> </td>
-                            <?php } else { ?>
-                                <td>&nbsp;</td>
-                                <?php if ($item['allow_alt_description']) { ?>
-                                    <td style="color: #2F4F4F;"><?= lang(ucfirst($controller_name) . '.description_abbrv') ?></td>
+                                <?php } else { ?>
+                                    <?php if ($item['allow_alt_description']) { ?>
+                                        <span class="cart-description-label"><?= lang(ucfirst($controller_name) . '.description_abbrv') ?></span>
+                                        <?= form_input(['name' => 'description', 'class' => 'form-control input-sm', 'value' => $item['description'], 'onClick' => 'this.select();', 'form' => "cart_{$line}"]) ?>
+                                    <?php } elseif ((string) $item['description'] !== '') { ?>
+                                        <span class="cart-description-value"><?= esc($item['description']) ?></span>
+                                        <?= form_input(['type' => 'hidden', 'name' => 'description', 'value' => $item['description'], 'form' => "cart_{$line}"]) ?>
+                                    <?php } else { ?>
+                                        <?= form_input(['type' => 'hidden', 'name' => 'description', 'value' => '', 'form' => "cart_{$line}"]) ?>
+                                    <?php } ?>
+                                    <?php if ($item['is_serialized']) { ?>
+                                        <span class="cart-serial-label"><?= lang(ucfirst($controller_name) . '.serial') ?></span>
+                                        <?= form_input(['name' => 'serialnumber', 'class' => 'form-control input-sm', 'value' => $item['serialnumber'], 'onClick' => 'this.select();', 'form' => "cart_{$line}"]) ?>
+                                    <?php } else { ?>
+                                        <?= form_input(['type' => 'hidden', 'name' => 'serialnumber', 'value' => '', 'form' => "cart_{$line}"]) ?>
+                                    <?php } ?>
                                 <?php } ?>
-
-                                <td colspan="2" style="text-align: left;">
-                                    <?php
-                        if ($item['allow_alt_description']) {
-                            echo form_input(['name' => 'description', 'class' => 'form-control input-sm', 'value' => $item['description'], 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
-                        } else {
-                            if ((string) $item['description'] !== '') {
-                                echo $item['description'];
-                                echo form_input(['type' => 'hidden', 'name' => 'description', 'value' => $item['description'], 'form' => "cart_{$line}"]);
-                            } else {
-                                echo lang(ucfirst($controller_name) . '.no_description');
-                                echo form_input(['type' => 'hidden', 'name' => 'description', 'value' => '', 'form' => "cart_{$line}"]);
-                            }
-                        }
-                                ?>
-                                </td>
-                                <td>&nbsp;</td>
-                                <td style="color: #2F4F4F;">
-                                    <?php
-                                if ($item['is_serialized']) {
-                                    echo lang(ucfirst($controller_name) . '.serial');
-                                }
-                                ?>
-                                </td>
-                                <td colspan="4" style="text-align: left;">
-                                    <?php
-                                if ($item['is_serialized']) {
-                                    echo form_input(['name' => 'serialnumber', 'class' => 'form-control input-sm', 'value' => $item['serialnumber'], 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
-                                } else {
-                                    echo form_input(['type' => 'hidden', 'name' => 'serialnumber', 'value' => '', 'form' => "cart_{$line}"]);
-                                }
-                                ?>
-                                </td>
-                            <?php } ?>
+                            </td>
                         </tr>
                     <?= form_close() ?>
             <?php
@@ -355,7 +344,7 @@ if ($restaurant_till) {
             }
 ?>
         </tbody>
-    </table><?= $restaurant_till ? '</div>' : "\n" ?>
+    </table></div>
 </div>
 
 <!-- Overall Sale -->
@@ -363,6 +352,7 @@ if ($restaurant_till) {
 <div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-total="<?= esc((string) (float) $total, 'attr') ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
     <div class="panel-body">
         <?php if (! $restaurant_till) { ?>
+            <section class="shop-sale-box shop-discount-box">
             <?= view('sales/shop_sale_discount', [
                 'config'                      => $config,
                 'sale_discount_value'         => $sale_discount_value,
@@ -378,7 +368,9 @@ if ($restaurant_till) {
                 'allow_edit'                  => $mode !== 'return',
                 'controller_name'             => $controller_name,
             ]) ?>
+            </section>
         <?php } ?>
+        <section class="shop-sale-box shop-totals-box">
         <table class="sales_table_100" id="sale_totals">
             <tr>
                 <th style="width: 55%;"><?= lang(ucfirst($controller_name) . '.quantity_of_items', [$item_count]) ?></th>
@@ -403,8 +395,10 @@ if ($restaurant_till) {
                 <th style="width: 45%; text-align: right;"><span dir="ltr" id="sale_total_lbp"><?= esc(format_lbp($lbp_total)) ?></span></th>
             </tr>
         </table>
+        </section>
 
         <?php if (count($cart) > 0) { // Only show this part if there are Items already in the register?>
+            <section class="shop-sale-box shop-payment-box">
             <table class="sales_table_100" id="payment_totals">
                 <tr>
                     <th style="width: 55%;"><?= lang(ucfirst($controller_name) . '.payments_total') ?></th>
@@ -417,35 +411,6 @@ if ($restaurant_till) {
                 <tr>
                     <th style="width: 55%;"><?= lang('Sales.amount_due_lbp') ?></th>
                     <th style="width: 45%; text-align: right;"><span dir="ltr" id="sale_amount_due_lbp"><?= esc(format_lbp($lbp_amount_due)) ?></span></th>
-                </tr>
-            </table>
-
-            <table class="sales_table_100" id="change_helper"<?= $restaurant_till ? ' data-close-label="' . esc(lang('Sales.change_helper_close'), 'attr') . '"' : '' ?>>
-                <tr>
-                    <th colspan="2"><?= lang('Sales.change_helper') ?></th>
-                </tr>
-                <tr>
-                    <td><?= lang('Sales.change_helper_currency') ?></td>
-                    <td>
-                        <select id="change_helper_currency" class="form-control input-sm">
-                            <option value="usd"><?= lang('Sales.dollars') ?></option>
-                            <option value="lbp"><?= lang('Sales.pounds') ?></option>
-                        </select>
-                    </td>
-                </tr>
-                <tr>
-                    <td><?= lang('Sales.change_helper_tendered') ?></td>
-                    <td>
-                        <input type="number" id="change_helper_amount" class="form-control input-sm" min="0" step="any" inputmode="decimal" value="">
-                    </td>
-                </tr>
-                <tr>
-                    <td><?= lang('Sales.change_helper_dollars') ?></td>
-                    <td style="text-align: right;"><span dir="ltr" id="change_helper_dollars"><?= to_currency('0') ?></span></td>
-                </tr>
-                <tr>
-                    <td><?= lang('Sales.change_helper_pounds') ?></td>
-                    <td style="text-align: right;"><span dir="ltr" id="change_helper_pounds"><?= esc(format_lbp('0')) ?></span></td>
                 </tr>
             </table>
 
@@ -526,7 +491,6 @@ if ($restaurant_till) {
                     </table>
                 <?php } ?>
             </div>
-
             <?= form_open("{$controller_name}/cancel", ['id' => 'buttons_form']) ?>
             <div class="form-group" id="buttons_sale">
                 <div class="btn btn-sm btn-default pull-left" id="suspend_sale_button"><span class="glyphicon glyphicon-align-justify">&nbsp;</span><?= lang(ucfirst($controller_name) . '.suspend_sale') ?></div>
@@ -537,9 +501,25 @@ if ($restaurant_till) {
                 <div class="btn btn-sm btn-danger pull-right" id="cancel_sale_button"><span class="glyphicon glyphicon-remove">&nbsp;</span><?= lang(ucfirst($controller_name) . '.cancel_sale') ?></div>
             </div>
             <?= form_close() ?>
+            </section>
+
+            <?php if (! $restaurant_till) { ?>
+                <section class="shop-sale-box shop-change-box">
+                    <table class="sales_table_100" id="change_helper">
+                        <tr><th colspan="2"><?= lang('Sales.change_helper') ?></th></tr>
+                        <tr>
+                            <td><?= lang('Sales.change_helper_currency') ?></td>
+                            <td><select id="change_helper_currency" class="form-control input-sm"><option value="usd"><?= lang('Sales.dollars') ?></option><option value="lbp"><?= lang('Sales.pounds') ?></option></select></td>
+                        </tr>
+                        <tr><td><?= lang('Sales.change_helper_tendered') ?></td><td><input type="number" id="change_helper_amount" class="form-control input-sm" min="0" step="any" inputmode="decimal" value=""></td></tr>
+                        <tr><td><?= lang('Sales.change_helper_dollars') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_dollars"><?= to_currency('0') ?></span></td></tr>
+                        <tr><td><?= lang('Sales.change_helper_pounds') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_pounds"><?= esc(format_lbp('0')) ?></span></td></tr>
+                    </table>
+                </section>
+            <?php } ?>
 
             <?php if (count($cart) > 0) { // Show comments and print settings whenever the cart has items.?>
-                <div class="container-fluid">
+                <section class="shop-sale-box shop-extra-box container-fluid">
                     <div class="no-gutter row">
                         <div class="form-group form-group-sm">
                             <div class="col-xs-12">
@@ -577,13 +557,13 @@ if ($restaurant_till) {
                             </div>
                         </div>
                     <?php } ?>
-                </div>
+                </section>
         <?php
             }
         }
 ?>
     </div>
-</div><?= $restaurant_till ? '</div>' : "\n" ?><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'config' => $config]) ?>
+</div></div><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'cart' => $cart, 'config' => $config]) ?>
 
 <script type="text/javascript">
     $(document).ready(function() {
@@ -690,7 +670,7 @@ if ($restaurant_till) {
             const changeHelperCurrency = $('#change_helper_currency').val();
 
             $('#register_wrapper').prevAll('.alert').remove();
-            <?= $restaurant_till ? 'if ($message.length) { $("#register_wrapper").before($message.clone()); }' : 'if ($messages.length) { $("#register_wrapper").before($messages.clone()); }' ?>
+            <?= $restaurant_till ? 'if ($message.length) { $("#register_wrapper").before($message.clone()); }' : '$register.find("#till_notice").empty().append($messages.clone());' ?>
             $('#register_wrapper .selectpicker').selectpicker('destroy');
             $('#register_wrapper').replaceWith($register);
             $('#register_wrapper .selectpicker').selectpicker();
@@ -775,6 +755,16 @@ if ($restaurant_till) {
 
         const f12ShortcutEnabled = <?= $pos_mode ? 'true' : 'false' ?>;
         <?= view('sales/cart_line_save_script', ['restaurant_till' => $restaurant_till]) ?>
+
+        const updateShopNameFades = function() {
+            if (restaurantTill) {
+                return;
+            }
+
+            document.querySelectorAll('#register .shop-item-name, #register .shop-item-number').forEach(function(element) {
+                element.classList.toggle('mk-fade', element.scrollWidth > element.clientWidth);
+            });
+        };
 
         /**
          * Rebinds controls after an AJAX response replaces the register fragments.
@@ -868,7 +858,8 @@ if ($restaurant_till) {
             });
 
             $("input[name='item_description']").off('change.register').on('change.register', function() {
-                var item_id = $(this).parents('tr').find("input[name='item_id']").val();
+                // The description sits in the line's second row; its item_id is found through the line's form.
+                var item_id = $("input[name='item_id'][form='" + $(this).attr('form') + "']").val();
                 var item_description = $(this).val();
                 $.ajax({
                     url: "<?= site_url('sales/changeItemDescription') ?>",
@@ -1016,6 +1007,7 @@ if ($restaurant_till) {
                 .off('input.register change.register')
                 .on('input.register change.register', updateChangeHelper);
             updateChangeHelper();
+            updateShopNameFades();
             dialog_support.init('a.modal-dlg, button.modal-dlg');
         };
 
@@ -1039,6 +1031,7 @@ if ($restaurant_till) {
         showRecoveryNotice();
         showCartLineSuccessNotice();
         bindRegisterHandlers();
+        $(window).off('resize.registerNameFade').on('resize.registerNameFade', updateShopNameFades);
         $('#item').focus();
     });
 

@@ -21,7 +21,21 @@
         const formIsUnsaved = (form) => Array.from(form.elements).some((field) => field.type !== 'hidden'
             && cartLineFieldNames.includes(field.name) && field.value !== field.defaultValue) || discountIsUnsaved(form);
         const unsavedForm = () => cartForms().find(formIsUnsaved) || null;
-        const showTillNotice = (message, type) => { $.notify({ message }, { type }); lastFinishingNoticeAt = Date.now(); };
+        const showTillNotice = (message, type) => {
+            if (restaurantTill) {
+                $.notify({ message }, { type });
+            } else {
+                const notice = document.getElementById('till_notice');
+                if (notice) {
+                    const alert = document.createElement('div');
+                    alert.className = `alert alert-${type}`;
+                    alert.setAttribute('role', 'status');
+                    alert.textContent = message;
+                    notice.replaceChildren(alert);
+                }
+            }
+            lastFinishingNoticeAt = Date.now();
+        };
         const stopEvent = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
         const requestPendingLineSave = (form) => {
             if (form) saveLine(form, true);

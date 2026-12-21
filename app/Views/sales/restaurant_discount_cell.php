@@ -26,14 +26,18 @@ if ($discount_limit !== null && ! $discount_limit_exempt && bccomp($discount_plu
 }
 $discount_plus_disabled = bccomp($discount_raw, '100', 8) >= 0
     || ($discount_limit !== null && ! $discount_limit_exempt && bccomp($discount_raw, $discount_limit, 8) >= 0);
-$discount_value = $discount_type ? format_lbp_input($discount_lbp) : to_decimals($item['discount']);
+$discount_percent_value = to_decimals($discount_raw);
+if (str_contains($discount_percent_value, '.')) {
+    $discount_percent_value = rtrim(rtrim($discount_percent_value, '0'), '.');
+}
+$discount_value = $discount_type ? format_lbp_input($discount_lbp) : $discount_percent_value;
 ?>
 <?php if (! $give_discount || ! empty($locked)) { ?>
     <?= view('sales/discount_readonly_cell', [
         'line'           => $line,
         'discount_value' => $discount_value,
         'discount_type'  => $discount_type,
-        'discount_label' => $discount_type ? format_lbp($discount_lbp) : to_decimals($discount) . '%',
+        'discount_label' => $discount_type ? format_lbp($discount_lbp) : $discount_percent_value . '%',
     ]) ?>
     <?php return; ?>
 <?php } ?>
@@ -49,7 +53,7 @@ $discount_value = $discount_type ? format_lbp_input($discount_lbp) : to_decimals
         <?= form_input([
             'name'     => 'discount',
             'class'    => 'form-control input-sm',
-            'value'    => to_decimals($discount_raw),
+            'value'    => $discount_percent_value,
             'tabindex' => $tabindex,
             'onClick'  => 'this.select();',
             'form'     => "cart_{$line}",

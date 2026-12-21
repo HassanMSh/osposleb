@@ -110,6 +110,90 @@ final class TillEditItemTest extends CIUnitTestCase
         $this->assertSame('1.33', $saleLibrary->get_cart()[1]['price']);
     }
 
+    public function testEditingOfferPackCountSetsPieceQuantityAndRecalculatesOfferPrice(): void
+    {
+        $offer_line                                   = $this->offerCartLine();
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'quantity'      => '3',
+            'discount'      => '0',
+            'discount_type' => (string) PERCENT,
+            'description'   => '',
+            'serialnumber'  => '',
+        ], cartLineOverrides: $offer_line);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $edited = $saleLibrary->get_cart()[1];
+        $this->assertSame(30.0, (float) $edited['quantity']);
+        $this->assertSame('0.50', (string) $edited['price']);
+        $this->assertSame(0, bccomp('2.25', (string) $edited['offer_discount'], 2));
+        $this->assertSame(0, bccomp('12.75', (string) $edited['total'], 2));
+    }
+
+    public function testEditingOfferPackCountRefusesNonPositiveDecimalAndTextValuesWithoutChangingCart(): void
+    {
+        foreach (['0', '-1', '1.5', 'three'] as $pack_count) {
+            [$controller, $saleLibrary, $reloadException] = $this->makeController([
+                'quantity'      => $pack_count,
+                'discount'      => '0',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ], expectOutOfStock: false, cartLineOverrides: $this->offerCartLine());
+            $before = $saleLibrary->get_cart()[1];
+
+            $this->invokeEditItem($controller, $reloadException);
+
+            $this->assertSame($before, $saleLibrary->get_cart()[1], 'Pack count: ' . $pack_count);
+        }
+    }
+
+    public function testOfferPackEditingLeavesLinkedReturnLinesUnchanged(): void
+    {
+        session()->set('sales_mode', 'return');
+        $offer_line = array_merge($this->offerCartLine(), [
+            'quantity'              => '-20.000',
+            'return_sale_id'        => 22,
+            'return_line'           => 1,
+            'return_quantity_limit' => '20.000',
+            'offer_discount'        => '-1.50',
+            'total'                 => '-8.50',
+            'discounted_total'      => '-8.50',
+        ]);
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'quantity'      => '3',
+            'discount'      => '0',
+            'discount_type' => (string) PERCENT,
+            'description'   => '',
+            'serialnumber'  => '',
+        ], cartLineOverrides: $offer_line);
+        $before = $saleLibrary->get_cart()[1];
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $after = $saleLibrary->get_cart()[1];
+        $this->assertSame($before['quantity'], $after['quantity']);
+        $this->assertSame($before['price'], $after['price']);
+        $this->assertSame($before['offer_discount'], $after['offer_discount']);
+        $this->assertSame($before['return_sale_id'], $after['return_sale_id']);
+    }
+
+    public function testNormalQuantityIsStillTreatedAsPiecesNotOfferPacks(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '3',
+            'description'  => '',
+            'serialnumber' => '',
+        ]);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('3', $saleLibrary->get_cart()[1]['quantity']);
+    }
+
     /**
      * Keeps a stored one-dollar price when a quantity edit posts its rounded LBP display.
      */
@@ -121,7 +205,7 @@ final class TillEditItemTest extends CIUnitTestCase
 
         $expectedPriceInput = $hiddenPriceInput
             ? "'type' => 'hidden', 'name' => 'price', 'value' => format_lbp_input(\$lbp_line['price_unit_lbp'])"
-            : "'name' => 'price', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input(\$lbp_line['price_unit_lbp'])";
+            : "'name' => 'price', 'class' => 'form-control input-sm', 'value' => format_lbp_input(\$lbp_line['price_unit_lbp'])";
         $this->assertStringContainsString($expectedPriceInput, $source);
 
         [$controller, $saleLibrary, $reloadException] = $this->makeController([
@@ -170,17 +254,72 @@ final class TillEditItemTest extends CIUnitTestCase
         }
     }
 
+    public function testShopAndRestaurantCartMarkupKeepTheirApprovedColumns(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $shop_html = $this->renderRegisterWithPriceLine(false, true);
+            $this->assertStringContainsString('class="shop-till-layout"', $shop_html);
+            $shop_head = substr($shop_html, strpos($shop_html, '<thead>'), strpos($shop_html, '</thead>') - strpos($shop_html, '<thead>'));
+            $this->assertStringNotContainsString(lang('Sales.item_number'), $shop_head);
+            $this->assertStringNotContainsString(lang('Sales.update'), $shop_head);
+            $this->assertMatchesRegularExpression('/<th>.*?' . preg_quote(lang('Sales.total'), '/') . '<\/th>\s*<th>' . preg_quote(lang('Common.delete'), '/') . '<\/th>/s', $shop_head);
+            $this->assertStringNotContainsString('cart-stock-hint', $shop_html);
+            $this->assertStringContainsString('id="till_notice"', $shop_html);
+
+            $offer_html = $this->renderRegisterWithPriceLine(false, true, layout: 'shop', lineOverrides: [
+                'offer_id'       => 5,
+                'offer_quantity' => '10.000',
+                'offer_price'    => '4.00',
+                'offer_discount' => '1.00',
+                'quantity'       => '20.000',
+            ]);
+            $this->assertStringContainsString('class="shop-offer-packs input-group input-group-sm"', $offer_html);
+            $this->assertMatchesRegularExpression('/<input(?=[^>]*name="quantity")(?=[^>]*type="number")[^>]*>/', $offer_html);
+
+            $restaurant_html = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant');
+            $this->assertStringContainsString('class="restaurant-till-layout', $restaurant_html);
+            $this->assertStringNotContainsString('class="shop-offer-packs', $restaurant_html);
+            $restaurant_head = substr($restaurant_html, strpos($restaurant_html, '<thead>'), strpos($restaurant_html, '</thead>') - strpos($restaurant_html, '<thead>'));
+            $this->assertStringNotContainsString(lang('Sales.update'), $restaurant_head);
+            $this->assertStringContainsString('restaurant-line-stepper', $restaurant_html);
+            $this->assertStringContainsString('restaurant-target-button', $restaurant_html);
+            $this->assertMatchesRegularExpression('/<th>.*?' . preg_quote(lang('Sales.total'), '/') . '<\/th>\s*<th>' . preg_quote(lang('Common.delete'), '/') . '<\/th>/s', $restaurant_head);
+            $this->assertMatchesRegularExpression('/<input(?=[^>]*name="discount")(?=[^>]*value="0")[^>]*>/', $restaurant_html);
+
+            $restaurant_discount_html = $this->renderRegisterWithPriceLine(false, true, true, layout: 'restaurant', lineOverrides: ['discount' => '10.00']);
+            $this->assertMatchesRegularExpression('/<input(?=[^>]*name="discount")(?=[^>]*value="10")[^>]*>/', $restaurant_discount_html);
+
+            $restaurant_offer_html = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant', lineOverrides: [
+                'offer_id'       => 5,
+                'offer_quantity' => '10.000',
+                'offer_price'    => '4.00',
+                'offer_discount' => '1.00',
+                'quantity'       => '20.000',
+            ]);
+            $this->assertStringNotContainsString('class="shop-offer-packs', $restaurant_offer_html);
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
     public function testMaximumDiscountNoteShowsForNonExemptCashiersOnly(): void
     {
         $note         = lang('Sales.max_discount_short', ['10']);
         $limited_html = $this->renderRegisterWithPriceLine(false, true, true, '10.00');
-        $this->assertGreaterThanOrEqual(2, substr_count($limited_html, $note));
+        $this->assertSame(1, substr_count($limited_html, $note));
 
         $exempt_html = $this->renderRegisterWithPriceLine(false, true, true, '10.00', true);
         $this->assertStringNotContainsString($note, $exempt_html);
 
         $read_only_html = $this->renderRegisterWithPriceLine(false, true, false, '10.00');
         $this->assertStringNotContainsString($note, $read_only_html);
+
+        $restaurant_html = $this->renderRegisterWithPriceLine(false, true, true, '10.00', false, 'restaurant');
+        $this->assertSame(1, substr_count($restaurant_html, $note));
     }
 
     /**
@@ -203,8 +342,10 @@ final class TillEditItemTest extends CIUnitTestCase
         bool $giveDiscount = false,
         ?string $discountLimit = null,
         bool $discountLimitExempt = false,
+        string $layout = 'shop',
+        array $lineOverrides = [],
     ): string {
-        $cart = [1 => [
+        $cart = [1 => array_merge([
             'line'                  => 1,
             'item_id'               => 7,
             'item_number'           => '111',
@@ -231,7 +372,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'offer_price'           => null,
             'offer_quantity'        => null,
             'return_sale_id'        => $linkedReturn ? 12 : null,
-        ]];
+        ], $lineOverrides)];
         $lbpTotals = get_lbp_cart_totals($cart, [], '90000');
         $settings  = [
             'company'                    => 'Test Shop',
@@ -248,7 +389,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'thousands_separator'        => '1',
             'theme'                      => 'flatly',
             'timeformat'                 => 'H:i:s',
-            'till_layout'                => 'shop',
+            'till_layout'                => $layout,
         ];
 
         return view('sales/register', [
@@ -296,9 +437,29 @@ final class TillEditItemTest extends CIUnitTestCase
             'non_cash_total'                 => 0,
             'cash_amount_due'                => $linkedReturn ? -2.46 : 2.46,
             'quick_category_items'           => [],
-            'restaurant_target_line'         => null,
+            'restaurant_target_line'         => $layout === 'restaurant' ? 1 : null,
             'config'                         => $settings,
         ]);
+    }
+
+    /**
+     * Builds a two-pack offer line so the edit tests can check pack conversion independently of database fixtures.
+     */
+    private function offerCartLine(): array
+    {
+        return [
+            'offer_id'         => 5,
+            'offer_quantity'   => '10.000',
+            'offer_price'      => '4.25',
+            'offer_discount'   => '1.50',
+            'quantity'         => '20.000',
+            'price'            => '0.50',
+            'discount'         => '0',
+            'discount_type'    => PERCENT,
+            'total'            => '8.50',
+            'discounted_total' => '8.50',
+            'serialnumber'     => '',
+        ];
     }
 
     /**
@@ -776,7 +937,7 @@ final class TillEditItemTest extends CIUnitTestCase
         $this->invokeEditItem($controller, $reloadException);
 
         $this->assertSame('0', $saleLibrary->get_cart()[1]['discount']);
-        $this->assertSame('1', $saleLibrary->get_cart()[1]['quantity']);
+        $this->assertSame('2', $saleLibrary->get_cart()[1]['quantity']);
     }
 
     /**

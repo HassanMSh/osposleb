@@ -19,15 +19,15 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
         . '</div>'
         . '<label for="offer_barcode_' . $index . '">' . esc(lang('Items.offer_barcode')) . '</label>'
         . '<input class="form-control input-sm" type="text" dir="ltr" id="offer_barcode_' . $index . '" name="' . $name . '[offer_number]" value="' . esc($barcode) . '" placeholder="' . esc(lang('Items.offer_barcode_blank')) . '" data-offer-barcode>'
-        . '<div style="margin: 8px 0;">'
+        . '<div class="item-offer-actions">'
         . '<label class="checkbox-inline"><input type="checkbox" name="' . $name . '[show_in_quick]" value="1"' . (! empty($offer['show_in_quick']) ? ' checked' : '') . '> ' . esc(lang('Items.show_in_quick_window')) . '</label>'
-        . '</div><div class="btn-toolbar">';
+        . '<div class="btn-toolbar">';
 
     if ($saved && $offer_id > 0) {
         $fields .= '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printOfferLabel/' . $offer_id)) . '">' . esc(lang('Items.offer_label')) . '</a>';
     }
 
-    return $fields . '<button type="button" class="btn btn-default btn-sm" data-remove-offer>' . esc(lang('Items.offer_remove')) . '</button></div></div>';
+    return $fields . '<button type="button" class="btn btn-default btn-sm" data-remove-offer>' . esc(lang('Items.offer_remove')) . '</button></div></div></div>';
 };
 ?>
 

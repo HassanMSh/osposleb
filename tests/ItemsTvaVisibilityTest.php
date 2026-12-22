@@ -142,12 +142,17 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'Items.form_item_type_kit',
             'Items.form_item_type_temp',
             'Items.form_item_type_help',
+            'Items.form_reorder_level',
+            'Items.form_reorder_level_help',
         ] as $key) {
             $this->assertStringContainsString("lang('{$key}')", $view);
         }
 
         $this->assertStringContainsString(esc(lang('Items.form_stock_type')), $item_form);
         $this->assertStringContainsString(esc(lang('Items.form_stock_help')), $item_form);
+        $this->assertStringContainsString(esc(lang('Items.form_reorder_level')), $item_form);
+        $this->assertStringContainsString(esc(lang('Items.form_reorder_level_help')), $item_form);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*id="reorder_level")(?=[^>]*aria-describedby="form_reorder_level_help")[^>]*>/', $item_form);
         $this->assertStringContainsString(esc(lang('Items.form_item_type_help')), $item_form);
         $this->assertStringContainsString(esc(lang('Items.tax_own_rate')), $item_form);
         $this->assertMatchesRegularExpression('/<input(?=[^>]*name="item_type")(?=[^>]*value="1")[^>]*>/', $item_form);
@@ -165,6 +170,50 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $this->assertStringContainsString("'Items.tax_own_rate'", $view);
         $this->assertMatchesRegularExpression('/\$has_second_tax\s+= isset\(\$item_tax_info\[1\]\);/', $view);
         $this->assertStringContainsString('if ($has_second_tax) {', $view);
+    }
+
+    /**
+     * Keeps the item fields in the requested order and hides shop-only fields and offers in the restaurant layout.
+     */
+    public function testItemFormFieldOrderAndRestaurantVisibility(): void
+    {
+        $this->injectSettings('shop');
+        $shop_form = $this->renderNewItemForm($this->makeItemsController(layout: 'shop'));
+
+        $markers = [
+            'id="cost_price"',
+            'id="unit_price"',
+            'id="tax_mode"',
+            'id="add_offer_row"',
+            'id="stock_type"',
+            'id="quantity_1"',
+            'id="reorder_level"',
+            'id="receiving_quantity"',
+            'name="supplier_id"',
+            'id="creation_date"',
+            'name="item_type"',
+            'id="description"',
+            'id="attributes"',
+            'name="items_image"',
+            'id="allow_alt_description"',
+            'id="is_serialized"',
+            'id="is_deleted"',
+        ];
+        $positions = array_map(static fn (string $marker): false|int => strpos($shop_form, $marker), $markers);
+
+        foreach ($positions as $index => $position) {
+            $this->assertNotFalse($position, 'Missing item form marker: ' . $markers[$index]);
+            if ($index > 0) {
+                $this->assertLessThan($position, $positions[$index - 1], $markers[$index - 1] . ' must appear before ' . $markers[$index]);
+            }
+        }
+
+        $this->injectSettings('restaurant');
+        $restaurant_form = $this->renderNewItemForm($this->makeItemsController(layout: 'restaurant'));
+
+        $this->assertStringNotContainsString('id="creation_date"', $restaurant_form);
+        $this->assertStringNotContainsString('name="show_in_quick_categories"', $restaurant_form);
+        $this->assertStringNotContainsString('id="add_offer_row"', $restaurant_form);
     }
 
     /**
@@ -253,6 +302,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         ?int $supplierInfoId = null,
         bool $supplierDeleted = false,
         array $itemTaxes = [],
+        string $layout = 'shop',
     ): Items {
         $stock_result = $this->createMock(ResultInterface::class);
         $stock_result->method('getResultArray')->willReturn([
@@ -334,6 +384,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'derive_sale_quantity'      => '0',
             'include_hsn'               => '0',
             'multi_pack_enabled'        => '0',
+            'till_layout'               => $layout,
             'timeformat'                => 'H:i:s',
             'use_destination_based_tax' => '0',
         ]);
@@ -376,7 +427,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     /**
      * Injects the application settings used by the item form helpers.
      */
-    private function injectSettings(): void
+    private function injectSettings(string $layout = 'shop'): void
     {
         $ospos    = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $settings = [
@@ -393,6 +444,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'quantity_decimals'    => '0',
             'tax_decimals'         => '2',
             'tax_included'         => '1',
+            'till_layout'          => $layout,
             'timeformat'           => 'H:i:s',
             'thousands_separator'  => '1',
         ];

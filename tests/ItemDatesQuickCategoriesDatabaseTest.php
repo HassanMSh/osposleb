@@ -154,6 +154,9 @@ final class ItemDatesQuickCategoriesDatabaseTest extends CIUnitTestCase
         ]);
         $this->assertMatchesRegularExpression('/value="09\/12\/2026"[^>]*id="creation_date"/', $form_html);
         $this->assertMatchesRegularExpression('/value="31\/12\/2026"[^>]*id="expiry_date"/', $form_html);
+        $this->assertMatchesRegularExpression('/<label(?=[^>]*for="show_in_quick_categories")(?=[^>]*class="control-label col-xs-3")[^>]*>/', $form_html);
+        $this->assertStringContainsString('<div class="col-xs-1">', $form_html);
+        $this->assertMatchesRegularExpression('/<input(?=[^>]*name="show_in_quick_categories")(?=[^>]*id="show_in_quick_categories")(?=[^>]*value="1")(?=[^>]*checked="checked")[^>]*>/', $form_html);
 
         $cleared = $this->saveItem($item_id, [
             'name'          => 'Saved date fixture',

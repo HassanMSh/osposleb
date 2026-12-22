@@ -228,6 +228,15 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     margin-inline-start: 8px;
 }
 
+.item-offer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0;
+}
+
 /*
  * Item form (#367): fields the shops do not use are hidden. They stay in the form, so a saved
  * image, serial flag, alternate-description flag or attribute value is posted back unchanged.

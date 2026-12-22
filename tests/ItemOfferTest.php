@@ -923,6 +923,10 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString('name="offers[0][quantity]" value="3"', $html);
         $this->assertStringContainsString('name="offers[0][show_in_quick]" value="1" checked', $html);
         $this->assertStringContainsString(lang('Items.show_in_quick_window'), $html);
+        $this->assertStringContainsString('<div class="item-offer-actions"><label class="checkbox-inline">', $html);
+        $this->assertStringContainsString('<div class="btn-toolbar">', $html);
+        $this->assertStringContainsString('data-remove-offer', $html);
+        $this->assertMatchesRegularExpression('/data-remove-offer[^>]*>.*?<\/button><\/div><\/div><\/div>/s', $html);
         $this->assertStringContainsString('items/printOfferLabel/5', $html);
     }
 

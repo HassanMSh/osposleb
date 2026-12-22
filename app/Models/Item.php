@@ -88,7 +88,7 @@ class Item extends Model
     public function get_item_number_owner(string $item_number, string $item_id = ''): ?object
     {
         $builder = $this->db->table('items');
-        $builder->select('item_id, name');
+        $builder->select('item_id, name, deleted');
         $builder->where('item_number', $item_number);
 
         if ($item_id !== '') {
@@ -114,6 +114,14 @@ class Item extends Model
         $check_digit = (10 - ($sum % 10)) % 10;
 
         return $item_number . $check_digit;
+    }
+
+    /**
+     * Generates a random, free EAN-13 barcode for an item.
+     */
+    public function generate_free_item_number(): ?string
+    {
+        return model(Item_offer::class)->generate_free_barcode('20');
     }
 
     /**
@@ -567,9 +575,11 @@ class Item extends Model
                     && (! array_key_exists('item_number', $item_data)
                         || $item_data['item_number'] === null
                         || $item_data['item_number'] === '')) {
-                    $item_number = $this->generate_item_number($item_data['item_id']);
+                    $item_number = $this->generate_free_item_number();
 
-                    if ($this->item_number_exists($item_number, (string) $item_data['item_id']) || $offer_model->get_live_offer($item_number) !== null) {
+                    if ($item_number === null
+                        || $this->item_number_exists($item_number, (string) $item_data['item_id'])
+                        || $offer_model->get_live_offer($item_number) !== null) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
@@ -623,9 +633,11 @@ class Item extends Model
             }
 
             if ($generate_if_empty && ($item_data['item_number'] === null || $item_data['item_number'] === '')) {
-                $item_number = $this->generate_item_number($item_id);
+                $item_number = $this->generate_free_item_number();
 
-                if ($this->item_number_exists($item_number, (string) $item_id) || $offer_model->get_live_offer($item_number) !== null) {
+                if ($item_number === null
+                    || $this->item_number_exists($item_number, (string) $item_id)
+                    || $offer_model->get_live_offer($item_number) !== null) {
                     return false;
                 }
 

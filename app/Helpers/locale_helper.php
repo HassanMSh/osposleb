@@ -4,6 +4,26 @@ use App\Models\Employee;
 use Config\App;
 use Config\OSPOS;
 
+const FIXED_SALE_PAYMENT_TYPES = [
+    'Sales.cash'            => 'Cash',
+    'Sales.cash_adjustment' => 'Cash Adjustment',
+    'Sales.cash_deposit'    => 'Cash Deposit',
+    'Sales.credit_deposit'  => 'Credit Deposit',
+    'Sales.due'             => 'Due',
+    'Sales.debit'           => 'Debit Card',
+    'Sales.credit'          => 'Credit Card',
+    'Sales.check'           => 'Check',
+    'Sales.rewards'         => 'Reward Points',
+];
+
+const FIXED_EXPENSE_PAYMENT_TYPES = [
+    'Expenses.cash'   => 'Cash',
+    'Expenses.due'    => 'Due',
+    'Expenses.check'  => 'Check',
+    'Expenses.credit' => 'Credit Card',
+    'Expenses.debit'  => 'Debit Card',
+];
+
 /**
  * Returns the currently configured language code.
  *
@@ -55,6 +75,18 @@ function text_direction(?string $language_code = null): string
 function is_right_to_left(?string $language_code = null): bool
 {
     return text_direction($language_code) === 'rtl';
+}
+
+/**
+ * Isolates a value, such as an item name, from the direction of the sentence around it.
+ *
+ * Wraps it in the Unicode first-strong isolate marks (U+2068 ... U+2069), the plain-text
+ * form of <bdi>, so a name that mixes Arabic and Latin keeps its order inside an English
+ * or Arabic notice. The marks are invisible and survive esc().
+ */
+function isolate_direction(string $text): string
+{
+    return $text === '' ? '' : "\u{2068}{$text}\u{2069}";
 }
 
 function current_language(bool $load_system_language = false): string
@@ -270,37 +302,179 @@ function get_payment_options(): array
 }
 
 /**
+ * Builds payment options whose submitted value is fixed while the displayed label follows the current language.
+ *
+ * @param array<string, string> $line_to_value Language line to fixed English value.
+ *
+ * @return array<string, string> Fixed values to translated labels.
+ */
+function get_fixed_payment_options(array $line_to_value): array
+{
+    $options = [];
+
+    foreach ($line_to_value as $line => $value) {
+        $options[$value] = lang($line);
+    }
+
+    return $options;
+}
+
+/**
  * Returns every stored label that means cash, in all installed languages.
  *
- * Payment types are stored as translated labels, so a sale taken by an Arabic
- * cashier is stored as the Arabic word. An English-speaking owner editing that
- * sale posts the stored label back, which would not match the current locale.
+ * Legacy payment types were stored as translated labels, so an Arabic sale may
+ * still contain its Arabic word. New rows use the fixed English value, and all
+ * those values are also included in the cross-language label list.
  *
  * @param string $line Language line to resolve, 'Sales.cash' or 'Sales.cash_adjustment'.
  *
  * @return list<string> The distinct labels for that line across installed languages.
  */
-function get_translated_payment_labels(string $line): array
+function get_translated_payment_labels(string $line, array $additional_lines = []): array
 {
     static $cache = [];
 
-    if (isset($cache[$line])) {
-        return $cache[$line];
+    $lines = array_values(array_unique(array_merge([$line], $additional_lines)));
+    $key   = implode('|', $lines);
+
+    if (isset($cache[$key])) {
+        return $cache[$key];
     }
 
-    $labels = [lang($line)];
+    $labels = [];
 
-    foreach (config(App::class)->supportedLocales as $locale) {
-        $translated = lang($line, [], $locale);
+    foreach ($lines as $payment_line) {
+        $labels[] = lang($payment_line);
 
-        if (is_string($translated) && $translated !== '' && $translated !== $line) {
-            $labels[] = $translated;
+        foreach (config(App::class)->supportedLocales as $locale) {
+            $translated = lang($payment_line, [], $locale);
+
+            if (is_string($translated) && $translated !== '' && $translated !== $payment_line) {
+                $labels[] = $translated;
+            }
         }
     }
 
-    $cache[$line] = array_values(array_unique($labels));
+    $cache[$key] = array_values(array_unique(array_filter($labels, static fn (string $label): bool => $label !== '')));
 
-    return $cache[$line];
+    return $cache[$key];
+}
+
+/**
+ * Returns the language lines of the fixed payment types that a sale can save.
+ *
+ * Gift card payments are not listed because they are saved with the card number after the label.
+ *
+ * @return list<string>
+ */
+function get_payment_type_lines(): array
+{
+    return [
+        'Sales.cash',
+        'Sales.cash_adjustment',
+        'Sales.cash_deposit',
+        'Sales.credit_deposit',
+        'Sales.due',
+        'Sales.debit',
+        'Sales.credit',
+        'Sales.check',
+        'Sales.rewards',
+    ];
+}
+
+/**
+ * Returns a fixed English storage value for every standard sale payment type.
+ *
+ * Gift card payments include a card number and remain unchanged; the gift card module is disabled in the shop.
+ */
+function stored_payment_type(string $payment_type, array $additional_payment_types = []): string
+{
+    $trimmed = trim($payment_type);
+
+    foreach ($additional_payment_types as $line => $fixed_value) {
+        $sale_line = array_search($fixed_value, FIXED_SALE_PAYMENT_TYPES, true);
+        $lines     = $sale_line === false ? [$line] : [$line, $sale_line];
+
+        if (in_array($trimmed, get_translated_payment_labels($line, array_slice($lines, 1)), true)) {
+            return $fixed_value;
+        }
+    }
+
+    foreach (FIXED_SALE_PAYMENT_TYPES as $line => $fixed_value) {
+        if (in_array($trimmed, get_translated_payment_labels($line), true)) {
+            return $fixed_value;
+        }
+    }
+
+    return $payment_type;
+}
+
+/**
+ * Returns a legacy or fixed payment type in the current language.
+ *
+ * Existing rows may use any installed language's label; new rows use fixed English values. Any
+ * matching label becomes the current language's word, while other values such as gift cards stay as-is.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ */
+function localize_payment_type(string $payment_type, array $additional_payment_types = []): string
+{
+    $trimmed = trim($payment_type);
+
+    foreach ($additional_payment_types as $line => $fixed_value) {
+        $sale_line = array_search($fixed_value, FIXED_SALE_PAYMENT_TYPES, true);
+        $lines     = $sale_line === false ? [$line] : [$line, $sale_line];
+
+        if (in_array($trimmed, get_translated_payment_labels($line, array_slice($lines, 1)), true)) {
+            return lang($sale_line === false ? $line : $sale_line);
+        }
+    }
+
+    foreach (get_payment_type_lines() as $line) {
+        if (in_array($trimmed, get_translated_payment_labels($line), true)) {
+            return lang($line);
+        }
+    }
+
+    return $payment_type;
+}
+
+/**
+ * Localizes the known payment labels inside a report string such as "Cash 10.00, Due 2.00".
+ */
+function localize_payment_type_summary(string $payment_summary): string
+{
+    $parts = explode(', ', $payment_summary);
+
+    foreach ($parts as &$part) {
+        if (preg_match('/^(.*)\s+(-?\d+(?:\.\d+)?)$/u', $part, $matches) === 1) {
+            $part = localize_payment_type($matches[1]) . ' ' . $matches[2];
+        } else {
+            $part = localize_payment_type($part);
+        }
+    }
+    unset($part);
+
+    return implode(', ', $parts);
+}
+
+/**
+ * Checks whether a saved payment type contains the label of a payment type in any installed language.
+ *
+ * This keeps the upstream "contains" match of the payment filters, which compared only the viewer's label.
+ *
+ * @param string $payment_type The payment type saved with the sale.
+ * @param string $line         Language line of the payment type, such as 'Sales.cash'.
+ */
+function payment_type_contains(string $payment_type, string $line): bool
+{
+    foreach (get_translated_payment_labels($line) as $label) {
+        if ($label !== '' && mb_stripos($payment_type, $label) !== false) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**

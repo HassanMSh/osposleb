@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - develop
+      - mislmani
       - master
   # No branch filter: a phase branch is often stacked on the previous phase
   # rather than on develop, and those pull requests still need checking.
@@ -364,6 +365,77 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/repo:ro -w /repo rhysd/actionlint:1.7.7 -color -ignore 'unexpected key "queue" for "concurrency" section'
           echo "actionlint found no problems."
 
+  # icacls exists only on Windows, so the Linux shop command tests cannot cover
+  # who may open the HTTPS files, the client folder and the secrets. Uses a
+  # throwaway folder and throwaway keys.
+  windows-certificate:
+    name: Windows certificate
+    if: >-
+      !startsWith(github.head_ref, 'docs/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)))
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Windows PowerShell 5.1, the version the shop computer uses.
+      - name: Test access to the HTTPS files
+        shell: powershell
+        run: ./tests/windows-certificate-test.ps1
+
+      - name: Test access to the client folder and the secrets
+        shell: powershell
+        run: ./tests/windows-client-folder-test.ps1
+
+      - name: Test hourly backup scheduling and skips
+        shell: powershell
+        run: ./tests/windows-backup-schedule-test.ps1
+
+  # The desktop app needs a Windows runner, so look for desktop changes on Linux
+  # first and start it only when they exist.
+  desktop-changes:
+    name: Desktop app changes
+    if: >-
+      !startsWith(github.head_ref, 'docs/') &&
+      !(github.event_name == 'push' && contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)))
+    runs-on: ubuntu-22.04
+    outputs:
+      desktop: ${{ steps.changes.outputs.desktop }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for desktop app changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # When the base cannot be compared (a new branch), test the app anyway.
+          if ! changed_files="$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- desktop/ .github/workflows/desktop-app.yml 2>/dev/null)"; then
+            echo "Could not compare with $BASE_SHA; testing the desktop app."
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$changed_files" ]; then
+            echo "Desktop app files changed:"
+            echo "$changed_files"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No desktop app files changed."
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # npm test and the installer build from desktop-app.yml (#343).
+  desktop-app:
+    name: Desktop app
+    needs: desktop-changes
+    if: needs.desktop-changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-app.yml
+
   # The one check the develop ruleset requires before a pull request can merge.
   # It always runs and passes when every needed job passed or was skipped
   # (docs/ branches), so skipped checks never block a merge. Requiring the
@@ -373,7 +445,7 @@ jobs:
   checks-passed:
     name: Checks passed
     if: always()
-    needs: [syntax, coding-standards, tests, image, workflow-lint]
+    needs: [syntax, coding-standards, tests, image, workflow-lint, windows-certificate, desktop-changes, desktop-app]
     runs-on: ubuntu-22.04
 
     steps:
@@ -383,19 +455,30 @@ jobs:
           echo "Results: ${{ join(needs.*.result, ', ') }}"
           exit 1
 
-  # Only publish on pushes to develop after every check has passed.
+  # Publish on pushes to develop or mislmani after every check has passed:
+  # Checks passed covers every check job (#344), and syntax, coding standards
+  # and tests must also have run, not been skipped.
   # Merges of docs/ and chore/ branches are skipped: they do not change the shop.
   # The merge commit subject names the branch, e.g.
   # "Merge pull request #99 from HassanMSh/docs/agents-phase4-status".
   # Publishes run one at a time.
-  # Only the newest published develop commit moves the develop tag.
+  # The pushed branch supplies both image tags; its newest published commit moves its branch tag.
+  # The status is tested by hand: the default success() would also see the
+  # image job, which never runs on a push, as skipped behind Checks passed
+  # and skip publishing every time (actions/runner#491).
   publish:
     name: Publish shop image
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      !cancelled() &&
+      needs.checks-passed.result == 'success' &&
+      needs.syntax.result == 'success' &&
+      needs.coding-standards.result == 'success' &&
+      needs.tests.result == 'success' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/mislmani') &&
       !contains(github.event.head_commit.message, format('from {0}/docs/', github.repository_owner)) &&
       !contains(github.event.head_commit.message, format('from {0}/chore/', github.repository_owner))
-    needs: [syntax, coding-standards, tests]
+    needs: [checks-passed, syntax, coding-standards, tests]
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -408,27 +491,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check whether this commit is the tip of develop
+      - name: Check whether this commit is the tip of its branch
         id: tip
         shell: bash
         env:
           COMMIT_SHA: ${{ github.sha }}
           OWNER: ${{ github.repository_owner }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          git fetch --quiet --no-tags --depth=50 origin develop || {
-            echo "::error::Could not fetch the tip of develop from origin."
+          git fetch --quiet --no-tags --depth=50 origin "$REF_NAME" || {
+            echo "::error::Could not fetch the tip of $REF_NAME from origin."
             exit 1
           }
-          develop_sha="$(git rev-parse FETCH_HEAD)"
+          branch_sha="$(git rev-parse FETCH_HEAD)"
           # Docs and chore merges never publish, so this commit still counts as
-          # the tip when only such merges landed on develop after it.
-          newer_subjects="$(git log --first-parent --format=%s "$COMMIT_SHA..$develop_sha")"
+          # the tip when only such merges landed on this branch after it.
+          newer_subjects="$(git log --first-parent --format=%s "$COMMIT_SHA..$branch_sha")"
           skipped_merge="^Merge pull request #[0-9]+ from ${OWNER}/(docs|chore)/"
           if [ -z "$newer_subjects" ] || ! grep -Evq "$skipped_merge" <<< "$newer_subjects"; then
             echo "is_tip=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_tip=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Commit $COMMIT_SHA is no longer the tip of develop; left the moving develop tag alone."
+            echo "::notice::Commit $COMMIT_SHA is no longer the tip of $REF_NAME; left its moving tag alone."
           fi
 
       - name: Set short SHA
@@ -440,14 +524,15 @@ jobs:
       - name: Set image tags
         id: tags
         env:
+          REF_NAME: ${{ github.ref_name }}
           SHORT_SHA: ${{ steps.sha.outputs.short_sha }}
-          IS_DEVELOP_TIP: ${{ steps.tip.outputs.is_tip }}
+          IS_BRANCH_TIP: ${{ steps.tip.outputs.is_tip }}
         run: |
           {
             echo "tags<<EOF"
-            echo "hassanshamseddine/osposlb:develop-${SHORT_SHA}"
-            if [ "$IS_DEVELOP_TIP" = "true" ]; then
-              echo "hassanshamseddine/osposlb:develop"
+            echo "hassanshamseddine/osposlb:${REF_NAME}-${SHORT_SHA}"
+            if [ "$IS_BRANCH_TIP" = "true" ]; then
+              echo "hassanshamseddine/osposlb:${REF_NAME}"
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -468,6 +553,14 @@ jobs:
           target: ospos
           platforms: linux/amd64
           push: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The GitHub cache keeps the system-package and PHP extension layers between builds.
+          # It drops entries unused for 7 days, so the branch's last published image also
+          # carries its build cache (inline): a rebuild then reuses the same layers, and a
+          # shop update still downloads only the app layers (issue #439).
+          cache-from: |
+            type=gha
+            type=registry,ref=hassanshamseddine/osposlb:${{ github.ref_name }}
+          cache-to: |
+            type=gha,mode=max
+            type=inline
           tags: ${{ steps.tags.outputs.tags }}

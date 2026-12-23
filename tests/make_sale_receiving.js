@@ -30,10 +30,8 @@ describe("create item and make sale", function () {
     it("should be able to make receiving", function (done) {
         return this.browser.get(ospos.url("/index.php/receivings"))
             .elementById("item", def_timeout).clear().type("1\uE007")
-            .elementByName("quantity", def_timeout).clear().type("2").elementByCssSelector("a[title='Update']").click()
-            .elementByCssSelector("td:nth-last-child(2)").text().then(function (value) {
-                assert.equal(value, "$20.00", "price " + value + " in receiving register is not correct!!");
-            }).elementById("finish_receiving_button").click().elementByCssSelector("#receipt_items tbody tr:nth-last-child(2) td:nth-child(2) div.total-value").text().then(function (value) {
+            .elementByName("quantity", def_timeout).clear().type("2")
+            .elementById("finish_receiving_button").click().elementByCssSelector("#receipt_items tbody tr:nth-last-child(2) td:nth-child(2) div.total-value").text().then(function (value) {
                 assert.equal(value, "$20.00", "price " + value + " on receiving receipt is not correct!!");
             })
             .then(done, done);

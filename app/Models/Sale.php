@@ -3,22 +3,29 @@
 namespace App\Models;
 
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
 use ReflectionException;
+use Throwable;
 
 /**
  * Sale class
  */
 class Sale extends Model
 {
-    protected $table            = 'sales';
-    protected $primaryKey       = 'sale_id';
-    protected $useAutoIncrement = true;
-    protected $useSoftDeletes   = false;
-    protected $allowedFields    = [
+    public const HELD_SALE_ENDED     = -2;
+    public const HELD_SALE_CHANGED   = -3;
+    public const RETURN_LINK_INVALID = -4;
+
+    private ?int $delete_blocked_sale_id = null;
+    protected $table                     = 'sales';
+    protected $primaryKey                = 'sale_id';
+    protected $useAutoIncrement          = true;
+    protected $useSoftDeletes            = false;
+    protected $allowedFields             = [
         'sale_time',
         'customer_id',
         'employee_id',
@@ -44,19 +51,14 @@ class Sale extends Model
      */
     public function get_info(int $sale_id): ResultInterface
     {
-        $config = config(OSPOS::class)->settings;
         $this->create_temp_table(['sale_id' => $sale_id]);
 
         $decimals        = totals_decimals();
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
-        $sale_price      = 'CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END';
+        $cash_adjustment = 'IFNULL(MAX(payments.sale_cash_adjustment), 0)';
+        $sale_price      = Sale_line::sql_total_expression('sales_items', $decimals);
 
-        $sale_total = $config['tax_included']
-            ? "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}"
-            : "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_total = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $sql = 'sales.sale_id AS sale_id,
                 MAX(DATE(sales.sale_time)) AS sale_date,
@@ -147,16 +149,14 @@ class Sale extends Model
 
         $this->create_temp_table_sales_payments_data($where);
 
-        $sale_price = 'CASE WHEN `sales_items`.`discount_type` = ' . PERCENT
-            . " THEN `sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` - ROUND(`sales_items`.`quantity_purchased` * `sales_items`.`item_unit_price` * `sales_items`.`discount` / 100, {$decimals}) "
-            . 'ELSE `sales_items`.`quantity_purchased` * (`sales_items`.`item_unit_price` - `sales_items`.`discount`) END';
+        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(`sales_items`.`item_cost_price` * `sales_items`.`quantity_purchased`)';
 
         $tax             = 'IFNULL(SUM(`sales_items_taxes`.`tax`), 0)';
         $sales_tax       = 'IFNULL(SUM(`sales_items_taxes`.`sales_tax`), 0)';
         $internal_tax    = 'IFNULL(SUM(`sales_items_taxes`.`internal_tax`), 0)';
-        $cash_adjustment = 'IFNULL(SUM(`payments`.`sale_cash_adjustment`), 0)';
+        $cash_adjustment = 'IFNULL(MAX(`payments`.`sale_cash_adjustment`), 0)';
 
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax}";
         $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
@@ -273,24 +273,24 @@ class Sale extends Model
         }
 
         if ($filters['only_cash']) {
-            $builder->like('payment_type', lang('Sales.cash'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.cash');
         }
 
         if ($filters['only_due']) {
-            $builder->like('payment_type', lang('Sales.due'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.due');
         }
 
         if ($filters['only_check']) {
-            $builder->like('payment_type', lang('Sales.check'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.check');
         }
 
         if ($filters['only_creditcard']) {
-            $builder->like('payment_type', lang('Sales.credit'));
+            $this->likePaymentType($builder, 'payment_type', 'Sales.credit');
         }
 
         $builder->groupBy('payment_type');
 
-        $payments = $builder->get()->getResultArray();
+        $payments = $this->mergePaymentTypeLanguages($builder->get()->getResultArray());
 
         // Consider Gift Card as only one type of payment and do not show "Gift Card: 1, Gift Card: 2, etc." in the total
         $gift_card_count  = 0;
@@ -427,6 +427,194 @@ class Sale extends Model
     }
 
     /**
+     * Returns only the positive original lines and quantities that are still available for a receipt return.
+     *
+     * @return array{reason: ?string, sale: ?object, items: array<int, object>}
+     */
+    public function get_returnable_sale_data(int $sale_id): array
+    {
+        $sale = $this->db->table('sales')
+            ->select('sale_id, sale_status, sale_type, sale_time')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRow();
+
+        if ($sale === null || (int) $sale->sale_status !== COMPLETED || in_array((int) $sale->sale_type, [SALE_TYPE_RETURN, SALE_TYPE_WORK_ORDER, SALE_TYPE_QUOTE], true)) {
+            return ['reason' => 'unavailable', 'sale' => $sale, 'items' => []];
+        }
+
+        if ($this->sale_is_before_return_link_update($sale_id, (string) $sale->sale_time)) {
+            return ['reason' => 'old', 'sale' => $sale, 'items' => []];
+        }
+
+        $returned_rows = $this->db->query(
+            'SELECT `sales_items`.`return_line`, SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`
+             FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+             INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+             WHERE `sales_items`.`return_sale_id` = ? AND `sales`.`sale_status` = ? AND `sales_items`.`quantity_purchased` < 0
+             GROUP BY `sales_items`.`return_line`',
+            [$sale_id, COMPLETED],
+        )->getResultArray();
+        $returned_by_line = [];
+
+        foreach ($returned_rows as $row) {
+            $returned_by_line[(int) $row['return_line']] = (string) $row['returned_quantity'];
+        }
+
+        $items                   = [];
+        $has_offer_line          = false;
+        $has_other_positive_line = false;
+
+        foreach ($this->get_sale_items_ordered($sale_id)->getResult() as $row) {
+            if (bccomp((string) $row->quantity_purchased, '0', 8) <= 0) {
+                continue;
+            }
+
+            if (($row->offer_id ?? null) !== null) {
+                $has_offer_line = true;
+
+                continue;
+            }
+
+            $remaining = bcsub((string) $row->quantity_purchased, $returned_by_line[(int) $row->line] ?? '0', 8);
+            if (bccomp($remaining, '0', 8) <= 0) {
+                continue;
+            }
+            $has_other_positive_line = true;
+
+            $row->remaining_quantity = $remaining;
+            $items[]                 = $row;
+        }
+
+        $reason = $items !== [] ? null : ($has_offer_line && ! $has_other_positive_line ? 'offer_only' : 'empty');
+
+        return ['reason' => $reason, 'sale' => $sale, 'items' => $items, 'has_offer_line' => $has_offer_line];
+    }
+
+    /**
+     * Returns the quantity still available for one original line, excluding an optional saved return being replaced.
+     */
+    public function get_returnable_line_quantity(int $sale_id, int $line, ?int $exclude_return_sale_id = null): ?string
+    {
+        $original = $this->db->table('sales_items')
+            ->select('quantity_purchased')
+            ->where('sale_id', $sale_id)
+            ->where('line', $line)
+            ->get()
+            ->getRow();
+        if ($original === null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+            return null;
+        }
+
+        $sql = 'SELECT SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`
+            FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+            INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+            WHERE `sales_items`.`return_sale_id` = ? AND `sales_items`.`return_line` = ?
+                AND `sales`.`sale_status` = ? AND `sales_items`.`quantity_purchased` < 0';
+        $bindings = [$sale_id, $line, COMPLETED];
+        if ($exclude_return_sale_id !== null && $exclude_return_sale_id !== NEW_ENTRY) {
+            $sql .= ' AND `sales_items`.`sale_id` != ?';
+            $bindings[] = $exclude_return_sale_id;
+        }
+
+        $returned = (string) ($this->db->query($sql, $bindings)->getRow()->returned_quantity ?? '0');
+
+        return bcsub((string) $original->quantity_purchased, $returned, 8);
+    }
+
+    /**
+     * Checks linked cart lines against their original sales. The locking form is used inside save_value().
+     */
+    public function check_return_links(array $items, int $sale_id = NEW_ENTRY): bool
+    {
+        return $this->validate_return_links($items, $sale_id, false);
+    }
+
+    /**
+     * Returns whether every linked line still fits in what is left of its original line.
+     */
+    private function validate_return_links(array $items, int $sale_id, bool $lock_sales): bool
+    {
+        $linked = [];
+
+        foreach ($items as $item) {
+            $return_sale_id = $item['return_sale_id'] ?? null;
+            $return_line    = $item['return_line'] ?? null;
+            if ($return_sale_id === null && $return_line === null) {
+                continue;
+            }
+            if (! is_numeric($return_sale_id) || ! is_numeric($return_line)) {
+                return false;
+            }
+            $linked[(int) $return_sale_id][(int) $return_line][] = $item;
+        }
+
+        if ($linked === []) {
+            return true;
+        }
+
+        $sale_ids = array_keys($linked);
+        sort($sale_ids, SORT_NUMERIC);
+
+        foreach ($sale_ids as $original_sale_id) {
+            $sql           = 'SELECT `sale_id`, `sale_status`, `sale_type`, `sale_time` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ?' . ($lock_sales ? ' FOR UPDATE' : '');
+            $original_sale = $this->db->query($sql, [$original_sale_id])->getRow();
+            if ($original_sale === null || (int) $original_sale->sale_status !== COMPLETED || in_array((int) $original_sale->sale_type, [SALE_TYPE_RETURN, SALE_TYPE_WORK_ORDER, SALE_TYPE_QUOTE], true)) {
+                return false;
+            }
+            if ($this->sale_is_before_return_link_update($original_sale_id, (string) $original_sale->sale_time)) {
+                return false;
+            }
+        }
+
+        foreach ($linked as $original_sale_id => $lines) {
+            foreach ($lines as $original_line => $cart_lines) {
+                $original = $this->db->table('sales_items')
+                    ->select('item_id, quantity_purchased, offer_id')
+                    ->where('sale_id', $original_sale_id)
+                    ->where('line', $original_line)
+                    ->get()
+                    ->getRow();
+                if ($original === null || $original->offer_id !== null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+                    return false;
+                }
+
+                $proposed = '0';
+
+                foreach ($cart_lines as $cart_line) {
+                    if ((int) $cart_line['item_id'] !== (int) $original->item_id || bccomp((string) ($cart_line['quantity'] ?? '0'), '0', 8) >= 0) {
+                        return false;
+                    }
+                    $proposed = bcadd($proposed, bcsub('0', (string) $cart_line['quantity'], 8), 8);
+                }
+
+                $remaining = $this->get_returnable_line_quantity($original_sale_id, $original_line, $sale_id);
+                if ($remaining === null || bccomp($proposed, $remaining, 8) > 0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns whether a completed sale was saved before returns were linked to their sale.
+     */
+    private function sale_is_before_return_link_update(int $sale_id, string $sale_time): bool
+    {
+        $markers = $this->db->table('app_config')
+            ->whereIn('key', ['return_link_sale_id_at_update', 'return_link_sale_time_at_update'])
+            ->get()
+            ->getResultArray();
+        $values      = array_column($markers, 'value', 'key');
+        $marker_id   = (int) ($values['return_link_sale_id_at_update'] ?? 0);
+        $marker_time = (string) ($values['return_link_sale_time_at_update'] ?? '');
+
+        return $marker_id > 0 && $marker_time !== '' && $sale_id <= $marker_id && $sale_time <= $marker_time;
+    }
+
+    /**
      * Checks if sale exists
      */
     public function exists(int $sale_id): bool
@@ -470,12 +658,15 @@ class Sale extends Model
                 $cash_refund     = $payment['cash_refund'];
                 $cash_adjustment = $payment['cash_adjustment'];
                 $employee_id     = $payment['employee_id'];
+                $stored_type     = (int) $cash_adjustment === CASH_ADJUSTMENT_TRUE
+                    ? stored_payment_type(lang('Sales.cash_adjustment'))
+                    : stored_payment_type((string) $payment_type);
 
                 if ($payment_id == NEW_ENTRY && $payment_amount != 0) {
                     // Add a new payment transaction
                     $sales_payments_data = [
                         'sale_id'         => $sale_id,
-                        'payment_type'    => $payment_type,
+                        'payment_type'    => $stored_type,
                         'payment_amount'  => $payment_amount,
                         'cash_refund'     => $cash_refund,
                         'cash_adjustment' => $cash_adjustment,
@@ -484,16 +675,36 @@ class Sale extends Model
                     $success = $builder->insert($sales_payments_data);
                 } elseif ($payment_id != NEW_ENTRY) {
                     if ($payment_amount != 0) {
-                        // Update existing payment transactions (payment_type only)
-                        $sales_payments_data = [
-                            'payment_type'    => $payment_type,
-                            'payment_amount'  => $payment_amount,
-                            'cash_refund'     => $cash_refund,
-                            'cash_adjustment' => $cash_adjustment,
-                        ];
+                        $existing_payment = $this->db->table('sales_payments')
+                            ->where('payment_id', $payment_id)
+                            ->get()
+                            ->getRowArray();
+                        $existing_type = $existing_payment === null
+                            ? null
+                            : stored_payment_type((string) $existing_payment['payment_type']);
+                        // The edit form represents internal cash adjustment rows with its only allowed option, Cash.
+                        $same_type = $existing_type === $stored_type
+                            || ((int) $cash_adjustment === CASH_ADJUSTMENT_TRUE
+                                && $existing_type === stored_payment_type(lang('Sales.cash_adjustment'))
+                                && stored_payment_type((string) $payment_type) === stored_payment_type(lang('Sales.cash')));
+                        $unchanged = $existing_payment !== null
+                            && $same_type
+                            // The columns keep two decimals, so compare what would be saved.
+                            && round((float) $existing_payment['payment_amount'], 2) === round((float) $payment_amount, 2)
+                            && round((float) $existing_payment['cash_refund'], 2) === round((float) $cash_refund, 2)
+                            && (int) $existing_payment['cash_adjustment'] === (int) $cash_adjustment;
 
-                        $builder->where('payment_id', $payment_id);
-                        $success = $builder->update($sales_payments_data);
+                        if (! $unchanged) {
+                            $sales_payments_data = [
+                                'payment_type'    => $stored_type,
+                                'payment_amount'  => $payment_amount,
+                                'cash_refund'     => $cash_refund,
+                                'cash_adjustment' => $cash_adjustment,
+                            ];
+
+                            $builder->where('payment_id', $payment_id);
+                            $success = $builder->update($sales_payments_data);
+                        }
                     } else {
                         // Remove existing payment transactions with a payment amount of zero
                         $success = $builder->delete(['payment_id' => $payment_id]);
@@ -509,14 +720,131 @@ class Sale extends Model
     }
 
     /**
+     * Changes a completed sale from the edit form and writes the audit line in the same transaction (#389).
+     * The stock lines of the sale move to the new date too. Writes no audit line when nothing changed.
+     *
+     * @param array<string, mixed> $sale_data Sale fields and payments, as update() takes them.
+     */
+    public function update_with_audit(int $sale_id, array $sale_data, int $editor_id): bool
+    {
+        $this->db->transStart();
+
+        try {
+            $old_values = $this->audit_snapshot($sale_id, false);
+            if ($old_values === null) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            model(Inventory::class)->update('POS ' . $sale_id, ['trans_date' => $sale_data['sale_time']]);
+            $updated    = $this->update($sale_id, $sale_data);
+            $new_values = $this->audit_snapshot($sale_id, false);
+
+            if (! $updated || $new_values === null || ($old_values !== $new_values && ! $this->write_sale_audit('edit', $sale_id, $editor_id, $old_values, $new_values))) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            $this->db->transComplete();
+
+            return $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale edit failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
+        }
+    }
+
+    /**
+     * Reads what an audit line keeps about a saved sale: its header, its payments and, unless left out, its lines.
+     *
+     * @return array<string, mixed>|null Null when the sale does not exist.
+     */
+    public function audit_snapshot(int $sale_id, bool $with_items = true): ?array
+    {
+        $sale = $this->db->table('sales')
+            ->select('sale_time, sale_status, sale_type, employee_id, customer_id, comment, invoice_number')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRowArray();
+        if ($sale === null) {
+            return null;
+        }
+
+        $snapshot = [
+            'sale_time'   => $sale['sale_time'],
+            'sale_status' => (int) $sale['sale_status'],
+            'sale_type'   => (int) $sale['sale_type'],
+            'employee_id' => $sale['employee_id'] === null ? null : (int) $sale['employee_id'],
+            'customer_id' => $sale['customer_id'] === null ? null : (int) $sale['customer_id'],
+            // Comments are saved HTML-encoded; the log keeps them as typed, like item names.
+            'comment'        => html_entity_decode((string) $sale['comment'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'invoice_number' => $sale['invoice_number'],
+        ];
+
+        if ($with_items) {
+            $snapshot['items'] = array_map(static fn (array $row): array => [
+                'line'          => (int) $row['line'],
+                'item_id'       => (int) $row['item_id'],
+                'name'          => html_entity_decode((string) $row['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'quantity'      => $row['quantity_purchased'],
+                'price'         => $row['item_unit_price'],
+                'discount'      => $row['discount'],
+                'discount_type' => (int) $row['discount_type'],
+            ], $this->db->table('sales_items AS sales_items')
+                ->select('sales_items.line, sales_items.item_id, items.name, sales_items.quantity_purchased, sales_items.item_unit_price, sales_items.discount, sales_items.discount_type')
+                ->join('items AS items', 'items.item_id = sales_items.item_id', 'left')
+                ->where('sales_items.sale_id', $sale_id)
+                ->orderBy('sales_items.line', 'asc')
+                ->get()
+                ->getResultArray());
+        }
+
+        $snapshot['payments'] = array_map(static fn (array $row): array => [
+            'payment_id'     => (int) $row['payment_id'],
+            'payment_type'   => stored_payment_type((string) $row['payment_type']),
+            'payment_amount' => $row['payment_amount'],
+            'cash_refund'    => $row['cash_refund'],
+        ], $this->db->table('sales_payments')
+            ->select('payment_id, payment_type, payment_amount, cash_refund')
+            ->where('sale_id', $sale_id)
+            ->orderBy('payment_id', 'asc')
+            ->get()
+            ->getResultArray());
+
+        return $snapshot;
+    }
+
+    /**
+     * Writes one sale audit line inside the open transaction.
+     */
+    private function write_sale_audit(string $action, int $sale_id, int $employee_id, ?array $old_values, ?array $new_values): bool
+    {
+        return (new Audit_log($this->db))->insert([
+            'employee_id' => $employee_id,
+            'action'      => $action,
+            'record_type' => 'sale',
+            'record_id'   => $sale_id,
+            'old_values'  => $old_values,
+            'new_values'  => $new_values,
+        ]);
+    }
+
+    /**
      * Save the sale information after the sales is complete but before the final document is printed
      * The sales_taxes variable needs to be initialized to an empty array before calling
      *
      * The rounded Lebanese pound total and the exchange rate are written to the sale row on every save.
      * Pass them only for completed sales; null clears them, for example when a sale is suspended.
      *
-     * @param int|null   $lbp_total         Rounded pound total the till showed, negative for returns.
-     * @param float|null $lbp_exchange_rate Pounds per dollar used for that total.
+     * @param int|null    $lbp_total         Rounded pound total the till showed, negative for returns.
+     * @param float|null  $lbp_exchange_rate Pounds per dollar used for that total.
+     * @param string|null $held_version      Version captured when a held sale was opened.
+     *
+     * @return int Sale ID on success, -1 on failure, HELD_SALE_ENDED if it ended, or HELD_SALE_CHANGED if it changed.
      *
      * @throws ReflectionException
      */
@@ -536,6 +864,9 @@ class Sale extends Model
         ?array &$sales_taxes,
         ?int $lbp_total = null,
         ?float $lbp_exchange_rate = null,
+        ?string $sale_discount = null,
+        ?int $sale_discount_type = null,
+        ?string $held_version = null,
     ): int {    // TODO: this method returns the sale_id but the override is expecting it to return a bool. The signature needs to be reworked.  Generally when there are more than 3 maybe 4 parameters, there's a good chance that an object needs to be passed rather than so many params.
         if (! $this->hasOnlyCashPayments($payments)) {
             return -1;
@@ -550,154 +881,228 @@ class Sale extends Model
 
         $item_quantity = model(Item_quantity::class);
 
-        if ($sale_id != NEW_ENTRY) {
-            $this->clear_suspended_sale_detail($sale_id);
-        }
-
         if (count($items) == 0) {    // TODO: ===
             return -1;    // TODO: Replace -1 with a constant
         }
 
         $sales_data = [
-            'sale_time'         => date('Y-m-d H:i:s'),
-            'customer_id'       => $customer->exists($customer_id) ? $customer_id : null,
-            'employee_id'       => $employee_id,
-            'comment'           => $comment,
-            'sale_status'       => $sale_status,
-            'invoice_number'    => $invoice_number,
-            'quote_number'      => $quote_number,
-            'work_order_number' => $work_order_number,
-            'dinner_table_id'   => $dinner_table_id,
-            'sale_type'         => $sale_type,
-            'lbp_total'         => $lbp_total,
-            'lbp_exchange_rate' => $lbp_exchange_rate,
+            'sale_time'          => date('Y-m-d H:i:s'),
+            'customer_id'        => $customer->exists($customer_id) ? $customer_id : null,
+            'employee_id'        => $employee_id,
+            'comment'            => $comment,
+            'sale_status'        => $sale_status,
+            'invoice_number'     => $invoice_number,
+            'quote_number'       => $quote_number,
+            'work_order_number'  => $work_order_number,
+            'dinner_table_id'    => $dinner_table_id,
+            'sale_type'          => $sale_type,
+            'lbp_total'          => $lbp_total,
+            'lbp_exchange_rate'  => $lbp_exchange_rate,
+            'sale_discount'      => $sale_discount,
+            'sale_discount_type' => $sale_discount_type,
         ];
 
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
+        try {
+            // Run these queries as a transaction, we want to make sure we do all or nothing
+            $item_quantity->begin_stock_transaction();
 
-        if ($sale_id == NEW_ENTRY) {
-            $builder = $this->db->table('sales');
-            $builder->insert($sales_data);
-            $sale_id = $this->db->insertID();
-        } else {
-            $builder = $this->db->table('sales');
-            $builder->where('sale_id', $sale_id);
-            $builder->update($sales_data);
-        }
+            if ($sale_id != NEW_ENTRY) {
+                $held_check = $this->check_held_sale($sale_id, $held_version, true);
+                if ($held_check != 0) {
+                    $this->db->transRollback();
 
-        $total_amount      = 0;
-        $total_amount_used = 0;
-
-        foreach ($payments as $payment_id => $payment) {
-            if (! empty(strstr($payment['payment_type'], lang('Sales.giftcard')))) {
-                // We have a gift card, and we have to deduct the used value from the total value of the card.
-                $splitpayment       = explode(':', $payment['payment_type']);    // TODO: this variable doesn't follow our naming conventions.  Probably should be refactored to split_payment.
-                $cur_giftcard_value = $giftcard->get_giftcard_value($splitpayment[1]);    // TODO: this should be refactored to $current_giftcard_value
-                $giftcard->update_giftcard_value($splitpayment[1], $cur_giftcard_value - $payment['payment_amount']);
-            } elseif (! empty(strstr($payment['payment_type'], lang('Sales.rewards')))) {
-                $cur_rewards_value = $customer->get_info($customer_id)->points;
-                $customer->update_reward_points_value($customer_id, $cur_rewards_value - $payment['payment_amount']);
-                $total_amount_used = (float) $total_amount_used + (float) ($payment['payment_amount']);
+                    return $held_check;
+                }
             }
 
-            $sales_payments_data = [
-                'sale_id'         => $sale_id,
-                'payment_type'    => $payment['payment_type'],
-                'payment_amount'  => $payment['payment_amount'],
-                'cash_refund'     => $payment['cash_refund'],
-                'cash_adjustment' => $payment['cash_adjustment'],
-                'employee_id'     => $employee_id,
-            ];
+            if ((int) $sale_status === COMPLETED && ! $this->validate_return_links($items, $sale_id, true)) {
+                $this->db->transRollback();
 
-            $builder = $this->db->table('sales_payments');
-            $builder->insert($sales_payments_data);
-
-            $total_amount = (float) $total_amount + (float) ($payment['payment_amount']) - (float) ($payment['cash_refund']);
-        }
-
-        $this->save_customer_rewards($customer_id, $sale_id, $total_amount, $total_amount_used);
-
-        $customer = $customer->get_info($customer_id);
-
-        foreach ($items as $line => $item_data) {
-            $cur_item_info = $item->get_info($item_data['item_id']);
-
-            if ($item_data['price'] == 0.00) {
-                $item_data['discount'] = 0.00;
+                return self::RETURN_LINK_INVALID;
             }
 
-            $sales_items_data = [
-                'sale_id'            => $sale_id,
-                'item_id'            => $item_data['item_id'],
-                'line'               => $item_data['line'],
-                'description'        => character_limiter($item_data['description'], 255),
-                'serialnumber'       => character_limiter($item_data['serialnumber'], 30),
-                'quantity_purchased' => $item_data['quantity'],
-                'discount'           => $item_data['discount'],
-                'discount_type'      => $item_data['discount_type'],
-                'item_cost_price'    => $item_data['cost_price'],
-                'item_unit_price'    => $item_data['price'],
-                'item_location'      => $item_data['item_location'],
-                'print_option'       => $item_data['print_option'],
-            ];
+            // Lock every item before the sales_items foreign keys acquire shared locks.
+            $locked_items = $item->lock_items(array_column($items, 'item_id'));
+            if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                $this->db->transRollback();
 
-            $builder = $this->db->table('sales_items');
-            $builder->insert($sales_items_data);
+                return -1;
+            }
 
-            if ($cur_item_info->stock_type == HAS_STOCK && $sale_status == COMPLETED) {    // TODO: === ?
-                // Update stock quantity if item type is a standard stock item and the sale is a standard sale
-                $item_quantity_data = $item_quantity->get_item_quantity($item_data['item_id'], $item_data['item_location']);
+            if ($sale_id != NEW_ENTRY) {
+                $this->clear_suspended_sale_detail($sale_id);
+            }
 
-                $item_quantity->save_value(
-                    [
-                        'quantity'    => $item_quantity_data->quantity - $item_data['quantity'],
-                        'item_id'     => $item_data['item_id'],
-                        'location_id' => $item_data['item_location'],
-                    ],
-                    $item_data['item_id'],
-                    $item_data['item_location'],
-                );
+            if ($sale_id == NEW_ENTRY) {
+                $builder = $this->db->table('sales');
+                $builder->insert($sales_data);
+                $sale_id = $this->db->insertID();
+            } else {
+                $builder = $this->db->table('sales');
+                $builder->where('sale_id', $sale_id);
+                $builder->update($sales_data);
+            }
 
-                // If an items was deleted but later returned it's restored with this rule
-                if ($item_data['quantity'] < 0) {
-                    $item->undelete($item_data['item_id']);
+            $total_amount      = 0;
+            $total_amount_used = 0;
+
+            foreach ($payments as $payment_id => $payment) {
+                if (! empty(strstr($payment['payment_type'], lang('Sales.giftcard')))) {
+                    // We have a gift card, and we have to deduct the used value from the total value of the card.
+                    $splitpayment       = explode(':', $payment['payment_type']);    // TODO: this variable doesn't follow our naming conventions.  Probably should be refactored to split_payment.
+                    $cur_giftcard_value = $giftcard->get_giftcard_value($splitpayment[1]);    // TODO: this should be refactored to $current_giftcard_value
+                    $giftcard->update_giftcard_value($splitpayment[1], $cur_giftcard_value - $payment['payment_amount']);
+                } elseif (! empty(strstr($payment['payment_type'], lang('Sales.rewards')))) {
+                    $cur_rewards_value = $customer->get_info($customer_id)->points;
+                    $customer->update_reward_points_value($customer_id, $cur_rewards_value - $payment['payment_amount']);
+                    $total_amount_used = (float) $total_amount_used + (float) ($payment['payment_amount']);
                 }
 
-                // Inventory Count Details
-                $sale_remarks = 'POS ' . $sale_id;    // TODO: Use string interpolation here.
-                $inv_data     = [
-                    'trans_date'      => date('Y-m-d H:i:s'),
-                    'trans_items'     => $item_data['item_id'],
-                    'trans_user'      => $employee_id,
-                    'trans_location'  => $item_data['item_location'],
-                    'trans_comment'   => $sale_remarks,
-                    'trans_inventory' => -$item_data['quantity'],
+                $sales_payments_data = [
+                    'sale_id'         => $sale_id,
+                    'payment_type'    => stored_payment_type((string) $payment['payment_type']),
+                    'payment_amount'  => $payment['payment_amount'],
+                    'cash_refund'     => $payment['cash_refund'],
+                    'cash_adjustment' => $payment['cash_adjustment'],
+                    'employee_id'     => $employee_id,
                 ];
 
-                $inventory->insert($inv_data, false);
+                $builder = $this->db->table('sales_payments');
+                $builder->insert($sales_payments_data);
+
+                $total_amount = (float) $total_amount + (float) ($payment['payment_amount']) - (float) ($payment['cash_refund']);
             }
 
-            $attribute->copy_attribute_links($item_data['item_id'], 'sale_id', $sale_id);
-        }
+            $this->save_customer_rewards($customer_id, $sale_id, $total_amount, $total_amount_used);
 
-        if ($customer_id == NEW_ENTRY || $customer->taxable) {
-            $this->save_sales_tax($sale_id, $sales_taxes[0]);
-            $this->save_sales_items_taxes($sale_id, $sales_taxes[1]);
-        }
+            $customer = $customer->get_info($customer_id);
 
-        if ($config['dinner_table_enable']) {
-            $dinner_table = model(Dinner_table::class);
-            if ($sale_status == COMPLETED) {    // TODO: === ?
-                $dinner_table->release($dinner_table_id);
-            } else {
-                $dinner_table->occupy($dinner_table_id);
+            foreach ($items as $line => $item_data) {
+                $cur_item_info = $locked_items[(int) $item_data['item_id']];
+
+                $discount_price = ($item_data['offer_id'] ?? null) !== null ? ($item_data['offer_price'] ?? 0) : $item_data['price'];
+                if ($discount_price == 0.00) {
+                    $item_data['discount'] = 0.00;
+                }
+
+                $sales_items_data = [
+                    'sale_id'             => $sale_id,
+                    'item_id'             => $item_data['item_id'],
+                    'line'                => $item_data['line'],
+                    'description'         => character_limiter($item_data['description'], 255),
+                    'serialnumber'        => character_limiter($item_data['serialnumber'], 30),
+                    'quantity_purchased'  => $item_data['quantity'],
+                    'discount'            => $item_data['discount'],
+                    'discount_type'       => $item_data['discount_type'],
+                    'sale_discount_share' => $item_data['sale_discount_share'] ?? '0.00',
+                    'item_cost_price'     => $item_data['cost_price'],
+                    'item_unit_price'     => $item_data['price'],
+                    'item_location'       => $item_data['item_location'],
+                    'print_option'        => $item_data['print_option'],
+                    'return_sale_id'      => $item_data['return_sale_id'] ?? null,
+                    'return_line'         => $item_data['return_line'] ?? null,
+                    'offer_id'            => $item_data['offer_id'] ?? null,
+                    'offer_quantity'      => $item_data['offer_quantity'] ?? null,
+                    'offer_discount'      => $item_data['offer_discount'] ?? '0.00',
+                ];
+
+                $builder = $this->db->table('sales_items');
+                $builder->insert($sales_items_data);
+
+                if ($cur_item_info->stock_type == HAS_STOCK && $sale_status == COMPLETED) {    // TODO: === ?
+                    // Update stock quantity if item type is a standard stock item and the sale is a standard sale
+                    if (! $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], -$item_data['quantity'])) {
+                        $this->db->transRollback();
+
+                        return -1;
+                    }
+
+                    // If an items was deleted but later returned it's restored with this rule
+                    if ($item_data['quantity'] < 0) {
+                        $item->undelete($item_data['item_id']);
+                    }
+
+                    // Inventory Count Details
+                    $sale_remarks = 'POS ' . $sale_id;    // TODO: Use string interpolation here.
+                    $inv_data     = [
+                        'trans_date'      => date('Y-m-d H:i:s'),
+                        'trans_items'     => $item_data['item_id'],
+                        'trans_user'      => $employee_id,
+                        'trans_location'  => $item_data['item_location'],
+                        'trans_comment'   => $sale_remarks,
+                        'trans_inventory' => -$item_data['quantity'],
+                    ];
+
+                    $inventory->insert($inv_data, false);
+                }
+
+                $attribute->copy_attribute_links($item_data['item_id'], 'sale_id', $sale_id);
             }
+
+            if ($customer_id == NEW_ENTRY || $customer->taxable) {
+                $this->save_sales_tax($sale_id, $sales_taxes[0]);
+                $this->save_sales_items_taxes($sale_id, $sales_taxes[1]);
+            }
+
+            if ($config['dinner_table_enable']) {
+                $dinner_table = model(Dinner_table::class);
+                if ($sale_status == COMPLETED) {    // TODO: === ?
+                    $dinner_table->release($dinner_table_id);
+                } else {
+                    $dinner_table->occupy($dinner_table_id);
+                }
+            }
+
+            $this->db->transComplete();
+
+            return $this->db->transStatus() ? $sale_id : -1;
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale save failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return -1;
+        }
+    }
+
+    /**
+     * Adds a "contains" filter for a payment type, matching its label in every installed language.
+     */
+    private function likePaymentType(BaseBuilder $builder, string $column, string $line): void
+    {
+        $builder->groupStart();
+
+        foreach (get_translated_payment_labels($line) as $label) {
+            $builder->orLike($column, $label);
         }
 
-        $this->db->transComplete();
+        $builder->groupEnd();
+    }
 
-        return $this->db->transStatus() ? $sale_id : -1;
+    /**
+     * Merges payment summary rows whose types are the same payment saved in different languages.
+     *
+     * @param list<array<string, mixed>> $payments Rows with payment_type, count and payment_amount.
+     *
+     * @return list<array<string, mixed>> One row per payment type, labelled in the current language.
+     */
+    private function mergePaymentTypeLanguages(array $payments): array
+    {
+        $merged = [];
+
+        foreach ($payments as $payment) {
+            $type = localize_payment_type((string) $payment['payment_type']);
+
+            if (! isset($merged[$type])) {
+                $merged[$type] = ['payment_type' => $type] + $payment;
+
+                continue;
+            }
+
+            $merged[$type]['count'] += $payment['count'];
+            $merged[$type]['payment_amount'] += $payment['payment_amount'];
+        }
+
+        return array_values($merged);
     }
 
     /**
@@ -721,6 +1126,81 @@ class Sale extends Model
         }
 
         return true;
+    }
+
+    /**
+     * Returns a stable hash of the saved content of a held sale.
+     */
+    public function get_held_sale_version(int $sale_id): ?string
+    {
+        $sales_table    = $this->db->prefixTable('sales');
+        $items_table    = $this->db->prefixTable('sales_items');
+        $payments_table = $this->db->prefixTable('sales_payments');
+        $rows           = $this->db->query(
+            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9`, NULL AS `value10`, NULL AS `value11`, NULL AS `value12` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR), CAST(`offer_id` AS CHAR), CAST(`offer_quantity` AS CHAR), CAST(`offer_discount` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
+            . ' ORDER BY `record_type` ASC, `record_order` ASC',
+            [$sale_id, $sale_id, $sale_id],
+        )->getResultArray();
+
+        if ($rows === [] || (int) $rows[0]['sale_status'] !== SUSPENDED) {
+            return null;
+        }
+
+        $content = [[], [], []];
+
+        foreach ($rows as $row) {
+            if ((int) $row['record_type'] === 0) {
+                foreach (['value1', 'value2', 'value3', 'value4', 'value5', 'value6', 'value7', 'value8', 'value9'] as $field) {
+                    $content[0][] = (string) $row[$field];
+                }
+            } elseif ((int) $row['record_type'] === 1) {
+                $line = [];
+
+                foreach (['value1', 'value2', 'value3', 'value4', 'value5', 'value6', 'value7', 'value8', 'value9'] as $field) {
+                    $line[] = (string) $row[$field];
+                }
+                if ($row['value10'] !== null) {
+                    foreach (['value10', 'value11', 'value12'] as $field) {
+                        $line[] = (string) $row[$field];
+                    }
+                }
+                $content[1][] = $line;
+            } elseif ((int) $row['record_type'] === 2) {
+                $payment = [];
+
+                foreach (['value1', 'value2', 'value3', 'value4'] as $field) {
+                    $payment[] = (string) $row[$field];
+                }
+                $content[2][] = $payment;
+            }
+        }
+
+        return hash('sha256', serialize($content));
+    }
+
+    /**
+     * Checks whether a sale is still held and still matches the version opened by this register.
+     */
+    public function check_held_sale(int $sale_id, ?string $held_version = null, bool $lock = false): int
+    {
+        $sales_table = $this->db->prefixTable('sales');
+        $sql         = 'SELECT `sale_status` FROM `' . $sales_table . '` WHERE `sale_id` = ?';
+        if ($lock) {
+            $sql .= ' FOR UPDATE';
+        }
+        $sale = $this->db->query($sql, [$sale_id]);
+
+        if ($sale === false || $sale->getNumRows() === 0 || (int) $sale->getRow()->sale_status !== SUSPENDED) {
+            return self::HELD_SALE_ENDED;
+        }
+
+        if ($held_version === null) {
+            return 0;
+        }
+
+        return hash_equals($held_version, $this->get_held_sale_version($sale_id) ?? '') ? 0 : self::HELD_SALE_CHANGED;
     }
 
     /**
@@ -784,12 +1264,15 @@ class Sale extends Model
     /**
      * Return the taxes applied to a sale for a particular item
      */
-    public function get_sales_item_taxes(int $sale_id, int $item_id): array
+    public function get_sales_item_taxes(int $sale_id, int $item_id, ?int $line = null): array
     {
         $builder = $this->db->table('sales_items_taxes');
-        $builder->select('item_id, name, percent');
+        $builder->select('item_id, name, percent, tax_type');
         $builder->where('sale_id', $sale_id);
         $builder->where('item_id', $item_id);
+        if ($line !== null) {
+            $builder->where('line', $line);
+        }
 
         // Return an array of taxes for an item
         return $builder->get()->getResultArray();
@@ -802,25 +1285,72 @@ class Sale extends Model
      */
     public function delete_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool
     {
-        $result = true;
+        $this->delete_blocked_sale_id = null;
+        $sale_ids                     = array_values(array_unique(array_map('intval', $sale_ids)));
+        sort($sale_ids, SORT_NUMERIC);
+        $ordered_ids = $sale_ids;
 
-        foreach ($sale_ids as $sale_id) {
-            $result &= $this->delete($sale_id, false, $update_inventory, $employee_id);
+        if ($sale_ids !== []) {
+            $placeholders       = implode(',', array_fill(0, count($sale_ids), '?'));
+            $linked_return_rows = $this->db->query(
+                'SELECT DISTINCT `sales_items`.`sale_id` FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
+                 INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
+                 WHERE `sales_items`.`sale_id` IN (' . $placeholders . ') AND `sales_items`.`return_sale_id` IN (' . $placeholders . ')
+                   AND `sales`.`sale_status` = ?',
+                array_merge($sale_ids, $sale_ids, [COMPLETED]),
+            )->getResultArray();
+            $return_ids = array_map('intval', array_column($linked_return_rows, 'sale_id'));
+            sort($return_ids, SORT_NUMERIC);
+            $ordered_ids = array_values(array_unique(array_merge($return_ids, array_diff($sale_ids, $return_ids))));
         }
 
-        return $result;
+        $item_quantity = model(Item_quantity::class);
+        if (! $item_quantity->begin_stock_transaction()) {
+            return false;
+        }
+
+        foreach ($ordered_ids as $sale_id) {
+            if (! $this->delete($sale_id, false, $update_inventory, $employee_id)) {
+                $this->db->transRollback();
+
+                return false;
+            }
+        }
+
+        $this->db->transComplete();
+
+        return $this->db->transStatus();
+    }
+
+    public function get_delete_blocked_sale_id(): ?int
+    {
+        return $this->delete_blocked_sale_id;
     }
 
     /**
      * Restores list of sales
      */
-    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $employee_id and $update_inventory are never used in the function.
+    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $update_inventory is never used in the function.
     {
+        // Each restore is logged in the same transaction; nothing is restored if a line cannot be written (#389).
+        $this->db->transStart();
+
         foreach ($sale_ids as $sale_id) {
+            $snapshot = $this->audit_snapshot((int) $sale_id, false);
+            if ($snapshot === null || $snapshot['sale_status'] !== CANCELED) {
+                continue;
+            }
             $this->update_sale_status($sale_id, SUSPENDED);
+            if (! $this->write_sale_audit('restore', (int) $sale_id, $employee_id, ['sale_status' => CANCELED], ['sale_status' => SUSPENDED])) {
+                $this->db->transRollback();
+
+                return false;
+            }
         }
 
-        return true;
+        $this->db->transComplete();
+
+        return $this->db->transStatus();
     }
 
     /**
@@ -835,48 +1365,117 @@ class Sale extends Model
      */
     public function delete($sale_id = null, bool $purge = false, bool $update_inventory = true, $employee_id = null): bool
     {
-        // Start a transaction to assure data integrity
-        $this->db->transStart();
-
-        $sale_status = $this->get_sale_status($sale_id);
-
-        if ($update_inventory && $sale_status == COMPLETED) {
-            // Defect, not all item deletions will be undone?
-            // Get array with all the items involved in the sale to update the inventory tracking
-            $inventory     = model('Inventory');
-            $item          = model(Item::class);
+        try {
+            // Start a transaction to assure data integrity
             $item_quantity = model(Item_quantity::class);
+            $item_quantity->begin_stock_transaction();
 
-            $items = $this->get_sale_items($sale_id)->getResultArray();
+            // Lock the sale first so a concurrent delete cannot restore its stock twice.
+            $sales_table = $this->db->prefixTable('sales');
+            $sale        = $this->db->query('SELECT `sale_status` FROM `' . $sales_table . '` WHERE `sale_id` = ? FOR UPDATE', [$sale_id]);
 
-            foreach ($items as $item_data) {
-                $cur_item_info = $item->get_info($item_data['item_id']);
+            if ($sale === false || $sale->getNumRows() === 0) {
+                $this->db->transRollback();
 
-                if ($cur_item_info->stock_type == HAS_STOCK) {
-                    // Create query to update inventory tracking
-                    $inv_data = [
-                        'trans_date'      => date('Y-m-d H:i:s'),
-                        'trans_items'     => $item_data['item_id'],
-                        'trans_user'      => $employee_id,
-                        'trans_comment'   => 'Deleting sale ' . $sale_id,
-                        'trans_location'  => $item_data['item_location'],
-                        'trans_inventory' => $item_data['quantity_purchased'],
-                    ];
-                    // Update inventory
-                    $inventory->insert($inv_data, false);
+                return false;
+            }
 
-                    // Update quantities
-                    $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], $item_data['quantity_purchased']);
+            $sale_status = (int) $sale->getRow()->sale_status;
+
+            // A sale already cancelled has nothing left to delete, so no audit line is written for it (#389).
+            if ($sale_status === CANCELED) {
+                $this->db->transComplete();
+
+                return true;
+            }
+
+            $linked_return = $this->db->table('sales_items AS sales_items')
+                ->select('sales_items.sale_id')
+                ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
+                ->where('sales_items.return_sale_id', $sale_id)
+                ->where('sales.sale_status', COMPLETED)
+                ->limit(1)
+                ->get()
+                ->getRow();
+            if ($sale_status === COMPLETED && $linked_return !== null) {
+                $this->delete_blocked_sale_id = (int) $sale_id;
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            $sales_items_table = $this->db->prefixTable('sales_items');
+            $items_result      = $this->db->query('SELECT * FROM `' . $sales_items_table . '` WHERE `sale_id` = ? ORDER BY `item_id` ASC, `item_location` ASC, `line` ASC', [$sale_id]);
+
+            if ($items_result === false) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            $items = $items_result->getResultArray();
+            $item  = model(Item::class);
+
+            if ($update_inventory && $sale_status == COMPLETED) {
+                $locked_items = $item->lock_items(array_column($items, 'item_id'));
+
+                if ($locked_items === false || count($locked_items) !== count(array_unique(array_column($items, 'item_id')))) {
+                    $this->db->transRollback();
+
+                    return false;
+                }
+
+                // Defect, not all item deletions will be undone?
+                // Get array with all the items involved in the sale to update the inventory tracking
+                $inventory = model('Inventory');
+
+                foreach ($items as $item_data) {
+                    $cur_item_info = $locked_items[(int) $item_data['item_id']];
+
+                    if ($cur_item_info->stock_type == HAS_STOCK) {
+                        // Create query to update inventory tracking
+                        $inv_data = [
+                            'trans_date'      => date('Y-m-d H:i:s'),
+                            'trans_items'     => $item_data['item_id'],
+                            'trans_user'      => $employee_id,
+                            'trans_comment'   => 'Deleting sale ' . $sale_id,
+                            'trans_location'  => $item_data['item_location'],
+                            'trans_inventory' => $item_data['quantity_purchased'],
+                        ];
+                        // Update inventory
+                        $inventory->insert($inv_data, false);
+
+                        // Update quantities
+                        if (! $item_quantity->change_quantity($item_data['item_id'], $item_data['item_location'], $item_data['quantity_purchased'])) {
+                            $this->db->transRollback();
+
+                            return false;
+                        }
+                    }
                 }
             }
+
+            // The audit line keeps what was deleted, who deleted it and from which PC (#389).
+            $snapshot = $this->audit_snapshot((int) $sale_id);
+            $this->update_sale_status($sale_id, CANCELED);
+
+            $auditor = (int) ($employee_id ?? session('person_id'));
+            if ($snapshot === null || ! $this->write_sale_audit('delete', (int) $sale_id, $auditor, $snapshot, ['sale_status' => CANCELED])) {
+                $this->db->transRollback();
+
+                return false;
+            }
+
+            // Execute transaction
+            $this->db->transComplete();
+
+            return $this->db->transStatus();
+        } catch (Throwable $exception) {
+            log_message('error', 'Sale delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return false;
         }
-
-        $this->update_sale_status($sale_id, CANCELED);
-
-        // Execute transaction
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
     }
 
     /**
@@ -927,8 +1526,14 @@ class Sale extends Model
             item_unit_price,
             discount,
             discount_type,
+            sale_discount_share,
+            offer_id,
+            offer_quantity,
+            offer_discount,
             item_location,
             print_option,
+            return_sale_id,
+            return_line,
             ' . $item->get_item_name('name') . ',
             category,
             item_type,
@@ -960,6 +1565,30 @@ class Sale extends Model
         }
 
         return $builder->get();
+    }
+
+    /**
+     * Gets one original sale line used by a linked return.
+     */
+    public function get_return_original_line(int $sale_id, int $line): ?object
+    {
+        return $this->db->table('sales_items')
+            ->where('sale_id', $sale_id)
+            ->where('line', $line)
+            ->get()
+            ->getRow();
+    }
+
+    /**
+     * Returns the saved whole-sale discount entry.
+     */
+    public function get_sale_discount_data(int $sale_id): array
+    {
+        $builder = $this->db->table('sales');
+        $builder->select('sale_discount, sale_discount_type, lbp_exchange_rate');
+        $builder->where('sale_id', $sale_id);
+
+        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null, 'lbp_exchange_rate' => null];
     }
 
     /**
@@ -1103,42 +1732,40 @@ class Sale extends Model
 
         $decimals = totals_decimals();
 
-        $sale_price = 'CASE WHEN sales_items.discount_type = ' . PERCENT
-            . " THEN sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, {$decimals}) "
-            . 'ELSE sales_items.quantity_purchased * (sales_items.item_unit_price - sales_items.discount) END';
+        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
 
         $tax             = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $internal_tax    = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
-        $cash_adjustment = 'IFNULL(SUM(payments.sale_cash_adjustment), 0)';
+        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
-        if ($config['tax_included']) {
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$cash_adjustment}";
-            $sale_subtotal = "{$sale_total} - {$internal_tax}";
-        } else {
-            $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
-            $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
-        }
+        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
+        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
-        // Create a temporary table to contain all the sum of taxes per sale item
+        $tax_allocation = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            $where,
+            $decimals,
+        );
+
+        // Create a temporary table to contain the receipt-rounded tax allocated to each sale item.
         $sql = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .
             ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY
             (
-                SELECT sales_items_taxes.sale_id AS sale_id,
-                    sales_items_taxes.item_id AS item_id,
-                    sales_items_taxes.line AS line,
-                    SUM(ROUND(sales_items_taxes.item_tax_amount, ' . $decimals . ')) AS tax,
-                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 0 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS internal_tax,
-                    SUM(ROUND(CASE WHEN sales_items_taxes.tax_type = 1 THEN sales_items_taxes.item_tax_amount ELSE 0 END, ' . $decimals . ')) AS sales_tax
-                FROM ' . $this->db->prefixTable('sales_items_taxes') . ' AS sales_items_taxes
-                INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
-                    ON sales.sale_id = sales_items_taxes.sale_id
-                INNER JOIN ' . $this->db->prefixTable('sales_items') . ' AS sales_items
-                    ON sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.line = sales_items_taxes.line
-                WHERE ' . $where . '
-                GROUP BY sale_id, item_id, line
+                SELECT allocated.sale_id AS sale_id,
+                    allocated.item_id AS item_id,
+                    allocated.line AS line,
+                    SUM(allocated.tax_amount) AS tax,
+                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
+                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
+                FROM (' . $tax_allocation . ') AS allocated
+                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
             )';
 
         $this->db->query($sql);
@@ -1355,26 +1982,51 @@ class Sale extends Model
     }
 
     /**
-     * Removes a selected sale from the sales table.
-     * This function should only be called for suspended sales that are being restored to the current cart
+     * Cancels a held sale. With an employee, an audit line keeps the cancelled sale, in the same transaction (#389).
      */
-    public function delete_suspended_sale(int $sale_id): bool
+    public function delete_suspended_sale(int $sale_id, ?string $held_version = null, ?int $dinner_table_id = null, ?int $employee_id = null): int
     {
-        // Run these queries as a transaction, we want to make sure we do all or nothing
-        $this->db->transStart();
-        $config = config(OSPOS::class)->settings;
+        try {
+            $item_quantity = model(Item_quantity::class);
+            if (! $item_quantity->begin_stock_transaction()) {
+                return -1;
+            }
 
-        if ($config['dinner_table_enable']) {
-            $dinner_table    = model(Dinner_table::class);
-            $dinner_table_id = $this->get_dinner_table($sale_id);
-            $dinner_table->release($dinner_table_id);
+            $held_check = $this->check_held_sale($sale_id, $held_version, true);
+            if ($held_check != 0) {
+                $this->db->transRollback();
+
+                return $held_check;
+            }
+
+            $config = config(OSPOS::class)->settings;
+            if ($config['dinner_table_enable']) {
+                $dinner_table_id ??= $this->get_dinner_table($sale_id);
+                if ($dinner_table_id !== null && ! model(Dinner_table::class)->release($dinner_table_id)) {
+                    $this->db->transRollback();
+
+                    return -1;
+                }
+            }
+
+            $snapshot = $employee_id === null ? null : $this->audit_snapshot($sale_id);
+            $this->update_sale_status($sale_id, CANCELED);
+
+            if ($employee_id !== null && ($snapshot === null || ! $this->write_sale_audit('cancel_held', $sale_id, $employee_id, $snapshot, ['sale_status' => CANCELED]))) {
+                $this->db->transRollback();
+
+                return -1;
+            }
+
+            $this->db->transComplete();
+
+            return $this->db->transStatus() ? 0 : -1;
+        } catch (Throwable $exception) {
+            log_message('error', 'Suspended sale delete failed: ' . $exception->getMessage());
+            $this->db->transRollback();
+
+            return -1;
         }
-
-        $this->update_sale_status($sale_id, CANCELED);
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
     }
 
     /**
@@ -1483,24 +2135,27 @@ class Sale extends Model
      */
     private function create_temp_table_sales_items_taxes_data(string $where): void
     {
-        $builder = $this->db->table('sales_items_taxes AS sales_items_taxes');
-        $builder->select([
-            'sales_items_taxes.sale_id AS sale_id',
-            'sales_items_taxes.item_id AS item_id',
-            'sales_items_taxes.line AS line',
-            'SUM(sales_items_taxes.item_tax_amount) AS tax',
-            'SUM(CASE WHEN sales_items_taxes.tax_type = 0 THEN sales_items_taxes.item_tax_amount ELSE 0 END) AS internal_tax',
-            'SUM(CASE WHEN sales_items_taxes.tax_type = 1 THEN sales_items_taxes.item_tax_amount ELSE 0 END) AS sales_tax',
-        ]);
-        $builder->join('sales', 'sales.sale_id = sales_items_taxes.sale_id', 'inner');
-        $builder->join('sales_items', 'sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.line = sales_items_taxes.line', 'inner');
-        $builder->where($where);
-        $builder->groupBy(['sale_id', 'item_id', 'line']);
-        $sub_query = $builder->getCompiledSelect();
+        $decimals  = totals_decimals();
+        $where     = str_replace($this->db->getPrefix() . 'sales.', 'sales.', $where);
+        $sub_query = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            $where,
+            $decimals,
+        );
 
         $this->db->query('CREATE TEMPORARY TABLE IF NOT EXISTS '
             . $this->db->prefixTable('sales_items_taxes_temp')
-            . ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY AS (' . $sub_query . ')');
+            . ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY AS (
+                SELECT allocated.sale_id, allocated.item_id, allocated.line,
+                    SUM(allocated.tax_amount) AS tax,
+                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
+                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
+                FROM (' . $sub_query . ') AS allocated
+                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
+            )', );
     }
 
     private function add_filters_to_query(string $search, array $filters, BaseBuilder $builder): void
@@ -1538,21 +2193,21 @@ class Sale extends Model
 
         if ($filters['only_cash']) {
             $builder->groupStart();
-            $builder->like('payments.payment_type', lang('Sales.cash'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.cash');
             $builder->orWhere('payments.payment_type IS NULL');
             $builder->groupEnd();
         }
 
         if ($filters['only_creditcard']) {
-            $builder->like('payments.payment_type', lang('Sales.credit'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.credit');
         }
 
         if ($filters['only_due']) {
-            $builder->like('payments.payment_type', lang('Sales.due'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.due');
         }
 
         if ($filters['only_check']) {
-            $builder->like('payments.payment_type', lang('Sales.check'));
+            $this->likePaymentType($builder, 'payments.payment_type', 'Sales.check');
         }
     }
 }

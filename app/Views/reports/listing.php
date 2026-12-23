@@ -26,6 +26,21 @@ if (isset($error)) {
 }
 ?>
 
+<?php if (in_array('config', $permission_ids, true)) { ?>
+    <div class="row" id="audit_log_row">
+        <div class="col-xs-12">
+            <div class="panel panel-primary">
+                <div class="panel-heading">
+                    <h3 class="panel-title"><span class="glyphicon glyphicon-eye-open">&nbsp;</span><?= esc(lang('Audit_logs.title')) ?></h3>
+                </div>
+                <div class="list-group">
+                    <a class="list-group-item" id="audit_log_link" href="<?= esc(site_url('audit_logs'), 'attr') ?>"><?= esc(lang('Audit_logs.link')) ?></a>
+                </div>
+            </div>
+        </div>
+    </div>
+<?php } ?>
+
 <?php if (in_array('reports_sales', $permission_ids, true)) { ?>
     <?= view('reports/overview', ['can_view_receivings' => in_array('reports_receivings', $permission_ids, true)]) ?>
 <?php } ?>

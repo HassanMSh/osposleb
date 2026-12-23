@@ -128,6 +128,12 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
                     'cash_in'    => ['total' => 6.0],
                     'receivings' => ['total' => 1.0],
                     'expenses'   => ['total' => 1.0],
+                    'accounts'   => [
+                        ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => 4.0, 'cash_in' => 6.0, 'receivings' => 1.0, 'expenses' => 1.0],
+                    ],
+                    'voids' => [
+                        ['employee_id' => 42, 'name' => 'Cashier One', 'count' => 2, 'amount' => '55.50000000'],
+                    ],
                 ],
             ]);
         $controller = $this->makeController(['reports_sales' => true, 'reports_receivings' => true], $overview);
@@ -143,7 +149,51 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
             'cash_in'    => '$6.00',
             'receivings' => '$1.00',
             'expenses'   => '$1.00',
+            'accounts'   => [
+                ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => '$4.00', 'cash_in' => '$6.00', 'receivings' => '$1.00', 'expenses' => '$1.00'],
+            ],
+            'voids' => [
+                ['name' => 'Cashier One', 'count' => 2, 'amount' => '$55.50', 'text' => lang('Audit_logs.voids_line', [2, '$55.50'])],
+            ],
         ], $data['drawer_cash']);
+    }
+
+    /**
+     * Reconciles account amounts to the whole drawer after display rounding, including zero currency decimals.
+     */
+    public function testAccountTotalsReconcileAtZeroCurrencyDecimals(): void
+    {
+        config(OSPOS::class)->settings['currency_decimals'] = 0;
+        $overview                                           = $this->createMock(ReportsOverview::class);
+        $overview->method('getOverview')->willReturn([
+            'sales_today' => ['total' => 0.8, 'lbp_total' => null],
+            'sales_week'  => ['total' => 0.8, 'lbp_total' => null],
+            'sales_month' => ['total' => 0.8, 'lbp_total' => null],
+            'comparisons' => [
+                'today' => ['status' => 'same', 'difference' => 0.0],
+                'week'  => ['status' => 'same', 'difference' => 0.0],
+                'month' => ['status' => 'same', 'difference' => 0.0],
+            ],
+            'best_sales'  => ['day' => null, 'week' => null, 'month' => null],
+            'drawer_cash' => [
+                'total'      => 0.8,
+                'cash_in'    => ['total' => 0.8],
+                'receivings' => ['total' => 0.0],
+                'expenses'   => ['total' => 0.0],
+                'accounts'   => [
+                    ['id' => 42, 'name' => 'A', 'username' => null, 'total' => 0.4, 'cash_in' => 0.4, 'receivings' => 0.0, 'expenses' => 0.0],
+                    ['id' => 43, 'name' => 'B', 'username' => null, 'total' => 0.4, 'cash_in' => 0.4, 'receivings' => 0.0, 'expenses' => 0.0],
+                ],
+            ],
+        ]);
+        $controller = $this->makeController(['reports_sales' => true, 'reports_receivings' => true], $overview);
+        $data       = json_decode($controller->getTotals()->getBody(), true);
+
+        $drawerTotal = $this->formattedAmount($data['drawer_cash']['total']);
+        $accountSum  = array_sum(array_map(fn (array $account): float => $this->formattedAmount($account['total']), $data['drawer_cash']['accounts']));
+
+        $this->assertEqualsWithDelta($drawerTotal, $accountSum, 0.001);
+        $this->assertSame('$1', $data['drawer_cash']['total']);
     }
 
     /**
@@ -167,6 +217,7 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
         $this->assertStringNotContainsString(lang('Reports.overview_drawer_cash'), $body);
         $this->assertStringNotContainsString(lang('Reports.overview_cash_paid_receivings'), $body);
         $this->assertStringNotContainsString(lang('Reports.overview_cash_paid_expenses'), $body);
+        $this->assertStringNotContainsString(lang('Reports.overview_cash_per_account'), $body);
     }
 
     /**
@@ -190,6 +241,9 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
                     'drawer_cash'     => ['total' => 4.0],
                     'cash_receivings' => ['total' => 1.0],
                     'cash_expenses'   => ['total' => 1.0],
+                    'cash_accounts'   => [
+                        ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => 4.0, 'cash_in' => 6.0, 'receivings' => 1.0, 'expenses' => 1.0],
+                    ],
                 ];
                 $response = $this->makeReceiptResponse($receiptData, true, $layout);
                 $body     = $response->getBody();
@@ -222,6 +276,9 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
                 }
 
                 $this->assertSame(1, substr_count($body, $poundFigure), $layout);
+                $this->assertStringContainsString(lang('Reports.overview_cash_per_account'), $body, $layout);
+                $this->assertStringContainsString('Cashier One', $body, $layout);
+                $this->assertStringContainsString('$4.00', $body, $layout);
             }
         } finally {
             config(OSPOS::class)->settings = $savedSettings;
@@ -298,6 +355,14 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
         }
 
         return $controller;
+    }
+
+    /**
+     * Reads the numeric amount from a localized currency string for reconciliation assertions.
+     */
+    private function formattedAmount(string $formatted): float
+    {
+        return (float) preg_replace('/[^0-9.\-]/', '', $formatted);
     }
 
     /**

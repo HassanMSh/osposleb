@@ -365,6 +365,24 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
     }
 
     /**
+     * Imports "No VAT", the name the app shows, the same as the older "No TVA" (#373).
+     */
+    public function testCsvAcceptsNoVatAndTheOlderNoTva(): void
+    {
+        foreach (['No VAT', 'no vat', 'No TVA'] as $tax_mode) {
+            $this->assertSame(
+                ['taxable' => 0, 'tax_exemption_reason' => 'zero-rated', 'taxes' => []],
+                Items::getCsvStockAndTaxData(['Tax Mode' => $tax_mode, 'Tax Exemption Reason' => 'zero-rated'], false),
+            );
+        }
+
+        $this->assertSame(
+            lang('Items.csv_import_no_tva_destination_based_tax'),
+            Items::getCsvStockAndTaxData(['Tax Mode' => 'No VAT'], true)['error'],
+        );
+    }
+
+    /**
      * Blocks No TVA with destination-based tax and keeps other explicit tax modes taxable.
      */
     public function testDestinationBasedTaxRejectsNoTvaAndAllowsOtherModes(): void
@@ -456,6 +474,36 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
 
         $this->assertFalse($response['success']);
         $this->assertSame(lang('Common.lbp_rate_missing'), $response['message']);
+    }
+
+    /**
+     * Refuses a negative default pack size before any item data is saved.
+     */
+    public function testItemSaveRefusesNegativeReceivingPackSize(): void
+    {
+        $controller = (new ReflectionClass(Items::class))->newInstanceWithoutConstructor();
+        $request    = new IncomingRequest(new App(), new URI('/items/save'), null, new UserAgent());
+        $post       = [
+            'name'               => 'Coffee',
+            'cost_price'         => '100000',
+            'unit_price'         => '110000',
+            'receiving_quantity' => '-12',
+        ];
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        $this->setControllerProperty($controller, 'request', $request);
+
+        ob_start();
+
+        try {
+            $controller->postSave(NEW_ENTRY);
+            $response = json_decode((string) ob_get_contents(), true);
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertFalse($response['success']);
+        $this->assertSame(lang('Items.pack_size_non_negative'), $response['message']);
     }
 
     /**

@@ -5,11 +5,11 @@ namespace App\Controllers;
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Receiving;
 use App\Models\Stock_location;
+use App\Models\Supplier;
 use Config\OSPOS;
 use ReflectionException;
 
@@ -18,12 +18,17 @@ class Receivings extends Secure_Controller
     private Receiving_lib $receiving_lib;
     private Token_lib $token_lib;
     private Barcode_lib $barcode_lib;
-    private Inventory $inventory;
     private Item $item;
     private Item_kit $item_kit;
     private Receiving $receiving;
     private Stock_location $stock_location;
+    private Supplier $supplier;
     private array $config;
+
+    /**
+     * The operation that counts once and is handled by this request.
+     */
+    private ?int $current_op = null;
 
     public function __construct()
     {
@@ -33,11 +38,11 @@ class Receivings extends Secure_Controller
         $this->token_lib     = new Token_lib();
         $this->barcode_lib   = new Barcode_lib();
 
-        $this->inventory      = model(Inventory::class);
         $this->item_kit       = model(Item_kit::class);
         $this->item           = model(Item::class);
         $this->receiving      = model(Receiving::class);
         $this->stock_location = model(Stock_location::class);
+        $this->supplier       = model(Supplier::class);
         $this->config         = config(OSPOS::class)->settings;
     }
 
@@ -103,18 +108,119 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $this->persistPostedSupplierSelection();
+
         if ((! $stock_source || $stock_source == $this->receiving_lib->get_stock_source())
             && (! $stock_destination || $stock_destination == $this->receiving_lib->get_stock_destination())
         ) {
             $this->receiving_lib->clear_reference();
-            $mode = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $this->receiving_lib->set_exchange_rate(null);
+            $mode          = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $previous_mode = $this->receiving_lib->get_mode();
             $this->receiving_lib->set_mode($mode);
+            $this->receiving_lib->apply_mode_to_lines($previous_mode);
         } elseif ($this->stock_location->is_allowed_location($stock_source, 'receivings')) {
             $this->receiving_lib->set_stock_source($stock_source);
             $this->receiving_lib->set_stock_destination($stock_destination);
         }
 
         $this->_reload();    // TODO: Hungarian notation
+    }
+
+    /**
+     * Changes the receiving currency after checking the active location grants.
+     */
+    public function postChangeCurrency(): void
+    {
+        if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
+
+        $currency = $this->request->getPost('currency');
+        if (is_string($currency) && in_array($currency, ['USD', 'LBP'], true)) {
+            $previous_currency = $this->receiving_lib->get_currency();
+            $amount_tendered   = $this->request->getPost('amount_tendered');
+            $data              = [];
+            if (is_string($amount_tendered) && trim($amount_tendered) !== '') {
+                $parsed_amount = parse_decimals($amount_tendered);
+                $rate          = $this->receiving_lib->get_exchange_rate($this->config['lbp_exchange_rate'] ?? 0);
+                if (is_numeric($parsed_amount) && is_numeric($rate) && (float) $rate > 0) {
+                    $converted = $previous_currency == 'USD' && $currency == 'LBP'
+                        ? round((float) $parsed_amount * (float) $rate, 0, PHP_ROUND_HALF_UP)
+                        : ($previous_currency == 'LBP' && $currency == 'USD' ? (float) $parsed_amount / (float) $rate : (float) $parsed_amount);
+                    $data['amount_tendered_input'] = $currency == 'LBP'
+                        ? format_lbp_input($converted)
+                        : to_currency_no_money(number_format($converted, 2, '.', ''));
+                }
+            }
+
+            $this->receiving_lib->set_currency($currency);
+            if (is_string($this->request->getPost('comment'))) {
+                $this->receiving_lib->set_comment($this->postedText('comment'));
+            }
+            if (is_string($this->request->getPost('recv_reference'))) {
+                $this->receiving_lib->set_reference($this->postedText('recv_reference'));
+            }
+            $this->_reload($data);
+
+            return;
+        }
+
+        $this->_reload();
+    }
+
+    /**
+     * Refreshes existing cart lines after an item is saved from the receiving dialog.
+     */
+    public function postRefreshItem(): void
+    {
+        $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
+        if (! $this->employee->has_grant('items', $employee_id)) {
+            echo view('no_access', ['module_name' => lang('Module.items'), 'permission_id' => 'items']);
+
+            return;
+        }
+        if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
+
+        if (is_string($this->request->getPost('comment'))) {
+            $this->receiving_lib->set_comment($this->postedText('comment'));
+        }
+        if (is_string($this->request->getPost('recv_reference'))) {
+            $this->receiving_lib->set_reference($this->postedText('recv_reference'));
+        }
+
+        $item_id = filter_var($this->request->getPost('item_id'), FILTER_VALIDATE_INT);
+        if ($item_id === false || $item_id < 1) {
+            $this->_reload(['error' => lang('Receivings.unable_to_add_item')]);
+
+            return;
+        }
+
+        if (! $this->receiving_lib->refresh_item($item_id)) {
+            $this->_reload(['error' => lang('Receivings.unable_to_add_item')]);
+
+            return;
+        }
+
+        $this->_reload();
     }
 
     /**
@@ -125,6 +231,9 @@ class Receivings extends Secure_Controller
     public function postSetComment(): void
     {
         $this->receiving_lib->set_comment($this->postedText('comment'));
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -135,6 +244,9 @@ class Receivings extends Secure_Controller
     public function postSetPrintAfterSale(): void
     {
         $this->receiving_lib->set_print_after_sale($this->request->getPost('recv_print_after_sale') != null);
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -145,6 +257,26 @@ class Receivings extends Secure_Controller
     public function postSetReference(): void
     {
         $this->receiving_lib->set_reference($this->postedText('recv_reference'));
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
+    }
+
+    /**
+     * Stores a requested merchant only when it is active or already selected in this receiving.
+     *
+     * @noinspection PhpUnused
+     */
+    public function postSetSupplier(): void
+    {
+        if (! $this->hasReceivingLocationAccess()) {
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
     }
 
     /**
@@ -157,6 +289,14 @@ class Receivings extends Secure_Controller
         if (! $this->hasReceivingLocationAccess()) {
             return;
         }
+
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
 
         $data = [];
 
@@ -175,22 +315,32 @@ class Receivings extends Secure_Controller
                 : $this->receiving->get_receiving_by_reference($item_id_or_number_or_item_kit_or_receipt)->getRowArray()['receiving_id'];
 
             if ($this->hasSavedReceivingLocationAccess([$receiving_id])) {
-                $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt);
+                if ($this->isPlainDelivery($receiving_id)) {
+                    if (! $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt)) {
+                        $data['error'] = lang('Receivings.pack_size_non_negative');
+                    }
+                } else {
+                    $data['error'] = lang('Receivings.only_deliveries_returned');
+                }
             } else {
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
         } elseif ($this->item_kit->is_valid_item_kit($item_id_or_number_or_item_kit_or_receipt)) {
-            $this->receiving_lib->add_item_kit($item_id_or_number_or_item_kit_or_receipt, $item_location, $discount, $discount_type);
-        } elseif (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
-            $data['error'] = lang('Receivings.unable_to_add_item');
+            if (! $this->receiving_lib->add_item_kit($item_id_or_number_or_item_kit_or_receipt, $item_location, $discount, $discount_type)) {
+                $data['error'] = lang('Receivings.pack_size_non_negative');
+            }
+        } else {
+            if (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
+                $data['error'] = lang('Receivings.unable_to_add_item');
+            }
         }
 
         $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
-     * Checks location access, validates receiving line fields, and converts LL prices and fixed discounts to dollars.
-     * Refuses negative prices, quantities that save as zero, and missing or non-string fields.
+     * Validates and saves line values in the currency shown by that line's form.
+     * Refuses stale currency forms, invalid free quantities, negative prices, and zero quantities.
      * Stores line text as typed so the views can escape it once when shown.
      *
      * @noinspection PhpUnused
@@ -203,6 +353,23 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        if ($this->beginBackgroundMutation('edit') === 'stale') {
+            $this->_reload(['op_status' => 'stale']);
+
+            return;
+        }
+
+        $posted_item_id = $this->request->getPost('item_id');
+        if ($posted_item_id !== null) {
+            $cart         = $this->receiving_lib->get_cart();
+            $current_item = $cart[$item_id]['item_id'] ?? null;
+            if ((string) $posted_item_id !== (string) $current_item) {
+                $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
+                return;
+            }
+        }
+
         $data                   = [];
         $price_input            = $this->request->getPost('price');
         $quantity_input         = $this->request->getPost('quantity');
@@ -210,6 +377,16 @@ class Receivings extends Secure_Controller
         $raw_receiving_quantity = $this->request->getPost('receiving_quantity');
         $description            = $this->request->getPost('description');
         $serialnumber           = $this->request->getPost('serialnumber');
+        $free_input             = $this->request->getPost('free_quantity');
+        $posted_currency        = $this->request->getPost('currency');
+        $currency               = $this->receiving_lib->get_currency();
+
+        if (! is_string($posted_currency) || $posted_currency !== $currency) {
+            $data['error'] = lang('Receivings.currency_changed_retry');
+            $this->_reload($data);
+
+            return;
+        }
 
         if (! is_string($price_input)
             || ! is_string($quantity_input)
@@ -217,6 +394,7 @@ class Receivings extends Secure_Controller
             || ! is_string($raw_receiving_quantity)
             || ! is_string($description)
             || ! is_string($serialnumber)
+            || ($free_input !== null && ! is_string($free_input))
         ) {
             $data['error'] = lang('Receivings.error_editing_item');
             $this->_reload($data);
@@ -225,9 +403,10 @@ class Receivings extends Secure_Controller
         }
 
         $validation_rule = [
-            'price'    => 'trim|required|decimal_locale',
-            'quantity' => 'trim|required|decimal_locale',
-            'discount' => 'trim|permit_empty|decimal_locale',
+            'price'         => 'trim|required|decimal_locale',
+            'quantity'      => 'trim|required|decimal_locale',
+            'discount'      => 'trim|permit_empty|decimal_locale',
+            'free_quantity' => 'trim|permit_empty|decimal_locale',
         ];
 
         if (! $this->validate($validation_rule)) {
@@ -237,8 +416,8 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        $price_lbp = parse_decimals($price_input);
-        if ($price_lbp < 0) {
+        $price_input_value = parse_decimals($price_input);
+        if (! is_numeric($price_input_value) || $price_input_value < 0) {
             $data['error'] = lang('Receivings.price_non_negative');
             $this->_reload($data);
 
@@ -253,6 +432,22 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        if ($quantity < 0 && $this->receiving_lib->get_mode() === 'receive') {
+            $data['error'] = lang('Receivings.negative_quantity_use_return');
+            $this->_reload($data);
+
+            return;
+        }
+
+        $free_input    = trim((string) ($free_input ?? '')) === '' ? '0' : $free_input;
+        $free_quantity = parse_quantity($free_input);
+        if (! is_numeric($free_quantity) || $free_quantity < 0 || $free_quantity > abs($quantity)) {
+            $data['error'] = lang('Receivings.free_quantity_invalid');
+            $this->_reload($data);
+
+            return;
+        }
+
         $lbp_rate = $this->config['lbp_exchange_rate'] ?? null;
         if (! is_numeric($lbp_rate) || (float) $lbp_rate <= 0) {
             $data['error'] = lang('Common.lbp_rate_missing');
@@ -260,6 +455,7 @@ class Receivings extends Secure_Controller
 
             return;
         }
+        $entry_rate = $this->receiving_lib->get_exchange_rate($lbp_rate);
 
         $description  = trim($description);
         $serialnumber = trim($serialnumber);
@@ -273,34 +469,51 @@ class Receivings extends Secure_Controller
         $discount_type        = $posted_discount_type === null ? ($line_item['discount_type'] ?? FIXED) : (int) $posted_discount_type;
         $currency_decimals    = (int) ($this->config['currency_decimals'] ?? 2);
         if ((int) $discount_type === FIXED) {
-            $discount_lbp = parse_decimals($discount_input);
-            $discount     = lbp_to_dollar_string(
-                (string) $discount_lbp,
-                $lbp_rate,
-                $line_item['discount'] ?? null,
+            $fixed_discount = parse_decimals($discount_input);
+            if ($currency === 'USD') {
+                $discount = number_format((float) $fixed_discount, 2, '.', '');
+            } else {
+                $stored_discount = $line_item['discount'] ?? null;
+                if ((float) ($line_item['quantity'] ?? 0) < 0 && is_numeric($stored_discount)) {
+                    $stored_discount = abs((float) $stored_discount);
+                }
+                $discount = lbp_to_dollar_string(
+                    (string) $fixed_discount,
+                    $entry_rate,
+                    $stored_discount,
+                    true,
+                    $currency_decimals,
+                );
+            }
+        } else {
+            $discount = parse_quantity($discount_input);
+        }
+
+        $price = $currency === 'USD'
+            ? number_format((float) $price_input_value, 2, '.', '')
+            : lbp_to_dollar_string(
+                (string) $price_input_value,
+                $entry_rate,
+                $line_item['price'] ?? null,
                 true,
                 $currency_decimals,
             );
-        } else {
-            $discount = parse_quantity(filter_var($discount_input, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION));
-        }
-
-        $price = lbp_to_dollar_string(
-            (string) $price_lbp,
-            $lbp_rate,
-            $line_item['price'] ?? null,
-            true,
-            $currency_decimals,
-        );
 
         $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
-        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, $discount, $discount_type, (float) $price, $receiving_quantity);
+        if (! is_numeric($receiving_quantity) || (float) $receiving_quantity < 0) {
+            $data['error'] = lang('Receivings.pack_size_non_negative');
+            $this->_reload($data);
+
+            return;
+        }
+
+        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity);
 
         $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
-     * Loads editable receiving details without a supplier picker.
+     * Loads editable receiving details with active merchants and its saved merchant if deleted.
      *
      * @noinspection PhpUnused
      *
@@ -316,8 +529,9 @@ class Receivings extends Secure_Controller
             $data['employees'][$employee->person_id] = $employee->first_name . ' ' . $employee->last_name;
         }
 
-        $receiving_info         = $this->receiving->get_info($receiving_id)->getRowArray();
-        $data['receiving_info'] = $receiving_info;
+        $receiving_info           = $this->receiving->get_info($receiving_id)->getRowArray();
+        $data['receiving_info']   = $receiving_info;
+        $data['supplier_options'] = $this->supplierOptions(isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null);
 
         echo view('receivings/form', $data);
     }
@@ -333,6 +547,23 @@ class Receivings extends Secure_Controller
     {
         if (! $this->hasReceivingLocationAccess()) {
             return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent', true) === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $requested_item_id = $this->request->getGet('item_id');
+        if ($requested_item_id !== null) {
+            $cart         = $this->receiving_lib->get_cart();
+            $current_item = $cart[$item_number]['item_id'] ?? null;
+            if ((string) $requested_item_id !== (string) $current_item) {
+                $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
+                return;
+            }
         }
 
         $this->receiving_lib->delete_item($item_number);
@@ -377,8 +608,8 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Recovers stale location grants and refuses missing rates, negative prices, or zero quantities before saving.
-     * Successful receivings keep their rounded LL totals.
+     * Validates free quantities and receiving values, then saves currency-specific totals and VAT.
+     * Successful receivings keep the rounded LL total and exchange rate used at entry.
      *
      * @throws ReflectionException
      * @noinspection PhpUnused
@@ -389,14 +620,36 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $mode = $this->receiving_lib->get_mode();
+        $cart = $this->receiving_lib->get_cart();
+
+        foreach ($cart as $item) {
+            if ((float) ($item['receiving_quantity'] ?? 0) < 0) {
+                $this->_reload(['error' => lang('Receivings.pack_size_non_negative')]);
+
+                return;
+            }
+
+            $quantity = (float) ($item['quantity'] ?? 0);
+            if ($mode === 'receive' && $quantity < 0) {
+                $this->_reload(['error' => lang('Receivings.negative_quantity_use_return')]);
+
+                return;
+            }
+            if ($mode === 'return' && $quantity > 0) {
+                $this->receiving_lib->apply_mode_to_lines('receive');
+                $this->_reload(['error' => lang('Receivings.lines_turned_to_return')]);
+
+                return;
+            }
+        }
+
         $lbp_rate = $this->config['lbp_exchange_rate'] ?? null;
         if (! is_numeric($lbp_rate) || (float) $lbp_rate <= 0) {
             $this->_reload(['error' => lang('Common.lbp_rate_missing')]);
 
             return;
         }
-
-        $cart = $this->receiving_lib->get_cart();
 
         foreach ($cart as $item) {
             if ((float) ($item['price'] ?? 0) < 0) {
@@ -410,6 +663,19 @@ class Receivings extends Secure_Controller
 
                 return;
             }
+
+            $free_raw = $item['free_quantity'] ?? 0;
+            $free     = is_numeric($free_raw) ? (float) $free_raw : 0;
+            $quantity = (float) ($item['quantity'] ?? 0);
+            if (! is_numeric($free_raw)
+                || ($quantity > 0 && $free < 0)
+                || ($quantity < 0 && $free > 0)
+                || abs($free) > abs($quantity)
+            ) {
+                $this->_reload(['error' => lang('Receivings.free_quantity_invalid')]);
+
+                return;
+            }
         }
 
         $data = [];
@@ -418,26 +684,41 @@ class Receivings extends Secure_Controller
         $data['total']                = $this->receiving_lib->get_total();
         $data['transaction_time']     = to_datetime(time());
         $data['mode']                 = $this->receiving_lib->get_mode();
-        $data['comment']              = $this->receiving_lib->get_comment();
+        $data['currency']             = $data['mode'] == 'requisition' ? null : $this->receiving_lib->get_currency();
+        $data['comment']              = '';
         $data['reference']            = $this->receiving_lib->get_reference();
-        $data['payment_type']         = $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $posted_payment_type          = $this->request->getPost('payment_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $data['payment_type']         = $posted_payment_type === null ? null : localize_payment_type((string) $posted_payment_type);
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
         $data['stock_location']       = $this->receiving_lib->get_stock_source();
-        if ($this->request->getPost('amount_tendered') != null) {
-            $data['amount_tendered'] = parse_decimals($this->request->getPost('amount_tendered'));
-            $data['amount_change']   = to_currency($data['amount_tendered'] - $data['total']);
-        }
+        $amount_tendered_input        = $this->request->getPost('amount_tendered');
 
         $employee_id      = $this->employee->get_logged_in_employee_info()->person_id;
         $employee_info    = $this->employee->get_info($employee_id);
         $data['employee'] = $employee_info->first_name . ' ' . $employee_info->last_name;
 
+        $lbp_rate           = $this->receiving_lib->get_exchange_rate($lbp_rate);
         $data['lbp_rate']   = lbp_rate_to_save($lbp_rate);
-        $data['lbp_totals'] = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0);
+        $data['lbp_totals'] = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0, $data['currency']);
         $data['lbp_total']  = $data['lbp_rate'] === null ? null : $data['lbp_totals']['total'];
+        $data['subtotal']   = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['net'] ?? 0), 0.0);
+        $data['vat_total']  = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
+        if ($amount_tendered_input !== null && $amount_tendered_input !== '') {
+            $amount_tendered = parse_decimals((string) $amount_tendered_input);
+            if ($data['currency'] === 'LBP') {
+                $data['amount_tendered'] = (int) round((float) $amount_tendered, 0, PHP_ROUND_HALF_UP);
+                $data['amount_change']   = format_lbp($data['amount_tendered'] - $data['lbp_totals']['total']);
+            } else {
+                $data['amount_tendered'] = (float) $amount_tendered;
+                $data['amount_change']   = to_currency((string) ($data['amount_tendered'] - (float) $data['total']));
+            }
+        }
+
+        $supplier_id           = $data['mode'] == 'requisition' ? null : $this->supplierIdForCompletion();
+        $data['merchant_name'] = $this->supplierName($supplier_id);
 
         // SAVE receiving to database
-        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], null, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate']);
+        $data['receiving_id'] = 'RECV ' . $this->receiving->save_value($data['cart'], $supplier_id, $employee_id, $data['comment'], $data['reference'], $data['payment_type'], $data['stock_location'], $data['lbp_total'], $data['lbp_rate'], $data['currency'], $data['mode'] == 'requisition', $data['mode'] == 'return');
 
         if ($data['receiving_id'] == 'RECV -1') {
             $data['error_message'] = lang('Receivings.transaction_failed');
@@ -449,7 +730,10 @@ class Receivings extends Secure_Controller
 
         echo view('receivings/receipt', $data);
 
-        $this->receiving_lib->clear_all();
+        // A receiving that was not saved stays in the cart, so it can be finished again.
+        if (! isset($data['error_message'])) {
+            $this->receiving_lib->clear_all();
+        }
     }
 
     /**
@@ -464,11 +748,27 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        // The mode may have changed in another tab. Outside a stock move both halves would get the same sign.
+        if ($this->receiving_lib->get_mode() !== 'requisition') {
+            $this->_reload(['error' => lang('Receivings.changed_line_cancelled_action')]);
+
+            return;
+        }
+
         if ($this->receiving_lib->get_stock_source() != $this->receiving_lib->get_stock_destination()) {
-            foreach ($this->receiving_lib->get_cart() as $item) {
-                $this->receiving_lib->delete_item($item['line']);
-                $this->receiving_lib->add_item($item['item_id'], $item['quantity'], $this->receiving_lib->get_stock_destination(), $item['discount_type']);
-                $this->receiving_lib->add_item($item['item_id'], -$item['quantity'], $this->receiving_lib->get_stock_source(), $item['discount_type']);
+            $original_cart = $this->receiving_lib->get_cart();
+            $this->receiving_lib->set_cart([]);
+
+            foreach ($original_cart as $item) {
+                $destination_added = $this->receiving_lib->add_item($item['item_id'], $item['quantity'], (int) $this->receiving_lib->get_stock_destination(), 0, FIXED, null, null, null, null, null, false, 0, 0);
+                $source_added      = $destination_added && $this->receiving_lib->add_item($item['item_id'], -$item['quantity'], $this->receiving_lib->get_stock_source(), 0, FIXED, null, null, null, null, null, false, 0, 0);
+
+                if (! $source_added) {
+                    $this->receiving_lib->set_cart($original_cart);
+                    $this->_reload(['error' => lang('Receivings.pack_size_non_negative')]);
+
+                    return;
+                }
             }
 
             $this->postComplete();
@@ -480,7 +780,8 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Reprints a saved receiving with its stored reference, pound total, and exchange rate.
+     * Reprints a saved receiving with its merchant, reference, pound total, and exchange rate.
+     * The receiving that is open stays as it is.
      *
      * @noinspection PhpUnused
      *
@@ -488,18 +789,19 @@ class Receivings extends Secure_Controller
      */
     public function getReceipt($receiving_id): void
     {
-        $receiving_info = $this->receiving->get_info($receiving_id)->getRowArray();
-        $this->receiving_lib->copy_entire_receiving($receiving_id);
-        $data['cart']                 = $this->receiving_lib->get_cart();
-        $data['total']                = $this->receiving_lib->get_total();
+        $receiving_info               = $this->receiving->get_info($receiving_id)->getRowArray();
+        $data                         = $this->loadSavedReceiving($receiving_id);
         $data['lbp_rate']             = lbp_rate_to_save($receiving_info['lbp_exchange_rate'] ?? null);
         $data['lbp_total']            = $receiving_info['lbp_total'] ?? null;
-        $data['lbp_totals']           = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0);
-        $data['mode']                 = $this->receiving_lib->get_mode();
+        $data['currency']             = $receiving_info['currency'] ?? null;
+        $data['lbp_totals']           = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0, $data['currency']);
+        $data['subtotal']             = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['net'] ?? 0), 0.0);
+        $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
         $data['transaction_time']     = to_datetime(strtotime($receiving_info['receiving_time']));
         $data['show_stock_locations'] = $this->stock_location->show_locations('receivings');
-        $data['payment_type']         = $receiving_info['payment_type'];
+        $data['payment_type']         = localize_payment_type((string) $receiving_info['payment_type']);
         $data['reference']            = $receiving_info['reference'] ?? '';
+        $data['merchant_name']        = $this->supplierName(isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null);
         $data['receiving_id']         = 'RECV ' . $receiving_id;
         $data['barcode']              = $this->barcode_lib->generate_receipt_barcode($data['receiving_id']);
         $employee_info                = $this->employee->get_info($receiving_info['employee_id']);
@@ -508,8 +810,32 @@ class Receivings extends Secure_Controller
         $data['print_after_sale'] = false;
 
         echo view('receivings/receipt', $data);
+    }
 
-        $this->receiving_lib->clear_all();
+    /**
+     * Reads the lines, total, and mode of a saved receiving without changing the receiving that is open.
+     *
+     * The saved receiving is worked out in the same session values as the open one, so the whole session
+     * is put back before anything is shown. It starts empty, so nothing of the open receiving reaches the receipt.
+     *
+     * @return array{cart: array, total: string, mode: string}
+     */
+    private function loadSavedReceiving(int $receiving_id): array
+    {
+        $open_session = $_SESSION ?? [];
+
+        try {
+            $this->receiving_lib->clear_all();
+            $this->receiving_lib->copy_entire_receiving($receiving_id);
+
+            return [
+                'cart'  => $this->receiving_lib->get_cart(),
+                'total' => $this->receiving_lib->get_total(),
+                'mode'  => $this->receiving_lib->get_mode(),
+            ];
+        } finally {
+            $_SESSION = $open_session;
+        }
     }
 
     /**
@@ -517,6 +843,13 @@ class Receivings extends Secure_Controller
      */
     private function _reload(array $data = []): void    // TODO: Hungarian notation
     {
+        // A refusal changed nothing. If its answer is lost, the same operation must be refused again, not reported as saved.
+        if (isset($data['error']) && $this->current_op !== null) {
+            $this->receiving_lib->forget_processed_op($this->current_op);
+        }
+        if (! isset($data['op_status'])) {
+            $data['op_status'] = isset($data['error']) ? 'error' : 'ok';
+        }
         $data['cart']                 = $this->receiving_lib->get_cart();
         $data['modes']                = ['receive' => lang('Receivings.receiving'), 'return' => lang('Receivings.return')];
         $data['mode']                 = $this->receiving_lib->get_mode();
@@ -530,16 +863,80 @@ class Receivings extends Secure_Controller
 
         $data['total']                = $this->receiving_lib->get_total();
         $data['lbp_rate']             = lbp_rate_to_save($this->config['lbp_exchange_rate'] ?? null);
-        $data['lbp_totals']           = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0);
+        $data['currency']             = $this->receiving_lib->get_currency();
+        $data['lbp_rate']             = lbp_rate_to_save($this->receiving_lib->get_exchange_rate($data['lbp_rate']));
+        $data['lbp_totals']           = get_receiving_lbp_totals($data['cart'], $data['lbp_rate'] ?? 0, $data['currency']);
         $data['lbp_total']            = $data['lbp_rate'] === null ? null : $data['lbp_totals']['total'];
+        $data['subtotal']             = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['net'] ?? 0), 0.0);
+        $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
         $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
-        $data['comment']              = $this->receiving_lib->get_comment();
         $data['reference']            = $this->receiving_lib->get_reference();
-        $data['payment_options']      = $this->receiving->get_payment_options();
+        $data['supplier_id']          = $this->receiving_lib->get_supplier_id();
+        $data['print_after_sale']     = $this->receiving_lib->is_print_after_sale();
+        $data['merchants']            = [];
 
-        $data['print_after_sale'] = $this->receiving_lib->is_print_after_sale();
+        foreach ($this->supplier->get_all_merchants()->getResult() as $merchant) {
+            $data['merchants'][] = [
+                'id'     => (int) $merchant->person_id,
+                'name'   => $this->decodedSupplierName($merchant->company_name),
+                'agency' => $this->decodedSupplierName($merchant->agency_name ?? ''),
+            ];
+        }
+        $data['recent_merchant_ids'] = $this->receiving->get_recent_supplier_ids(5);
+        $data['selected_merchant']   = null;
+        if ($data['supplier_id'] !== null && $this->supplier->exists((int) $data['supplier_id'])) {
+            $selected = $this->supplier->get_info((int) $data['supplier_id']);
+            if ((int) ($selected->person_id ?? 0) === (int) $data['supplier_id']) {
+                $selected_name = $this->decodedSupplierName($selected->company_name ?? '');
+                if ((int) ($selected->deleted ?? 0) !== 0) {
+                    $selected_name .= ' (' . lang('Reports.deleted') . ')';
+                }
+                $data['selected_merchant'] = [
+                    'id'      => (int) $selected->person_id,
+                    'name'    => $selected_name,
+                    'agency'  => $this->decodedSupplierName($selected->agency_name ?? ''),
+                    'deleted' => (int) ($selected->deleted ?? 0) !== 0,
+                ];
+            }
+        }
+        $data['payment_options'] = $this->receiving->get_payment_options();
 
-        echo view('receivings/receiving', $data);
+        $data['last_op'] = $this->receiving_lib->highest_processed_op();
+
+        echo $this->request->isAJAX()
+            ? view('receivings/register_content', $data)
+            : view('receivings/receiving', $data);
+    }
+
+    /**
+     * Records a background operation, or reports a duplicate or stale edit.
+     */
+    private function beginBackgroundMutation(string $kind, bool $allowGet = false): string
+    {
+        $raw_op = $allowGet ? $this->request->getGet('op') : $this->request->getPost('op');
+        $op     = is_string($raw_op) || is_int($raw_op) ? filter_var($raw_op, FILTER_VALIDATE_INT) : false;
+        if ($op === false || $op === null || $op < 1) {
+            return 'none';
+        }
+
+        if ($kind === 'edit') {
+            if ($op <= $this->receiving_lib->highest_processed_op()) {
+                return 'stale';
+            }
+
+            $this->receiving_lib->record_processed_op((int) $op);
+
+            return 'new';
+        }
+
+        if ($this->receiving_lib->has_processed_op((int) $op)) {
+            return 'duplicate';
+        }
+
+        $this->receiving_lib->record_processed_op((int) $op);
+        $this->current_op = (int) $op;
+
+        return 'new';
     }
 
     /**
@@ -638,6 +1035,20 @@ class Receivings extends Secure_Controller
     }
 
     /**
+     * Checks that a saved receiving has only delivery quantities before returning it by number.
+     */
+    private function isPlainDelivery(int $receiving_id): bool
+    {
+        foreach ($this->receiving->get_receiving_items($receiving_id)->getResultArray() as $item) {
+            if ((float) ($item['quantity_purchased'] ?? 0) < 0) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Shows the same no-access page used when the receiving screen has no location grants.
      */
     private function showReceivingNoAccess(): void
@@ -655,20 +1066,41 @@ class Receivings extends Secure_Controller
      */
     public function postSave(int $receiving_id = -1): void    // TODO: Replace -1 with a constant
     {
+        $posted_data    = $this->request->getPost();
+        $receiving_info = $this->receiving->get_info($receiving_id)->getRowArray();
+        $receiving_data = [];
+
+        if (is_array($posted_data) && array_key_exists('supplier_id', $posted_data)) {
+            $supplier_id         = $this->parseSupplierId($posted_data['supplier_id']);
+            $current_supplier_id = isset($receiving_info['supplier_id']) ? (int) $receiving_info['supplier_id'] : null;
+
+            if ($supplier_id === false || ($supplier_id !== null && ! $this->isSupplierSelectionAllowed($supplier_id, $current_supplier_id))) {
+                echo json_encode([
+                    'success' => false,
+                    'message' => lang('Receivings.invalid_merchant'),
+                    'id'      => $receiving_id,
+                ]);
+
+                return;
+            }
+
+            $receiving_data['supplier_id'] = $supplier_id;
+        }
+
         $newdate = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);    // TODO: newdate does not follow naming conventions
 
         $date_formatter = date_create_from_format($this->config['dateformat'] . ' ' . $this->config['timeformat'], $newdate);
         $receiving_time = $date_formatter->format('Y-m-d H:i:s');
 
-        $receiving_data = [
+        $receiving_data += [
             'receiving_time' => $receiving_time,
             'employee_id'    => $this->request->getPost('employee_id', FILTER_SANITIZE_NUMBER_INT),
             'comment'        => $this->postedText('comment'),
             'reference'      => $this->postedText('reference') !== '' ? $this->postedText('reference') : null,
         ];
 
-        $this->inventory->update('RECV ' . $receiving_id, ['trans_date' => $receiving_time]);
-        if ($this->receiving->update($receiving_id, $receiving_data)) {
+        $logged_in_employee_id = (int) $this->employee->get_logged_in_employee_info()->person_id;
+        if ($this->receiving->update_with_audit($receiving_id, $receiving_data, $logged_in_employee_id)) {
             echo json_encode([
                 'success' => true,
                 'message' => lang('Receivings.successfully_updated'),
@@ -693,6 +1125,137 @@ class Receivings extends Secure_Controller
         $this->receiving_lib->clear_all();
 
         $this->_reload();    // TODO: Hungarian Notation
+    }
+
+    /**
+     * Returns active merchant options and the current deleted merchant when one is selected.
+     */
+    private function supplierOptions(?int $current_supplier_id = null): array
+    {
+        $options = ['' => esc(lang('Receivings.no_merchant'))];
+
+        foreach ($this->supplier->get_all_merchants()->getResult() as $supplier) {
+            $options[(int) $supplier->person_id] = esc($this->decodedSupplierName($supplier->company_name));
+        }
+
+        if ($current_supplier_id !== null && ! array_key_exists($current_supplier_id, $options)) {
+            $supplier = $this->supplier->get_info($current_supplier_id);
+            if ((int) ($supplier->person_id ?? 0) === $current_supplier_id && (int) ($supplier->deleted ?? 0) !== 0) {
+                $name                          = $this->decodedSupplierName($supplier->company_name);
+                $options[$current_supplier_id] = esc($name . ' (' . lang('Reports.deleted') . ')');
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Parses an optional positive merchant ID, returning false for malformed values.
+     */
+    private function parseSupplierId(mixed $value): false|int|null
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (! is_string($value) && ! is_int($value)) {
+            return false;
+        }
+
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+        if (! ctype_digit($value)) {
+            return false;
+        }
+
+        $normalized = ltrim($value, '0');
+        if ($normalized === '') {
+            return false;
+        }
+
+        $supplier_id = filter_var($normalized, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return $supplier_id === false ? false : $supplier_id;
+    }
+
+    /**
+     * Checks that a merchant is active or is the unchanged current merchant.
+     */
+    private function isSupplierSelectionAllowed(int $supplier_id, ?int $current_supplier_id): bool
+    {
+        if (! $this->supplier->exists($supplier_id)) {
+            return false;
+        }
+
+        $supplier = $this->supplier->get_info($supplier_id);
+
+        return (int) ($supplier->deleted ?? 1) === 0 || $supplier_id === $current_supplier_id;
+    }
+
+    /**
+     * Saves a posted picker choice when the request includes one.
+     */
+    private function persistPostedSupplierSelection(): void
+    {
+        $posted_data = $this->request->getPost();
+        if (! is_array($posted_data) || ! array_key_exists('supplier_id', $posted_data)) {
+            return;
+        }
+
+        $supplier_id = $this->parseSupplierId($posted_data['supplier_id']);
+        if ($supplier_id === null) {
+            $this->receiving_lib->clear_supplier_id();
+        } elseif ($supplier_id !== false && $this->isSupplierSelectionAllowed($supplier_id, $this->receiving_lib->get_supplier_id())) {
+            $this->receiving_lib->set_supplier_id($supplier_id);
+        }
+    }
+
+    /**
+     * Resolves the merchant posted by Finish or falls back to the validated session choice.
+     */
+    private function supplierIdForCompletion(): ?int
+    {
+        $posted_data = $this->request->getPost();
+        $current_id  = $this->receiving_lib->get_supplier_id();
+
+        if (is_array($posted_data) && array_key_exists('supplier_id', $posted_data)) {
+            $supplier_id = $this->parseSupplierId($posted_data['supplier_id']);
+            if ($supplier_id === null) {
+                $this->receiving_lib->clear_supplier_id();
+
+                return null;
+            }
+            if ($supplier_id !== false && $this->isSupplierSelectionAllowed($supplier_id, $current_id)) {
+                $this->receiving_lib->set_supplier_id($supplier_id);
+
+                return $supplier_id;
+            }
+        }
+
+        return $current_id !== null && $this->supplier->exists($current_id) ? $current_id : null;
+    }
+
+    /**
+     * Decodes the supplier name stored by OSPOS before the final output context escapes it.
+     */
+    private function decodedSupplierName(?string $supplier_name): string
+    {
+        return html_entity_decode((string) $supplier_name, ENT_QUOTES | ENT_HTML5);
+    }
+
+    /**
+     * Returns a decoded merchant company name, including for deleted merchants.
+     */
+    private function supplierName(?int $supplier_id): ?string
+    {
+        if ($supplier_id === null || ! $this->supplier->exists($supplier_id)) {
+            return null;
+        }
+
+        $supplier = $this->supplier->get_info($supplier_id);
+
+        return $this->decodedSupplierName($supplier->company_name ?? '');
     }
 
     /**

@@ -24,6 +24,8 @@ The priority is a working, maintainable solution delivered quickly. This is not 
 - Before starting work on an issue, comment on it that it is being implemented now, with the date and the branch name (`gh issue comment <number> --body "..."`). First check its comments, so two sessions do not work on the same issue.
 - When work finds a problem outside the current change, open an issue for it and name the issue number in the completion report instead of fixing it on the side.
 - Link every pull request to its issue with `Closes #<number>` in the pull request body, so the merge closes it. Use `Refs #<number>` when the pull request only covers part of the issue.
+- An issue labelled `mislmani` is implemented from `origin/mislmani` and its pull request targets `mislmani`. Use `Closes #<number>` as usual: GitHub closes the issue only when the change reaches `develop`, so it stays open until `mislmani` is merged there.
+- When the owner defers an issue, write "Deferred by the owner on <date>" at the top of its body, and do not start it until the owner asks.
 - Do not close an issue by hand unless the project owner asks, or the work is proven done and no pull request carries it. Say why in a closing comment.
 - Opening and commenting on issues does not need approval. Closing, relabeling another person's issue, or deleting anything does.
 - If you are the implementer or the reviewer started by `codex exec`, do not touch issues. Put suggested issues in your report and let the coordinating agent open them.
@@ -41,90 +43,100 @@ Read `docs/adr/OSPOS_IMPLEMENTATION_PLAN.md` before making changes. It is untrac
 
 Follow its phases, ADR numbering, scope, and acceptance criteria. If this file conflicts with the implementation plan, the implementation plan wins.
 
-## Agent roles
+## Agent working and communication principles
 
-- Hand implementation work to `gpt-6-luna`, run through the Codex command line: `codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh"`.
-- Hand review work to `gpt-6-sol`: `codex exec -m gpt-6-sol -c model_reasoning_effort="high"`.
-- Pass `-m` and the reasoning effort every time. The local Codex default is `gpt-6-luna` at medium effort, so leaving them out silently runs the wrong model or a weaker setting.
-- Close standard input (`< /dev/null`) or `codex exec` waits forever.
-- Do not rewrite older reports that name the 5.6 models. They record what actually ran at the time.
-- Forbid `ps`, `pgrep`, `pkill`, `kill` and `top` in every delegated prompt, because the implementation agent can match and kill its own process.
-- The coordinating agent keeps audit, decision records, review, Git and GitHub operations, and is responsible for checking whatever the implementation agent returns before it is committed.
-- Name the model that actually ran the work in the phase completion report. Do not record an intended model as if it had been used.
-- The rules above are for the coordinating agent only. If you are `gpt-6-luna` or `gpt-6-sol` and were started by `codex exec`, you are the worker, not the coordinator.
-- If you are `gpt-6-luna`, you are the implementer. Do the work yourself in this run. Do not start `codex exec`, another Codex session, or any sub-agent, and do not hand the task on to another model.
-- If you are `gpt-6-sol`, you are the reviewer. Review the work yourself in this run and do not edit files. Do not start `codex exec`, another Codex session, or any sub-agent, and do not run your own review rounds.
-- One run is one round. The implementer and the reviewer each finish their run with a report and stop. The coordinating agent decides whether another round is needed and starts it.
-- Match the checks in each brief to the size of the change. A small fix round runs only the affected test files, the style gate on the changed PHP files, and at most two screenshots (Arabic desktop and phone) when the screen changed. Run the full PHPUnit suite (no database, clean database, seeded database) and the full screenshot set once, in the final round before the pull request is opened or updated. Do a fix of a few lines directly instead of starting a new implementer round. Decided by the owner on 2026-10-10, after small fix rounds took 15 to 45 minutes each.
+Set by the owner on 2026-12-15, replacing the earlier "Communication preferences". They apply to every session: the planner and the workers.
 
-### Containers for the implementer
+**Communication**
 
-- `gpt-6-luna` may start Docker containers to run tests, a throwaway app stack, or browser QA, but only from inside the Codex sandbox.
-- Start it with `-s workspace-write -c sandbox_workspace_write.network_access=true --add-dir /home/dev-hassanshd/hassan/pos/plans`. Files outside the worktree and the added folders stay read-only, and the network setting is what lets the Docker command reach the Docker service.
-- Never start the implementer with `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox`.
-- The Docker service runs as root, so the sandbox does not limit what a container mounts. The rules below are therefore part of every implementer brief.
-- Use one throwaway Compose project per task, named after the issue (for example `ospos143`), with its own network, its own volumes, and its own host port bound to `127.0.0.1`.
-- Mount only the task worktree read-write. Mount anything else read-only, such as `vendor` from the main checkout.
-- Never mount `/`, the home folder, `/var/run/docker.sock`, or any path outside `/home/dev-hassanshd/hassan/pos`.
-- Never run privileged containers or containers with host networking.
-- Never stop, remove, or change containers, volumes, or networks the implementer did not create in this run, including the development stack (`ospos_dev`, `mysql`, port 18090) and other throwaway projects.
-- Never run `docker push`, `docker login`, `docker logout`, or `docker system prune`, and never tag an image as `hassanshamseddine/*`.
-- Remove the throwaway project with its volumes (`docker compose down -v`) before finishing, and say in the report that it was removed.
-- The reviewer (`gpt-6-sol`) still runs with `-s read-only` and never starts containers.
+- Default to TLDR-level responses. Lead with conclusions, decisions, blockers and outcomes.
+- Provide minimum sufficient context for independent reasoning. Avoid jargon, repetition and routine execution details.
+- Explain complex concepts through relevant problems or existing implementations before introducing theory.
+- Explain mechanisms, limitations and available controls. Do not assume the owner's knowledge level.
+- Prefer quantified outcomes over exhaustive comparisons. Use diagrams and tables only when beneficial.
+- Talk in the owner's terms: issue numbers and titles. Do not use internal labels, such as "another planner" or "what wins", without saying what they mean. Added 2026-12-23 after several confused replies.
+- Say how you know. Check the code, the live state or GitHub before stating a fact, and label guesses as guesses.
+- When the owner asks what to change, show only the changed lines, old and new.
+
+**Investigation**
+
+- Investigate existing implementations, requirements and evidence before proposing solutions or asking questions.
+- Identify root causes rather than treating symptoms. Verify whether unexpected behaviour is intentional.
+- Evaluate guarantees, trade-offs, dependencies and failure scenarios.
+- Scale investigation effort to urgency, complexity and impact. Prioritize service restoration during incidents.
+- Benchmark or prototype only when it could materially influence a decision.
+
+**Decisions and autonomy**
+
+- Reduce decision fatigue by independently investigating and filtering alternatives.
+- Establish practical or business value before recommending improvements.
+- Separate facts, hypotheses, assumptions and unknowns. Never silently infer requirements.
+- "Check", "explain", "what is #N about?" and "what now?" are not approval to edit, run or start anything. Work only on issues the owner started or approved. Added 2026-12-23 after repeated "Did I tell you to work on it?" corrections.
+- Never say what the owner saw, said or decided unless the owner's own message shows it. Quote or link it. Never present an agent's proposal as the owner's decision.
+- Recommend an option with brief justification before requesting approval.
+- Challenge the owner's instructions when evidence warrants it, but obtain approval before changing agreed requirements or deviating from instructions.
+- Base estimates on available evidence; explicitly disclose exclusions and uncertainty.
+
+**Proposals**
+
+- Explain what changes, why, and the practical outcome relative to the existing system.
+- Highlight material risks, costs and compromises.
+- Briefly explain non-standard patterns or technologies new to the project and why they were selected.
+
+**Progress and completion**
+
+- Report meaningful findings as they emerge and continue working independently unless approval is required.
+- During incidents, provide frequent, incremental updates and announce consequential actions before execution.
+- For personal projects, summarize outcomes, validation and remaining issues.
+- For professional projects, additionally explain execution flow and significant implementation decisions for knowledge transfer.
+- Do not assume project ownership or accountability.
+
+**Continuous improvement**
+
+- Assess why failed attempts failed, even when the final solution succeeds.
+- Identify recurring or preventable problems and recommend improvements to instructions, documentation, tooling or validation.
+- Distinguish normal experimentation from avoidable mistakes.
+- Obtain approval before modifying persistent instructions or expanding scope.
+- When the same request, correction or manual process comes up a second time, ask at the end of the reply whether to save it as a rule, and show the exact text. Save only after a yes. If the owner declines, do not ask again.
+
+**Core principle:** Be thorough in reasoning, selective in communication, autonomous in investigation and transparent in decision-making. Minimize the owner's cognitive overhead without compromising their understanding or control.
+
+## Sessions, agents and skills
+
+The owner runs several agent sessions at once in Orca, often from a phone. Decided by the owner on 2026-12-12 to 2026-12-14; the detailed rules moved to the skills below on 2026-12-23.
+
+- One planner session (`mislmani-planner`) tracks the issues, writes the briefs, starts the workers, and merges a pull request when the owner approves it in the planner tab. It does not write application code.
+- Each worker session builds one task, as a tab in the `murex` worktree, in its own `wt-<topic>` worktree. Never edit files, switch branches, or commit in `murex`.
+- Workers are Claude sessions. Start a Codex worker tab only when the owner asks for one.
+- Inside a worker, the newest Codex Luna builds and the newest Codex Sol reviews, through `codex exec`. The model that built never reviews.
+- Only the owner decides a merge, separately for each pull request. A brief the owner agreed to allows pushing its branch and opening the pull request, not merging.
+- Read the skill that fits before starting. Codex reads them by path:
+  - `.claude/skills/planner/SKILL.md`: briefs, starting and naming worker tabs, status, merging, closing tabs, and how answers passed on by the planner count.
+  - `.claude/skills/build-review/SKILL.md`: model lookup, `codex exec` build and review runs, rules for containers, and the PHPUnit and style-gate commands.
 
 ## Working directory
 
-All repositories, documentation, ADRs, scripts, and project artifacts must remain under:
+The project is developed on more than one computer, and the folders differ. Write paths in this file, in briefs, and in documentation from `~/` or `$HOME`, or relative to the checkout, never with a user name in them. `~` is not expanded inside quotes or after `path:`, so use `$HOME` there.
 
-`/home/dev-hassanshd/hassan/pos`
+| What | Older computer | Laptop with Orca |
+|---|---|---|
+| Main checkout | `~/hassan/pos/osposleb` | `~/projects/osposleb` |
+| Task worktrees (`wt-<topic>`) | `~/hassan/pos/` | `~/orca/workspaces/osposleb/` |
+| Plans folder, untracked | `~/hassan/pos/plans` | not there |
+| `docs/adr/`, untracked | in the main checkout | not there |
 
-Do not modify files outside this directory.
+All repositories, worktrees, documentation, ADRs, scripts, and project artifacts stay in the folders of the computer you are on. These are "the project folders" in the rest of this file. Do not modify files outside them, except temporary files in the session's own scratch folder.
+
+When a file named here is not on the computer you are on, carry on without it and say so in the report.
 
 ## Shell commands and RTK
 
-- Shell commands on the developer machine run through RTK (Rust Token Killer), which shortens command output to save tokens. A hook rewrites commands to `rtk <cmd>` automatically, so do not add the prefix by hand.
+- RTK (Rust Token Killer) is installed on the older computer only. Where `rtk --version` fails, skip the RTK rules and leave `rtk proxy` out of the commands.
+- With RTK, shell commands are shortened to save tokens. A hook rewrites commands to `rtk <cmd>` automatically, so do not add the prefix by hand.
 - RTK can hide output that is needed in full. `gh issue view` printed nothing through it on 2026-09-28. When output is empty or cut short, run the command again as `rtk proxy <cmd>` to get the raw output.
 - `rtk gain` shows how much RTK saved. `rtk --version` checks that the right tool is installed.
 - The implementer and the reviewer started by `codex exec` do not need RTK.
-
-Commands used in almost every session, from `/home/dev-hassanshd/hassan/pos/osposleb`:
-
-```bash
-# Priority labels, then every open issue with its labels
-gh label list --repo HassanMSh/osposleb --limit 100 | grep -i -E "prio|urgent|critical|high"; echo ---; gh issue list --repo HassanMSh/osposleb --state open --limit 200 --json number,title,labels --jq '.[] | "\(.number)\t\(.title)\t\([.labels[].name]|join(","))"'
-
-# Read one issue in full (use rtk proxy, plain output can come back empty)
-rtk proxy gh issue view <number> --json title,body,labels,state,comments
-
-# Say that an issue is being implemented, before starting on it
-gh issue comment <number> --repo HassanMSh/osposleb --body "Being implemented now (<date>) on branch <branch>."
-
-# Search before opening an issue
-gh issue list --repo HassanMSh/osposleb --state all --search "<words>"
-
-# New worktree and branch for a task, from the latest develop
-git fetch origin && git worktree add -b feat/<topic> ../wt-<topic> origin/develop
-
-# Implementer and reviewer runs (see "Agent roles"); stdin must be closed
-codex exec -m gpt-6-luna -c model_reasoning_effort="xhigh" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir /home/dev-hassanshd/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
-codex exec -m gpt-6-sol -c model_reasoning_effort="high" -s read-only -C <worktree> "<prompt>" < /dev/null
-
-# PHPUnit and the style gate from a worktree (no PHP on the host).
-# The public and header_assets mounts must come from a checkout whose assets were built,
-# or AssetIntegrityTest fails for setup reasons only.
-docker run --rm -v "$PWD":/app \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/vendor:/app/vendor:ro \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/public:/app/public:ro \
-  -v /home/dev-hassanshd/hassan/pos/osposleb/app/Views/partial/header_assets.php:/app/app/Views/partial/header_assets.php:ro \
-  -w /app --user "$(id -u):$(id -g)" --entrypoint sh osposleb-ospos \
-  -c 'vendor/bin/phpunit --no-coverage --colors=never'
-# Style gate: same docker run with -e PHP_CS_FIXER_IGNORE_ENV=1 and
-#   vendor/bin/php-cs-fixer fix <files> --dry-run --config=.php-cs-fixer.no-header.php --using-cache=no
-
-# Pull request against develop, after merging develop into the branch
-git merge origin/develop && git push -u origin <branch>
-gh pr create --base develop --head <branch> --title "<title>" --body-file <file>
-```
+- The everyday commands (issues, worktrees, `codex exec`, PHPUnit, the style gate, pull requests) are in `.claude/skills/build-review/SKILL.md`.
 
 ## Implementation principles
 
@@ -161,8 +173,13 @@ The top bar has a theme switch with four colour themes: the default light theme,
 - Text, icons, borders, focus outlines, and disabled controls must stay easy for a person to read in every theme. Look for text with too little contrast against its background, white-on-white or dark-on-dark text, and colours hard-coded in a view that ignore the theme.
 - When new UI uses colours, follow the theme rules in `public/css/ospos_themes.css` or add rules there for each theme. Do not hard-code a colour that only fits the light theme.
 - Each issue that changes the UI says that the change must be checked in all four themes. Each implementer and reviewer brief for a UI change says the same.
-- For a UI change, the full screenshot set in the final round (see "Agent roles") includes the changed screen in each of the four themes, in Arabic (right to left) and in English. Small fix rounds keep their two-screenshot limit.
+- For a UI change, the full screenshot set in the final round (see `.claude/skills/build-review/SKILL.md`) includes the changed screen in each of the four themes, in Arabic (right to left) and in English. Small fix rounds keep their two-screenshot limit.
 - Receipts, invoices, and kitchen tickets (`#receipt_wrapper`, `#page-wrap`, `.kitchen-ticket`) stay dark text on white in every theme, so they print the same. A change to them must keep that in all four themes.
+
+## Mockups and redesigns
+
+- When the owner says "keep the core design", change only the parts that were named. List other ideas as separate questions, without changing the mockup, and let the owner opt in. Decided 2026-12-20, after a Receivings mockup (#255) was rejected for changing too much.
+- Mockups, screenshots and demos for the owner open in Arabic (right to left) first, with English as a toggle, because the shop works in Arabic. Check mixed Arabic and Latin text in both directions before showing it. Decided 2026-12-20.
 
 ## Scope boundaries
 
@@ -177,6 +194,8 @@ Included:
 - Sizes, toppings, extras, removals, and combos.
 - Kitchen ticket printing and routing.
 - Backups, restore documentation, and basic production hardening.
+
+The owner's shops do not send email (owner, 2026-12-14). Email bugs are low priority (#327 and #328 are deferred): keep email working when shared code changes, but spend no extra test time on it.
 
 Not included unless explicitly requested:
 
@@ -218,7 +237,8 @@ Stop and ask the user before:
 - Performing destructive database operations.
 - Removing existing functionality.
 - Changing shared code so that one version (shop or restaurant) needs different behaviour from the other. See "Shop and restaurant versions".
-- Pushing, merging, rebasing shared branches, or opening pull requests.
+- Pushing or opening pull requests, unless the session has a brief the owner agreed to (see "Sessions, agents and skills").
+- Merging, or rebasing shared branches.
 - Claiming hardware compatibility without real-device testing.
 
 For ordinary implementation details inside an accepted ADR, proceed autonomously.
@@ -247,6 +267,8 @@ Add focused automated tests for business logic. Use manual testing for UI layout
 
 Do not spend time increasing unrelated test coverage.
 
+The owner does every test on the shop computers by hand, so ask for one there only when it needs Windows, a real device (printer, scanner, cash drawer, touchscreen), the connection between two computers, or the owner in person. Prove everything else on the developer machine first, and list only what is left. Decided by the owner on 2026-12-14.
+
 ## Hardware
 
 Do not assume a printer, scanner, or cash drawer works because it uses a common protocol.
@@ -261,17 +283,19 @@ When hardware is unavailable, implement the software-side integration and clearl
 
 ## Git
 
-- `develop` is the integration branch, the repository's default branch since 2026-09-20, and the target of every pull request. `master` is dormant and is not used as a target.
-- A pull request that conflicts with `develop` gets no checks at all, because GitHub cannot build the trial merge it runs them against. Merge `develop` into the phase branch before opening the pull request.
-- One branch per phase, branched from `develop`. Implement the phase on it, open a pull request against `develop`, and leave the review and the merge to the project owner.
-- Never merge a pull request. Never push to `develop` directly.
+- `develop` is the integration branch and the repository's default branch since 2026-09-20. `master` is dormant and is not used as a target.
+- Normal work branches from `origin/develop` and opens a pull request against `develop`.
+- Issues labelled `mislmani` branch from `origin/mislmani` and open a pull request against `mislmani`. The owner merges `develop` into `mislmani` when it needs newer work. Use a merge commit when `mislmani` is merged into `develop` once it is stable; do not squash, because the shop branch-switch guard depends on history. The issue closes only when `mislmani` reaches `develop`.
+- Do not ask about or recommend merging `mislmani` into `develop` (#336) until the owner says `mislmani` is stable. Decided 2026-12-20.
+- A pull request that conflicts with its base branch gets no checks because GitHub cannot build its trial merge. Merge the base branch into the phase branch before opening the pull request.
+- One branch per phase. Leave the review and the merge decision to the project owner. Merge a pull request only when the owner approves that one, as described in "Sessions, agents and skills". Never push directly to `develop` or `mislmani`.
 - Check the working tree before editing.
 - Preserve user changes and unrelated modifications.
 - Use small, focused commits.
 - Follow existing repository conventions.
 - Never commit secrets, databases, backups, customer data, generated dependencies, or environment-specific credentials.
 - Never add AI attribution or `Co-Authored-By` trailers.
-- Do not push unless explicitly requested.
+- Do not push unless the owner or a brief the owner agreed to says so.
 
 Suggested branch prefixes:
 
@@ -284,10 +308,11 @@ Suggested branch prefixes:
 
 - The development stack builds assets itself through the one-shot `assets` service.
 - The shop image is published to Docker Hub as `hassanshamseddine/osposlb`. The local Docker client is already logged in to that account.
-- Publishing is live: the `publish` job in `.github/workflows/main.yml` runs only on pushes to `develop` after all checks pass. It skips merges from `docs/` and `chore/` branches, so name a branch that way only when it does not change the shop image.
-- Every check job also skips `docs/` branches, both on the pull request and on the merge into `develop`. A `docs/` branch is never checked, so use it only for documentation changes.
-- The `develop-checks` ruleset blocks every merge into `develop` until the `Checks passed` job succeeds. That job passes when the syntax, coding-standards, tests, image, and workflow-lint jobs passed or were skipped, so `docs/` pull requests still merge. Nobody can bypass it, including admins. If a check job is added or renamed, add it to that job's `needs` list.
-- The job pushes `hassanshamseddine/osposlb:develop`, which follows the newest published `develop` commit, and `hassanshamseddine/osposlb:develop-<short sha>`, which stays fixed for pinning and rollback.
+- Publishing is live: the `publish` job in `.github/workflows/main.yml` runs on pushes to `develop` or `mislmani` after all checks pass. It skips merges from `docs/` and `chore/` branches, so name a branch that way only when it does not change the shop image.
+- Every check job also skips `docs/` branches, both on the pull request and on the merge into `develop` or `mislmani`. A `docs/` branch is never checked, so use it only for documentation changes.
+- The `develop-checks` ruleset blocks every merge into `develop` until the `Checks passed` job succeeds. That job passes when the syntax, coding-standards, tests, image, workflow-lint, and windows-certificate jobs passed or were skipped, so `docs/` pull requests still merge. Nobody can bypass it, including admins. If a check job is added or renamed, add it to that job's `needs` list.
+- The `develop-checks` ruleset covers `develop` only. Check by hand that `Checks passed` succeeded before merging into `mislmani`.
+- The publish job uses the pushed branch name for tags: it always pushes `<branch>-<short sha>` and moves `<branch>` only when the commit is still the newest published commit on that branch. A `mislmani` run must never create a `develop` tag.
 - Client machines pull the published image and never build it.
 - Development still builds the image locally with `docker-compose.dev.yml`.
 - Never build and push the image from a developer machine. Image publishing belongs to GitHub Actions only, so every published tag comes from a reviewed commit.

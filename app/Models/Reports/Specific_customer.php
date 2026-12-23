@@ -5,17 +5,10 @@ namespace App\Models\Reports;
 use App\Models\Sale;
 
 /**
- *
- *
- * @property sale sale
- *
+ * @property Sale sale
  */
 class Specific_customer extends Report
 {
-    /**
-     * @param array $inputs
-     * @return void
-     */
     public function create(array $inputs): void
     {
         // Create our temp tables to work with the data in our report
@@ -23,14 +16,11 @@ class Specific_customer extends Report
         $sale->create_temp_table($inputs);
     }
 
-    /**
-     * @return array
-     */
     public function getDataColumns(): array
     {
         return [
             'summary' => [
-                ['id'            => lang('Reports.sale_id')],
+                ['id' => lang('Reports.sale_id')],
                 ['type_code'     => lang('Reports.code_type')],
                 ['sale_time'     => lang('Reports.date'), 'sortable' => false],
                 ['quantity'      => lang('Reports.quantity')],
@@ -41,7 +31,7 @@ class Specific_customer extends Report
                 ['cost'          => lang('Reports.cost'), 'sorter' => 'number_sorter'],
                 ['profit'        => lang('Reports.profit'), 'sorter' => 'number_sorter'],
                 ['payment_type'  => lang('Reports.payment_type'), 'sortable' => false],
-                ['comment'       => lang('Reports.comments')]
+                ['comment'       => lang('Reports.comments')],
             ],
             'details' => [
                 lang('Reports.name'),
@@ -54,19 +44,15 @@ class Specific_customer extends Report
                 lang('Reports.total'),
                 lang('Reports.cost'),
                 lang('Reports.profit'),
-                lang('Reports.discount')
+                lang('Reports.discount'),
             ],
             'details_rewards' => [
                 lang('Reports.used'),
-                lang('Reports.earned')
-            ]
+                lang('Reports.earned'),
+            ],
         ];
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
@@ -98,7 +84,7 @@ class Specific_customer extends Report
         if ($inputs['payment_type'] == 'invoices') {
             $builder->where('sale_type', SALE_TYPE_INVOICE);
         } elseif ($inputs['payment_type'] != 'all') {
-            $builder->like('payment_type', lang('Sales.' . $inputs['payment_type']));
+            $this->wherePaymentType($builder, 'Sales.' . $inputs['payment_type']);
         }
 
         switch ($inputs['sale_type']) {
@@ -142,8 +128,15 @@ class Specific_customer extends Report
         $builder->groupBy('sale_id');    // TODO: Duplicated code
         $builder->orderBy('MAX(sale_time)');
 
-        $data = [];
+        $data            = [];
         $data['summary'] = $builder->get()->getResultArray();
+
+        foreach ($data['summary'] as &$summary_row) {
+            if (isset($summary_row['payment_type'])) {
+                $summary_row['payment_type'] = localize_payment_type_summary((string) $summary_row['payment_type']);
+            }
+        }
+        unset($summary_row);
         $data['details'] = [];
         $data['rewards'] = [];
 
@@ -162,10 +155,6 @@ class Specific_customer extends Report
         return $data;
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getSummaryData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
@@ -176,7 +165,7 @@ class Specific_customer extends Report
         if ($inputs['payment_type'] == 'invoices') {
             $builder->where('sale_type', SALE_TYPE_INVOICE);
         } elseif ($inputs['payment_type'] != 'all') {
-            $builder->like('payment_type', lang('Sales.' . $inputs['payment_type']));
+            $this->wherePaymentType($builder, 'Sales.' . $inputs['payment_type']);
         }
 
         switch ($inputs['sale_type']) {
@@ -218,5 +207,22 @@ class Specific_customer extends Report
         }
 
         return $builder->get()->getRowArray();
+    }
+
+    /**
+     * Adds a payment filter that matches current, legacy and fixed English labels.
+     */
+    private function wherePaymentType(\CodeIgniter\Database\BaseBuilder $builder, string $line): void
+    {
+        if (! in_array($line, get_payment_type_lines(), true)) {
+            return;
+        }
+
+        $builder->groupStart();
+
+        foreach (get_translated_payment_labels($line) as $label) {
+            $builder->orLike('payment_type', $label);
+        }
+        $builder->groupEnd();
     }
 }

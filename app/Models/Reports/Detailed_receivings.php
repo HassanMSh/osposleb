@@ -31,7 +31,9 @@ class Detailed_receivings extends Report
                 ['quantity'       => lang('Reports.quantity')],
                 ['employee_name'  => lang('Reports.received_by')],
                 ['supplier_name'  => lang('Reports.supplied_by')],
+                ['currency'       => lang('Reports.currency')],
                 ['total'          => lang('Reports.total'), 'sorter' => 'number_sorter'],
+                ['vat'            => lang('Reports.vat'), 'sorter' => 'number_sorter'],
                 ['lbp_total'      => lang('Reports.lbp_total'), 'sorter' => 'number_sorter'],
                 ['payment_type'   => lang('Reports.payment_type')],
                 ['comment'        => lang('Reports.comments')],
@@ -42,7 +44,9 @@ class Detailed_receivings extends Report
                 lang('Reports.name'),
                 lang('Reports.category'),
                 lang('Reports.quantity'),
+                lang('Reports.free'),
                 lang('Reports.total'),
+                lang('Reports.vat'),
                 lang('Reports.discount'),
             ],
         ];
@@ -61,7 +65,9 @@ class Detailed_receivings extends Report
             MAX(supplier.company_name) AS supplier_name,
             SUM(subtotal) AS subtotal,
             SUM(total) AS total,
+            SUM(vat_amount) AS vat,
             SUM(profit) AS profit,
+            MAX(currency) AS currency,
             MAX(lbp_total) AS lbp_total,
             MAX(payment_type) as payment_type,
             MAX(comment) as comment,
@@ -71,7 +77,13 @@ class Detailed_receivings extends Report
         $builder->where('receiving_id', $receiving_id);
         $builder->groupBy('receiving_id');
 
-        return $builder->get()->getRowArray();
+        $row = $builder->get()->getRowArray();
+
+        if ($row !== null && isset($row['payment_type'])) {
+            $row['payment_type'] = localize_payment_type((string) $row['payment_type']);
+        }
+
+        return $row;
     }
 
     /**
@@ -87,7 +99,9 @@ class Detailed_receivings extends Report
             MAX(CONCAT(employee.first_name," ",employee.last_name)) AS employee_name,
             MAX(supplier.company_name) AS supplier_name,
             SUM(total) AS total,
+            SUM(vat_amount) AS vat,
             SUM(profit) AS profit,
+            MAX(currency) AS currency,
             MAX(lbp_total) AS lbp_total,
             COUNT(*) AS report_line_count,
             MAX(payment_type) AS payment_type,
@@ -113,6 +127,14 @@ class Detailed_receivings extends Report
 
         $data            = [];
         $data['summary'] = $this->clearIncompleteLbpTotals($builder->get()->getResultArray());
+
+        foreach ($data['summary'] as &$summary_row) {
+            if (isset($summary_row['payment_type'])) {
+                $summary_row['payment_type'] = localize_payment_type((string) $summary_row['payment_type']);
+            }
+        }
+        unset($summary_row);
+
         $data['details'] = [];
 
         $builder = $this->db->table('receivings_items_temp');
@@ -125,6 +147,8 @@ class Detailed_receivings extends Report
                 MAX(quantity_purchased) AS quantity_purchased,
                 MAX(serialnumber) AS serialnumber,
                 MAX(total) AS total,
+                MAX(vat_amount) AS vat_amount,
+                MAX(free_quantity) AS free_quantity,
                 MAX(discount) AS discount,
                 MAX(discount_type) AS discount_type,
                 MAX(item_location) AS item_location,
@@ -155,7 +179,7 @@ class Detailed_receivings extends Report
     public function getSummaryData(array $inputs): array
     {
         $builder = $this->db->table('receivings_items_temp');
-        $builder->select('SUM(total) AS total');
+        $builder->select('SUM(total) AS total, SUM(vat_amount) AS vat');
 
         if ($inputs['location_id'] != 'all') {
             $builder->where('item_location', $inputs['location_id']);

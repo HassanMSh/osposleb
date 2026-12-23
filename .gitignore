@@ -1,5 +1,7 @@
 # Dependency directories
 node_modules
+desktop/node_modules/
+desktop/dist/
 vendor
 public/resources
 public/images/menubar/*

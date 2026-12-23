@@ -471,7 +471,7 @@ class Reports extends Secure_Controller
             $tabular_data[] = [
                 'reporting_authority' => $row['reporting_authority'],
                 'jurisdiction_name'   => $row['jurisdiction_name'],
-                'tax_category'        => $row['tax_category'],
+                'tax_category'        => format_tax_group_label($row['tax_category']),
                 'tax_rate'            => $row['tax_rate'],
                 'tax'                 => to_currency_tax($row['tax']),
             ];
@@ -660,10 +660,11 @@ class Reports extends Secure_Controller
      */
     public function date_input_recv(): void
     {
-        $stock_locations         = $data = $this->stock_location->get_allowed_locations('receivings');
-        $stock_locations['all']  = lang('Reports.all');
-        $data['stock_locations'] = array_reverse($stock_locations, true);
-        $data['mode']            = 'receiving';
+        $stock_locations          = $data = $this->stock_location->get_allowed_locations('receivings');
+        $stock_locations['all']   = lang('Reports.all');
+        $data['stock_locations']  = array_reverse($stock_locations, true);
+        $data['mode']             = 'receiving';
+        $data['supplier_options'] = $this->supplierReportOptions();
 
         echo view('reports/date_input', $data);
     }
@@ -926,8 +927,12 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['percent'];
-            $series[] = ['meta' => $row['percent'] . ' ' . round($row['total'] / $summary['total'] * 100, 2) . '%', 'value' => $row['total']];
+            // The cash rounding row has no rate, so it is labelled by its name.
+            $label    = $row['percent'] === '' ? $row['name'] : $row['percent'];
+            $labels[] = $label;
+            // A sale and its full return leave a total of zero, which has no shares.
+            $share    = (float) $summary['total'] === 0.0 ? 0 : round($row['total'] / $summary['total'] * 100, 2);
+            $series[] = ['meta' => $label . ' ' . $share . '%', 'value' => $row['total']];
         }
 
         $data = [
@@ -964,8 +969,9 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['jurisdiction_name'];
-            $series[] = ['meta' => $row['tax_rate'] . '%', 'value' => $row['tax']];
+            $tax_category = format_tax_group_label($row['tax_category']);
+            $labels[]     = empty($row['jurisdiction_name']) ? $tax_category : $row['jurisdiction_name'];
+            $series[]     = ['meta' => $row['tax_rate'] . '%', 'value' => $row['tax']];
         }
 
         $data = [
@@ -1760,8 +1766,10 @@ class Reports extends Secure_Controller
             'receiving_time' => to_datetime(strtotime($report_data['receiving_time'])),
             'quantity'       => to_quantity_decimals($report_data['items_purchased']),
             'employee_name'  => $report_data['employee_name'],
-            'supplier_name'  => $report_data['supplier_name'],
+            'supplier_name'  => html_entity_decode((string) ($report_data['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
+            'currency'       => $report_data['currency'] ?? '',
             'total'          => to_currency($report_data['total']),
+            'vat'            => to_currency($report_data['vat'] ?? '0'),
             'lbp_total'      => $report_data['lbp_total'] === null ? '' : format_lbp($report_data['lbp_total']),
             'payment_type'   => $report_data['payment_type'],
             'reference'      => $report_data['reference'],
@@ -1784,13 +1792,14 @@ class Reports extends Secure_Controller
     /**
      * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds.
      */
-    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all'): void
+    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): void
     {
         $this->clearCache();
 
+        $supplier_id      = preg_match('/^[0-9]+$/D', $supplier_id) && (int) $supplier_id > 0 ? (string) (int) $supplier_id : 'all';
         $definition_names = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_RECEIVINGS);
 
-        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'receiving_type' => $receiving_type, 'location_id' => $location_id, 'definition_ids' => array_keys($definition_names)];
+        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'receiving_type' => $receiving_type, 'location_id' => $location_id, 'supplier_id' => $supplier_id, 'definition_ids' => array_keys($definition_names)];
 
         $this->detailed_receivings->create($inputs);
 
@@ -1805,14 +1814,21 @@ class Reports extends Secure_Controller
 
         $show_locations = $this->stock_location->multiple_locations();
 
+        // The Merchants page button asks for the newest receiving first; the report keeps its own order otherwise.
+        if (service('request')->getGet('order') === 'newest') {
+            uasort($report_data['summary'], static fn (array $a, array $b): int => [$b['receiving_time'], $b['receiving_id']] <=> [$a['receiving_time'], $a['receiving_id']]);
+        }
+
         foreach ($report_data['summary'] as $key => $row) {
             $summary_data[] = [
                 'id'             => $row['receiving_id'],
                 'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
                 'quantity'       => to_quantity_decimals($row['items_purchased']),
                 'employee_name'  => $row['employee_name'],
-                'supplier_name'  => $row['supplier_name'],
+                'supplier_name'  => html_entity_decode((string) ($row['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
+                'currency'       => $row['currency'] ?? '',
                 'total'          => to_currency($row['total']),
+                'vat'            => to_currency($row['vat'] ?? '0'),
                 'lbp_total'      => $row['lbp_total'] === null ? '' : format_lbp($row['lbp_total']),
                 'profit'         => to_currency($row['profit']),
                 'payment_type'   => $row['payment_type'],
@@ -1843,15 +1859,20 @@ class Reports extends Secure_Controller
                     $drow['name'],
                     $drow['category'],
                     $quantity_purchased,
+                    to_quantity_decimals((string) abs((float) ($drow['free_quantity'] ?? 0))),
                     to_currency($drow['total']),
+                    to_currency($drow['vat_amount'] ?? '0'),
                     ($drow['discount_type'] == PERCENT) ? $drow['discount'] . '%' : to_currency($drow['discount']),
                 ], $attribute_values);
             }
         }
 
         $data = [
-            'title'                => lang('Reports.detailed_receivings_report'),
-            'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
+            'title'    => lang('Reports.detailed_receivings_report'),
+            'subtitle' => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date])
+                . ($supplier_id === 'all'
+                    ? ''
+                    : ' · ' . lang('Reports.supplier') . ': ' . html_entity_decode((string) ($this->supplier->get_info((int) $supplier_id)->company_name ?? ''), ENT_QUOTES | ENT_HTML5)),
             'headers'              => $headers,
             'editable'             => 'receivings',
             'summary_data'         => $summary_data,
@@ -1964,6 +1985,24 @@ class Reports extends Secure_Controller
         }
 
         return $subtitle;
+    }
+
+    /**
+     * Returns all merchants for the receiving report filter, marking deleted rows.
+     */
+    private function supplierReportOptions(): array
+    {
+        $options = ['all' => esc(lang('Reports.all_merchants'))];
+
+        foreach ($this->supplier->get_all_merchants(true)->getResult() as $supplier) {
+            $name = html_entity_decode((string) $supplier->company_name, ENT_QUOTES | ENT_HTML5);
+            if ((int) $supplier->deleted !== 0) {
+                $name .= ' (' . lang('Reports.deleted') . ')';
+            }
+            $options[(int) $supplier->person_id] = esc($name);
+        }
+
+        return $options;
     }
 
     private function clearCache(): void

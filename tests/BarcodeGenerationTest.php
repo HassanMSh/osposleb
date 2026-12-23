@@ -52,6 +52,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             'currency_decimals'         => '2',
             'number_locale'             => 'en_US',
             'thousands_separator'       => '1',
+            'barcode_formats'           => '[]',
         ];
         Factories::injectMock('config', OSPOS::class, $ospos);
     }
@@ -90,11 +91,84 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             ->get()
             ->getRow('item_number');
 
-        $this->assertSame($item->generate_item_number((int) $item_data['item_id']), $saved);
+        $this->assertSame($saved, $item_data['item_number']);
         $this->assertSame(13, strlen($saved));
         $this->assertStringStartsWith('20', $saved);
         $this->assertSame((string) $this->eanCheckDigit($saved), substr($saved, -1));
+        $this->assertTrue(model(\App\Models\Item_offer::class)->is_barcode_parse_stable($saved));
+        $this->assertNull($item->get_item_number_owner($saved, (string) $item_data['item_id']));
         $this->assertSame('2000000000220', $item->generate_item_number(22));
+    }
+
+    /**
+     * Returns the generated barcode notice when a new item is saved in either till layout.
+     */
+    public function testItemFormAutomaticBarcodesShowNoticeInBothLayouts(): void
+    {
+        $this->requireDatabase();
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $post       = $this->itemSavePost(['name' => 'Automatic barcode ' . $layout]);
+            $controller = $this->makeItemSaveController($post, $layout);
+            ob_start();
+            $controller->postSave(NEW_ENTRY);
+            $response = json_decode((string) ob_get_clean(), true);
+
+            $this->assertTrue($response['success'], $layout . ': ' . ($response['message'] ?? ''));
+            $barcode = $this->database->table('items')->where('item_id', $response['id'])->get()->getRow('item_number');
+            $this->assertMatchesRegularExpression('/^20\d{11}$/', $barcode, $layout);
+            $this->assertArrayHasKey('barcode_notice', $response, $layout);
+            $this->assertStringContainsString($barcode, $response['barcode_notice'], $layout);
+        }
+    }
+
+    /**
+     * Generates a random item barcode that is parse-stable and has no current owner.
+     */
+    public function testFreeItemBarcodeGeneratorReturnsAnUntakenEan13(): void
+    {
+        $this->requireDatabase();
+        $item    = $this->makeItem();
+        $barcode = $item->generate_free_item_number();
+
+        $this->assertNotNull($barcode);
+        $this->assertMatchesRegularExpression('/^20\d{11}$/', $barcode);
+        $this->assertSame((string) $this->eanCheckDigit($barcode), substr($barcode, -1));
+        $this->assertTrue(model(\App\Models\Item_offer::class)->is_barcode_parse_stable($barcode));
+        $this->assertNull(model(\App\Models\Item_offer::class)->get_barcode_owner($barcode));
+    }
+
+    public function testAutomaticBarcodeNoticeOnlyReportsAGeneratedBarcode(): void
+    {
+        $this->assertNotNull(ItemsController::automaticBarcodeNotice('', '2000000012'));
+        $this->assertNull(ItemsController::automaticBarcodeNotice('manual-code', 'manual-code'));
+        $this->assertNull(ItemsController::automaticBarcodeNotice('', ''));
+    }
+
+    public function testCsvBarcodeSummaryNamesASingleItem(): void
+    {
+        $notice = ItemsController::csvAutomaticBarcodeNotice([['name' => 'Lone item', 'barcode' => '2000000000015']]);
+
+        $this->assertIsString($notice);
+        $this->assertStringContainsString('Lone item', $notice);
+        $this->assertStringContainsString('2000000000015', $notice);
+        $this->assertNull(ItemsController::csvAutomaticBarcodeNotice([]));
+    }
+
+    public function testCsvBarcodeSummaryShowsAtMostTwentyNames(): void
+    {
+        $items = [];
+
+        for ($index = 1; $index <= 22; $index++) {
+            $items[] = ['name' => 'Item ' . $index, 'barcode' => '20000000' . str_pad((string) $index, 4, '0', STR_PAD_LEFT)];
+        }
+
+        $notice = ItemsController::csvAutomaticBarcodeNotice($items);
+
+        $this->assertIsString($notice);
+        $this->assertStringContainsString('Item 20', $notice);
+        $this->assertStringNotContainsString('Item 21', $notice);
+        $this->assertStringContainsString(lang('Items.csv_auto_barcode_more', [2]), $notice);
     }
 
     /**
@@ -232,6 +306,31 @@ final class BarcodeGenerationTest extends CIUnitTestCase
     }
 
     /**
+     * Directs the operator to the deleted-items filter when a deleted item owns a typed barcode.
+     */
+    public function testDeletedBarcodeOwnerMessagePointsToDeletedItemsFilter(): void
+    {
+        $this->requireDatabase();
+        $item       = $this->makeItem();
+        $owner_data = $this->itemData('deleted-barcode-' . bin2hex(random_bytes(4)), 'Deleted barcode owner');
+        $this->assertTrue($item->save_value($owner_data));
+        $this->database->table('items')->where('item_id', $owner_data['item_id'])->update(['deleted' => 1]);
+
+        $request = new IncomingRequest(new App(), new URI('/items/checkItemNumber'), null, new UserAgent());
+        $request->setGlobal('post', ['item_number' => $owner_data['item_number'], 'item_id' => '']);
+        $controller = $this->makeItemsController($item);
+        $this->assignProperty($controller, 'request', $request);
+
+        ob_start();
+        $controller->postCheckItemNumber();
+        $message = json_decode((string) ob_get_clean(), true);
+
+        $this->assertSame(lang('Items.item_number_duplicate_deleted', ['Deleted barcode owner', $owner_data['item_id']]), $message);
+        $this->assertStringContainsString('اختار فلتر «حذفت»', lang('Items.item_number_duplicate_deleted', ['Owner', 1], 'ar-LB'));
+        $this->assertStringContainsString('"Deleted" filter', lang('Items.item_number_duplicate_deleted', ['Owner', 1], 'en'));
+    }
+
+    /**
      * Preserves the database collation's case-insensitive barcode comparison.
      */
     public function testBarcodeDuplicateComparisonRemainsCaseInsensitive(): void
@@ -247,20 +346,64 @@ final class BarcodeGenerationTest extends CIUnitTestCase
     }
 
     /**
-     * Rolls back a new item when its generated barcode collides with an existing manual value.
+     * A manual barcode matching the old sequential value no longer blocks a new item.
      */
-    public function testGeneratedManualCollisionRollsBackTheNewItem(): void
+    public function testGeneratedManualCollisionDoesNotBlockTheNewItem(): void
     {
         $this->requireDatabase();
-        $item       = $this->makeItem();
-        $next_id    = $this->nextItemId();
-        $owner_data = $this->itemData($item->generate_item_number($next_id + 1), 'Generated collision owner');
-        $new_data   = $this->itemData(null, 'Generated collision new item');
+        $item          = $this->makeItem();
+        $next_id       = $this->nextItemId();
+        $manual_number = $item->generate_item_number($next_id + 1);
+        $owner_data    = $this->itemData($manual_number, 'Generated collision owner');
+        $new_data      = $this->itemData(null, 'Generated collision new item');
 
         $this->assertTrue($item->save_value($owner_data));
         $this->assertSame($next_id, (int) $owner_data['item_id']);
-        $this->assertFalse($item->save_value($new_data));
-        $this->assertSame(0, $this->database->table('items')->where('name', 'Generated collision new item')->countAllResults());
+        $this->assertTrue($item->save_value($new_data));
+        $this->assertNotSame($manual_number, $new_data['item_number']);
+        $this->assertSame($manual_number, $this->database->table('items')->where('item_id', $owner_data['item_id'])->get()->getRow('item_number'));
+        $this->assertSame($new_data['item_number'], $this->database->table('items')->where('name', 'Generated collision new item')->get()->getRow('item_number'));
+    }
+
+    /**
+     * Replacing an existing barcode assigns a different free number while retaining the old value until generation.
+     */
+    public function testEmptyingAnExistingBarcodeAssignsANewFreeNumber(): void
+    {
+        $this->requireDatabase();
+        $item      = $this->makeItem();
+        $item_data = $this->itemData(null, 'Barcode replacement item');
+
+        $this->assertTrue($item->save_value($item_data));
+        $old_barcode = $item_data['item_number'];
+        $update_data = ['item_number' => ''];
+
+        $this->assertTrue($item->save_value($update_data, (int) $item_data['item_id']));
+        $new_barcode = $this->database->table('items')->where('item_id', $item_data['item_id'])->get()->getRow('item_number');
+
+        $this->assertNotSame($old_barcode, $new_barcode);
+        $this->assertMatchesRegularExpression('/^20\d{11}$/', $new_barcode);
+        $this->assertNull($item->get_item_number_owner($new_barcode, (string) $item_data['item_id']));
+        $this->assertSame($new_barcode, $update_data['item_number']);
+    }
+
+    /**
+     * A generator that cannot find a free barcode fails without leaving a new item behind.
+     */
+    public function testExhaustedFreeBarcodeGeneratorRollsBackNewItem(): void
+    {
+        $this->requireDatabase();
+        $item        = $this->makeItem();
+        $row_count   = $this->database->table('items')->countAllResults();
+        $offer_model = $this->createMock(\App\Models\Item_offer::class);
+        $offer_model->method('generate_free_barcode')->with('20')->willReturn(null);
+        Factories::injectMock('models', \App\Models\Item_offer::class, $offer_model);
+        $item_data = $this->itemData(null, 'Exhausted barcode generator item');
+
+        $this->assertNull($item->generate_free_item_number());
+        $this->assertFalse($item->save_value($item_data));
+        $this->assertSame($row_count, $this->database->table('items')->countAllResults());
+        $this->assertSame(0, $this->database->table('items')->where('name', 'Exhausted barcode generator item')->countAllResults());
     }
 
     /**
@@ -291,6 +434,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             $this->assertStringContainsString('Coffee', $message, $locale);
             $this->assertStringContainsString('1424', $message, $locale);
             $this->assertNotSame('', $message, $locale);
+            $this->assertStringContainsString('1424', lang('Items.item_number_duplicate_deleted', ['Coffee', '1424'], $locale), $locale);
         }
 
         foreach (['en', 'ar-EG', 'ar-LB'] as $locale) {
@@ -298,7 +442,10 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             $this->assertStringContainsString('000 123', $csv_message, $locale);
             $this->assertStringContainsString('Coffee', $csv_message, $locale);
             $this->assertStringContainsString('1424', $csv_message, $locale);
+            $this->assertStringContainsString('1424', lang('Items.csv_import_barcode_duplicate_deleted', [2, '000 123', 'Coffee', '1424'], $locale), $locale);
         }
+        $this->assertStringContainsString('empty its barcode box and save', lang('Items.item_number_duplicate', ['Coffee', '1424'], 'en'));
+        $this->assertStringContainsString('فضّي خانة الباركود', lang('Items.item_number_duplicate', ['Coffee', '1424'], 'ar-LB'));
     }
 
     /**
@@ -407,19 +554,17 @@ final class BarcodeGenerationTest extends CIUnitTestCase
     }
 
     /**
-     * Reports the generated barcode and its owner when a CSV row has an empty barcode collision.
+     * Shows the generic row error when automatic barcode generation fails instead of guessing an owner.
      */
-    public function testCsvImportGeneratedBarcodeCollisionNamesOwner(): void
+    public function testCsvImportGeneratedBarcodeFailureDoesNotGuessOwner(): void
     {
         $this->requireDatabase();
         session()->set('person_id', 1);
 
-        $item       = $this->makeItem();
-        $next_id    = $this->nextItemId();
-        $owner_data = $this->itemData($item->generate_item_number($next_id + 1), 'Generated spreadsheet owner');
-        $this->assertTrue($item->save_value($owner_data));
-
-        $generated = $item->generate_item_number($next_id + 1);
+        $item        = $this->makeItem();
+        $offer_model = $this->createMock(\App\Models\Item_offer::class);
+        $offer_model->method('generate_free_barcode')->with('20')->willReturn(null);
+        Factories::injectMock('models', \App\Models\Item_offer::class, $offer_model);
         $locations = array_values((new Stock_location())->get_allowed_locations());
         $header    = 'Id,Barcode,"Item Name",Category,"Supplier ID","Cost Price","Unit Price","Tax 1 Name","Tax 1 Percent","Tax 2 Name","Tax 2 Percent","Reorder Level",Description,"Allow Alt Description","Item has Serial Number",Image,HSN';
 
@@ -452,23 +597,20 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         } finally {
             $_FILES = $old_files;
             unlink($csv_path);
-
-            if (isset($owner_data['item_id'])) {
-                $this->database->table('items')->where('item_id', $owner_data['item_id'])->delete();
-            }
         }
 
         $this->assertIsArray($response);
         $this->assertFalse($response['success']);
-        $this->assertStringContainsString($generated, $response['message']);
-        $this->assertStringContainsString('Generated spreadsheet owner', $response['message']);
+        $this->assertSame(lang('Items.csv_import_partially_failed', [1, '2']) . ' 2', $response['message']);
     }
 
     /**
-     * Names the existing item when the ordinary item form hits a generated barcode collision.
+     * Shows the generic save error when automatic barcode generation fails.
      */
-    public function testItemFormGeneratedBarcodeCollisionNamesOwner(): void
+    public function testItemFormGeneratedBarcodeFailureUsesGenericError(): void
     {
+        $this->connectDatabase();
+
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
             'barcode_generate_if_empty' => '1',
@@ -487,9 +629,6 @@ final class BarcodeGenerationTest extends CIUnitTestCase
                 return false;
             },
         );
-        $item->method('generate_item_number')->with(123)->willReturn('2000000000123');
-        $item->method('get_item_number_owner')->with('2000000000123', '-1')->willReturn((object) ['item_id' => 1424, 'name' => 'Generated form owner']);
-
         $request = new IncomingRequest(new App(), new URI('/items/save'), null, new UserAgent());
         $request->setGlobal('post', [
             'name'                 => 'Generated form item',
@@ -517,6 +656,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assignProperty($controller, 'request', $request);
         $this->assignProperty($controller, 'employee', $employee);
         $this->assignProperty($controller, 'item', $item);
+        $this->assignProperty($controller, 'stock_location', model(Stock_location::class));
         $this->assignProperty($controller, 'config', [
             'currency_decimals'         => '2',
             'currency_symbol'           => '$',
@@ -541,8 +681,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $response = json_decode((string) $output, true);
 
         $this->assertFalse($response['success']);
-        $this->assertStringContainsString('Generated form owner', $response['message']);
-        $this->assertStringContainsString('1424', $response['message']);
+        $this->assertSame(lang('Items.error_adding_updating') . ' Generated form item', $response['message']);
     }
 
     /**
@@ -557,7 +696,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
 
         $manual       = '000 123 & "quote"';
         $sale_library = $this->makeSaleLibrary([
-            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode'],
+            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode', 'item_type' => ITEM_TEMP],
         ]);
         $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $item_data['item_id'],
@@ -585,7 +724,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertTrue($item->save_value($item_data));
 
         $sale_library = $this->makeSaleLibrary([
-            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode'],
+            ['item_id' => (int) $item_data['item_id'], 'item_number' => 'old-sales-barcode', 'item_type' => ITEM_TEMP],
         ]);
         $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $item_data['item_id'],
@@ -595,11 +734,15 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         ob_start();
         $controller->postChangeItemNumber();
         $response  = json_decode((string) ob_get_clean(), true);
-        $generated = $item->generate_item_number((int) $item_data['item_id']);
+        $generated = $response['item_number'];
 
         $this->assertTrue($response['success']);
+        $this->assertNotSame('old-sales-barcode', $generated);
         $this->assertSame($generated, $response['item_number']);
         $this->assertSame($generated, $this->database->table('items')->where('item_id', $item_data['item_id'])->get()->getRow('item_number'));
+        $this->assertMatchesRegularExpression('/^20\d{11}$/', $generated);
+        $this->assertArrayHasKey('barcode_notice', $response);
+        $this->assertStringContainsString($generated, $response['barcode_notice']);
         $this->assertSame($generated, $sale_library->get_cart()[0]['item_number']);
     }
 
@@ -615,8 +758,10 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertTrue($item->save_value($owner_data));
         $this->assertTrue($item->save_value($target_data));
 
-        $sale_library = $this->makeSaleLibrary([]);
-        $controller   = $this->makeSalesController($item, $sale_library, [
+        $sale_library = $this->makeSaleLibrary([
+            ['item_id' => (int) $target_data['item_id'], 'item_number' => 'sales-target', 'item_type' => ITEM_TEMP],
+        ]);
+        $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $target_data['item_id'],
             'item_number' => 'sales-duplicate',
         ]);
@@ -640,8 +785,10 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $item         = $this->makeItem();
         $missing_id   = $this->nextItemId() + 100;
         $row_count    = $this->database->table('items')->countAllResults();
-        $sale_library = $this->makeSaleLibrary([]);
-        $controller   = $this->makeSalesController($item, $sale_library, [
+        $sale_library = $this->makeSaleLibrary([
+            ['item_id' => $missing_id, 'item_number' => '', 'item_type' => ITEM_TEMP],
+        ]);
+        $controller = $this->makeSalesController($item, $sale_library, [
             'item_id'     => (string) $missing_id,
             'item_number' => 'missing-register-item-' . bin2hex(random_bytes(4)),
         ]);
@@ -1018,6 +1165,12 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assignProperty($controller, 'item', $item);
         $this->assignProperty($controller, 'sale_lib', $sale_library);
         $this->assignProperty($controller, 'config', ['barcode_generate_if_empty' => '1']);
+        // Changing an item from the till needs the Items grant (#388).
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $permission_id === 'items');
+        $this->assignProperty($controller, 'employee', $employee);
+        $this->assignProperty($controller, 'session', session());
+        $this->assignProperty($controller, 'response', service('response'));
 
         return $controller;
     }
@@ -1053,7 +1206,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
     /**
      * Creates an item save controller with database-backed dependencies and a valid exchange rate.
      */
-    private function makeItemSaveController(array $post): ItemsController
+    private function makeItemSaveController(array $post, string $layout = 'shop'): ItemsController
     {
         $request = new IncomingRequest(new App(), new URI('/items/save'), null, new UserAgent());
         $request->setGlobal('post', $post);
@@ -1077,6 +1230,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             'currency_symbol'           => '$',
             'lbp_exchange_rate'         => '90000',
             'number_locale'             => 'en_US',
+            'till_layout'               => $layout,
             'quantity_decimals'         => '0',
             'tax_decimals'              => '2',
             'tax_included'              => '1',

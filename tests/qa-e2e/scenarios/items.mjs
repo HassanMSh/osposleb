@@ -28,7 +28,7 @@ const specs = {
     28: ["Serialized item", "Grocery", "7", "10", "5", ""],
     29: ["QA inherit TVA", "Grocery", "7", "10", "5", ""],
     30: ["QA own TVA", "Grocery", "7", "10", "5", ""],
-    31: ["QA two taxes", "Grocery", "7", "10", "5", ""],
+    31: ["QA own rate single tax", "Grocery", "7", "10", "5", ""],
     32: ["خبز", "Bakery", "7", "10", "5", ""],
     35: ["QA stock type", "Grocery", "7", "10", "5", ""],
     38: ["QA deleted", "Grocery", "7", "10", "5", ""],
@@ -183,17 +183,14 @@ export async function itemScenario(ctx, number) {
             );
     if (number === 27) await form.locator("#allow_alt_description").check();
     if (number === 28) await form.locator("#is_serialized").check();
+    let secondTaxInputCount;
     if (number === 30 || number === 31) {
-        await form.locator("#tax_mode_own").check();
-        await form.locator("#tax_name_1").fill("TVA");
+        await form.locator("#tax_mode").selectOption("own");
         await form.locator("#tax_percent_name_1").fill("5");
-        if (number === 31) {
-            await form.locator("#tax_name_2").fill("Local");
-            await form.locator("#tax_percent_name_2").fill("2");
-        }
+        if (number === 31) secondTaxInputCount = await form.locator("#tax_percent_name_2").count();
     }
     if (number === 32) {
-        await form.locator("#tax_mode_none").check();
+        await form.locator("#tax_mode").selectOption("none");
         await form
             .locator("[name=tax_exemption_reason]")
             .selectOption({ label: /exempt/i })
@@ -271,6 +268,15 @@ export async function itemScenario(ctx, number) {
     const saved = !!row;
     let status = saved ? "pass" : "fail";
     let itemListPrices = null;
+    let ownRateTaxRows = null;
+    if (number === 31 && saved) {
+        const itemId = Number(row.split("\t")[0]);
+        ownRateTaxRows = sql(
+            ctx.mysqlContainer,
+            `SELECT name,percent FROM ospos_items_taxes WHERE item_id=${itemId}`,
+        );
+        if (secondTaxInputCount !== 0 || ownRateTaxRows.rows?.length !== 1) status = "fail";
+    }
     if (number === 1 && saved) {
         const itemId = row.split("\t")[0];
         const itemRow = page.locator(`#table tr[data-uniqueid="${itemId}"]`);
@@ -296,10 +302,14 @@ export async function itemScenario(ctx, number) {
         expected:
             number === 1
                 ? "Modal save stores dollar prices and refreshes the item row with 627,000 LL cost and 895,000 LL retail"
-                : "Modal submit completes after validation and stored item values match input",
+                : number === 31
+                  ? "New item own rate has no second VAT input and saves exactly one tax row"
+                  : "Modal submit completes after validation and stored item values match input",
         actual: {
             saveResponse: response?.status() || null,
             sql: rowSql.rows,
+            secondTaxInputCount,
+            ownRateTaxRows: ownRateTaxRows?.rows,
             itemListPrices,
             barcode: row.split("\t")[2] || null,
         },
@@ -750,8 +760,7 @@ async function validationScenario(ctx, number) {
         await form.locator("#cost_price").fill(dollarsToLbpInput("1"));
         await form.locator("#unit_price").fill(dollarsToLbpInput("2"));
         await form.locator('input[id^="quantity_"]').first().fill("5");
-        await form.locator("#tax_mode_own").check();
-        await form.locator("#tax_name_1").fill("TVA");
+        await form.locator("#tax_mode").selectOption("own");
         const observations = [];
         for (const rate of ["", "-1", "101", "text"]) {
             let activeForm = form;
@@ -763,8 +772,7 @@ async function validationScenario(ctx, number) {
                 await activeForm.locator("#cost_price").fill(dollarsToLbpInput("1"));
                 await activeForm.locator("#unit_price").fill(dollarsToLbpInput("2"));
                 await activeForm.locator('input[id^="quantity_"]').first().fill("5");
-                await activeForm.locator("#tax_mode_own").check();
-                await activeForm.locator("#tax_name_1").fill("TVA");
+                await activeForm.locator("#tax_mode").selectOption("own");
             }
             await activeForm.locator("#tax_percent_name_1").fill(rate);
             const before = ctx.measure().requests.filter((request) => request.path.startsWith("/items/save")).length;

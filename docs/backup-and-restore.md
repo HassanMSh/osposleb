@@ -1,6 +1,6 @@
 # Automatic backups and restore
 
-The shop takes one automatic backup each day at the scheduled time.
+The shop checks for a backup every hour from 08:00 through 23:00 Beirut time. Retention keeps recent hourly, daily, weekly, and monthly points for six months.
 
 You can also take a manual backup before an upgrade or major change.
 
@@ -19,6 +19,8 @@ The shop secrets file `secrets/app.env` holds the application encryption key.
 Back up the shop before starting a new image because it may apply pending database migrations when it starts.
 
 Backups deliberately exclude the secrets files, including the encryption key.
+
+They also exclude the `https` folder of a shop with several registers. Its private keys must never leave the server, so do not copy that folder; see [Set up a shop with several registers](multi-register-setup.md#the-private-keys).
 
 Losing the encryption key makes stored email and messaging credentials unreadable.
 
@@ -80,27 +82,43 @@ New client setup creates `uploads/item_pics/` automatically and sets it to mode 
 
 If it is missing from an existing client data directory, run `mkdir -p "$OSPOS_DATA_DIR/uploads/item_pics" && chmod 777 "$OSPOS_DATA_DIR/uploads/item_pics"` on Linux or `New-Item -ItemType Directory -Force "$env:OSPOS_DATA_DIR\uploads\item_pics" | Out-Null` in PowerShell.
 
-### Backup settings for older client installs
+### Backup settings
 
-Older `ospos.conf` files still work when they do not contain the new settings.
-
-The defaults are keep seven archives, no USB copy, and web port 80.
-
-Add these lines to `ospos.conf` to set them yourself.
+Older `ospos.conf` files still work when they do not contain the new settings. The launcher uses these defaults:
 
 ```text
-OSPOS_BACKUP_KEEP=7
+OSPOS_BACKUP_KEEP_HOURLY=24
+OSPOS_BACKUP_KEEP_DAILY=7
+OSPOS_BACKUP_KEEP_WEEKLY=4
+OSPOS_BACKUP_KEEP_MONTHLY=6
+OSPOS_BACKUP_KEEP_MANUAL_DAYS=30
+OSPOS_BACKUP_FIRST_HOUR=8
+OSPOS_BACKUP_LAST_HOUR=23
 OSPOS_BACKUP_COPY_TO=''
-OSPOS_HTTP_PORT=80
 ```
 
-Set `OSPOS_BACKUP_KEEP=0` to keep every archive.
+Edit `ospos.conf` in the client directory to change these settings. `OSPOS_BACKUP_DESTINATION` selects the backup folder under the client directory and defaults to `backups`; `OSPOS_BACKUP_COPY_TO` is an absolute host path for an optional second copy and is empty by default. Counts and days must be non-negative whole numbers; opening hours must be 0 through 23. A count of `0` keeps no archives for that rule. The manual-days value of `0` lets manual and update archives be deleted at the next successful retention run.
+
+| Setting | What it keeps or controls |
+| --- | --- |
+| `OSPOS_BACKUP_KEEP_HOURLY` | The newest archive in each UTC hour, for the newest hours that have one. |
+| `OSPOS_BACKUP_KEEP_DAILY` | The last scheduled archive of each Beirut local day. |
+| `OSPOS_BACKUP_KEEP_WEEKLY` | The daily archive from the first day in each Sunday-to-Saturday Beirut week that has a backup. |
+| `OSPOS_BACKUP_KEEP_MONTHLY` | The daily archive from the first day of each Beirut calendar month that has a backup. |
+| `OSPOS_BACKUP_KEEP_MANUAL_DAYS` | How long `manual` and `update` backups stay outside the four scheduled counts. |
+| `OSPOS_BACKUP_FIRST_HOUR`, `OSPOS_BACKUP_LAST_HOUR` | Inclusive Beirut local hours when scheduled runs may proceed; if the first is greater than the last, the window crosses midnight. |
+
+Each location applies retention independently. Scheduled archives are grouped by UTC hour, then Beirut local day, Sunday-to-Saturday week, and calendar month. For example, after six months the main backup folder and a successful USB copy each keep up to 24 hourly archives, 7 daily archives, 4 weekly archives, and 6 monthly archives. Recent points overlap, so a typical folder has about 40 archives.
+
+Manual backups from `./shop backup` and update backups are not included in those counts. Their `ospos-backup-YYYYMMDD-HHMMSS.tar.gz.kind` sidecar contains one line, `manual` or `update`, and is copied with the archive. Each is kept for 30 days by default. A handover reset writes `handover` and is never deleted automatically. Archives without a `.kind` file, including older archives, count as scheduled. An unknown marker value is treated as manual. Retention removes a marker when it deletes its archive, and cleans up markers whose archive is already gone.
+
+`OSPOS_BACKUP_KEEP` is an older setting. Values other than `0` are ignored and the new defaults apply. `OSPOS_BACKUP_KEEP=0` remains a safety override that disables all automatic deletion.
 
 Set `OSPOS_BACKUP_COPY_TO` to an absolute host folder path to copy backups to a USB drive.
 
 In Docker Desktop, enable file sharing for the USB drive or its backup folder.
 
-`./shop check` reports whether the configured copy folder is available, and `./shop backup` prints whether the copy succeeded.
+`./shop check` reports whether the configured copy folder is available, and `./shop backup` and `./shop status` warn when a configured copy did not succeed. If the USB folder is missing or the copy fails, including because the drive is full, retention pauses in both the main folder and USB folder for that run. A failed backup also deletes nothing.
 
 The separate MariaDB root password, application database password, and application encryption key are made inside the setup container, so the host does not need OpenSSL or a PowerShell secret generator.
 
@@ -126,7 +144,7 @@ docker compose --env-file "$OSPOS_DATA_DIR/ospos.conf" -f docker-compose.yml -f 
 
 ### Pin or roll back the client image
 
-Set `OSPOS_IMAGE_TAG` to `develop-<sha>` in the shell or `ospos.conf` to pin a specific build when using the manual Compose commands.
+Set `OSPOS_IMAGE_TAG` to `<branch>-<sha>` in the shell or `ospos.conf` to pin a specific build when using the manual Compose commands, for example `develop-<sha>` or `mislmani-<sha>`.
 
 On Windows, set `$env:OSPOS_IMAGE_TAG = 'develop-<sha>'` in PowerShell; on Linux, run `export OSPOS_IMAGE_TAG=develop-<sha>`.
 
@@ -160,7 +178,7 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
 An older rollback record without an archive checksum is accepted after validation, and rollback saves the calculated checksum only after its archive, commit, and image checks pass.
 
@@ -168,7 +186,7 @@ Rollback records the source image ID and repository digest; after pulling an upd
 
 If rollback records neither image ID nor digest, update requires `--allow-unknown-image` and the exact typed phrase `ALLOW UNKNOWN IMAGE`; `--yes` does not bypass this check.
 
-Keep this repository checkout on the same `develop` commit as the image tag because a fresh database is seeded from the checkout's tracked `tables.sql` and `constraints.sql` files.
+Keep this repository checkout on the branch the shop follows because a fresh database is seeded from the checkout's tracked `tables.sql` and `constraints.sql` files.
 
 ### Client backups and moves
 
@@ -220,35 +238,28 @@ docker compose --env-file "$OSPOS_DATA_DIR/ospos.conf" -f docker-compose.yml -f 
 docker compose --env-file "$OSPOS_DATA_DIR/ospos.conf" -f docker-compose.yml -f docker-compose.client.yml restart ospos
 ```
 
-## Automatic daily backups
+## Automatic hourly backups
 
-The Windows task runs once a day at the time you choose and keeps the newest seven archives.
+The Windows task runs every hour. A run proceeds only when the current Beirut hour is from `OSPOS_BACKUP_FIRST_HOUR` through `OSPOS_BACKUP_LAST_HOUR`, inclusive. The default window is 08:00–23:00; set the first hour later than the last to make a window that crosses midnight. The computer must be on and the shop's Windows account must stay signed in.
 
-Set `OSPOS_BACKUP_KEEP` in `ospos.conf` to change the count; `0` keeps all archives.
+The task skips quietly outside opening hours or while a shop command holds the shared lock. Scheduled archive names remain UTC. The Beirut day boundary and daylight-saving repeated hour are handled separately, so repeated local hours are two distinct hourly groups.
 
-Set `OSPOS_BACKUP_COPY_TO` to an absolute USB folder path to add a verified copy with the same retention count.
+To check the current schedule and retention reasons, run:
 
-An empty `OSPOS_BACKUP_COPY_TO` disables the copy without a warning.
-
-If the USB folder is missing, the backup still succeeds and the log records `copy=missing`.
-
-If the copy cannot be written or checked, the backup still succeeds and the log records `copy=failed`.
-
-Enable Docker Desktop file sharing for the USB drive or folder before using it, or the whole backup can fail, not only the copy.
-
-Schedule the Windows task from PowerShell with a time you choose.
-
-```powershell
-.\scripts\schedule-backup.ps1 --time 23:30
+```bash
+./shop status
+./shop backups
 ```
 
-Run the command again with a new time to change the schedule.
+After a successful update to this version, run `./shop schedule-backup` once to ensure the hourly task is installed and remove the old daily task. `./shop update` also attempts this conversion automatically; if scheduling fails, it prints a warning and `./shop status` continues to warn until the task is repaired. `./shop schedule-backup TIME=HH:MM` still works for one release, but the time is ignored. `./shop schedule-backup REMOVE=1` removes both known task names.
 
-Remove the scheduled task with `--remove`.
+On Linux, replace the old daily crontab line with this hourly line. Do not leave the old line beside it:
 
-The task runs only while the shop account is logged in.
+```cron
+0 * * * * OSPOS_DATA_DIR=/path/to/client /path/to/osposleb/scripts/backup.sh --scheduled
+```
 
-It runs after logon if the computer missed the scheduled time while it was off.
+`./shop install` prints the replacement line. The script skips the run outside the configured Beirut hours.
 
 Standalone backup and restore launchers and `./shop` use the same client-folder lock, so they cannot overlap.
 
@@ -268,12 +279,6 @@ An `update.in-progress` marker alone does not block backups because it does not 
 
 The scheduled Windows task also ignores a second scheduled run while one is active.
 
-On Linux, add a crontab entry with the client directory and repository path.
-
-```cron
-30 23 * * * OSPOS_DATA_DIR=/path/to/client /path/to/osposleb/scripts/backup.sh
-```
-
 The Linux backup script uses the same client-folder lock, so it cannot overlap a shop command.
 
 If the lock is held, the Linux and Windows launchers write its age and the `./shop unlock` recovery command to `backup.log`.
@@ -286,11 +291,9 @@ For client runs, `backup.log` stays under the configured destination in `ospos.c
 
 A backup that fails deletes no old archive and removes only its own temporary or unverified files.
 
-If the backup succeeds but its log line cannot be written, for example on a full disk, the old archives may already be trimmed; the run then reports an error so the problem is noticed.
+If the backup folder or the USB copy has less than 1 MB free after the new archive is written, no old archive is deleted and the log line ends with `message=retention_skipped_low_disk_space` (or `retention_skipped_copy_low_disk_space`). Free some space or use a bigger drive.
 
-Manual backups in the same destination also count toward the keep-seven limit.
-
-Copy a pre-upgrade backup to another safe folder if you want to keep it longer.
+Use `./shop backups` to see which rule keeps each archive or whether it will be deleted at the next successful backup.
 
 Archive names and log times use UTC; Beirut is UTC+2 in winter and UTC+3 in summer.
 
@@ -632,6 +635,39 @@ Take another backup before every upgrade, migration, or major configuration chan
 
 Use the automatic task and check `backup.log` once a week.
 
+## Handover reset (for handover only)
+
+Use `./shop handover-reset` once, when test computers are handed over to the shop (issue #354). Never use it on a shop that sells: it removes real sales. It works the same on Windows (in Git Bash) and Linux.
+
+It removes every item, kit, offer, sale, return, held sale, quote, receiving, stock movement, expense, customer, supplier, gift card, cash count, audit log entry and sign-in session, and every employee except `admin`. Item categories go with the items.
+
+It keeps all settings, the VAT and tax tables, stock locations, dinner tables, expense categories, customer reward levels, custom item fields and their dropdown lists, and `admin` with its password, language and permissions. It does not touch Docker volumes, item pictures, `ospos.conf`, `secrets`, `https`, or the backups.
+
+Sale, receiving and item numbers start again from 1, and the invoice, quote and work-order counters go back to 0.
+
+What it does, in order:
+
+1. It refuses, without changing anything, while another shop command holds the lock, while an update, rollback or restore is unfinished, while the shop runs a rollback version, when there is no active `admin`, or while a register has a sale or receiving in progress (finish or cancel it and sign out first).
+2. It takes a full backup with the normal backup command and prints its name. If the backup fails, it stops.
+3. It asks you to type `RESET SHOP DATA`. `--yes` is refused, and so is input that is not a terminal.
+4. It stops the app, removes the data in one database transaction, restarts the numbering, starts the app again, and prints the item, sale and employee counts (0, 0 and 1).
+
+```bash
+./shop handover-reset
+```
+
+After it finishes, sign in as `admin`, check the settings, and run `./shop check`. Every register is signed out.
+
+Throw away every receipt and every item label printed during testing. Sale and item numbers start again from 1, so an old test receipt would point at a new sale when it is scanned for a return, and an old shop barcode label (starting with `20`) would ring up a new item.
+
+If it stops part way, it leaves `restore.unfinished`, so the shop will not start, and prints the backup to restore:
+
+```bash
+./shop restore ARCHIVE=ospos-backup-YYYYMMDD-HHMMSS.tar.gz
+```
+
+The same command undoes a finished reset if it was run by mistake: restore the backup it printed.
+
 ## What the backup contains
 
 Each backup is one file named `ospos-backup-YYYYMMDD-HHMMSS.tar.gz`.
@@ -655,6 +691,7 @@ Keep the repository or deployment files available with the backup and keep the d
 - `app/Database/resetdatabase.sh` drops and recreates the database.
 - `app/Database/resetdatabase.sh` destroys data and is not a backup tool.
 - Do not use `resetdatabase.sh` to make or restore a backup.
+- To clear test data before handover and keep the settings, use `./shop handover-reset` (see above), not `resetdatabase.sh`.
 - A restore can overwrite live data, so stop the shop and confirm the database name first.
 - Real printer, scanner, hardware, and production restore validation are still pending.
 

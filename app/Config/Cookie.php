@@ -104,4 +104,13 @@ class Cookie extends BaseConfig
      * @see https://tools.ietf.org/html/rfc2616#section-2.2
      */
     public bool $raw = false;
+
+    /**
+     * Set secure cookies only when the request uses HTTPS.
+     */
+    public function __construct()
+    {
+        parent::__construct();
+        $this->secure = $this->secure || config(App::class)->https_on;
+    }
 }

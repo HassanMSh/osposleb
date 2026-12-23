@@ -3,29 +3,35 @@
 namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
+use App\Libraries\Discount_limit;
 use App\Libraries\Email_lib;
+use App\Libraries\Item_expiry;
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
+use App\Models\Audit_log;
 use App\Models\Customer;
 use App\Models\Customer_rewards;
 use App\Models\Dinner_table;
 use App\Models\Employee;
 use App\Models\Giftcard;
-use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_kit;
+use App\Models\Item_offer;
 use App\Models\Sale;
 use App\Models\Stock_location;
 use App\Models\Tokens\Token_customer;
 use App\Models\Tokens\Token_invoice_count;
 use App\Models\Tokens\Token_invoice_sequence;
 use CodeIgniter\Exceptions\PageNotFoundException;
+use CodeIgniter\HTTP\ResponseInterface;
 use Config\OSPOS;
 use Config\Services;
 use ReflectionException;
 use stdClass;
+use Throwable;
 
 class Sales extends Secure_Controller
 {
@@ -40,6 +46,7 @@ class Sales extends Secure_Controller
     private Dinner_table $dinner_table;
     protected Employee $employee;
     private Item $item;
+    private ?Item_offer $item_offer = null;
     private Item_kit $item_kit;
     private Sale $sale;
     private Stock_location $stock_location;
@@ -60,6 +67,7 @@ class Sales extends Secure_Controller
         $this->customer         = model(Customer::class);
         $this->sale             = model(Sale::class);
         $this->item             = model(Item::class);
+        $this->item_offer       = model(Item_offer::class);
         $this->item_kit         = model(Item_kit::class);
         $this->stock_location   = model(Stock_location::class);
         $this->customer_rewards = model(Customer_rewards::class);
@@ -74,78 +82,72 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Load the sale edit modal. Used in app/Views/sales/register.php.
+     * Loads the Daily Sales list. Used in app/Views/sales/register.php.
+     * Needs Sales Reports (`reports_sales`); without it the employee is sent to the "no access" page.
      *
      * @noinspection PhpUnused
      */
-    public function getManage(): void
+    public function getManage(): ?ResponseInterface
     {
-        $person_id = $this->session->get('person_id');
-
-        if (! $this->employee->has_grant('reports_sales', $person_id)) {
-            redirect('no_access/sales/reports_sales');
-        } else {
-            $data['table_headers'] = get_sales_manage_table_headers();
-
-            $data['filters'] = [
-                'only_cash'         => lang('Sales.cash_filter'),
-                'only_due'          => lang('Sales.due_filter'),
-                'only_check'        => lang('Sales.check_filter'),
-                'only_creditcard'   => lang('Sales.credit_filter'),
-                'only_invoices'     => lang('Sales.invoice_filter'),
-                'selected_customer' => lang('Sales.selected_customer'),
-            ];
-
-            if ($this->sale_lib->get_customer() != -1) {
-                $selected_filters          = ['selected_customer'];
-                $data['customer_selected'] = true;
-            } else {
-                $data['customer_selected'] = false;
-                $selected_filters          = [];
-            }
-            $data['selected_filters'] = $selected_filters;
-
-            echo view('sales/manage', $data);
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
         }
+
+        $data['table_headers'] = get_sales_manage_table_headers();
+
+        $data['filters'] = [
+            'only_cash'         => lang('Sales.cash_filter'),
+            'only_due'          => lang('Sales.due_filter'),
+            'only_check'        => lang('Sales.check_filter'),
+            'only_creditcard'   => lang('Sales.credit_filter'),
+            'only_invoices'     => lang('Sales.invoice_filter'),
+            'selected_customer' => lang('Sales.selected_customer'),
+        ];
+
+        if ($this->sale_lib->get_customer() != -1) {
+            $selected_filters          = ['selected_customer'];
+            $data['customer_selected'] = true;
+        } else {
+            $data['customer_selected'] = false;
+            $selected_filters          = [];
+        }
+        $data['selected_filters'] = $selected_filters;
+
+        echo view('sales/manage', $data);
+
+        return null;
     }
 
+    /**
+     * Returns one Daily Sales row. Needs Sales Reports (`reports_sales`).
+     */
     public function getRow(int $row_id): void
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return;
+        }
+
         $sale_info = $this->sale->get_info($row_id)->getRow();
         $data_row  = get_sale_data_row($sale_info);
 
         echo json_encode($data_row);
     }
 
+    /**
+     * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
+     */
     public function getSearch(): void
     {
-        $search = $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $limit  = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
-        $offset = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $sort   = $this->sanitizeSortColumn(sales_headers(), $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS), 'sale_id');
-        $order  = $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return;
+        }
 
-        $filters = [
-            'sale_type'         => 'all',
-            'location_id'       => 'all',
-            'start_date'        => $this->request->getGet('start_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'end_date'          => $this->request->getGet('end_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'only_cash'         => false,
-            'only_due'          => false,
-            'only_check'        => false,
-            'selected_customer' => false,
-            'only_creditcard'   => false,
-            'only_invoices'     => $this->config['invoice_enable'] && $this->request->getGet('only_invoices', FILTER_SANITIZE_NUMBER_INT),
-            'is_valid_receipt'  => $this->sale->is_valid_receipt($search),
-        ];
-
-        // Check if any filter is set in the multiselect dropdown
-        $request_filters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
-        $filters         = array_merge($filters, $request_filters);
-
-        $sales           = $this->sale->search($search, $filters, $limit, $offset, $sort, $order);
-        $total_rows      = $this->sale->get_found_rows($search, $filters);
-        $payments        = $this->sale->get_payments_summary($search, $filters);
+        $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $query           = $this->getSalesSearchParameters();
+        $sales           = $this->sale->search($query['search'], $query['filters'], $limit, $offset, $query['sort'], $query['order']);
+        $total_rows      = $this->sale->get_found_rows($query['search'], $query['filters']);
+        $payments        = $this->sale->get_payments_summary($query['search'], $query['filters']);
         $payment_summary = get_sales_manage_payments_summary($payments);
 
         $data_rows = [];
@@ -162,6 +164,304 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Prints every sale matching the Daily Sales table's current search and filters.
+     */
+    public function getPrintDaily(): ResponseInterface
+    {
+        if (! $this->employee->has_grant('reports_sales', (int) $this->session->get('person_id'))) {
+            return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
+
+        $query = $this->getSalesSearchParameters();
+        $sales = $this->sale->search($query['search'], $query['filters'], 0, 0, $query['sort'], $query['order'])->getResult();
+        $ids   = array_map(static fn (object $sale): int => (int) $sale->sale_id, $sales);
+
+        $employeeInfo = $this->employee->get_info((int) $this->session->get('person_id'));
+        $startDate    = strtotime(rawurldecode((string) $query['filters']['start_date']));
+        $endDate      = strtotime(rawurldecode((string) $query['filters']['end_date']));
+        $data         = $this->global_view_data;
+
+        $data['rows']       = $sales;
+        $data['print_data'] = $this->getDailySalesPrintTotals($sales, $ids, $query['filters']);
+        $data['date_range'] = [
+            'start' => date($this->config['dateformat'], $startDate),
+            'end'   => date($this->config['dateformat'], $endDate),
+        ];
+        $data['show_sale_date'] = date('Y-m-d', $startDate) !== date('Y-m-d', $endDate);
+        $data['printed_at']     = date($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['printed_by']     = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+
+        return $this->response->setBody($this->renderDailySalesSlip($data));
+    }
+
+    /**
+     * Prints selected completed customer receipts in the order supplied by the table.
+     */
+    public function getPrintReceipts(string $ids = ''): ResponseInterface
+    {
+        if (! $this->employee->has_grant('reports_sales', (int) $this->session->get('person_id'))) {
+            return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
+
+        if ($ids === '' || preg_match('/\A[1-9][0-9]*(?::[1-9][0-9]*)*\z/', $ids) !== 1) {
+            throw PageNotFoundException::forPageNotFound(lang('Sales.no_sales_to_display'));
+        }
+
+        $saleIds = array_map('intval', explode(':', $ids));
+        if (count(array_unique($saleIds)) !== count($saleIds) || ! $this->areCompletedSales($saleIds)) {
+            throw PageNotFoundException::forPageNotFound(lang('Sales.no_sales_to_display'));
+        }
+
+        $receipts = [];
+
+        foreach ($saleIds as $saleId) {
+            $receipts[] = $this->renderCustomerReceiptForPrint($saleId);
+        }
+
+        $data = $this->global_view_data;
+
+        $data['receipts'] = $receipts;
+
+        return $this->response->setBody($this->renderReceiptBatch($data));
+    }
+
+    /**
+     * Builds the shared search, filter, and order values used by Daily Sales table actions.
+     *
+     * @return array{search: string, filters: array, sort: string, order: string}
+     */
+    private function getSalesSearchParameters(): array
+    {
+        $search  = (string) $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $filters = [
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'start_date'        => $this->request->getGet('start_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+            'end_date'          => $this->request->getGet('end_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'selected_customer' => false,
+            'only_creditcard'   => false,
+            'only_invoices'     => $this->config['invoice_enable'] && $this->request->getGet('only_invoices', FILTER_SANITIZE_NUMBER_INT),
+            'is_valid_receipt'  => $this->sale->is_valid_receipt($search),
+        ];
+
+        $requestFilters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
+        $filters        = array_merge($filters, $requestFilters);
+
+        return [
+            'search'  => $search,
+            'filters' => $filters,
+            'sort'    => $this->sanitizeSortColumn(sales_headers(), $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS), 'sale_id'),
+            'order'   => $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+        ];
+    }
+
+    /**
+     * Totals all matching sales without deriving pound amounts from the current exchange rate.
+     *
+     * @param array<int, object>   $sales   Matching rows in the table's sort order.
+     * @param array<int, int>      $saleIds Identifiers in the same order as the matching rows.
+     * @param array<string, mixed> $filters Screen filters used for the matching rows.
+     *
+     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     */
+    protected function getDailySalesPrintTotals(array $sales, array $saleIds, array $filters): array
+    {
+        if ($saleIds === []) {
+            return $this->summarizeDailySalesPrintRows($sales, [], [], [], $filters);
+        }
+
+        $metadataRows = db_connect()->table('sales')
+            ->select('sale_id, sale_type, lbp_total')
+            ->whereIn('sale_id', $saleIds)
+            ->get()
+            ->getResultArray();
+        $paymentRows = db_connect()->table('sales_payments')
+            ->select('sale_id, payment_type, SUM(payment_amount - cash_refund) AS payment_amount')
+            ->whereIn('sale_id', $saleIds)
+            ->groupBy(['sale_id', 'payment_type'])
+            ->orderBy('sale_id', 'asc')
+            ->get()
+            ->getResultArray();
+
+        return $this->summarizeDailySalesPrintRows($sales, $saleIds, $metadataRows, $paymentRows, $filters);
+    }
+
+    /**
+     * Summarizes the matched sales rows and their saved payment and pound values.
+     *
+     * @param array<int, object>               $sales        Matching table rows.
+     * @param array<int, int>                  $saleIds      Matched identifiers.
+     * @param array<int, array<string, mixed>> $metadataRows Saved type and pound values.
+     * @param array<int, array<string, mixed>> $paymentRows  Payment totals by sale and type.
+     * @param array<string, mixed>             $filters      Screen filters used for the matching rows.
+     *
+     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     */
+    protected function summarizeDailySalesPrintRows(array $sales, array $saleIds, array $metadataRows, array $paymentRows, array $filters): array
+    {
+        $total = '0';
+
+        foreach ($sales as $sale) {
+            // Each sale is rounded first, so the total equals the sum of the printed lines.
+            $total = bcadd($total, number_format((float) $sale->total, totals_decimals(), '.', ''), totals_decimals());
+        }
+
+        $salesCount   = 0;
+        $returnsCount = 0;
+        $lbpTotal     = 0;
+        $lbpMissing   = count($metadataRows) !== count($saleIds);
+
+        foreach ($metadataRows as $row) {
+            if (in_array((int) $row['sale_type'], [SALE_TYPE_POS, SALE_TYPE_INVOICE], true)) {
+                $salesCount++;
+            } elseif ((int) $row['sale_type'] === SALE_TYPE_RETURN) {
+                $returnsCount++;
+            }
+
+            if ($row['lbp_total'] === null) {
+                $lbpMissing = true;
+            } else {
+                $lbpTotal += (int) $row['lbp_total'];
+            }
+        }
+
+        $paymentTotals  = [];
+        $paymentsBySale = [];
+        $giftCard       = '0';
+
+        foreach ($paymentRows as $row) {
+            $storedPaymentType = (string) ($row['payment_type'] ?? '');
+            $paymentType       = trim(localize_payment_type($storedPaymentType));
+            if ($paymentType === '') {
+                $paymentType = lang('Sales.cash');
+            }
+            $saleId = (int) $row['sale_id'];
+            $paymentsBySale[$saleId] ??= [];
+            $paymentsBySale[$saleId][] = [
+                'type'   => $paymentType,
+                'amount' => (string) $row['payment_amount'],
+            ];
+
+            if (($filters['only_cash'] ?? false) && ($storedPaymentType === '' || ! payment_type_contains($storedPaymentType, 'Sales.cash'))) {
+                continue;
+            }
+            if (($filters['only_due'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.due')) {
+                continue;
+            }
+            if (($filters['only_check'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.check')) {
+                continue;
+            }
+            if (($filters['only_creditcard'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.credit')) {
+                continue;
+            }
+
+            if (strstr($paymentType, lang('Sales.giftcard'))) {
+                $giftCard = bcadd($giftCard, (string) $row['payment_amount'], totals_decimals());
+
+                continue;
+            }
+
+            $paymentTotals[$paymentType] = bcadd($paymentTotals[$paymentType] ?? '0', (string) $row['payment_amount'], totals_decimals());
+        }
+
+        ksort($paymentTotals, SORT_STRING);
+
+        $payments = [];
+
+        foreach ($paymentTotals as $paymentType => $paymentAmount) {
+            $payments[] = ['payment_type' => $paymentType, 'payment_amount' => $paymentAmount];
+        }
+        if ($giftCard !== '0') {
+            $payments[] = ['payment_type' => lang('Sales.giftcard'), 'payment_amount' => $giftCard];
+        }
+
+        return [
+            'payments'         => $payments,
+            'payments_by_sale' => $paymentsBySale,
+            'sales_total'      => $total,
+            'lbp_total'        => $saleIds === [] ? 0 : ($lbpMissing ? null : $lbpTotal),
+            'sales_count'      => $salesCount,
+            'returns_count'    => $returnsCount,
+        ];
+    }
+
+    /**
+     * Renders the 80 mm Daily Sales list slip.
+     */
+    protected function renderDailySalesSlip(array $data): string
+    {
+        return view('sales/print_daily', $data);
+    }
+
+    /**
+     * Renders one print page containing all selected customer receipts.
+     */
+    protected function renderReceiptBatch(array $data): string
+    {
+        return view('sales/print_receipts', $data);
+    }
+
+    /**
+     * Confirms that every requested receipt exists and is completed before any receipt is rendered.
+     *
+     * @param array<int, int> $saleIds Requested receipts.
+     */
+    protected function areCompletedSales(array $saleIds): bool
+    {
+        $rows = db_connect()->table('sales')
+            ->select('sale_id, sale_status')
+            ->whereIn('sale_id', $saleIds)
+            ->get()
+            ->getResultArray();
+
+        if (count($rows) !== count($saleIds)) {
+            return false;
+        }
+
+        $completedIds = array_map(static fn (array $row): int => (int) $row['sale_id'], array_filter($rows, static fn (array $row): bool => (int) $row['sale_status'] === COMPLETED));
+
+        return count($completedIds) === count($saleIds);
+    }
+
+    /**
+     * Renders a customer receipt, marked as a copy, without the separate restaurant kitchen ticket.
+     * Each receipt printed from Daily Sales is a reprint and gets its own audit line (#390).
+     */
+    protected function renderCustomerReceiptForPrint(int $saleId): string
+    {
+        $this->dropSaleReceiptTemporaryTables();
+
+        try {
+            $saleData = $this->_load_sale_data($saleId, true);
+
+            if (! $this->recordReprint($saleId, 'receipt')) {
+                return $this->reprintNotRecordedMessage();
+            }
+
+            $saleData['reprint_time'] = to_receipt_datetime(time());
+
+            return view('sales/' . $this->config['receipt_template'], $saleData);
+        } finally {
+            $this->dropSaleReceiptTemporaryTables();
+        }
+    }
+
+    /**
+     * Removes per-sale summary tables so the next receipt cannot reuse the prior sale's data.
+     */
+    protected function dropSaleReceiptTemporaryTables(): void
+    {
+        $database = db_connect();
+
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            $database->query('DROP TEMPORARY TABLE IF EXISTS ' . $database->prefixTable($table));
+        }
+    }
+
+    /**
      * Gets search suggestions for items and item kits, hiding kitchen stock items in restaurant mode.
      *
      * @noinspection PhpUnused
@@ -173,9 +473,26 @@ class Sales extends Secure_Controller
             ? $this->request->getGet('term')
             : null;
 
-        if ($this->sale_lib->get_mode() == 'return' && $this->sale->is_valid_receipt($receipt)) {
-            // If a valid receipt or invoice was found the search term will be replaced with a receipt number (POS #)
-            $suggestions[] = $receipt;
+        if ($this->sale_lib->get_mode() === 'return') {
+            if (! $this->hasSalesPermission('sales_return_items')) {
+                echo json_encode($suggestions);
+
+                return;
+            }
+
+            if ($this->sale->is_valid_receipt($receipt)) {
+                $sale_id = (int) explode(' ', $receipt)[1];
+                if ($this->sale->get_returnable_sale_data($sale_id)['reason'] === null) {
+                    // If a returnable receipt or invoice was found, suggest its POS number.
+                    $suggestions[] = $receipt;
+                }
+            }
+
+            if (! $this->hasSalesPermission('sales_return_no_receipt')) {
+                echo json_encode($suggestions);
+
+                return;
+            }
         }
         $kitchen_stock_category = Till_layout::get_layout($this->config) === 'restaurant'
             ? (string) ($this->config['till_kitchen_stock_category'] ?? '')
@@ -211,7 +528,7 @@ class Sales extends Secure_Controller
             $discount_type = $this->customer->get_info($customer_id)->discount_type;
 
             // Apply customer default discount to items that have 0 discount
-            if ($discount != '') {
+            if ($discount != '' && $this->hasSalesPermission('sales_give_discount')) {
                 $this->sale_lib->apply_customer_discount($discount, $discount_type);
             }
         }
@@ -230,6 +547,12 @@ class Sales extends Secure_Controller
 
         if (! in_array($mode, ['sale', 'sale_quote', 'return'], true)) {
             throw PageNotFoundException::forPageNotFound();
+        }
+
+        if ($mode === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
+            $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
         }
 
         if ($mode !== $this->sale_lib->get_mode()) {
@@ -300,7 +623,7 @@ class Sales extends Secure_Controller
      * the held-sales list. If one is encountered, receipt mode is the
      * supported fallback because invoice mode is no longer in the picker.
      */
-    public function change_register_mode(int $sale_type): void
+    private function change_register_mode(int $sale_type): void
     {
         $mode = match ($sale_type) {
             SALE_TYPE_QUOTE   => 'sale_quote',
@@ -338,6 +661,119 @@ class Sales extends Secure_Controller
     public function postSetComment(): void
     {
         $this->sale_lib->set_comment($this->request->getPost('comment', FILTER_SANITIZE_FULL_SPECIAL_CHARS));
+    }
+
+    /**
+     * Applies or clears the shop till's whole-sale discount.
+     */
+    public function postSetSaleDiscount(): void
+    {
+        if (! $this->hasSalesPermission('sales_give_discount')) {
+            $this->reloadWithPermissionError('discount_not_allowed');
+
+            return;
+        }
+
+        if (Till_layout::get_layout($this->config) === 'restaurant') {
+            $this->reloadWithSaleDiscountError('sale_discount_shop_only');
+
+            return;
+        }
+        if ($this->sale_lib->is_return_mode()) {
+            $this->reloadWithSaleDiscountError('sale_discount_return_mode');
+
+            return;
+        }
+
+        $cart = $this->sale_lib->get_cart();
+        if ($cart === []) {
+            $this->reloadWithSaleDiscountError('sale_discount_items_required');
+
+            return;
+        }
+
+        $raw_type = $this->request->getPost('sale_discount_type');
+        $type     = $raw_type === null ? PERCENT : filter_var($raw_type, FILTER_VALIDATE_INT);
+        if ($type === FIXED) {
+            $this->reloadWithSaleDiscountError('discount_percent_only');
+
+            return;
+        }
+        if ($type !== PERCENT) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+
+        $raw_value = $this->request->getPost('sale_discount');
+        if (! is_string($raw_value)) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+        $raw_value = trim($raw_value);
+        if ($raw_value === '') {
+            $this->sale_lib->set_sale_discount(null, null);
+            $this->sale_lib->empty_payments();
+            $this->reloadWithSaleDiscountSuccess();
+
+            return;
+        }
+
+        $parsed_value = parse_decimals($raw_value);
+        if ($parsed_value === false || ! is_numeric($parsed_value)) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+
+        $value = (string) $parsed_value;
+        if (bccomp($value, '0', 8) < 0) {
+            $this->reloadWithSaleDiscountError('sale_discount_invalid');
+
+            return;
+        }
+        if (bccomp($value, '0', 8) === 0) {
+            $this->sale_lib->set_sale_discount(null, null);
+            $this->sale_lib->empty_payments();
+            $this->reloadWithSaleDiscountSuccess();
+
+            return;
+        }
+
+        if (bccomp($value, '100', 8) > 0) {
+            $this->reloadWithSaleDiscountError('sale_discount_percent_invalid');
+
+            return;
+        }
+
+        $currency_decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        $rounding_increment = $currency_decimals === 0
+            ? '0.5'
+            : '0.' . str_repeat('0', $currency_decimals) . '5';
+        $stored_value = bcadd($value, $rounding_increment, $currency_decimals);
+        if (! str_contains($stored_value, '.')) {
+            $stored_value .= '.00';
+        } else {
+            $stored_value .= str_repeat('0', max(0, 2 - strlen(substr(strrchr($stored_value, '.'), 1))));
+        }
+        $discount_percent = $stored_value;
+
+        $discount_limit = Discount_limit::limit($this->config);
+        if (
+            $discount_limit !== null
+            && ! $this->isUnlimitedDiscountEmployee()
+            && ! Discount_limit::allows($discount_limit, $discount_percent)
+            && bccomp($discount_percent, $this->currentSaleDiscountPercent($cart) ?? '0', 8) > 0
+        ) {
+            $this->reloadWithSaleDiscountError('max_discount_exceeded', 'Sales', [Discount_limit::format($discount_limit)]);
+
+            return;
+        }
+
+        $this->sale_lib->set_sale_discount($stored_value, $type);
+        $this->sale_lib->empty_payments();
+        $this->reloadWithSaleDiscountSuccess();
     }
 
     /**
@@ -394,6 +830,10 @@ class Sales extends Secure_Controller
      */
     public function postAddPayment(): void
     {
+        if ($this->refuseUnauthorizedReturn(true)) {
+            return;
+        }
+
         $data = $this->recordPayment();
 
         $this->_reload($data);
@@ -408,9 +848,18 @@ class Sales extends Secure_Controller
      */
     public function postAddPaymentAndComplete(): void
     {
-        if ($this->cartHasZeroQuantity()) {
+        $cart = $this->sale_lib->get_cart();
+        if ($this->refuseUnauthorizedReturn(true, $cart)) {
+            return;
+        }
+
+        if ($this->cartHasZeroQuantity($cart)) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
+            return;
+        }
+
+        if ($this->refuseEndedHeldSale()) {
             return;
         }
 
@@ -509,6 +958,9 @@ class Sales extends Secure_Controller
                         $this->sale_lib->add_payment($payment_type, $amount_tendered);
                     }
                 }
+            } elseif ($payment_type === lang('Sales.cash') && $this->isPositiveAmountOnReturn()) {
+                // A positive amount on a return would raise the refund still due, so the till only reloaded (#413).
+                $data['error'] = lang('Sales.return_refund_must_be_negative');
             } elseif ($payment_type === lang('Sales.cash')) {
                 $amount_due      = $this->sale_lib->get_total();
                 $sales_total     = $this->sale_lib->get_total(false);
@@ -526,6 +978,20 @@ class Sales extends Secure_Controller
         }
 
         return $data;
+    }
+
+    /**
+     * Tells whether the posted amount is above zero while the till is in Return mode, where the refund is entered as a negative amount.
+     */
+    private function isPositiveAmountOnReturn(): bool
+    {
+        if (! $this->sale_lib->is_return_mode()) {
+            return false;
+        }
+
+        $amount_tendered = parse_decimals((string) $this->request->getPost('amount_tendered'));
+
+        return is_float($amount_tendered) && $amount_tendered > 0;
     }
 
     /**
@@ -551,10 +1017,21 @@ class Sales extends Secure_Controller
      */
     public function postAdd(): void
     {
-        $data = [];
+        $data        = [];
+        $cart_before = $this->sale_lib->get_cart();
+
+        if ($this->sale_lib->get_mode() === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
+            $this->reloadWithPermissionError('return_not_allowed', $cart_before);
+
+            return;
+        }
 
         $discount      = $this->config['default_sales_discount'];
         $discount_type = $this->config['default_sales_discount_type'];
+        if ((int) $discount_type === FIXED) {
+            $discount      = '0';
+            $discount_type = PERCENT;
+        }
 
         // Check if any discount is assigned to the selected customer
         $customer_id = $this->sale_lib->get_customer();
@@ -562,26 +1039,97 @@ class Sales extends Secure_Controller
             // Load the customer discount if any
             $customer_discount      = $this->customer->get_info($customer_id)->discount;
             $customer_discount_type = $this->customer->get_info($customer_id)->discount_type;
-            if ($customer_discount != '') {
-                $discount      = $customer_discount;
-                $discount_type = $customer_discount_type;
+            if ($customer_discount != '' && $this->hasSalesPermission('sales_give_discount')) {
+                if ((int) $customer_discount_type === FIXED) {
+                    $discount      = '0';
+                    $discount_type = PERCENT;
+                } else {
+                    $discount      = $customer_discount;
+                    $discount_type = $customer_discount_type;
+                }
             }
         }
 
         $item_id_or_number_or_item_kit_or_receipt = $this->request->getPost('item', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
-        $mode          = $this->sale_lib->get_mode();
-        $quantity      = ($mode == 'return') ? -$quantity : $quantity;
+        $scanned_text                             = mb_substr(trim((string) $this->request->getPost('item')), 0, 60);
+        $mode                                     = $this->sale_lib->get_mode();
+        $shop_layout                              = Till_layout::get_layout($this->config) !== 'restaurant';
+        $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number(trim((string) $item_id_or_number_or_item_kit_or_receipt)) : null;
+        $offer_info                               = $any_offer !== null && (int) $any_offer->offer_deleted === 0 ? $any_offer : null;
+
+        if ($mode === 'return' && $offer_info !== null) {
+            $this->_reload(['error' => lang('Items.offer_return_forbidden')]);
+
+            return;
+        }
+
+        if ($offer_info === null) {
+            $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
+            $quantity = ($mode == 'return') ? -$quantity : $quantity;
+        }
         $item_location = $this->sale_lib->get_sale_location();
 
         $item_info                 = $this->item->get_info_by_id_or_number($item_id_or_number_or_item_kit_or_receipt, false);
         $hidden_kitchen_stock_item = is_object($item_info)
             && Till_layout::is_kitchen_stock_category($item_info->category ?? null, $this->config);
 
-        if ($hidden_kitchen_stock_item) {
+        if ($offer_info !== null) {
+            if ($offer_info->item_deleted === null || (int) $offer_info->item_deleted !== 0) {
+                $data['error'] = lang('Items.offer_item_deleted');
+            } elseif ((int) $offer_info->item_type !== ITEM || (int) $offer_info->is_serialized !== 0) {
+                $data['error'] = lang('Sales.unable_to_add_item');
+            } else {
+                $offer_item_id  = (string) $offer_info->item_id;
+                $offer_discount = '0.00';
+                if (! $this->sale_lib->add_item(
+                    $offer_item_id,
+                    $item_location,
+                    (string) $offer_info->quantity,
+                    $offer_discount,
+                    PERCENT,
+                    PRICE_MODE_STANDARD,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    [
+                        'offer_id'       => (int) $offer_info->offer_id,
+                        'offer_quantity' => (string) $offer_info->quantity,
+                        'offer_price'    => (string) $offer_info->price,
+                    ],
+                )) {
+                    $data['error'] = lang('Sales.unable_to_add_item');
+                } else {
+                    $data['warning'] = $this->sale_lib->out_of_stock($offer_item_id, $item_location);
+                }
+            }
+        } elseif ($hidden_kitchen_stock_item) {
             $data['error'] = lang('Sales.unable_to_add_item');
         } elseif ($mode == 'return' && $this->sale->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
-            $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt);
+            $return_error = null;
+            if (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
+                $data['error'] = $return_error === 'offer_return_only'
+                    ? lang('Items.offer_return_only')
+                    : lang('Sales.' . $return_error);
+            } elseif ($return_error === 'offer_return_skipped') {
+                $data['warning'] = lang('Items.offer_return_skipped');
+            }
+        } elseif (($mode === 'return' || bccomp((string) $quantity, '0', 8) < 0) && ! $this->hasSalesPermission('sales_return_no_receipt')) {
+            $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart_before);
+
+            return;
         } elseif ($this->item_kit->is_valid_item_kit($item_id_or_number_or_item_kit_or_receipt)) {
             // Add kit item to order if one is assigned
             $pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
@@ -592,7 +1140,10 @@ class Sales extends Secure_Controller
             $kit_price_option = $item_kit_info->price_option;
             $kit_print_option = $item_kit_info->print_option; // 0-all, 1-priced, 2-kit-only
 
-            if ($discount_type == $item_kit_info->kit_discount_type) {
+            if ((int) $item_kit_info->kit_discount_type === FIXED) {
+                $discount      = '0';
+                $discount_type = PERCENT;
+            } elseif ($discount_type == $item_kit_info->kit_discount_type) {
                 if ($item_kit_info->kit_discount > $discount) {
                     $discount = $item_kit_info->kit_discount;
                 }
@@ -620,11 +1171,20 @@ class Sales extends Secure_Controller
             }
         } else {
             if ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
-                $data['error'] = lang('Sales.unable_to_add_item');
+                if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
+                    $data['error'] = lang('Items.offer_removed');
+                } elseif ($scanned_text !== '') {
+                    // Name what was scanned and what to do next (#356).
+                    $data['error'] = lang('Sales.item_not_found', [isolate_direction((string) $scanned_text)]);
+                } else {
+                    $data['error'] = lang('Sales.unable_to_add_item');
+                }
             } else {
                 $data['warning'] = $this->sale_lib->out_of_stock($item_id_or_number_or_item_kit_or_receipt, $item_location);
             }
         }
+
+        Item_expiry::append_cart_warning($data, $cart_before, $this->sale_lib->get_cart(), fn (int $id): object => $this->item->get_info($id), $this->config);
 
         $this->_reload($data);
     }
@@ -638,7 +1198,7 @@ class Sales extends Secure_Controller
      * Rejects missing or non-string price and quantity values before validation.
      * Rejects a quantity of zero, so a cart line cannot be sold for nothing. Negative
      * quantities stay allowed because returns use them.
-     * Normalizes absent or blank discount fields and resolves invalid location
+     * Keeps an absent discount field, treats a sent blank as zero, and resolves invalid location
      * fields from the cart line or sale location for stock checks.
      *
      * @noinspection PhpUnused
@@ -647,10 +1207,34 @@ class Sales extends Secure_Controller
     {
         $data = [];
 
-        $price    = $this->request->getPost('price');
-        $quantity = $this->request->getPost('quantity');
+        $cart                = $this->sale_lib->get_cart();
+        $line_item           = $cart[$line] ?? [];
+        $linked_return       = isset($line_item['return_sale_id'], $line_item['return_line']);
+        $offer_line          = ($line_item['offer_id'] ?? null) !== null;
+        $posted_fields       = $this->request->getPost();
+        $offer_pack_editable = $offer_line
+            && Till_layout::get_layout($this->config) === 'shop'
+            && $this->sale_lib->get_mode() !== 'return'
+            && ! $linked_return;
 
-        if (! is_string($price) || ! is_string($quantity)) {
+        if ($offer_pack_editable) {
+            $posted_offer_count = is_array($posted_fields) ? ($posted_fields['quantity'] ?? null) : null;
+            if (! is_string($posted_offer_count) || preg_match('/^[0-9]+$/', $posted_offer_count) !== 1 || bccomp($posted_offer_count, '1', 0) < 0) {
+                $this->_reload(['error' => lang('Sales.offer_pack_quantity_invalid')]);
+
+                return;
+            }
+        }
+
+        if (! $linked_return && is_array($posted_fields) && isset($posted_fields['discount_type']) && filter_var($posted_fields['discount_type'], FILTER_VALIDATE_INT) === FIXED) {
+            $this->_reload(['error' => lang('Sales.discount_percent_only')]);
+
+            return;
+        }
+        $price    = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $quantity = $offer_pack_editable ? $posted_offer_count : ($offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity'));
+
+        if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
             $this->_reload($data);
 
@@ -666,67 +1250,73 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $rules = [
-            'price'            => 'trim|required|decimal_locale',
-            'quantity'         => 'trim|required|decimal_locale',
-            'discount'         => 'trim|permit_empty|decimal_locale',
-            'discounted_total' => 'trim|permit_empty|decimal_locale',
-        ];
+        $rules = $offer_line
+            ? [
+                'discount'      => 'trim|permit_empty|decimal_locale',
+                'discount_type' => 'required|in_list[' . PERCENT . ']',
+            ]
+            : ['quantity' => 'trim|required|decimal_locale'];
+        if (! $linked_return && ! $offer_line) {
+            $rules += [
+                'price'            => 'trim|required|decimal_locale',
+                'discount'         => 'trim|permit_empty|decimal_locale',
+                'discounted_total' => 'trim|permit_empty|decimal_locale',
+            ];
+        }
 
         if ($this->validate($rules)) {
-            $description    = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $serialnumber   = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp      = parse_decimals($this->request->getPost('price'));
-            $quantity       = parse_decimals($this->request->getPost('quantity'));
-            $discount_type  = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $discount_input = $this->request->getPost('discount');
-            if ($discount_input === null || $discount_input === '' || (is_string($discount_input) && trim($discount_input) === '')) {
-                $discount_input = '0';
-            }
-
-            $cart              = $this->sale_lib->get_cart();
-            $line_item         = $cart[$line] ?? [];
+            $description  = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $serialnumber = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $price_lbp    = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
+            $quantity     = $offer_pack_editable
+                ? bcmul($posted_offer_count, (string) $line_item['offer_quantity'], quantity_decimals())
+                : ($offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity')));
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
-            $restaurant_till   = Till_layout::get_layout($this->config) === 'restaurant';
+            $discount_posted   = is_array($posted_fields) && array_key_exists('discount', $posted_fields);
+            $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+            $discount_input    = $this->request->getPost('discount');
 
-            if ($restaurant_till && (int) $discount_type === FIXED) {
-                $discount_lbp       = parse_decimals($discount_input);
-                $shown_discount_lbp = round_lbp_to_thousand((float) ($line_item['discount'] ?? 0) * (float) $lbp_rate);
-                $discount           = lbp_to_dollar_string(
-                    (string) $discount_lbp,
-                    $lbp_rate,
-                    $line_item['discount'] ?? null,
-                    false,
-                    $currency_decimals,
-                    $shown_discount_lbp,
-                );
+            if ($linked_return) {
+                $discount      = (string) ($line_item['discount'] ?? '0');
+                $discount_type = (int) ($line_item['discount_type'] ?? PERCENT);
+            } elseif (! $discount_posted) {
+                $discount      = (string) ($line_item['discount'] ?? '0');
+                $discount_type = $line_item['discount_type'] ?? null;
             } else {
+                if ($discount_input === null || $discount_input === '' || (is_string($discount_input) && trim($discount_input) === '')) {
+                    $discount_input = '0';
+                }
+
                 $discount = $discount_type
                     ? parse_quantity($discount_input)
                     : parse_decimals($discount_input);
             }
 
-            if ($restaurant_till && (int) $discount_type === PERCENT && (float) $discount > 100) {
+            if ((int) $discount_type === PERCENT && (float) $discount > 100) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 
                 return;
             }
 
-            $item_location = $this->request->getPost('location', FILTER_VALIDATE_INT);
-            if (! is_int($item_location)) {
+            $item_location = $offer_line ? (int) $line_item['item_location'] : $this->request->getPost('location', FILTER_VALIDATE_INT);
+            if (! $offer_line && ! is_int($item_location)) {
                 $item_location = $cart[$line]['item_location'] ?? $this->sale_lib->get_sale_location();
             }
 
-            $price = lbp_to_dollar_string(
-                (string) $price_lbp,
-                $lbp_rate,
-                $line_item['price'] ?? null,
-                true,
-                $currency_decimals,
-            );
+            if ($linked_return || $offer_line) {
+                $price = (string) $line_item['price'];
+            } else {
+                $price = lbp_to_dollar_string(
+                    (string) $price_lbp,
+                    $lbp_rate,
+                    $line_item['price'] ?? null,
+                    true,
+                    $currency_decimals,
+                );
+            }
 
-            $posted_discounted_total = $this->request->getPost('discounted_total');
+            $posted_discounted_total = $linked_return || $offer_line ? null : $this->request->getPost('discounted_total');
             $discounted_total        = null;
 
             if (is_string($posted_discounted_total) && trim($posted_discounted_total) !== '') {
@@ -745,19 +1335,150 @@ class Sales extends Secure_Controller
 
                 $current_discounted_total = (float) ($line_item['discounted_total'] ?? 0);
                 $excluded_tax_total       = (float) ($lbp_totals['lines'][$line]['excluded_tax_total_usd'] ?? 0);
-                if ((float) $discounted_total !== $current_discounted_total && $current_discounted_total != 0.0 && $excluded_tax_total != 0.0) {
-                    $excluded_tax_rate = $excluded_tax_total / $current_discounted_total;
+                $excluded_tax_rate        = $current_discounted_total != 0.0 ? $excluded_tax_total / $current_discounted_total : 0.0;
+                if (bccomp((string) ($line_item['sale_discount_share'] ?? '0'), '0', 2) !== 0) {
+                    // The line total on screen is before the whole-sale discount, but the tax amount is after it.
+                    $excluded_tax_rate = (float) (Tax_lib::get_excluded_tax_data_by_line($tax_details[1])['rates'][(string) $line] ?? 0) / 100;
+                }
+                if ((float) $discounted_total !== $current_discounted_total && $current_discounted_total != 0.0 && $excluded_tax_rate != 0.0) {
                     if (1 + $excluded_tax_rate != 0.0) {
                         $discounted_total = number_format((float) $discounted_total / (1 + $excluded_tax_rate), $currency_decimals, '.', '');
                     }
                 }
             }
 
-            if (is_quantity_zero($quantity)) {
+            if (! $offer_line && is_quantity_zero($quantity)) {
                 $data['error'] = lang('Sales.quantity_zero');
                 $this->_reload($data);
 
                 return;
+            }
+
+            if ($linked_return) {
+                $remaining = $this->sale->get_returnable_line_quantity(
+                    (int) $line_item['return_sale_id'],
+                    (int) $line_item['return_line'],
+                    $this->sale_lib->get_sale_id(),
+                );
+                if (bccomp((string) $quantity, '0', 8) >= 0 || $remaining === null || bccomp(bcsub('0', (string) $quantity, 8), $remaining, 8) > 0) {
+                    $this->_reload(['error' => lang('Sales.return_quantity_invalid')]);
+
+                    return;
+                }
+            }
+
+            $result_discount_type = $discount_type !== null
+                ? (int) $discount_type
+                : (int) ($line_item['discount_type'] ?? PERCENT);
+            $person_id        = $this->session->get('person_id');
+            $may_change_price = $this->employee->has_grant('items', $person_id)
+                && $this->employee->has_grant('sales_change_price', $person_id);
+            if (! $offer_line && ! $may_change_price && bccomp($price, (string) ($line_item['price'] ?? '0'), 8) !== 0) {
+                $this->reloadWithPermissionError('price_change_not_allowed');
+
+                return;
+            }
+
+            $has_return_permission = $this->hasSalesPermission('sales_return_items');
+            if (! $has_return_permission && (
+                (float) $price < 0
+                || ($discounted_total !== null && (float) $discounted_total < 0)
+            )) {
+                $this->reloadWithPermissionError('return_not_allowed');
+
+                return;
+            }
+
+            if (! $this->hasSalesPermission('sales_give_discount')) {
+                $current_discount      = (string) ($line_item['discount'] ?? '0');
+                $current_discount_type = (int) ($line_item['discount_type'] ?? PERCENT);
+                $same_discount         = bccomp((string) $discount, $current_discount, 8) === 0;
+                $both_discounts_zero   = bccomp((string) $discount, '0', 8) === 0 && bccomp($current_discount, '0', 8) === 0;
+
+                if (! $same_discount || (! $both_discounts_zero && $result_discount_type !== $current_discount_type)) {
+                    $this->reloadWithPermissionError('discount_not_allowed');
+
+                    return;
+                }
+            }
+
+            $result_quantity = $quantity;
+            if ($discounted_total != null && $discounted_total != ($line_item['discounted_total'] ?? null)) {
+                if ((float) $price === 0.0) {
+                    $data['error'] = lang('Sales.error_editing_item');
+                    $this->_reload($data);
+
+                    return;
+                }
+                $result_quantity = $this->sale_lib->get_quantity_sold($discounted_total, $price);
+            }
+
+            $result_line = array_merge($line_item, [
+                'quantity'      => $result_quantity,
+                'price'         => $price,
+                'discount'      => $discount,
+                'discount_type' => $result_discount_type,
+            ]);
+            if ($offer_pack_editable) {
+                $result_line['offer_discount'] = $this->sale_lib->calculate_offer_discount(
+                    (string) $result_quantity,
+                    (string) $price,
+                    (string) $line_item['offer_quantity'],
+                    (string) $line_item['offer_price'],
+                );
+            }
+            $result_total            = $this->sale_lib->get_cart_item_total($result_line);
+            $result_discounted_total = $this->sale_lib->get_cart_item_total($result_line, true);
+
+            if (! $linked_return && $this->hasSalesPermission('sales_return_items') && ! $this->hasSalesPermission('sales_return_no_receipt') && (
+                bccomp((string) $result_quantity, '0', 8) < 0
+                || bccomp((string) $price, '0', 8) < 0
+                || bccomp((string) $result_total, '0', 8) < 0
+                || bccomp((string) $result_discounted_total, '0', 8) < 0
+            )) {
+                $this->reloadWithPermissionError('return_no_receipt_not_allowed');
+
+                return;
+            }
+
+            if (! $has_return_permission && (
+                (float) $result_quantity < 0
+                || (float) $price < 0
+                || (float) $result_total < 0
+                || (float) $result_discounted_total < 0
+            )) {
+                $this->reloadWithPermissionError('return_not_allowed');
+
+                return;
+            }
+
+            $discount_limit = Discount_limit::limit($this->config);
+            if (! $linked_return && $discount_limit !== null && ! $this->isUnlimitedDiscountEmployee()) {
+                $new_discount_percent     = Discount_limit::line_percent($result_line, $this->sale_lib);
+                $current_discount_percent = Discount_limit::line_percent($line_item, $this->sale_lib);
+
+                if (
+                    $new_discount_percent !== null
+                    && ! Discount_limit::allows($discount_limit, $new_discount_percent)
+                    && bccomp($new_discount_percent, $current_discount_percent ?? '0', 8) > 0
+                ) {
+                    $this->reloadWithPermissionError('max_discount_exceeded', null, [Discount_limit::format($discount_limit)]);
+
+                    return;
+                }
+            }
+
+            // Taking pieces off a sale line is logged as a void of those pieces (#391).
+            // A line turned negative becomes a return, which the saved sale records, so it is not logged here.
+            $old_quantity = (string) ($line_item['quantity'] ?? '0');
+            if (! $linked_return && bccomp($old_quantity, '0', 8) > 0 && bccomp((string) $result_quantity, '0', 8) >= 0 && bccomp((string) $result_quantity, $old_quantity, 8) < 0) {
+                $removed             = $line_item;
+                $removed['quantity'] = bcsub($old_quantity, (string) $result_quantity, 8);
+                if (! $this->recordVoid('void_qty', [$line => $removed], $cart)) {
+                    $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+                    return;
+                }
             }
 
             $this->sale_lib->edit_item($line, $description, $serialnumber, $quantity, $discount, $discount_type, $price, $discounted_total);
@@ -780,6 +1501,26 @@ class Sales extends Secure_Controller
      */
     public function getDeleteItem(int $item_id): void
     {
+        // Here $item_id is the cart line. A removed line is logged as a void (#391).
+        // On the restaurant till a main line goes together with its add-ons, so all of them are logged.
+        $cart    = $this->sale_lib->get_cart();
+        $removed = [];
+        if (isset($cart[$item_id])) {
+            $removed = [$item_id => $cart[$item_id]];
+            if (Till_layout::get_layout($this->config) === 'restaurant') {
+                $removed = [];
+
+                foreach (Sale_lib::delete_restaurant_line_group($cart, $item_id, $this->sale_lib->get_restaurant_target_line(), $this->config)['deleted_lines'] as $deleted) {
+                    $removed[(int) $deleted['line']] = $deleted;
+                }
+            }
+        }
+        if ($removed !== [] && ! $this->recordVoid('void_line', $removed, $cart)) {
+            $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+            return;
+        }
+
         $this->sale_lib->delete_item($item_id);
 
         $this->sale_lib->empty_payments();
@@ -815,9 +1556,18 @@ class Sales extends Secure_Controller
      */
     public function postComplete(): void    // TODO: this function is huge.  Probably should be refactored.
     {
-        if ($this->cartHasZeroQuantity()) {
+        $cart = $this->sale_lib->get_cart();
+        if ($this->refuseUnauthorizedReturn(true, $cart)) {
+            return;
+        }
+
+        if ($this->cartHasZeroQuantity($cart)) {
             $this->_reload(['error' => lang('Sales.quantity_zero')]);
 
+            return;
+        }
+
+        if ($this->refuseEndedHeldSale()) {
             return;
         }
 
@@ -825,7 +1575,7 @@ class Sales extends Secure_Controller
         $data                 = [];
         $data['dinner_table'] = $this->sale_lib->get_dinner_table();
 
-        $data['cart'] = $this->sale_lib->get_cart();
+        $data['cart'] = $cart;
 
         $data['include_hsn']          = (bool) $this->config['include_hsn'];
         $transaction_timestamp        = time();
@@ -869,13 +1619,19 @@ class Sales extends Secure_Controller
             $data['customer_comments'] = $customer_info->comments;
             $data['tax_id']            = $customer_info->tax_id;
         }
-        $tax_details        = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code
-        $data['taxes']      = $tax_details[0];
-        $data['lbp_totals'] = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_total']  = $data['lbp_totals']['total'];
-        $data['lbp_rate']   = $this->config['lbp_exchange_rate'] ?? 0;
-        $data['discount']   = $this->sale_lib->get_discount();
-        $data['payments']   = $this->sale_lib->get_payments();
+        $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code
+        $data['taxes']                       = $tax_details[0];
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_total']                   = $data['lbp_totals']['total'];
+        $data['lbp_rate']                    = $this->config['lbp_exchange_rate'] ?? 0;
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0]);
+        $data['payments']                    = $this->sale_lib->get_payments();
 
         // Completed sales keep the pound total the till showed and the rate used for it.
         $saved_lbp_rate  = lbp_rate_to_save($data['lbp_rate']);
@@ -900,6 +1656,7 @@ class Sales extends Secure_Controller
         } else {
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -944,14 +1701,24 @@ class Sales extends Secure_Controller
                 $invoice_view = $this->config['invoice_type'];
 
                 // Save the data to the sales table
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate);
-                $data['sale_id']     = 'POS ' . $data['sale_id_num'];
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
+                $data['sale_id'] = 'POS ' . $data['sale_id_num'];
 
                 // Resort and filter cart lines for printing
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
 
                 if ($data['sale_id_num'] == NEW_ENTRY) {
-                    $data['error_message'] = lang('Sales.transaction_failed');
+                    // The cart is still in the session, so show the register again instead of an empty page.
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
                 } else {
                     $data['barcode'] = $this->barcode_lib->generate_receipt_barcode($data['sale_id']);
                     echo view('sales/' . $invoice_view, $data);
@@ -980,7 +1747,25 @@ class Sales extends Secure_Controller
                 $data['sale_status']       = SUSPENDED;
                 $sale_type                 = SALE_TYPE_WORK_ORDER;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
+
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
+
+                if ($data['sale_id_num'] == NEW_ENTRY) {
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
+
+                    return;
+                }
+
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1009,7 +1794,25 @@ class Sales extends Secure_Controller
                 $data['sale_status']  = SUSPENDED;
                 $sale_type            = SALE_TYPE_QUOTE;
 
-                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details);
+                $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, null, null, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+                if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                    return;
+                }
+
+                if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                    $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                    return;
+                }
+
+                if ($data['sale_id_num'] == NEW_ENTRY) {
+                    $data['error'] = lang('Sales.transaction_failed');
+                    $this->_reload($data);
+
+                    return;
+                }
+
                 $this->sale_lib->set_suspended_id($data['sale_id_num']);
 
                 $data['cart']    = $this->sale_lib->sort_and_filter_cart($data['cart']);
@@ -1029,14 +1832,26 @@ class Sales extends Secure_Controller
             }
             $data['sale_type'] = $sale_type;
 
-            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate);
+            $data['sale_id_num'] = $this->sale->save_value($sale_id, $data['sale_status'], $data['cart'], $customer_id, $employee_id, $data['comments'], $invoice_number, $work_order_number, $quote_number, $sale_type, $data['payments'], $data['dinner_table'], $tax_details, $saved_lbp_total, $saved_lbp_rate, $data['sale_discount_value'], $data['sale_discount_type'], $this->sale_lib->get_held_version());
+
+            if ($this->handleInvalidLinkedReturnResult((int) $data['sale_id_num'])) {
+                return;
+            }
+
+            if (in_array($data['sale_id_num'], [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+                $this->_reload(['error' => $this->heldSaleMessage($data['sale_id_num'])]);
+
+                return;
+            }
 
             $data['sale_id'] = 'POS ' . $data['sale_id_num'];
 
             $data['cart'] = $this->sale_lib->sort_and_filter_cart($data['cart']);
 
             if ($data['sale_id_num'] == NEW_ENTRY) {
-                $data['error_message'] = lang('Sales.transaction_failed');
+                // The cart is still in the session, so show the register again instead of an empty page.
+                $data['error'] = lang('Sales.transaction_failed');
+                $this->_reload($data);
             } else {
                 $data['barcode']          = $this->barcode_lib->generate_receipt_barcode($data['sale_id']);
                 $data['transaction_time'] = to_receipt_datetime($transaction_timestamp);
@@ -1049,11 +1864,16 @@ class Sales extends Secure_Controller
     /**
      * Emails a sales document PDF to a customer, using day-first dates for receipt output.
      * The document number is HTML-escaped before it goes into the HTML email message, because it is stored as typed.
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendPdf(int $sale_id, string $type = 'invoice'): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, $type === 'receipt');
 
         $result  = false;
@@ -1089,18 +1909,21 @@ class Sales extends Secure_Controller
 
         echo json_encode(['success' => $result, 'message' => $message, 'id' => $sale_id]);
 
-        $this->sale_lib->clear_all();
-
         return $result;
     }
 
     /**
      * Emails sales receipt to customer. Used in app/Views/sales/receipt.php
+     * Needs Sales Reports (`reports_sales`), the same as opening an old receipt (#387).
      *
      * @noinspection PhpUnused
      */
     public function getSendReceipt(int $sale_id): bool
     {
+        if ($this->refuseJsonUnlessGranted('reports_sales')) {
+            return false;
+        }
+
         $sale_data = $this->_load_sale_data($sale_id, true);
 
         $result  = false;
@@ -1121,8 +1944,6 @@ class Sales extends Secure_Controller
         }
 
         echo json_encode(['success' => $result, 'message' => $message, 'id' => $sale_id]);
-
-        $this->sale_lib->clear_all();
 
         return $result;
     }
@@ -1190,8 +2011,10 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Loads an existing sale with rounded LBP totals for receipt views and optional day-first dates.
-     * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
+     * Loads an existing sale for a receipt, invoice, print, or email without changing the sale open on the till.
+     *
+     * The saved sale is worked out in the same session values as the open sale, through the Sale_lib
+     * instances used by Sales and Tax_lib, so the whole session is put back before anything is shown.
      *
      * @param int  $sale_id          Sale identifier.
      * @param bool $receipt_datetime Whether to use the receipt date format.
@@ -1199,6 +2022,27 @@ class Sales extends Secure_Controller
      * @return array<string, mixed> Sale data, including status and type, for the selected view.
      */
     private function _load_sale_data(int $sale_id, bool $receipt_datetime = false): array    // TODO: Hungarian notation
+    {
+        $open_session = $_SESSION ?? [];
+
+        try {
+            return $this->readSaleDataThroughSession($sale_id, $receipt_datetime);
+        } finally {
+            $_SESSION = $open_session;
+        }
+    }
+
+    /**
+     * Replaces the till's session values with a saved sale and reads its rounded LBP totals and optional day-first dates.
+     * Only _load_sale_data may call this, because it puts the open sale back.
+     * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
+     *
+     * @param int  $sale_id          Sale identifier.
+     * @param bool $receipt_datetime Whether to use the receipt date format.
+     *
+     * @return array<string, mixed> Sale data, including status and type, for the selected view.
+     */
+    private function readSaleDataThroughSession(int $sale_id, bool $receipt_datetime): array
     {
         $this->sale_lib->clear_all();
         $cash_rounding         = $this->sale_lib->reset_cash_rounding();
@@ -1211,17 +2055,28 @@ class Sales extends Secure_Controller
         $data['payments']              = $this->sale_lib->get_payments();
         $data['selected_payment_type'] = $this->sale_lib->get_payment_type();
 
-        $tax_details                  = $this->tax_lib->get_taxes($data['cart'], $sale_id);
-        $lbp_values                   = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_rate']             = $lbp_values['rate'];
-        $data['lbp_totals']           = $lbp_values['lbp_totals'];
-        $data['lbp_total']            = $lbp_values['total'];
-        $data['taxes']                = $this->sale->get_sales_taxes($sale_id);
-        $data['discount']             = $this->sale_lib->get_discount();
-        $sale_timestamp               = strtotime($sale_info['sale_time']);
-        $data['transaction_time']     = $receipt_datetime ? to_receipt_datetime($sale_timestamp) : to_datetime($sale_timestamp);
-        $data['transaction_date']     = to_date($sale_timestamp);
-        $data['show_stock_locations'] = $this->stock_location->show_locations('sales');
+        $tax_details = $this->tax_lib->get_taxes($data['cart'], $sale_id);
+        // A reprint shows the TVA saved when the sale was completed, so later setting or rate changes cannot alter it.
+        $saved_taxes = $this->sale->get_sales_taxes($sale_id);
+        if ($saved_taxes !== []) {
+            $tax_details[0] = $saved_taxes;
+        }
+        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_rate']                    = $lbp_values['rate'];
+        $data['lbp_totals']                  = $lbp_values['lbp_totals'];
+        $data['lbp_total']                   = $lbp_values['total'];
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details((string) $lbp_values['rate']);
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($lbp_values['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0], $sale_id);
+        $data['taxes']                       = $this->sale->get_sales_taxes($sale_id);
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_timestamp                      = strtotime($sale_info['sale_time']);
+        $data['transaction_time']            = $receipt_datetime ? to_receipt_datetime($sale_timestamp) : to_datetime($sale_timestamp);
+        $data['transaction_date']            = to_date($sale_timestamp);
+        $data['show_stock_locations']        = $this->stock_location->show_locations('sales');
 
         $data['include_hsn'] = (bool) $this->config['include_hsn'];
 
@@ -1245,6 +2100,7 @@ class Sales extends Secure_Controller
             $data['total']      = $totals['total'];
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -1296,6 +2152,13 @@ class Sales extends Secure_Controller
         }
         $cash_rounding = $this->sale_lib->reset_cash_rounding();
 
+        $has_return_permission = $this->hasSalesPermission('sales_return_items');
+        if (! $has_return_permission && $this->sale_lib->get_mode() === 'return') {
+            $this->sale_lib->set_mode('sale');
+            $this->sale_lib->set_sale_type(SALE_TYPE_POS);
+            $this->sale_lib->empty_payments();
+        }
+
         // cash_rounding indicates only that the site is configured for cash rounding
         $data['cash_rounding'] = $cash_rounding;
 
@@ -1314,24 +2177,35 @@ class Sales extends Secure_Controller
             }
             $data['restaurant_target_line'] = $restaurant_target_line;
         } else {
+            $data['quick_category_items'] = $this->item->get_restaurant_menu_items(true);
+            $data['quick_offers']         = $this->itemOfferModel()->get_quick_offers();
             $this->sale_lib->clear_restaurant_target_line();
             $data['restaurant_target_line'] = null;
         }
         $customer_info = $this->_load_customer_data($this->sale_lib->get_customer(), $data, true);
 
-        $data['modes']                  = $this->sale_lib->get_register_mode_options();
-        $data['mode']                   = $this->sale_lib->get_mode();
-        $data['selected_table']         = $this->sale_lib->get_dinner_table();
-        $data['empty_tables']           = $this->sale_lib->get_empty_tables($data['selected_table']);
-        $data['stock_locations']        = $this->stock_location->get_allowed_locations('sales');
-        $data['stock_location']         = $this->sale_lib->get_sale_location();
-        $data['tax_exclusive_subtotal'] = $this->sale_lib->get_subtotal(true, true);
-        $tax_details                    = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code.
-        $data['lbp_totals']             = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
-        $data['lbp_total']              = $data['lbp_totals']['total'];
-        $data['taxes']                  = $tax_details[0];
-        $data['discount']               = $this->sale_lib->get_discount();
-        $data['payments']               = $this->sale_lib->get_payments();
+        $data['modes'] = $this->sale_lib->get_register_mode_options();
+        if (! $has_return_permission) {
+            unset($data['modes']['return']);
+        }
+        $data['mode']                        = $this->sale_lib->get_mode();
+        $data['selected_table']              = $this->sale_lib->get_dinner_table();
+        $data['empty_tables']                = $this->sale_lib->get_empty_tables($data['selected_table']);
+        $data['stock_locations']             = $this->stock_location->get_allowed_locations('sales');
+        $data['stock_location']              = $this->sale_lib->get_sale_location();
+        $data['tax_exclusive_subtotal']      = $this->sale_lib->get_subtotal(true, true);
+        $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code.
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_total']                   = $data['lbp_totals']['total'];
+        $data['taxes']                       = $tax_details[0];
+        $data['discount']                    = $this->sale_lib->get_discount();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $data['sale_discount_value']         = $sale_discount_data['value'];
+        $data['sale_discount_type']          = $sale_discount_data['type'];
+        $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
+        $data['sale_discount_lbp_reduction'] = (int) ($data['lbp_totals']['sale_discount_reduction_lbp'] ?? 0);
+        $data['sale_discount_dollar_total']  = $this->saleDiscountDollarReduction($data['cart'], $tax_details[0]);
+        $data['payments']                    = $this->sale_lib->get_payments();
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
         $totals = $this->sale_lib->get_totals($tax_details[0]);
@@ -1365,6 +2239,7 @@ class Sales extends Secure_Controller
             $data['total']      = $totals['total'];
             $data['amount_due'] = $totals['amount_due'];
         }
+        $data['sale_discount_before_total'] = bcadd((string) $data['total'], $data['sale_discount_dollar_total'], totals_decimals());
 
         $data['amount_change'] = $data['amount_due'] * -1;
 
@@ -1373,8 +2248,11 @@ class Sales extends Secure_Controller
 
         $data['payment_options'] = get_payment_options();
 
-        $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
-        $data['change_price']         = $this->employee->has_grant('sales_change_price', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['items_module_allowed']  = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['change_price']          = $this->employee->has_grant('sales_change_price', $this->employee->get_logged_in_employee_info()->person_id);
+        $data['give_discount']         = $this->hasSalesPermission('sales_give_discount');
+        $data['discount_limit']        = Discount_limit::limit($this->config);
+        $data['discount_limit_exempt'] = $data['discount_limit'] !== null && $this->isUnlimitedDiscountEmployee();
 
         $temp_invoice_number = $this->sale_lib->get_invoice_number();
         $invoice_format      = $this->config['sales_invoice_format'];
@@ -1399,30 +2277,68 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Load the sales receipt for a sale. Used in app/Views/sales/form.php
+     * Loads the receipt of a saved sale, from Daily Sales or the sale edit form.
+     * Needs Sales Reports (`reports_sales`), so a till-only cashier cannot reprint old receipts (#387).
+     * The receipt shown right after a sale is rendered by postComplete() and is not affected.
+     * Any receipt opened here is a reprint: it is marked as a copy and gets an audit line (#390).
      *
      * @noinspection PhpUnused
      */
-    public function getReceipt(int $sale_id): void
+    public function getReceipt(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
+        }
+
         $data = $this->_load_sale_data($sale_id, true);
+
+        if (! $this->recordReprint($sale_id, 'receipt')) {
+            echo $this->reprintNotRecordedMessage();
+
+            return null;
+        }
+
+        $data['reprint_time'] = to_receipt_datetime(time());
         echo view('sales/receipt', $data);
-        $this->sale_lib->clear_all();
+
+        return null;
     }
 
-    public function getInvoice(int $sale_id): void
+    /**
+     * Loads the invoice of a saved sale from Daily Sales. Needs Sales Reports (`reports_sales`).
+     * The invoice is a reprint: it is marked as a copy and gets an audit line (#390).
+     */
+    public function getInvoice(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('reports_sales')) !== null) {
+            return $refusal;
+        }
+
         $data = $this->_load_sale_data($sale_id);
 
+        if (! $this->recordReprint($sale_id, 'invoice')) {
+            echo $this->reprintNotRecordedMessage();
+
+            return null;
+        }
+
+        $data['reprint_time'] = to_datetime(time());
+
         echo view('sales/' . $data['invoice_view'], $data);
-        $this->sale_lib->clear_all();
+
+        return null;
     }
 
     /**
      * Loads an existing sale edit form with cash-only payment choices.
+     * Changing a completed sale needs `sales_delete`, the same grant as deleting it (#387).
      */
-    public function getEdit(int $sale_id): void
+    public function getEdit(int $sale_id): ?ResponseInterface
     {
+        if (($refusal = $this->noAccessUnlessGranted('sales_delete')) !== null) {
+            return $refusal;
+        }
+
         $data = [];
 
         $sale_info                      = $this->sale->get_info($sale_id)->getRowArray();
@@ -1444,7 +2360,8 @@ class Sales extends Secure_Controller
             foreach (get_object_vars($payment) as $property => $value) {
                 $payment->{$property} = $value;
             }
-            $data['payments'][] = $payment;
+            $payment->payment_type = localize_payment_type((string) $payment->payment_type);
+            $data['payments'][]    = $payment;
         }
 
         $data['payment_type_new']   = PAYMENT_TYPE_UNASSIGNED;
@@ -1464,6 +2381,8 @@ class Sales extends Secure_Controller
         $data['new_payment_options'] = $payment_options;
 
         echo view('sales/form', $data);
+
+        return null;
     }
 
     /**
@@ -1486,7 +2405,11 @@ class Sales extends Secure_Controller
                     'ids'     => $sale_ids,
                 ]);
             } else {
-                echo json_encode(['success' => false, 'message' => lang('Sales.unsuccessfully_deleted')]);
+                $blocked_sale_id = $this->sale->get_delete_blocked_sale_id();
+                $message         = $blocked_sale_id === null
+                    ? lang('Sales.unsuccessfully_deleted')
+                    : lang('Sales.delete_return_first', [$blocked_sale_id]);
+                echo json_encode(['success' => false, 'message' => $message]);
             }
         }
     }
@@ -1517,15 +2440,19 @@ class Sales extends Secure_Controller
      * Saves an existing sale edit and accepts only cash payment changes.
      * It updates the sales table and payment rows after validating all posted payment types.
      * The invoice number is stored as typed, so views escape it only once.
+     * Needs `sales_delete`, the same grant as deleting a sale (#387).
      *
      * @throws PageNotFoundException When a non-cash payment type is posted.
      * @throws ReflectionException
      */
     public function postSave(int $sale_id = NEW_ENTRY): void
     {
+        if ($this->refuseJsonUnlessGranted('sales_delete')) {
+            return;
+        }
+
         $newdate        = $this->request->getPost('date', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $employee_id    = $this->employee->get_logged_in_employee_info()->person_id;
-        $inventory      = model(Inventory::class);
         $date_formatter = date_create_from_format($this->config['dateformat'] . ' ' . $this->config['timeformat'], $newdate);
         $sale_time      = $date_formatter->format('Y-m-d H:i:s');
 
@@ -1570,7 +2497,7 @@ class Sales extends Secure_Controller
             // normalization for compatibility with the upstream update shape.
             if ($refund_type !== null && empty(strstr($refund_type, lang('Sales.cash'))) && $cash_refund > 0) {
                 // Change it to be a new negative payment (a "non-cash refund")
-                $payment_type = $refund_type;
+                $payment_type = stored_payment_type($refund_type);
                 $payment_amount -= $cash_refund;
                 $cash_refund = 0.00;
             }
@@ -1613,8 +2540,8 @@ class Sales extends Secure_Controller
             ];
         }
 
-        $inventory->update('POS ' . $sale_id, ['trans_date' => $sale_time]);    // TODO: Reflection Exception
-        if ($this->sale->update($sale_id, $sale_data)) {
+        // The stock lines move to the new date and the audit line is written in the same transaction (#389).
+        if ($this->sale->update_with_audit($sale_id, $sale_data, (int) $employee_id)) {
             echo json_encode(['success' => true, 'message' => lang('Sales.successfully_updated'), 'id' => $sale_id]);
         } else {
             echo json_encode(['success' => false, 'message' => lang('Sales.unsuccessfully_updated'), 'id' => $sale_id]);
@@ -1643,15 +2570,444 @@ class Sales extends Secure_Controller
     /**
      * Returns true when any line in the current cart has a quantity of zero.
      */
-    private function cartHasZeroQuantity(): bool
+    private function cartHasZeroQuantity(array $cart): bool
     {
-        foreach ($this->sale_lib->get_cart() as $line) {
+        foreach ($cart as $line) {
             if (is_quantity_zero($line['quantity'] ?? 0)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Returns whether this sale is in return mode or contains a negative line.
+     */
+    private function cartIsReturn(array $cart): bool
+    {
+        if ($this->sale_lib->get_mode() === 'return') {
+            return true;
+        }
+
+        return $this->cartHasNegativeLines($cart);
+    }
+
+    /**
+     * Returns whether any cart line has a negative quantity, price, or total.
+     */
+    private function cartHasNegativeLines(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            if ((float) ($line['quantity'] ?? 0) < 0 || (float) ($line['price'] ?? 0) < 0 || (float) ($line['discounted_total'] ?? 0) < 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true if a negative cart line has no server-created receipt link.
+     */
+    private function cartHasUnlinkedReturn(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            $is_negative = bccomp((string) ($line['quantity'] ?? '0'), '0', 8) < 0
+                || bccomp((string) ($line['price'] ?? '0'), '0', 8) < 0
+                || bccomp((string) ($line['discounted_total'] ?? '0'), '0', 8) < 0;
+            $is_linked = isset($line['return_sale_id'], $line['return_line']);
+            if ($is_negative && ! $is_linked) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Refuses a return unless both the return permission and, when needed, the no-receipt permission are present.
+     */
+    private function refuseUnauthorizedReturn(bool $check_linked_returns = false, ?array $cart = null): bool
+    {
+        $cart ??= $this->sale_lib->get_cart();
+        if (! $this->hasSalesPermission('sales_return_items') && $this->cartIsReturn($cart)) {
+            $this->reloadWithPermissionError('return_not_allowed', $cart);
+
+            return true;
+        }
+        if (! $this->hasSalesPermission('sales_return_no_receipt') && $this->cartHasUnlinkedReturn($cart)) {
+            $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart);
+
+            return true;
+        }
+
+        $has_links = array_filter(array_column($cart, 'return_sale_id')) !== [];
+        if ($check_linked_returns && $has_links && ! $this->sale->check_return_links($cart, $this->sale_lib->get_sale_id())) {
+            $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Handles the distinct save_value result for a linked return rejected under the source-sale lock.
+     */
+    private function handleInvalidLinkedReturnResult(int $result): bool
+    {
+        if ($result !== Sale::RETURN_LINK_INVALID) {
+            return false;
+        }
+
+        $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+        return true;
+    }
+
+    /**
+     * Checks a till-specific sales permission for the logged-in employee.
+     */
+    private function hasSalesPermission(string $permission_id): bool
+    {
+        return $this->employee->has_grant($permission_id, $this->session->get('person_id'));
+    }
+
+    /**
+     * Writes the audit line for lines taken off the till before the sale was saved (#391).
+     * Keeps each removed line with its total before VAT, the sum of those (amount), the total to pay shown at that moment
+     * (cart_total, VAT included) and the cart's size.
+     *
+     * @param string                   $action  void (whole cart cancelled), void_line (line deleted) or void_qty (quantity lowered).
+     * @param array<int|string, array> $removed The removed cart lines, with the removed quantity.
+     * @param array<int|string, array> $cart    The cart before the change.
+     */
+    protected function recordVoid(string $action, array $removed, array $cart): bool
+    {
+        $lines  = [];
+        $amount = '0';
+
+        foreach ($removed as $line => $item) {
+            // Return lines take money back, not in, so they are not voids and would cancel real voids out.
+            if (bccomp((string) ($item['quantity'] ?? '0'), '0', 8) <= 0) {
+                continue;
+            }
+            $item += ['price' => '0', 'discount' => '0', 'discount_type' => PERCENT];
+            $total   = $this->sale_lib->get_cart_item_total($item, true);
+            $amount  = bcadd($amount, $total, 8);
+            $lines[] = [
+                'line'          => (int) $line,
+                'item_id'       => (int) ($item['item_id'] ?? 0),
+                'name'          => html_entity_decode((string) ($item['name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'quantity'      => (string) ($item['quantity'] ?? '0'),
+                'price'         => (string) ($item['price'] ?? '0'),
+                'discount'      => (string) ($item['discount'] ?? '0'),
+                'discount_type' => (int) ($item['discount_type'] ?? 0),
+                'total'         => $total,
+            ];
+        }
+
+        if ($lines === []) {
+            return true;
+        }
+
+        // The total to pay shown on the till at that moment, VAT included. The void is still logged if it cannot be worked out.
+        try {
+            $cart_copy  = $cart;
+            $cart_total = (string) $this->sale_lib->get_totals($this->tax_lib->get_taxes($cart_copy)[0])['total'];
+        } catch (Throwable $exception) {
+            log_message('error', 'The cart total of a void could not be worked out: ' . $exception->getMessage());
+            $cart_total = null;
+        }
+
+        return (new Audit_log(db_connect()))->insert([
+            'employee_id' => (int) $this->session->get('person_id'),
+            'action'      => $action,
+            'record_type' => 'cart',
+            'record_id'   => 0,
+            'old_values'  => [
+                'lines'      => $lines,
+                'amount'     => bcadd($amount, '0', totals_decimals()),
+                'cart_total' => $cart_total,
+                'cart_lines' => count($cart),
+                'mode'       => $this->sale_lib->get_mode(),
+            ],
+        ]);
+    }
+
+    /**
+     * Writes the audit line for a reprinted receipt or invoice of a saved sale (#390).
+     * Returns false when the line could not be saved, so the copy is not shown without a trace.
+     */
+    protected function recordReprint(int $sale_id, string $document): bool
+    {
+        $database = db_connect();
+        $sale     = $database->table('sales')
+            ->select('sale_time, sale_status, employee_id')
+            ->where('sale_id', $sale_id)
+            ->get()
+            ->getRowArray();
+        if ($sale === null) {
+            return false;
+        }
+
+        return (new Audit_log($database))->insert([
+            'employee_id' => (int) $this->session->get('person_id'),
+            'action'      => 'reprint',
+            'record_type' => 'sale',
+            'record_id'   => $sale_id,
+            'new_values'  => [
+                'document'         => $document,
+                'sale_time'        => $sale['sale_time'],
+                'sale_status'      => (int) $sale['sale_status'],
+                'sale_employee_id' => (int) $sale['employee_id'],
+            ],
+        ]);
+    }
+
+    /**
+     * Returns the page shown when a reprint could not be logged.
+     */
+    protected function reprintNotRecordedMessage(): string
+    {
+        return '<div class="alert alert-danger">' . esc(lang('Sales.reprint_not_recorded')) . '</div>';
+    }
+
+    /**
+     * Returns a redirect to the "no access" page when the employee lacks the grant, or null when they hold it.
+     */
+    private function noAccessUnlessGranted(string $permission_id): ?ResponseInterface
+    {
+        if ($this->hasSalesPermission($permission_id)) {
+            return null;
+        }
+
+        return redirect()->to(site_url("no_access/sales/{$permission_id}"));
+    }
+
+    /**
+     * Echoes a JSON refusal with status 403 and returns true when the employee lacks the grant.
+     */
+    private function refuseJsonUnlessGranted(string $permission_id): bool
+    {
+        if ($this->hasSalesPermission($permission_id)) {
+            return false;
+        }
+
+        $this->response->setStatusCode(403);
+        echo json_encode(['success' => false, 'message' => lang('Sales.not_authorized')]);
+
+        return true;
+    }
+
+    /**
+     * Returns the cart key of a temporary item in the current cart, or null.
+     * The till lets an employee with the Items grant change only these lines (#388).
+     */
+    private function temporaryCartLineKey(int $item_id): int|string|null
+    {
+        foreach ($this->sale_lib->get_cart() as $key => $line) {
+            if ((int) ($line['item_id'] ?? 0) === $item_id && (int) ($line['item_type'] ?? 0) === ITEM_TEMP) {
+                return $key;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Echoes a JSON refusal and returns true unless the employee has the Items grant and the item is a temporary item in the cart.
+     */
+    private function refuseItemChangeFromTill(int $item_id): bool
+    {
+        if ($this->refuseJsonUnlessGranted('items')) {
+            return true;
+        }
+
+        if ($this->temporaryCartLineKey($item_id) === null) {
+            $this->response->setStatusCode(403);
+            echo json_encode(['success' => false, 'message' => lang('Sales.not_authorized')]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns the whole-sale discount already on the cart as a percent of the LL items total, or null when there is none.
+     * A held sale can carry a discount above the limit; the cashier may keep or lower it, but not raise it.
+     */
+    private function currentSaleDiscountPercent(array $cart): ?string
+    {
+        $value = $this->sale_lib->get_sale_discount();
+        $type  = $this->sale_lib->get_sale_discount_type();
+        if ($value === null || $type === null) {
+            return null;
+        }
+        if ($type === PERCENT) {
+            return $value;
+        }
+
+        $rate = $this->config['lbp_exchange_rate'] ?? null;
+        if (! is_numeric($rate) || (float) $rate <= 0) {
+            return null;
+        }
+        $tax_details = $this->tax_lib->get_taxes($cart);
+        $lbp_totals  = get_lbp_cart_totals($cart, $tax_details[1], $rate);
+        $items_total = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp'));
+        if ($items_total <= 0) {
+            return null;
+        }
+
+        return bcdiv(bcmul($value, '100', 8), (string) $items_total, 8);
+    }
+
+    /**
+     * Checks the stock admin account and the explicit unlimited-discount grant.
+     */
+    private function isUnlimitedDiscountEmployee(): bool
+    {
+        $employee_info = $this->employee->get_logged_in_employee_info();
+
+        return Discount_limit::is_exempt(
+            $employee_info->username ?? null,
+            $this->hasSalesPermission('sales_unlimited_discount'),
+        );
+    }
+
+    /**
+     * Returns the signed whole-sale reduction including the excluded TVA it removes.
+     * The baseline tax rows are resolved by Tax_lib so saved receipts keep their saved rates.
+     */
+    private function saleDiscountDollarReduction(array $cart, array $taxes, int $sale_id = -1): string
+    {
+        $baseline_cart = $cart;
+        $share_total   = '0.00';
+
+        foreach ($baseline_cart as &$item) {
+            $share_total                 = bcadd($share_total, (string) ($item['sale_discount_share'] ?? '0.00'), 8);
+            $item['sale_discount_share'] = '0.00';
+        }
+        unset($item);
+
+        if (bccomp($share_total, '0', 8) === 0) {
+            return '0.00';
+        }
+
+        $baseline_taxes = $this->tax_lib->get_taxes($baseline_cart, $sale_id)[0];
+        $before_tax     = '0.00';
+        $after_tax      = '0.00';
+
+        foreach ($baseline_taxes as $tax) {
+            if (($tax['tax_type'] ?? null) === Tax_lib::TAX_TYPE_EXCLUDED) {
+                $before_tax = bcadd($before_tax, (string) $tax['sale_tax_amount'], 8);
+            }
+        }
+
+        foreach ($taxes as $tax) {
+            if (($tax['tax_type'] ?? null) === Tax_lib::TAX_TYPE_EXCLUDED) {
+                $after_tax = bcadd($after_tax, (string) $tax['sale_tax_amount'], 8);
+            }
+        }
+
+        $reduction = bcadd($share_total, bcsub($before_tax, $after_tax, 8), 8);
+        $decimals  = max(0, min(2, (int) ($this->config['currency_decimals'] ?? 2)));
+        $increment = $decimals === 0 ? '0.5' : '0.' . str_repeat('0', $decimals) . '5';
+
+        return bccomp($reduction, '0', 8) < 0
+            ? bcsub($reduction, $increment, $decimals)
+            : bcadd($reduction, $increment, $decimals);
+    }
+
+    /**
+     * Shows a permission error and any shop item date notices for the supplied cart.
+     */
+    private function reloadWithPermissionError(string $message, ?array $cart = null, array $parameters = []): void
+    {
+        $data = [];
+        Item_expiry::append_cart_warning(
+            $data,
+            [],
+            $cart ?? $this->sale_lib->get_cart(),
+            fn (int $id): object => $this->item->get_info($id),
+            $this->config,
+        );
+        $data['error'] = lang('Sales.' . $message, $parameters);
+
+        $this->_reload($data);
+    }
+
+    /**
+     * Reloads with a message and returns true when the opened held sale was ended or changed on another register.
+     * Runs before a payment is added or a document number is used; save_value() checks again with the sale locked.
+     */
+    private function refuseEndedHeldSale(): bool
+    {
+        $sale_id = $this->sale_lib->get_sale_id();
+
+        if ($sale_id == NEW_ENTRY) {
+            return false;
+        }
+
+        $held_check = $this->sale->check_held_sale($sale_id, $this->sale_lib->get_held_version());
+
+        if ($held_check == 0) {
+            return false;
+        }
+
+        $this->_reload(['error' => $this->heldSaleMessage($held_check)]);
+
+        return true;
+    }
+
+    /**
+     * Returns the message for a held sale that changed on another register.
+     */
+    private function heldSaleMessage(int $result, bool $left = false): string
+    {
+        if ($result === Sale::HELD_SALE_ENDED) {
+            return lang($left ? 'Sales.held_sale_left_ended' : 'Sales.held_sale_ended');
+        }
+
+        return lang($left ? 'Sales.held_sale_left_changed' : 'Sales.held_sale_changed');
+    }
+
+    /**
+     * Reloads with an error and any active expiry notices.
+     */
+    private function reloadWithSaleDiscountError(string $message, string $language = 'Sales', array $parameters = []): void
+    {
+        $data          = $this->saleDiscountExpiryWarning();
+        $data['error'] = lang($language . '.' . $message, $parameters);
+
+        $this->_reload($data);
+    }
+
+    /**
+     * Reloads a successful discount edit while keeping active item-date notices visible.
+     */
+    private function reloadWithSaleDiscountSuccess(): void
+    {
+        $this->_reload($this->saleDiscountExpiryWarning());
+    }
+
+    /**
+     * Returns any active shop item-date notice for the current cart.
+     */
+    private function saleDiscountExpiryWarning(): array
+    {
+        $data = [];
+        Item_expiry::append_cart_warning(
+            $data,
+            [],
+            $this->sale_lib->get_cart(),
+            fn (int $id): object => $this->item->get_info($id),
+            $this->config,
+        );
+
+        return $data;
     }
 
     /**
@@ -1683,26 +3039,37 @@ class Sales extends Secure_Controller
     public function postCancel(): void
     {
         $sale_id = $this->sale_lib->get_sale_id();
+        $data    = [];
         if ($sale_id != NEW_ENTRY && $sale_id != '') {
-            $sale_type = $this->sale_lib->get_sale_type();
+            $result = $this->sale->delete_suspended_sale(
+                $sale_id,
+                $this->sale_lib->get_held_version(),
+                $this->sale_lib->get_dinner_table(),
+                (int) $this->session->get('person_id'),
+            );
 
-            if ($this->config['dinner_table_enable']) {
-                $dinner_table = $this->sale_lib->get_dinner_table();
-                $this->dinner_table->release($dinner_table);
+            if ($result == -1) {
+                $this->_reload(['error' => lang('Sales.transaction_failed')]);
+
+                return;
             }
-
-            if ($sale_type == SALE_TYPE_WORK_ORDER) {
-                $this->sale->update_sale_status($sale_id, CANCELED);
-            } else {
-                $this->sale->delete($sale_id);
-                $this->session->set('sale_id', NEW_ENTRY);
+            if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
+                $data['error'] = $this->heldSaleMessage($result, true);
             }
         } else {
+            // A cart that was never saved leaves no other trace, so the cancel is logged as a void (#391).
+            $cart = $this->sale_lib->get_cart();
+            if ($cart !== [] && ! $this->recordVoid('void', $cart, $cart)) {
+                $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+                return;
+            }
+
             $this->sale_lib->remove_temp_items();
         }
 
         $this->sale_lib->clear_all();
-        $this->_reload();    // TODO: Hungarian notation
+        $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
@@ -1713,9 +3080,19 @@ class Sales extends Secure_Controller
     public function getDiscardSuspendedSale(): void
     {
         $suspended_id = $this->sale_lib->get_suspended_id();
+        $result       = $this->sale->delete_suspended_sale($suspended_id, $this->sale_lib->get_suspended_version(), null, (int) $this->session->get('person_id'));
+        // A failed discard (including an audit line that could not be written, #389) keeps the cart and the saved sale.
+        if ($result == -1) {
+            $this->_reload(['error' => lang('Sales.transaction_failed')]);
+
+            return;
+        }
         $this->sale_lib->clear_all();
-        $this->sale->delete_suspended_sale($suspended_id);
-        $this->_reload();    // TODO: Hungarian notation
+        $data = [];
+        if ($result == Sale::HELD_SALE_ENDED || $result == Sale::HELD_SALE_CHANGED) {
+            $data['error'] = $this->heldSaleMessage($result, true);
+        }
+        $this->_reload($data);    // TODO: Hungarian notation
     }
 
     /**
@@ -1728,6 +3105,10 @@ class Sales extends Secure_Controller
      */
     public function postSuspend(): void
     {
+        if ($this->refuseUnauthorizedReturn()) {
+            return;
+        }
+
         $sale_id           = $this->sale_lib->get_sale_id();
         $dinner_table      = $this->sale_lib->get_dinner_table();
         $cart              = $this->sale_lib->get_cart();
@@ -1746,10 +3127,23 @@ class Sales extends Secure_Controller
         $comment     = $this->sale_lib->get_comment();
         $sale_status = SUSPENDED;
 
-        $data        = [];
-        $sales_taxes = [[], []];
+        $data               = [];
+        $sales_taxes        = [[], []];
+        $sale_discount_data = $this->sale_lib->get_sale_discount_details();
 
-        if ($this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes) == '-1') {
+        $result = $this->sale->save_value($sale_id, $sale_status, $cart, $customer_id, $employee_id, $comment, $invoice_number, $work_order_number, $quote_number, $sale_type, $payments, $dinner_table, $sales_taxes, null, null, $sale_discount_data['value'], $sale_discount_data['type'], $this->sale_lib->get_held_version());
+
+        if ($this->handleInvalidLinkedReturnResult($result)) {
+            return;
+        }
+
+        if (in_array($result, [Sale::HELD_SALE_ENDED, Sale::HELD_SALE_CHANGED], true)) {
+            $this->_reload(['error' => $this->heldSaleMessage($result)]);
+
+            return;
+        }
+
+        if ($result == '-1') {
             $data['error'] = lang('Sales.unsuccessfully_suspended_sale');
         } else {
             $data['success'] = lang('Sales.successfully_suspended_sale');
@@ -1768,6 +3162,24 @@ class Sales extends Secure_Controller
         $data                    = [];
         $customer_id             = $this->sale_lib->get_customer();
         $data['suspended_sales'] = $this->sale->get_all_suspended($customer_id);
+
+        // Show the subtotal and the number of pieces, so held sales can be told apart (#356).
+        // A held sale has no tax rows yet (tax is worked out when it is completed), so only
+        // the amount before tax can be shown.
+        $decimals = totals_decimals();
+        $builder  = db_connect()->table('sales_items AS sales_items');
+
+        foreach ($data['suspended_sales'] as &$suspended_sale) {
+            $row = $builder
+                ->select('SUM(sales_items.quantity_purchased) AS quantity, ROUND(SUM(' . Sale_line::sql_total_expression('sales_items', $decimals) . '), ' . $decimals . ') AS subtotal', false)
+                ->where('sale_id', (int) $suspended_sale['sale_id'])
+                ->get()
+                ->getRowArray() ?? [];
+            $suspended_sale['quantity'] = isset($row['quantity']) ? (float) $row['quantity'] : null;
+            $suspended_sale['subtotal'] = $row['subtotal'] ?? null;
+        }
+        unset($suspended_sale);
+
         echo view('sales/suspended', $data);
     }
 
@@ -1780,10 +3192,42 @@ class Sales extends Secure_Controller
     public function postUnsuspend(): void
     {
         $sale_id = $this->request->getPost('suspended_sale_id', FILTER_SANITIZE_NUMBER_INT);
+
+        // Resuming a held sale replaces the cart on the till. A new cart that is dropped this way is logged as a void (#391);
+        // a resumed held sale stays saved, so dropping its copy is not.
+        $cart    = $this->sale_lib->get_cart();
+        $open_id = $this->session->get('sale_id');
+        if ($cart !== [] && ($open_id == '' || $open_id == NEW_ENTRY) && ! $this->recordVoid('void', $cart, $cart)) {
+            $this->_reload(['error' => lang('Sales.void_not_recorded')]);
+
+            return;
+        }
         $this->sale_lib->clear_all();
 
         if ($sale_id > 0) {
+            if ($this->sale->check_held_sale((int) $sale_id) != 0) {
+                $this->_reload(['error' => lang('Sales.held_sale_not_available')]);
+
+                return;
+            }
             $this->sale_lib->copy_entire_sale($sale_id);
+            $this->sale_lib->convert_fixed_discounts_for_resume();
+        }
+
+        $cart = $this->sale_lib->get_cart();
+        if ((! $this->hasSalesPermission('sales_return_items') && (
+            $this->sale_lib->get_sale_type() === SALE_TYPE_RETURN
+            || $this->cartHasNegativeLines($cart)
+        )) || (! $this->hasSalesPermission('sales_return_no_receipt') && $this->cartHasUnlinkedReturn($cart))) {
+            $this->sale_lib->clear_all();
+            $this->sale_lib->set_mode('sale');
+            $this->sale_lib->set_sale_type(SALE_TYPE_POS);
+            $this->reloadWithPermissionError(
+                ! $this->hasSalesPermission('sales_return_items') ? 'return_not_allowed' : 'return_no_receipt_not_allowed',
+                $cart,
+            );
+
+            return;
         }
 
         // Set current register mode to reflect that of unsuspended order type
@@ -1805,11 +3249,16 @@ class Sales extends Secure_Controller
     /**
      * Check the validity of an invoice number. Used in app/Views/sales/form.php.
      * Compares the invoice number as typed, matching how the sale edit save stores it.
+     * Part of the sale edit form, so it needs `sales_delete` as well.
      *
      * @noinspection PhpUnused
      */
     public function postCheckInvoiceNumber(): void
     {
+        if ($this->refuseJsonUnlessGranted('sales_delete')) {
+            return;
+        }
+
         $sale_id        = $this->request->getPost('sale_id', FILTER_SANITIZE_NUMBER_INT);
         $invoice_number = $this->postedInvoiceNumber();
         $exists         = ! empty($invoice_number) && $this->sale->check_invoice_number_exists($invoice_number, $sale_id);
@@ -1833,15 +3282,21 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Checks that the register item exists, updates its barcode, and returns localized JSON.
+     * Updates the barcode of a temporary item in the cart and returns localized JSON.
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
     public function postChangeItemNumber(): void
     {
-        $item_id     = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
-        $item_number = $this->request->getPost('item_number');
-        $item_data   = ['item_number' => $item_number];
+        $item_id            = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_number        = $this->request->getPost('item_number');
+        $posted_item_number = $item_number;
+        $item_data          = ['item_number' => $item_number];
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         if (! $this->item->exists_by_item_id($item_id)) {
             echo json_encode(['success' => false, 'message' => lang('Items.cannot_find_item')]);
@@ -1852,17 +3307,15 @@ class Sales extends Secure_Controller
         if (! $this->item->save_value($item_data, $item_id)) {
             $duplicate_number = $item_number;
 
-            if (($duplicate_number === null || $duplicate_number === '')
-                && ($this->config['barcode_generate_if_empty'] ?? '0') == '1') {
-                $duplicate_number = $this->item->generate_item_number($item_id);
-            }
-
             $existing_item = $duplicate_number === null || $duplicate_number === ''
                 ? null
                 : $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
-            $message = $existing_item === null
-                ? lang('Items.error_adding_updating')
-                : lang('Items.item_number_duplicate', [$existing_item->name, $existing_item->item_id]);
+            $existing_offer = $duplicate_number === null || $duplicate_number === '' ? null : $this->itemOfferModel()->get_live_offer((string) $duplicate_number);
+            $message        = $existing_offer !== null
+                ? lang('Items.offer_barcode_taken', [isolate_direction((string) $existing_offer->name)])
+                : ($existing_item === null
+                    ? lang('Items.error_adding_updating')
+                    : lang((int) $existing_item->deleted === 1 ? 'Items.item_number_duplicate_deleted' : 'Items.item_number_duplicate', [isolate_direction((string) $existing_item->name), $existing_item->item_id]));
 
             echo json_encode(['success' => false, 'message' => $message]);
 
@@ -1871,23 +3324,34 @@ class Sales extends Secure_Controller
 
         $item_number = $item_data['item_number'];
         $cart        = $this->sale_lib->get_cart();
-        $x           = $this->search_cart_for_item_id($item_id, $cart);
+        $x           = $this->temporaryCartLineKey($item_id);
         if ($x !== null) {
             $cart[$x]['item_number'] = $item_number;
         }
         $this->sale_lib->set_cart($cart);
-        echo json_encode(['success' => true, 'message' => lang('Items.successful_updating'), 'item_number' => $item_number]);
+        $message        = lang('Items.successful_updating');
+        $barcode_notice = Items::automaticBarcodeNotice($posted_item_number, $item_number);
+        $response       = ['success' => true, 'message' => $message, 'item_number' => $item_number];
+        if ($barcode_notice !== null) {
+            $response['barcode_notice'] = $barcode_notice;
+        }
+        echo json_encode($response);
     }
 
     /**
-     * Changes a register item name unless the sanitized stored name is longer than 255 characters.
+     * Changes the name of a temporary item in the cart unless the sanitized stored name is longer than 255 characters.
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
     public function postChangeItemName(): void
     {
-        $item_id = $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_id = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
         $name    = $this->request->getPost('item_name', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         $validation_error = Items::getItemNameValidationError((string) $name);
 
@@ -1897,12 +3361,16 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $this->item->update_item_name($item_id, $name);
+        if (! $this->item->update_item_name($item_id, $name)) {
+            echo json_encode(['success' => false, 'message' => lang('Items.error_adding_updating')]);
+
+            return;
+        }
 
         $cart = $this->sale_lib->get_cart();
-        $x    = $this->search_cart_for_item_id($item_id, $cart);
+        $x    = $this->temporaryCartLineKey($item_id);
 
-        if ($x != null) {
+        if ($x !== null) {
             $cart[$x]['name'] = $name;
         }
 
@@ -1911,21 +3379,26 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Update the given item description.  Used in app/Views/sales/register.php
+     * Updates the description of a temporary item in the cart. Used in app/Views/sales/register.php
+     * Needs the Items grant, and refuses any item that is not a temporary item in the current cart (#388).
      *
      * @noinspection PhpUnused
      */
     public function postChangeItemDescription(): void
     {
-        $item_id     = $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
+        $item_id     = (int) $this->request->getPost('item_id', FILTER_SANITIZE_NUMBER_INT);
         $description = $this->request->getPost('item_description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+
+        if ($this->refuseItemChangeFromTill($item_id)) {
+            return;
+        }
 
         $this->item->update_item_description($item_id, $description);
 
         $cart = $this->sale_lib->get_cart();
-        $x    = $this->search_cart_for_item_id($item_id, $cart);
+        $x    = $this->temporaryCartLineKey($item_id);
 
-        if ($x != null) {
+        if ($x !== null) {
             $cart[$x]['description'] = $description;
         }
 
@@ -1941,5 +3414,10 @@ class Sales extends Secure_Controller
         }
 
         return null;
+    }
+
+    private function itemOfferModel(): Item_offer
+    {
+        return $this->item_offer ??= model(Item_offer::class);
     }
 }

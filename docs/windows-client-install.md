@@ -6,6 +6,8 @@ It was written from the first real run on a Windows 10 shop computer on 2026-09-
 
 The full reference for the client folder, secrets, and backups is [backup and restore](backup-and-restore.md). Daily operation is in the [operations runbook](operations-runbook.md).
 
+For a shop with several registers, install the server PC with this checklist, then follow [Set up a shop with several registers](multi-register-setup.md).
+
 ## Before you start
 
 - Windows 10 or 11 with Docker Desktop installed and running, using the WSL 2 engine and Linux containers (the defaults).
@@ -27,7 +29,7 @@ Windows blocks local PowerShell scripts by default. When you run one of the proj
 
 ## 1. Get the repository
 
-Clone the repository into a folder that will not move, because the daily backup task runs the backup script from this folder.
+Clone the repository into a folder that will not move, because the hourly backup task runs the backup script from this folder.
 
 ```bash
 git clone https://github.com/HassanMSh/osposleb.git
@@ -36,9 +38,9 @@ git switch develop
 git pull --ff-only origin develop
 ```
 
-Run the pull even if you cloned the repository earlier. It makes sure `./shop install` uses the current scripts and Compose files from `develop`.
+Run the pull even if you cloned the repository earlier. It makes sure `./shop install` uses the current scripts and Compose files.
 
-Keep the checkout on the `develop` branch. `./shop update` refuses to run from any other branch, and a new database is created from the SQL files in this checkout.
+By default, a shop follows `develop`; keep its checkout on that branch. `./shop update` refuses to run from a branch the shop does not follow, and a new database is created from the SQL files in this checkout. Windows branch selection has not been tested on a shop computer.
 
 ## 2. Install and start
 
@@ -51,17 +53,30 @@ The command does these steps and skips any step that is already done, so it is s
 - Checks Docker Desktop, Linux containers, Git, curl, `sha256sum`, `gzip`, `tar`, the NTFS drive and app port; it warns about secrets access, USB copies, restart policies, and Docker Desktop startup.
 - Creates `C:\OSPOS\Client` with its secrets and locks the folder before setup; setup accepts the lock but stops if the folder has any other files and no `ospos.conf`.
 - Downloads the app and database images the first time, starts the app, and waits until it answers.
-- Schedules the daily backup at 23:30 (`./shop install TIME=HH:MM` picks another time).
+- Schedules the hourly backup task, which runs only during the configured Beirut opening hours (08:00–23:00 by default).
 - Prints the manual steps that are left.
+
+To install a shop that follows `mislmani`, switch the checkout first, then name that branch on the first install. The branch must have a published image:
+
+```bash
+git switch mislmani
+git pull --ff-only origin mislmani
+./shop install BRANCH=mislmani
+```
+
+The command records `OSPOS_BRANCH=mislmani` in `C:\OSPOS\Client\ospos.conf`. To move an existing `develop` shop to `mislmani` the first time, run the same `git switch` and `git pull` commands to get the new `./shop`, add `OSPOS_BRANCH=mislmani` to that file, then run `./shop update`. A changed setting does not switch the running app; start and restore are refused until the update succeeds or the setting is changed back.
+
+To move a shop from `mislmani` back to `develop`, wait until `mislmani` has been merged into `develop` and the `develop` image has been published. Change `OSPOS_BRANCH=develop`, then run `./shop update`. It takes a backup first and keeps the current sales and settings; it does not restore the backup.
 
 Then:
 
 - In Git Bash, confirm `sha256sum`, `gzip`, and `tar` are installed; `./shop check` reports each tool.
-- The setup output should include a line starting with `Protected secrets for`.
+- The setup output should include the lines `The client folder is limited to SYSTEM, Administrators and ...` and `Protected secrets for ...`.
+- Sign in as the shop account from now on to run `./shop`. Set up the other Windows accounts in [section 7](#7-windows-accounts).
 - Copy `C:\OSPOS\Client\secrets` to a safe place that is not the backup drive. It holds the database passwords and the encryption key.
 - Check that `C:\OSPOS\Client\ospos.conf` contains `OSPOS_UPLOADS=client_uploads`. Windows setup adds it so item pictures are kept in a Docker volume.
 - If port 80 is already used, `./shop install` creates the client folder and then stops. Set `OSPOS_HTTP_PORT=8080` in `ospos.conf`, run `./shop install` again, and use `http://localhost:8080/`.
-- `./shop status` shows the containers, code version, running image, last backup result, and daily backup task status.
+- `./shop status` shows the containers, code version, running image, last backup result, the next Beirut backup time, and hourly task status.
 
 ### Shop installed by hand before `./shop`
 
@@ -76,7 +91,7 @@ git pull --ff-only origin develop
 ```
 
 - Pull first because the `./shop` file in an older checkout may be older than the one on `develop`. After this first pull, `./shop update` is the only command that pulls code.
-- Check that `./shop status` says `Backup task: present`, or check Task Scheduler for `OSPOS daily backup`. The first client's PC had no task and no backup as of 2026-09-24. If the task is missing, run `./shop schedule-backup TIME=23:30`; without it, the shop can run with no daily backup at all.
+- After the first `./shop update` to this version, run `./shop schedule-backup` once to ensure the hourly task is installed and the old daily task is removed. The update also attempts this change. Check `./shop status`; it warns while the hourly task is missing or the old daily task remains. The task is named `OSPOS hourly backup` in Task Scheduler.
 - Then run `./shop update`. It downloads the latest app image, takes a backup, saves a rollback point, pulls code and restarts the shop. Stop sales first.
 - If `git pull` or `./shop update` reports local changes or untracked files, the manual setup left files in the checkout. Move or delete them, then run the command again.
 - The rollback point saved by this first update pairs the old app image with the new checkout, because `git pull` moved the code first. The app itself is inside the image, so a rollback still returns the old app, but it is not a full old-version rollback. From the next `./shop update` on, code and image move together.
@@ -94,14 +109,13 @@ git pull --ff-only origin develop
 
 In Settings > General, set Till layout to Restaurant and save. The restaurant till click sound is on by default; clear Click sound on the restaurant till to turn it off.
 Create each menu choice as a standard item on the Items page and give it a category.
-Set each restaurant item's Tax mode to No TVA and choose Non-stock.
+Set each restaurant item's Tax mode to No VAT and choose Non-stock.
 Tap a main item in the cart to choose where new add-ons go.
 New add-ons go under the chosen item, even when other cart lines follow it.
 Deleting a main item also deletes its add-ons.
 Changing an item's quantity, price, or discount does not change its add-ons.
 On the Restaurant till, tap − or + beside quantity to change it by one (minimum 1), or beside a percentage discount to change it by five percentage points.
-On the Restaurant till, line discounts are a percentage only; there is no switch to enter an amount in Lebanese pounds (LL).
-A line that already has a fixed discount, for example from a customer's discount settings, keeps it and shows it in LL.
+On the Restaurant till, line discounts are entered as a percent. Older fixed customer discounts are ignored by the till.
 Create a category such as "Add-ons" and put extras and removals like "Extra cheese" or "No onion" in it with their own price or 0.
 In Settings > General, enter that category in Add-on category.
 Set item categories to add sections, then list section names under Section order to choose their tab order; new sections appear at the bottom automatically, and the add-on section stays last unless you move it.
@@ -125,7 +139,7 @@ Set Till layout back to Shop to restore the item search and barcode box.
 #### Load the menu from a CSV
 
 - Open Items > CSV Import and download the template first.
-- Set `Stock Type` to `Non-stock` and `Tax Mode` to `No TVA` for restaurant items.
+- Set `Stock Type` to `Non-stock` and `Tax Mode` to `No VAT` for restaurant items.
 - Enter Unit Price in dollars: divide the Lebanese pound price by the exchange rate and round to 2 decimals.
 - Save the CSV file as UTF-8 so Arabic names stay readable.
 - The Image column only names a file; copy picture files into the `client_uploads` volume at `/app/public/uploads/item_pics` first.
@@ -144,8 +158,15 @@ The app runs in Chrome, so Windows and Chrome handle the hardware. Docker is not
   - The first, second and third row contents are the owner's choice. The first client chose Item Name, Barcode and Retail Price, in that order.
   - Print labels from the POS Office shortcut (below). In Chrome's print window: destination XP-365B, paper size the label size, margins None, scale Custom 100, headers and footers off.
   - Each item prints on its own label. The page drops its extra spacing only on paper 80 mm wide or narrower, so A4 label sheets print as before.
+- For the second client's Xprinter XP-365B and 40 × 25 mm labels (tested 2026-12-13, issue #317):
+  - Install the [Seagull XP-365B driver](https://www.seagullscientific.com/downloads/printer-drivers/xprinter-xp-365b). Xprinter's receipt driver (2025.10.22.01) supports only the XP-58, XP-76, XP-80 and XP-110; Windows otherwise installs a generic printer.
+  - In the driver, create a stock of type Die-Cut Labels: 1.57 × 0.98 in (40 × 25 mm), exposed liner 0.05 in on each side, gap 0.12 in (3 mm), Portrait. Select the stock and click Apply. The driver initially showed 78.7 × 101.6 mm.
+  - In Settings, Barcode tab, use Code 128, width 130, height 35, font size 11, rows Item Name, Barcode and Retail Price, number in row 1, page width 100 and cellspacing 0.
+  - Code 128 labels of this size were printed and scanned successfully. Several labels printed in a row with no blank stickers. A cellspacing of 20 made each label taller than the sticker and fed a blank sticker between labels; set it to 0.
 
 ### Chrome shortcuts for printing
+
+For the Windows desktop app, see [Windows desktop app setup](desktop-app.md). Keep these Chrome shortcuts for shops that do not install the app.
 
 `./shop install` does not create these shortcuts. Create them by hand.
 
@@ -171,7 +192,7 @@ Result of the first run: pending. Record the device models and any settings need
 
 ## 5. Backups
 
-`./shop install` already scheduled the daily backup. Take one manual backup now:
+`./shop install` schedules hourly backups. Take one manual backup now:
 
 ```bash
 ./shop backup
@@ -179,8 +200,9 @@ Result of the first run: pending. Record the device models and any settings need
 ```
 
 - `./shop backup` prints the last backup log line and the copy result; a failed configured USB copy includes a Docker Desktop File Sharing reminder.
-- To change the daily time, run `./shop schedule-backup TIME=HH:MM`. To remove the task, run `./shop schedule-backup REMOVE=1`.
-- The scheduled task runs only while the shop's Windows account is logged in.
+- `./shop backups` lists each archive and the rule that keeps it. Retention settings and opening hours are in `C:\OSPOS\Client\ospos.conf`; see [backup and restore](backup-and-restore.md#backup-settings).
+- `./shop schedule-backup TIME=HH:MM` is accepted for one release, but the time is ignored. `./shop schedule-backup REMOVE=1` removes the hourly and old daily tasks.
+- The PC must be on and the shop's Windows account must stay signed in for scheduled backups.
 - Windows backups do not include item pictures yet (issue #82).
 
 ### Backup copy to another drive
@@ -218,18 +240,78 @@ Result of the first run: pending.
 - In the issue #70 Windows run, test an update that changes `shop` itself, then run another `./shop` command.
 - Tick the passed items on the client install issue (#70) and open an issue for anything that failed.
 - Leave Docker Desktop set to start when Windows starts.
+- Set up the Windows accounts in section 7.
+
+### Handover reset (for handover only)
+
+Only when test PCs are handed over to the client, after they have been moved to `develop` (issue #354). Never on a shop that sells.
+
+```bash
+./shop handover-reset
+```
+
+1. Sign out on every register first. The command refuses while a sale or receiving is in progress.
+2. It takes a backup and prints its name. Write the name down.
+3. Type `RESET SHOP DATA` when asked.
+4. Check that it prints `Items: 0`, `Sales: 0` and `Employees: 1`, then sign in as `admin` and run `./shop check`.
+5. Throw away every receipt and every item label printed during testing. Sale and item numbers start again from 1, so old labels would ring up the wrong item.
+
+It removes all items, sales, receivings, customers, suppliers, expenses and every user except `admin`, and keeps the settings, taxes and `admin`'s password. If it stops part way, run the `./shop restore ARCHIVE=...` command it prints. Details are in [Backup and restore](backup-and-restore.md#handover-reset-for-handover-only).
+
+## 7. Windows accounts
+
+Decided by the owner on 2026-12-14 (#352). **Untested on the shop's PCs**; the test is in #273.
+
+Anyone who can use the Windows account that runs Docker Desktop, and any Windows administrator, can reach all the shop's data: the database, the backups, the secrets, and the HTTPS private key. File permissions cannot stop Docker. So staff never use that account and are never administrators.
+
+| Account | Who | Rights |
+| --- | --- | --- |
+| Shop account | The account that ran `./shop install`. Its password stays with the owner | Runs Docker Desktop, the shop, `./shop` and the hourly backup task. Owns `C:\OSPOS\Client` |
+| Owner | The owner, if the shop account is not already an administrator | Administrator. Installs software and updates |
+| Staff | Cashiers | Standard account. Not an administrator, not in `docker-users` |
+
+- **Never delete, recreate or replace the shop account.** Docker keeps the database inside that account's Windows profile, and the folders are limited to it. A new account would see an empty shop and could not open the secrets.
+- Write down the administrator password and keep it, with the copy of `secrets`, away from the PC. Without an administrator nobody can repair access to the files.
+- Give every account a password, and lock the screen after a few minutes of inactivity.
+
+### Create the staff account
+
+1. Signed in as an administrator: Settings > Accounts > Family & other users > Add someone else to this PC. Create a local account, for example `Staff`, with a password.
+2. Leave it a standard user. In PowerShell, check that `Staff` is listed in neither group:
+
+   ```powershell
+   net localgroup administrators
+   net localgroup docker-users
+   ```
+
+3. Sign in as `Staff` once. Install OSPOS Till for this account if it is not there, and choose its printers again, because each Windows account keeps its own app settings.
+
+### Every day on a PC that runs the shop
+
+1. Sign in to the shop account and wait until the shop opens.
+2. Start > account picture > **Switch user**, and sign in as `Staff`. Do not sign the shop account out: Docker Desktop, the shop and the backup keep running in its session.
+3. After a restart or a power cut, the shop stays closed until someone signs in to the shop account again. Then switch to `Staff`.
+
+A register that does not run the shop only needs the owner's account and `Staff`.
+
+### Close the client folder on a shop that is already installed
+
+Signed in to the shop account, run `./shop install`. It closes `C:\OSPOS\Client` to SYSTEM, Administrators and the shop account, closes `secrets` to the shop account, and changes nothing else. `./shop check` then shows `ok: the client folder is limited to ...` and `ok: the secrets folder is limited to the shop account.`
+
+If it says that the secrets folder does not name this Windows account, you are signed in to the wrong account; nothing was changed. If it stops with another error, the shop keeps running. Ask for help, and do not run `icacls` by hand: one wrong command can lock the shop out of its own files (#321).
 
 ## Daily use
 
 | Command | What it does |
 | --- | --- |
-| `./shop status` | Shows the containers, code version, running image, recovery markers, lock age and owner, recovery steps, last backup result, and on Windows, daily backup task status, next run and last result. |
+| `./shop status` | Shows the containers, code version, running image, recovery markers, lock age and owner, recovery steps, last backup result, next Beirut backup time, and on Windows, hourly task status, next run and last result. |
 | `./shop start` / `./shop stop` | Starts or stops the shop without downloading anything, and start refuses while update or rollback recovery is needed. |
 | `./shop update` | Refuses local changes and previews code and image changes before asking; stop sales first because it downloads the app image before the rollback backup, then saves a rollback point, pulls code, and starts the shop without changing the database image. |
 | `./shop rollback` | Checks and fully extracts the saved archive before stopping, restores through the current checkout, checks out the saved code, and starts the saved image; see the recovery steps below if a rollback retry is needed. |
 | `./shop backup` / `./shop backups` | Takes a backup now, or lists the backups newest first. |
 | `./shop restore ARCHIVE=<file>` | Validates and restores a backup by file name or path, after asking; it refuses while update or rollback recovery is unfinished. |
 | `./shop unlock` | Shows the lock owner and clears the lock only after you type `UNLOCK SHOP LOCK`; `--yes` does not bypass the prompt. |
+| `./shop certificate` | Creates or renews the HTTPS certificate for a shop with several registers; see [that guide](multi-register-setup.md). It never replaces a key. |
 | `./shop logs` | Shows the last 200 lines of container logs (`LINES=<count>` changes the number). |
 
 If rollback fails after checking out the saved code, run these commands in order:
@@ -240,10 +322,9 @@ git pull --ff-only origin develop
 ./shop rollback
 ```
 
-If `git pull` fails, restore the internet connection and run it again before `./shop rollback`; the retry needs the fixed script from `develop`.
+If the shop follows another branch, use the commands `./shop` printed: they name the right branch, such as `mislmani`. If `git pull` fails, restore the internet connection and run it again before `./shop rollback`.
 
-The image used after an update is the newest published `develop` image.
-Right after a merge, the image build takes a few minutes; `./shop update` warns when there is new code but no new image yet and refuses if either the digest or downloaded image ID matches the version rolled back.
+After an update, the shop uses the newest published image for its selected branch. Images have moving `<branch>` and fixed `<branch>-<short sha>` tags. Right after a merge, the image build takes a few minutes; `./shop update` warns when there is new code but no new image yet, and refuses if either the digest or downloaded image ID matches the version rolled back. A switch to another branch is refused until that branch's image contains this shop's current version.
 
 If rollback could not record either the source image ID or digest, `./shop update` requires `--allow-unknown-image` and the exact typed phrase `ALLOW UNKNOWN IMAGE`; `--yes` does not bypass this check.
 

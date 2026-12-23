@@ -1,0 +1,1048 @@
+.receivings-page {
+    --receiving-page: var(--ospos-page, #ffffff);
+    --receiving-surface: var(--ospos-surface, #ffffff);
+    --receiving-raised: var(--ospos-surface-raised, #f5f7f8);
+    --receiving-text: var(--ospos-text, #2c3e50);
+    --receiving-muted: var(--ospos-muted, #5f6f70);
+    --receiving-border: var(--ospos-border, #d5dbdf);
+    --receiving-error: #a94442;
+    --receiving-focus: var(--ospos-focus, #128f76);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 14px;
+    align-items: start;
+    max-width: 100%;
+    margin-bottom: 32px;
+    color: var(--receiving-text);
+}
+
+html[data-ospos-theme="dark"] .receivings-page {
+    --receiving-error: #ff9d9d;
+}
+
+html[data-ospos-theme="earthy"] .receivings-page {
+    --receiving-error: #96352c;
+}
+
+.receivings-page .receiving-message {
+    grid-column: 1 / -1;
+}
+
+.receivings-page .receiving-return-banner {
+    grid-column: 1 / -1;
+    grid-row: 1;
+}
+
+.receivings-page #register_wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    float: none;
+    width: auto;
+    min-width: 0;
+    grid-column: 1;
+    grid-row: 2;
+    font-size: inherit;
+}
+
+.receivings-page #add_item_form {
+    order: 1;
+}
+
+.receivings-page #mode_form {
+    order: 2;
+}
+
+.receivings-page .receiving-line-forms {
+    display: none;
+}
+
+.receivings-page .receiving-table-scroll {
+    order: 3;
+}
+
+.receivings-page #overall_sale {
+    float: none;
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 14px;
+    position: sticky;
+    top: 10px;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    color: var(--receiving-text);
+    text-align: start;
+    font-size: inherit;
+}
+
+.receivings-page .receiving-panel {
+    min-width: 0;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: end;
+}
+
+.receivings-page .receiving-field {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 110px;
+}
+
+.receivings-page .receiving-field label,
+.receivings-page .receiving-scan-form > label,
+.receivings-page .receiving-finish-form > label {
+    margin: 0;
+    color: var(--receiving-text);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.receivings-page .receiving-merchant,
+.receivings-page .receiving-reference {
+    flex: 1 1 180px;
+}
+
+.receivings-page .receiving-currency {
+    flex-basis: 95px;
+}
+
+.receivings-page .receiving-scan-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+
+.receivings-page .receiving-scan-form > label {
+    flex: 0 0 auto;
+    font-size: 14px;
+}
+
+.receivings-page .receiving-scan-input {
+    flex: 1 1 260px;
+    min-width: 0;
+    height: 46px;
+    font-size: 18px;
+}
+
+.receivings-page .receiving-scan-form .btn {
+    white-space: nowrap;
+}
+
+.receivings-page .receiving-scan-notice {
+    flex: 1 0 100%;
+    min-height: 0;
+    color: var(--receiving-muted);
+}
+
+.receivings-page .receiving-scan-notice:empty {
+    display: none;
+}
+
+.receivings-page .receiving-scan-notice .receiving-error,
+.receivings-page .receiving-line-status.receiving-error,
+.receivings-page .receiving-finish-error {
+    color: var(--receiving-error);
+}
+
+.receivings-page .receiving-return-banner {
+    margin-bottom: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--ospos-btn-warning-border, var(--receiving-border));
+    border-radius: 4px;
+    background: var(--ospos-btn-warning, #f0ad4e);
+    color: var(--ospos-btn-warning-text, #241a0d);
+    font-weight: 700;
+}
+
+.receivings-page .receiving-table-scroll {
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    position: relative;
+    overscroll-behavior-x: contain;
+}
+
+.receivings-page #register {
+    width: 100%;
+    min-width: 760px;
+    border-collapse: collapse;
+    background: var(--receiving-surface);
+    color: var(--receiving-text);
+}
+
+.receivings-page #register th {
+    padding: 7px 8px;
+    border-bottom: 2px solid var(--receiving-border);
+    color: var(--receiving-text);
+    font-size: 12px;
+    text-align: start;
+    white-space: nowrap;
+}
+
+.receivings-page #register td {
+    padding: 6px 8px;
+    border-top: 1px solid var(--receiving-border);
+    color: var(--receiving-text);
+    text-align: start;
+    vertical-align: top;
+}
+
+.receivings-page .receiving-item-name {
+    display: block;
+    margin-bottom: 2px;
+}
+
+.receivings-page .receiving-stock-line,
+.receivings-page .receiving-secondary {
+    display: block;
+    color: var(--receiving-muted);
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.receivings-page .receiving-number {
+    direction: ltr;
+    unicode-bidi: isolate;
+    display: inline-block;
+}
+
+.receivings-page #register .form-control {
+    min-width: 0;
+    max-width: 100%;
+    height: 34px;
+    background-color: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+    text-align: start;
+}
+
+.receivings-page #register .receiving-number-input {
+    width: 90px;
+}
+
+.receivings-page .receiving-qty-cell {
+    min-width: 110px;
+}
+
+.receivings-page .receiving-cost-cell {
+    min-width: 130px;
+}
+
+.receivings-page .receiving-free-cell {
+    min-width: 82px;
+}
+
+.receivings-page .receiving-total-heading,
+.receivings-page .receiving-total-cell {
+    min-width: 130px;
+    text-align: end !important;
+}
+
+.receivings-page .receiving-actions-cell {
+    min-width: 82px;
+    white-space: nowrap;
+    text-align: end !important;
+}
+
+.receivings-page .receiving-icon-button {
+    display: inline-flex;
+    min-width: 34px;
+    min-height: 34px;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--receiving-text);
+    text-decoration: none;
+    vertical-align: middle;
+}
+
+.receivings-page .receiving-icon-button:hover,
+.receivings-page .receiving-icon-button:focus,
+.receivings-page .receiving-icon-button:focus-visible {
+    border-color: var(--receiving-focus);
+    color: var(--receiving-text);
+    text-decoration: none;
+}
+
+.receivings-page .receiving-item-edit {
+    white-space: nowrap;
+}
+
+.receivings-page .receiving-mobile-label {
+    display: none;
+}
+
+.receivings-page .receiving-line-status:empty,
+.receivings-page .receiving-line-save-status:empty,
+.receivings-page .receiving-finish-error:empty {
+    display: none;
+}
+
+.receivings-page .receiving-line-status,
+.receivings-page .receiving-line-save-status {
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.receivings-page .receiving-line-status button,
+.receivings-page .receiving-line-save-status button {
+    margin-inline-start: 6px;
+}
+
+.receivings-page .receiving-line-unsaved .receiving-main-money,
+.receivings-page .receiving-line-unsaved .receiving-total-cell .receiving-secondary,
+.receivings-page .receiving-line-unsaved .receiving-vat-amount {
+    color: var(--receiving-muted);
+}
+
+.receivings-page .receiving-line-status.receiving-error,
+.receivings-page .receiving-queue-warning {
+    font-weight: 700;
+}
+
+.receivings-page .receiving-queue-warning {
+    margin-bottom: 8px;
+    color: var(--receiving-error);
+}
+
+.receivings-page .receiving-retry,
+.receivings-page .receiving-scan-remove {
+    color: var(--receiving-text);
+    font-weight: 700;
+    text-decoration: underline;
+}
+
+/* The grey of the default theme is too pale behind white text. */
+html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
+    border-color: #5f6f70;
+    background-color: #5f6f70;
+}
+
+/* The merchant and payment pickers look like the other fields in every theme. */
+.receivings-page .bootstrap-select > .dropdown-toggle,
+.receivings-page .bootstrap-select > .dropdown-toggle:hover,
+.receivings-page .bootstrap-select > .dropdown-toggle:focus,
+.receivings-page .bootstrap-select.open > .dropdown-toggle {
+    height: 35px;
+    padding: 6px 25px 6px 12px;
+    border: 2px solid var(--ospos-control-border, var(--receiving-border));
+    background-color: var(--ospos-control, var(--receiving-surface));
+    color: var(--ospos-control-text, var(--receiving-text));
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.receivings-page #sale_totals,
+.receivings-page #sale_totals tr {
+    border: 0;
+}
+
+.receivings-page [aria-invalid="true"] {
+    border-color: var(--receiving-error) !important;
+    box-shadow: 0 0 0 1px var(--receiving-error);
+}
+
+.receivings-page .receiving-count {
+    margin-bottom: 8px;
+    color: var(--receiving-muted);
+    font-size: 13px;
+}
+
+.receivings-page .receiving-totals {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.receivings-page .receiving-totals th,
+.receivings-page .receiving-totals td {
+    padding: 4px 0;
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-totals th {
+    font-weight: 400;
+    text-align: start;
+}
+
+.receivings-page .receiving-totals td {
+    text-align: end;
+}
+
+.receivings-page .receiving-totals small {
+    display: block;
+    color: var(--receiving-muted);
+    font-weight: 400;
+}
+
+.receivings-page .receiving-pay-total th,
+.receivings-page .receiving-pay-total td {
+    padding-top: 9px;
+    border-top: 1px solid var(--receiving-border);
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.receivings-page .receiving-pay-total small {
+    font-size: 12px;
+}
+
+.receivings-page .receiving-finish-form {
+    margin-top: 10px;
+}
+
+.receivings-page .receiving-finish-form > label {
+    display: block;
+    margin: 8px 0 3px;
+}
+
+.receivings-page .receiving-finish-form .form-control {
+    background-color: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+}
+
+.receivings-page .receiving-change-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 9px;
+}
+
+.receivings-page .receiving-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 0;
+    color: var(--receiving-text);
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.receivings-page .receiving-check input[type="checkbox"] {
+    position: static;
+    margin: 0;
+    accent-color: var(--receiving-focus);
+}
+
+.receivings-page .receiving-finish-error {
+    margin-top: 8px;
+}
+
+.receivings-page .receiving-finish-button,
+.receivings-page .receiving-cancel-button {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    white-space: normal;
+}
+
+.receivings-page .receiving-finish-button {
+    min-height: 48px;
+    font-size: 17px;
+}
+
+.receivings-page:focus-visible,
+.receivings-page button:focus-visible,
+.receivings-page a:focus-visible,
+.receivings-page input:focus-visible,
+.receivings-page select:focus-visible,
+.receivings-page textarea:focus-visible {
+    outline: 2px solid var(--receiving-focus);
+    outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+    .receivings-page {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: 100%;
+        margin-bottom: 24px;
+    }
+
+    .receivings-page #register_wrapper,
+    .receivings-page #overall_sale {
+        width: 100%;
+        max-width: 100%;
+        grid-column: auto;
+        grid-row: auto;
+    }
+
+    .receivings-page .receiving-message,
+    .receivings-page .receiving-return-banner {
+        grid-column: auto;
+        grid-row: auto;
+    }
+
+    .receivings-page #overall_sale {
+        position: static;
+        order: 2;
+    }
+
+    .receivings-page .receiving-scan-form > label {
+        flex: 1 0 100%;
+    }
+
+    .receivings-page .receiving-scan-input {
+        height: 44px;
+        font-size: 16px;
+    }
+
+    .receivings-page .receiving-scan-notice button {
+        min-height: 40px;
+        padding: 0 10px;
+    }
+
+    .receivings-page .receiving-table-scroll {
+        max-width: 100%;
+    }
+
+    .receivings-page #register {
+        min-width: 760px;
+    }
+
+    .receivings-page .receiving-fields .receiving-field {
+        flex: 1 1 130px;
+    }
+
+}
+
+/* #356: the item edit button sits beside the delete button, the empty description label is not
+   shown, the grey second amounts are smaller and firmer, and on 1024-pixel screens the side
+   panel and columns narrow so the total and the line buttons stay in view. */
+.receivings-page .receiving-actions-cell {
+    min-width: 112px;
+}
+
+.receivings-page .receiving-secondary {
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+    .receivings-page {
+        grid-template-columns: minmax(0, 1fr) 250px;
+    }
+
+    .receivings-page #register {
+        min-width: 600px;
+    }
+
+    .receivings-page #register th,
+    .receivings-page #register td {
+        padding-inline: 4px;
+    }
+
+    .receivings-page .receiving-qty-cell,
+    .receivings-page .receiving-free-cell {
+        min-width: 0;
+    }
+
+    .receivings-page .receiving-cost-cell {
+        min-width: 90px;
+    }
+
+    .receivings-page #register .receiving-number-input {
+        width: 72px;
+    }
+
+    .receivings-page .receiving-total-heading,
+    .receivings-page .receiving-total-cell {
+        min-width: 96px;
+    }
+
+    .receivings-page .receiving-actions-cell {
+        min-width: 104px;
+    }
+}
+
+.receivings-page a.receiving-icon-button.receiving-item-edit:not(:hover):not(:focus) {
+    background: transparent;
+    border-color: transparent;
+    color: var(--receiving-text);
+}
+
+/* Receiving register layout approved for the merchant-first workflow. */
+.receivings-page #mode_form {
+    order: 1;
+    padding: 0;
+}
+
+.receivings-page #mode_form .panel-body {
+    margin: 0;
+    padding: 8px 12px;
+}
+
+.receivings-page #mode_form ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.receivings-page #mode_form li {
+    float: none !important;
+}
+
+.receivings-page #mode_form .control-label {
+    padding-top: 0;
+}
+
+.receivings-page #add_item_form {
+    order: 2;
+}
+
+.receivings-page .receiving-side-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.receivings-page .receiving-merchant-panel,
+.receivings-page .receiving-summary-panel {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-merchant-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+
+.receivings-page .receiving-merchant-panel .receiving-field {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+}
+
+.receivings-page .receiving-merchant-combo {
+    position: relative;
+    min-width: 0;
+}
+
+.receivings-page .receiving-merchant-combo input {
+    width: 100%;
+    height: 35px;
+    padding-right: 12px;
+    padding-left: 12px;
+    background: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+}
+
+.receivings-page .receiving-merchant-combo:dir(ltr) input {
+    padding-right: 34px;
+}
+
+.receivings-page .receiving-merchant-combo:dir(rtl) input {
+    padding-left: 34px;
+}
+
+.receivings-page .receiving-merchant-caret {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 32px;
+    height: 33px;
+    border: 0;
+    background: transparent;
+    color: var(--receiving-text);
+}
+
+[dir="rtl"] .receivings-page .receiving-merchant-caret {
+    right: auto;
+    left: 1px;
+}
+
+.receivings-page .receiving-merchant-list {
+    position: absolute;
+    z-index: 1001;
+    top: calc(100% + 2px);
+    right: 0;
+    left: 0;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 4px 0;
+    border: 1px solid var(--receiving-border);
+    border-radius: 4px;
+    background: var(--receiving-surface);
+    box-shadow: 0 4px 10px rgb(0 0 0 / 18%);
+    color: var(--receiving-text);
+}
+
+.receivings-page .receiving-merchant-list[hidden] {
+    display: none;
+}
+
+.receivings-page .receiving-merchant-heading {
+    padding: 5px 10px;
+    color: var(--receiving-muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.receivings-page .receiving-merchant-option {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-height: 34px;
+    padding: 7px 10px;
+    cursor: pointer;
+}
+
+.receivings-page .receiving-merchant-option:hover,
+.receivings-page .receiving-merchant-option[aria-selected="true"] {
+    background: var(--receiving-raised);
+}
+
+.receivings-page .receiving-merchant-option small {
+    overflow: hidden;
+    color: var(--receiving-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.receivings-page .receiving-merchant-empty {
+    padding: 8px 10px;
+    color: var(--receiving-muted);
+}
+
+.receivings-page .receiving-count {
+    margin-top: 0;
+}
+
+.receivings-page #register {
+    min-width: 0;
+    table-layout: auto;
+}
+
+.receivings-page #register th,
+.receivings-page #register td {
+    padding-right: 6px;
+    padding-left: 6px;
+}
+
+.receivings-page #register .receiving-col-qty { width: 82px; }
+.receivings-page #register .receiving-col-cost { width: 112px; }
+.receivings-page #register .receiving-col-free { width: 76px; }
+.receivings-page #register .receiving-col-discount { width: 106px; }
+.receivings-page #register .receiving-col-vat { width: 100px; }
+.receivings-page #register .receiving-col-total { width: 112px; }
+.receivings-page #register .receiving-col-actions { width: 80px; }
+
+.receivings-page #register .receiving-qty-cell,
+.receivings-page #register .receiving-cost-cell,
+.receivings-page #register .receiving-free-cell,
+.receivings-page #register .receiving-discount-cell,
+.receivings-page #register .receiving-vat-cell,
+.receivings-page #register .receiving-total-cell,
+.receivings-page #register .receiving-total-heading,
+.receivings-page #register .receiving-actions-cell {
+    min-width: 0;
+}
+
+.receivings-page #register .receiving-item-name,
+.receivings-page #register .receiving-stock-line {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: clip;
+}
+
+.receivings-page #register .receiving-item-name {
+    margin: 0 0 2px;
+}
+
+.receivings-page #register .receiving-stock-line {
+    color: var(--receiving-muted);
+    font-size: 11px;
+}
+
+.receivings-page #register .receiving-item-cell .mk-fade {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+[dir="rtl"] .receivings-page #register .receiving-item-cell .mk-fade {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+
+.receivings-page #register .form-control.receiving-number-input {
+    width: 100%;
+    max-width: none;
+    height: 32px;
+    padding: 4px 6px;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-number-input {
+    text-align: right;
+}
+
+[dir="ltr"] .receivings-page #register .receiving-number-input {
+    text-align: left;
+}
+
+.receivings-page #register .receiving-secondary {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.receivings-page #register .receiving-discount-group {
+    display: flex;
+    width: 100%;
+    align-items: stretch;
+}
+
+.receivings-page #register .receiving-discount-group .receiving-number-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.receivings-page #register .receiving-discount-type {
+    flex: 0 0 36px;
+    height: 32px;
+    padding: 4px 3px;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    background: var(--ospos-control, var(--receiving-surface));
+    border-color: var(--ospos-control-border, var(--receiving-border));
+    color: var(--ospos-control-text, var(--receiving-text));
+    font-weight: 700;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-discount-group .receiving-number-input {
+    border-radius: 0 4px 4px 0;
+}
+
+[dir="rtl"] .receivings-page #register .receiving-discount-type {
+    border-radius: 4px 0 0 4px;
+}
+
+.receivings-page #register .receiving-vat-cell,
+.receivings-page #register .receiving-total-cell {
+    text-align: end;
+    white-space: nowrap;
+}
+
+.receivings-page #register .receiving-vat-amount,
+.receivings-page #register .receiving-vat-none {
+    display: block;
+    line-height: 20px;
+}
+
+.receivings-page #register .receiving-vat-none {
+    color: var(--receiving-muted);
+}
+
+[dir="rtl"] .receivings-page #register .receiving-cost-cell .receiving-secondary {
+    text-align: right;
+}
+
+[dir="ltr"] .receivings-page #register .receiving-cost-cell .receiving-secondary {
+    text-align: left;
+}
+
+.receivings-page #register .receiving-actions-cell {
+    min-width: 0;
+    text-align: end;
+}
+
+.receivings-page #register .receiving-line > td {
+    height: 62px;
+    padding-top: 10px;
+    padding-bottom: 6px;
+    vertical-align: top;
+}
+
+.receivings-page #register .receiving-line-save-status,
+.receivings-page #register .receiving-line-status {
+    white-space: normal;
+}
+
+@media (min-width: 768px) {
+    .receivings-page #register {
+        width: 100%;
+        min-width: 0;
+        table-layout: fixed;
+    }
+
+    .receivings-page #register thead th {
+        vertical-align: bottom;
+        line-height: 1.25;
+        white-space: normal;
+    }
+
+    .receivings-page #register .receiving-vat-cell,
+    .receivings-page #register .receiving-total-cell,
+    .receivings-page #register th.receiving-vat-heading,
+    .receivings-page #register th.receiving-total-heading {
+        text-align: end;
+    }
+
+    .receivings-page #register .receiving-line > td {
+        height: 62px;
+    }
+}
+
+@media (max-width: 767px) {
+    .receivings-page #register {
+        width: 100%;
+        min-width: 0;
+        table-layout: auto;
+    }
+
+    .receivings-page #register thead {
+        display: none;
+    }
+
+    .receivings-page #register .receiving-line {
+        display: block;
+        margin: 0 0 10px;
+        border: 1px solid var(--receiving-border);
+        border-radius: 4px;
+        background: var(--receiving-surface);
+    }
+
+    .receivings-page #register .receiving-line > td {
+        display: grid;
+        grid-template-columns: minmax(74px, 28%) minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: auto;
+        min-height: 44px;
+        padding: 6px 8px;
+        border-top: 1px solid var(--receiving-border);
+        text-align: start;
+    }
+
+    .receivings-page #register .receiving-line > .receiving-item-cell {
+        display: block;
+        border-top: 0;
+    }
+
+    .receivings-page #register .receiving-line > .receiving-actions-cell {
+        display: flex;
+        justify-content: flex-end;
+        gap: 4px;
+    }
+
+    .receivings-page #register .receiving-mobile-label {
+        display: block;
+        color: var(--receiving-muted);
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    .receivings-page #register .receiving-line .receiving-number-input {
+        width: 100%;
+    }
+
+    .receivings-page #register .receiving-qty-cell > .receiving-secondary,
+    .receivings-page #register .receiving-cost-cell > .receiving-secondary,
+    .receivings-page #register .receiving-total-cell > .receiving-main-money,
+    .receivings-page #register .receiving-total-cell > .receiving-secondary,
+    .receivings-page #register .receiving-total-cell > .receiving-line-status,
+    .receivings-page #register .receiving-total-cell > .receiving-line-save-status {
+        grid-column: 2;
+    }
+
+    .receivings-page #register .receiving-vat-cell,
+    .receivings-page #register .receiving-total-cell {
+        text-align: start;
+    }
+
+    .receivings-page #register .receiving-vat-cell > div {
+        text-align: start;
+    }
+
+    /* Phone cards: the label is always first, and everything else sits in the value column under it. */
+    .receivings-page #register tr.receiving-line > td > .receiving-mobile-label {
+        grid-column: 1;
+        grid-row: 1;
+        text-align: start !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td:not(.receiving-item-cell):not(.receiving-actions-cell) > :not(.receiving-mobile-label) {
+        grid-column: 2;
+    }
+
+    /* Phone cards: every box fills the value column, and amounts start where the boxes start. */
+    .receivings-page #register tr.receiving-line > td .receiving-number-input {
+        width: 100% !important;
+        max-width: none !important;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group {
+        display: flex;
+        width: 100%;
+        gap: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > td .receiving-discount-group .receiving-number-input {
+        flex: 1 1 auto;
+        width: auto !important;
+        min-width: 0;
+    }
+
+    .receivings-page #register tr.receiving-line > .receiving-vat-cell > :not(.receiving-mobile-label),
+    .receivings-page #register tr.receiving-line > .receiving-total-cell > :not(.receiving-mobile-label) {
+        grid-column: 2;
+        text-align: start !important;
+    }
+
+    .receivings-page #register .receiving-col-item,
+    .receivings-page #register .receiving-col-qty,
+    .receivings-page #register .receiving-col-cost,
+    .receivings-page #register .receiving-col-free,
+    .receivings-page #register .receiving-col-discount,
+    .receivings-page #register .receiving-col-vat,
+    .receivings-page #register .receiving-col-total,
+    .receivings-page #register .receiving-col-actions {
+        width: auto;
+    }
+}
+
+/* A shared rule turns the Sales cart's second column left-to-right; on Receivings that column is the quantity cell, whose box keeps its own dir. */
+[dir="rtl"] .receivings-page #cart_contents tr > td:nth-child(2) {
+    direction: rtl !important;
+}

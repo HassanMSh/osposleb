@@ -4,7 +4,7 @@ namespace Tests;
 
 use App\Controllers\Receivings;
 use App\Libraries\Receiving_lib;
-use App\Models\Inventory;
+use App\Models\Employee;
 use App\Models\Receiving;
 use App\Models\Stock_location;
 use CodeIgniter\Config\Factories;
@@ -35,6 +35,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
 
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
+            'currency_symbol'     => '$',
             'currency_decimals'   => '2',
             'lbp_exchange_rate'   => '89500',
             'number_locale'       => 'en_US',
@@ -52,6 +53,63 @@ final class ReceivingControllerTest extends CIUnitTestCase
         Factories::reset('models');
 
         parent::tearDown();
+    }
+
+    /**
+     * Keeps print-after-sale available for receive and return, but hides it for requisitions.
+     */
+    public function testRegisterShowsPrintAfterSaleExceptForRequisitions(): void
+    {
+        $line = [
+            'item_id'            => 1,
+            'name'               => 'Register test item',
+            'attribute_values'   => '',
+            'attribute_dtvalues' => '',
+            'receiving_quantity' => 1,
+            'discount_type'      => FIXED,
+            'discount'           => 0,
+            'price'              => 1,
+            'total'              => 1,
+            'vat'                => 0,
+            'vat_rate'           => 0,
+            'in_stock'           => 1,
+            'item_number'        => '123',
+            'item_location'      => 1,
+            'quantity'           => 1,
+            'free_quantity'      => 0,
+            'description'        => '',
+            'serialnumber'       => '',
+        ];
+        $lbp_line = ['price_lbp' => 90000, 'discount_lbp' => 0, 'subtotal_lbp' => 90000, 'vat_lbp' => 0, 'total_lbp' => 90000];
+        $data     = [
+            'controller_name'      => 'receivings',
+            'modes'                => ['receive' => 'Receive', 'return' => 'Return', 'requisition' => 'Requisition'],
+            'show_stock_locations' => false,
+            'stock_locations'      => [],
+            'cart'                 => [1 => $line],
+            'items_module_allowed' => false,
+            'total'                => 1,
+            'reference'            => '',
+            'payment_options'      => [lang('Sales.cash') => lang('Sales.cash')],
+            'config'               => ['number_locale' => 'en_US'],
+            'lbp_totals'           => ['lines' => [1 => $lbp_line], 'subtotal' => 90000, 'vat' => 0, 'total' => 90000],
+            'lbp_total'            => 90000,
+            'lbp_rate'             => 90000,
+            'currency'             => 'USD',
+            'supplier_id'          => null,
+            'subtotal'             => 1,
+            'vat_total'            => 0,
+            'print_after_sale'     => true,
+        ];
+
+        $shows_print_after_sale = [];
+
+        foreach (['receive', 'return', 'requisition'] as $mode) {
+            $html                     = view('receivings/register_content', $data + ['mode' => $mode], ['saveData' => false]);
+            $shows_print_after_sale[] = str_contains($html, 'id="recv_print_after_sale"');
+        }
+
+        $this->assertSame([true, true, false], $shows_print_after_sale);
     }
 
     /**
@@ -103,6 +161,50 @@ final class ReceivingControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Stores USD prices and fixed discounts without converting them through Lebanese pounds.
+     */
+    public function testUsdReceivingLineEditKeepsTypedDollarValues(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'      => 'USD',
+                'price'         => '12.34',
+                'discount'      => '1.23',
+                'discount_type' => (string) FIXED,
+            ]),
+            readsBeforeReload: 2,
+            currency: 'USD',
+        );
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame(12.34, (float) $edit_arguments[6]);
+        $this->assertSame(1.23, (float) $edit_arguments[4]);
+    }
+
+    /**
+     * Refuses a delayed line form that was rendered in a different currency.
+     */
+    public function testReceivingLineEditRefusesAStaleCurrencyForm(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost(['currency' => 'USD']),
+            readsBeforeReload: 0,
+        );
+        $receiving_lib->expects($this->never())->method('edit_item');
+
+        $this->runEditUntilReload($controller, $reload_exception);
+    }
+
+    /**
      * Refuses negative LL prices before editing the receiving line.
      */
     public function testReceivingLineEditRefusesNegativePrice(): void
@@ -132,6 +234,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
             $this->validEditPost(['quantity' => '-1']),
             readsBeforeReload: 2,
+            mode: 'return',
         );
         $edit_arguments = [];
         $receiving_lib->expects($this->once())
@@ -194,15 +297,15 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $saved_data = [];
         $receiving  = $this->createMock(Receiving::class);
         $receiving->expects($this->once())
-            ->method('update')
+            ->method('update_with_audit')
             ->with(8, $this->callback(static function (array $data) use (&$saved_data): bool {
                 $saved_data = $data;
 
                 return true;
-            }))
+            }), 12)
             ->willReturn(true);
-        $inventory = $this->createMock(Inventory::class);
-        $inventory->expects($this->once())->method('update')->willReturn(true);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 12]);
 
         $controller = (new ReflectionClass(Receivings::class))->newInstanceWithoutConstructor();
         $this->setControllerProperty($controller, 'request', $this->makeRequest([
@@ -212,7 +315,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
             'employee_id' => '1',
         ]));
         $this->setControllerProperty($controller, 'receiving', $receiving);
-        $this->setControllerProperty($controller, 'inventory', $inventory);
+        $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'config', ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i']);
 
         ob_start();
@@ -228,7 +331,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
      *
      * @return array{0: Receivings, 1: \PHPUnit\Framework\MockObject\MockObject&Receiving_lib, 2: RuntimeException}
      */
-    private function makeEditController(array $post, int $readsBeforeReload = 1): array
+    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP', string $mode = 'receive'): array
     {
         $reload_exception = new RuntimeException('receiving reload reached');
         $cart             = [1 => [
@@ -243,7 +346,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $cart_reads    = 0;
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'edit_item'])
+            ->onlyMethods(['get_cart', 'get_stock_source', 'get_stock_destination', 'get_currency', 'get_exchange_rate', 'get_mode', 'edit_item'])
             ->getMock();
         $receiving_lib->method('get_cart')->willReturnCallback(static function () use (&$cart_reads, $readsBeforeReload, $cart, $reload_exception): array {
             if ($cart_reads++ >= $readsBeforeReload) {
@@ -254,6 +357,9 @@ final class ReceivingControllerTest extends CIUnitTestCase
         });
         $receiving_lib->method('get_stock_source')->willReturn(1);
         $receiving_lib->method('get_stock_destination')->willReturn('1');
+        $receiving_lib->method('get_currency')->willReturn($currency);
+        $receiving_lib->method('get_exchange_rate')->willReturn('89500');
+        $receiving_lib->method('get_mode')->willReturn($mode);
         $stock_location = $this->getMockBuilder(Stock_location::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['get_allowed_locations', 'is_allowed_location'])
@@ -279,6 +385,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
     {
         return array_replace([
             'price'              => '425000',
+            'currency'           => 'LBP',
             'quantity'           => '5',
             'receiving_quantity' => '1',
             'discount'           => '0',

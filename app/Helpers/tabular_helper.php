@@ -85,7 +85,15 @@ function get_sales_manage_table_headers(): string
 
     $headers[] = ['receipt' => '', 'sortable' => false, 'escape' => false];
 
-    return transform_headers($headers);
+    return transform_headers($headers, false, can_edit_completed_sales());
+}
+
+/**
+ * Tells whether the logged-in employee may change a completed sale: `sales_delete`, the grant the server checks (#387).
+ */
+function can_edit_completed_sales(): bool
+{
+    return model(Employee::class)->has_grant('sales_delete', session('person_id'));
 }
 
 /**
@@ -103,7 +111,7 @@ function get_sale_data_row(object $sale): array
         'amount_due'      => to_currency($sale->amount_due),
         'amount_tendered' => to_currency($sale->amount_tendered),
         'change_due'      => to_currency($sale->change_due),
-        'payment_type'    => $sale->payment_type,
+        'payment_type'    => localize_payment_type_summary((string) $sale->payment_type),
     ];
 
     $config = config(OSPOS::class)->settings;
@@ -124,7 +132,7 @@ function get_sale_data_row(object $sale): array
         '<span class="glyphicon glyphicon-usd"></span>',
         ['title' => lang('Sales.show_receipt')],
     );
-    $row['edit'] = anchor(
+    $row['edit'] = ! can_edit_completed_sales() ? '' : anchor(
         "{$controller}/edit/{$sale->sale_id}",
         '<span class="glyphicon glyphicon-edit"></span>',
         [
@@ -143,14 +151,15 @@ function get_sale_data_row(object $sale): array
  */
 function get_sale_data_last_row(ResultInterface $sales): array
 {
-    $sum_amount_due      = 0;
-    $sum_amount_tendered = 0;
-    $sum_change_due      = 0;
+    $decimals            = totals_decimals();
+    $sum_amount_due      = '0';
+    $sum_amount_tendered = '0';
+    $sum_change_due      = '0';
 
-    foreach ($sales->getResult() as $key => $sale) {
-        $sum_amount_due += $sale->amount_due;
-        $sum_amount_tendered += $sale->amount_tendered;
-        $sum_change_due += $sale->change_due;
+    foreach ($sales->getResult() as $sale) {
+        $sum_amount_due      = bcadd($sum_amount_due, (string) ($sale->amount_due ?? '0'), $decimals);
+        $sum_amount_tendered = bcadd($sum_amount_tendered, (string) ($sale->amount_tendered ?? '0'), $decimals);
+        $sum_change_due      = bcadd($sum_change_due, (string) ($sale->change_due ?? '0'), $decimals);
     }
 
     return [
@@ -340,7 +349,48 @@ function get_suppliers_manage_table_headers(): string
         $headers[] = ['messages' => ''];
     }
 
+    if (can_view_supplier_receivings()) {
+        $headers[] = ['receivings' => '', 'escape' => false];
+    }
+
     return transform_headers($headers);
+}
+
+/**
+ * Whether the logged-in employee may open the Detailed Receivings report.
+ */
+function can_view_supplier_receivings(): bool
+{
+    static $allowed = [];
+
+    $person_id = session()->get('person_id');
+    $allowed[$person_id] ??= model(Employee::class)->has_grant('reports_receivings', $person_id);
+
+    return $allowed[$person_id];
+}
+
+/**
+ * Button that opens the Detailed Receivings report for one merchant, last 12 months, newest first.
+ */
+function supplier_receivings_link(int $supplier_id): string
+{
+    // Same date values as the report's own date picker, so today's receivings are included.
+    if (empty(config(OSPOS::class)->settings['date_or_time_format'])) {
+        $start_date = date('Y-m-d', strtotime('-1 year'));
+        $end_date   = date('Y-m-d');
+    } else {
+        $start_date = rawurlencode(date('Y-m-d 00:00:00', strtotime('-1 year')));
+        $end_date   = rawurlencode(date('Y-m-d 23:59:59'));
+    }
+
+    return anchor(
+        "reports/detailed_receivings/{$start_date}/{$end_date}/all/all/{$supplier_id}?order=newest",
+        '<span class="glyphicon glyphicon-list-alt" aria-hidden="true"></span> ' . esc(lang('Suppliers.receivings')),
+        [
+            'class' => 'btn btn-default btn-xs supplier-receivings-link print_hide',
+            'title' => lang('Suppliers.receivings_title'),
+        ],
+    );
 }
 
 /**
@@ -370,7 +420,8 @@ function get_supplier_data_row(object $supplier): array
                     'title'           => lang('Messages.sms_send'),
                 ],
             ),
-        'edit' => anchor(
+        'receivings' => can_view_supplier_receivings() ? supplier_receivings_link((int) $supplier->person_id) : '',
+        'edit'       => anchor(
             "{$controller}/view/{$supplier->person_id}",
             '<span class="glyphicon glyphicon-edit"></span>',
             [
@@ -805,7 +856,7 @@ function get_expenses_data_row(object $expense): array
         'supplier_tax_code' => $expense->supplier_tax_code,
         'amount'            => to_currency($expense->amount),
         'tax_amount'        => to_currency($expense->tax_amount),
-        'payment_type'      => $expense->payment_type,
+        'payment_type'      => localize_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES),
         'category_name'     => $expense->category_name,
         'description'       => $expense->description,
         'created_by'        => $expense->first_name . ' ' . $expense->last_name,
@@ -844,15 +895,43 @@ function get_expenses_data_last_row(object $expense): array
 }
 
 /**
+ * Groups print-list expense amounts by fixed payment type, treating NULL as cash.
+ *
+ * @param list<object> $expenses
+ *
+ * @return array<string, string> Amounts by fixed English payment type.
+ */
+function get_expenses_payment_totals(array $expenses): array
+{
+    $totals = [];
+
+    foreach ($expenses as $expense) {
+        $type          = stored_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+        $totals[$type] = bcadd($totals[$type] ?? '0', (string) $expense->amount, totals_decimals());
+    }
+
+    ksort($totals, SORT_STRING);
+
+    return $totals;
+}
+
+/**
  * Get the expenses payments summary
  */
 function get_expenses_manage_payments_summary(array $payments, ResultInterface $expenses): string    // TODO: $expenses is passed but never used.
 {
-    $table = '<div id="report_summary">';
+    $table  = '<div id="report_summary">';
+    $merged = [];
 
-    foreach ($payments as $key => $payment) {
-        $amount = $payment['amount'];
-        $table .= '<div class="summary_row">' . $payment['payment_type'] . ': ' . to_currency($amount) . '</div>';
+    foreach ($payments as $payment) {
+        $payment_type          = localize_payment_type((string) ($payment['payment_type'] ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES);
+        $merged[$payment_type] = bcadd($merged[$payment_type] ?? '0', (string) $payment['amount'], totals_decimals());
+    }
+
+    ksort($merged, SORT_STRING);
+
+    foreach ($merged as $payment_type => $amount) {
+        $table .= '<div class="summary_row">' . esc($payment_type) . ': ' . to_currency($amount) . '</div>';
     }
 
     $table .= '</div>';

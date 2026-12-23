@@ -33,6 +33,10 @@
                     success: function(response) {
                         dialog_support.hide();
                         table_support.handle_submit('<?= esc('items') ?>', response);
+                        if (response.success && response.barcode_notice) {
+                            var notice_html = '<bdi dir="auto">' + $('<div>').text(response.barcode_notice).html().replace(/\d[\d.,]*/g, '<bdi dir="ltr">$&</bdi>') + '</bdi>';
+                            $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
+                        }
                     },
                     dataType: 'json'
                 });

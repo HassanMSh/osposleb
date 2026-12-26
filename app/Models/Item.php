@@ -751,9 +751,55 @@ class Item extends Model
     }
 
     /**
+     * Sets a carton size only when the item has no meaningful receiving size yet.
+     * The receiving model calls this while holding its item lock and transaction.
+     */
+    public function set_receiving_quantity_for_receiving(int $item_id, float $receiving_quantity, int $employee_id): bool
+    {
+        $old_item = $this->db->table('items')
+            ->select('receiving_quantity')
+            ->where('item_id', $item_id)
+            ->get()
+            ->getRowArray();
+        if ($old_item === null) {
+            return false;
+        }
+        if ((float) ($old_item['receiving_quantity'] ?? 0) > 1) {
+            return true;
+        }
+
+        if (! $this->db->table('items')
+            ->where('item_id', $item_id)
+            ->where('receiving_quantity <=', 1)
+            ->update(['receiving_quantity' => $receiving_quantity])
+        ) {
+            return false;
+        }
+
+        $new_item = $this->db->table('items')
+            ->select('receiving_quantity')
+            ->where('item_id', $item_id)
+            ->get()
+            ->getRowArray();
+        if ($new_item === null || (float) $new_item['receiving_quantity'] === (float) $old_item['receiving_quantity']) {
+            return true;
+        }
+
+        $old_values = $this->get_item_audit_snapshot($item_id);
+        $new_values = $this->get_item_audit_snapshot($item_id);
+        if ($old_values === null || $new_values === null) {
+            return false;
+        }
+        $old_values['receiving_quantity'] = (string) $old_item['receiving_quantity'];
+        $new_values['receiving_quantity'] = (string) $new_item['receiving_quantity'];
+
+        return $this->write_item_audit($old_values, $new_values, 'edit', $employee_id, true);
+    }
+
+    /**
      * Writes an item create/edit/delete line containing only the tracked fields that changed.
      */
-    private function write_item_audit(?array $old_values, ?array $new_values, string $action, ?int $employee_id = null): bool
+    private function write_item_audit(?array $old_values, ?array $new_values, string $action, ?int $employee_id = null, bool $includeReceivingQuantity = false): bool
     {
         $employee_id ??= session()->get('person_id');
         if (! is_numeric($employee_id) || (int) $employee_id < 1) {
@@ -761,8 +807,11 @@ class Item extends Model
         }
 
         $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'supplier', 'extra_barcodes', 'offers'];
-        $old    = [];
-        $new    = [];
+        if ($includeReceivingQuantity) {
+            $fields[] = 'receiving_quantity';
+        }
+        $old = [];
+        $new = [];
 
         foreach ($fields as $field) {
             if ($old_values === null) {

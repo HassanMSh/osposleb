@@ -2,6 +2,7 @@
 
 namespace app\Libraries;
 
+use App\Libraries\Till_layout;
 use App\Models\Attribute;
 use App\Models\Item;
 use App\Models\Item_kit_items;
@@ -68,6 +69,7 @@ class Receiving_lib
                 (float) ($line['receiving_quantity'] ?? 0),
                 (float) $line['free_quantity'],
                 (float) $line['vat_rate'],
+                isset($line['pack_price']) ? (float) $line['pack_price'] : null,
             );
             $line['net']   = $amounts['net'];
             $line['vat']   = $amounts['vat'];
@@ -330,7 +332,7 @@ class Receiving_lib
      * @param float|null $freeQuantity Units given free in the same unit as quantity.
      * @param float|null $vatRate      Saved line VAT rate, or null to resolve it from the item and settings.
      */
-    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null): bool
+    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null): bool
     {
         $config   = config(OSPOS::class)->settings;
         $itemInfo = $this->item->get_info_by_id_or_number($itemId, $includeDeleted);
@@ -353,7 +355,8 @@ class Receiving_lib
 
             // A new scan counts pieces, so it only joins a line that also counts pieces, never an old receipt's pack line.
             if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation
-                && (float) ($item['receiving_quantity'] ?? 1) == 1.0) {
+                && (float) ($item['receiving_quantity'] ?? 1) == 1.0
+                && empty($item['pack_unit'])) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }
@@ -363,6 +366,12 @@ class Receiving_lib
         $itemInfo  = $this->item->get_info((int) $itemId);
 
         $price ??= $itemInfo->cost_price;
+
+        $shop_receive = Till_layout::get_layout($config) === 'shop' && $this->get_mode() === 'receive';
+        if (! $shop_receive && $receivingId === null) {
+            $packUnit  = null;
+            $packPrice = null;
+        }
 
         if ($config['multi_pack_enabled']) {
             $itemInfo->name .= NAME_SEPARATOR . $itemInfo->pack_name;
@@ -417,6 +426,11 @@ class Receiving_lib
                 'in_stock'                   => $this->item_quantity->get_item_quantity((int) $itemId, $itemLocation)->quantity,
                 'price'                      => $price,
                 'receiving_quantity'         => $receivingQuantity,
+                'item_receiving_quantity'    => (float) ($itemInfo->receiving_quantity ?? 1),
+                'pack_unit'                  => in_array($packUnit, ['box', 'carton'], true) ? $packUnit : null,
+                'pack_price'                 => $packPrice,
+                'piece_price_before_pack'    => (float) $price,
+                'pack_price_manually_edited' => false,
                 'receiving_quantity_choices' => $receivingQuantityChoices,
                 'free_quantity'              => $freeQuantity,
                 'vat_rate'                   => $vatRate,
@@ -427,13 +441,13 @@ class Receiving_lib
                 'total'                      => '0.00',
             ],
         ];
-        $item[$insertKey] = array_merge($item[$insertKey], $this->get_item_amounts($quantity, $price, $discount, $discountType, $receivingQuantity, $freeQuantity, $vatRate));
+        $item[$insertKey] = array_merge($item[$insertKey], $this->get_item_amounts($quantity, $price, $discount, $discountType, $receivingQuantity, $freeQuantity, $vatRate, $packPrice));
 
         if ($itemAlreadyInSale) {
             $items[$updateKey]['quantity'] += $quantity;
             $items[$updateKey]['free_quantity'] = ($items[$updateKey]['free_quantity'] ?? 0) + $freeQuantity;
-            $items[$updateKey]['total']         = $this->get_item_total($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0);
-            $amounts                            = $this->get_item_amounts($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0);
+            $items[$updateKey]['total']         = $this->get_item_total($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null);
+            $amounts                            = $this->get_item_amounts($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null);
             $items[$updateKey]['net']           = $amounts['net'];
             $items[$updateKey]['vat']           = $amounts['vat'];
         } else {
@@ -450,7 +464,7 @@ class Receiving_lib
      *
      * @param int|string $line Cart line key.
      */
-    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0): bool
+    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0, ?string $packUnit = null, ?float $packPrice = null, bool $packPriceWasChanged = false): bool
     {
         if ($receiving_quantity < 0) {
             return false;
@@ -458,8 +472,71 @@ class Receiving_lib
 
         $items = $this->get_cart();
         if (isset($items[$line])) {
-            $line = &$items[$line];
-            if (empty($line['saved_receiving'])) {
+            $line                           = &$items[$line];
+            $mode                           = $this->get_mode();
+            $shop                           = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
+            $old_pack_unit                  = $line['pack_unit'] ?? null;
+            $old_pack_size                  = (float) ($line['receiving_quantity'] ?? 1);
+            $old_pack_price_manually_edited = (bool) ($line['pack_price_manually_edited'] ?? false);
+            if (! $shop || $mode === 'requisition') {
+                $packUnit = null;
+            }
+            // Saved boxes keep their unit and price in a return, and in the restaurant version, which has no unit choice.
+            if ($old_pack_unit !== null && $mode !== 'requisition' && ($mode === 'return' || ! $shop)) {
+                $packUnit            = $old_pack_unit;
+                $receiving_quantity  = (float) ($line['receiving_quantity'] ?? 0);
+                $packPrice           = isset($line['pack_price']) ? (float) $line['pack_price'] : null;
+                $price               = (float) ($line['price'] ?? 0);
+                $packPriceWasChanged = (bool) ($line['pack_price_manually_edited'] ?? false);
+            } elseif ($packUnit === null && $old_pack_unit !== null) {
+                $pack_price = isset($line['pack_price']) ? (float) $line['pack_price'] : null;
+                if (! $packPriceWasChanged) {
+                    if ($old_pack_price_manually_edited && $pack_price !== null && $old_pack_size > 1) {
+                        $price = round($pack_price / $old_pack_size, 2, PHP_ROUND_HALF_UP);
+                    } else {
+                        $price = (float) ($line['piece_price_before_pack'] ?? $line['price'] ?? 0);
+                    }
+                }
+                $line['pack_price']                 = null;
+                $line['pack_price_manually_edited'] = false;
+                $line['pack_unit']                  = null;
+                $line['piece_price_before_pack']    = $price;
+                $receiving_quantity                 = 1.0;
+            } elseif ($packUnit !== null) {
+                if ($old_pack_unit === null) {
+                    $line['piece_price_before_pack']    = (float) ($line['price'] ?? 0);
+                    $line['pack_price_manually_edited'] = false;
+                }
+                if ($packPriceWasChanged) {
+                    $line['pack_price']                 = $packPrice;
+                    $line['pack_price_manually_edited'] = true;
+                } elseif (! empty($line['pack_price_manually_edited'])) {
+                    $line['pack_price'] = isset($line['pack_price']) ? (float) $line['pack_price'] : null;
+                } elseif ($receiving_quantity > 1) {
+                    $line['pack_price'] = round((float) ($line['piece_price_before_pack'] ?? $line['price'] ?? 0) * $receiving_quantity, 2, PHP_ROUND_HALF_UP);
+                } else {
+                    $line['pack_price'] = null;
+                }
+                $line['pack_unit'] = $packUnit;
+                if (isset($line['pack_price']) && $receiving_quantity > 1) {
+                    $price = round((float) $line['pack_price'] / $receiving_quantity, 2, PHP_ROUND_HALF_UP);
+                } else {
+                    $price = (float) ($line['piece_price_before_pack'] ?? $line['price'] ?? 0);
+                }
+            } else {
+                $line['pack_unit']                  = null;
+                $line['pack_price']                 = null;
+                $line['pack_price_manually_edited'] = false;
+                $line['piece_price_before_pack']    = $price;
+            }
+
+            if ($packUnit !== null) {
+                // Stock and money use the same precision the database keeps, so a return reverses them exactly.
+                $quantity     = round($quantity, 3, PHP_ROUND_HALF_UP);
+                $freeQuantity = round($freeQuantity, 3, PHP_ROUND_HALF_UP);
+            }
+
+            if ($old_pack_unit === null && $packUnit === null && empty($line['saved_receiving'])) {
                 $receiving_quantity = 1.0;
             }
             if ($this->get_mode() === 'return') {
@@ -482,10 +559,12 @@ class Receiving_lib
 
             $old_price     = (float) ($line['price'] ?? 0);
             $line['price'] = $price;
-            if (round($old_price, 2, PHP_ROUND_HALF_UP) != round($price, 2, PHP_ROUND_HALF_UP)) {
+            if ($old_pack_unit !== null && $packUnit === null) {
+                $line['price_manually_edited'] = $packPriceWasChanged || $old_pack_price_manually_edited;
+            } elseif ($old_pack_unit === null && $packUnit === null && round($old_price, 2, PHP_ROUND_HALF_UP) != round($price, 2, PHP_ROUND_HALF_UP)) {
                 $line['price_manually_edited'] = true;
             }
-            $amounts       = $this->get_item_amounts($quantity, $price, $line['discount'], $line['discount_type'], $receiving_quantity, $line['free_quantity'], $line['vat_rate'] ?? 0);
+            $amounts       = $this->get_item_amounts($quantity, $price, $line['discount'], $line['discount_type'], $receiving_quantity, $line['free_quantity'], $line['vat_rate'] ?? 0, $line['pack_price'] ?? null);
             $line['net']   = $amounts['net'];
             $line['vat']   = $amounts['vat'];
             $line['total'] = $amounts['total'];
@@ -503,6 +582,7 @@ class Receiving_lib
     {
         $mode           = $this->get_mode();
         $is_requisition = $mode === 'requisition';
+        $shop_layout    = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
         $items          = $this->get_cart();
 
         foreach ($items as &$line) {
@@ -516,8 +596,27 @@ class Receiving_lib
             }
 
             if ($is_requisition) {
+                if (! empty($line['pack_unit'])) {
+                    $pack_size = (float) ($line['receiving_quantity'] ?? 0);
+                    if ($pack_size > 1) {
+                        $line['quantity'] = (float) $line['quantity'] * $pack_size;
+                        $line['price']    = ! empty($line['pack_price_manually_edited']) && isset($line['pack_price'])
+                            ? round((float) $line['pack_price'] / $pack_size, 2, PHP_ROUND_HALF_UP)
+                            : (float) ($line['piece_price_before_pack'] ?? $line['price']);
+                    }
+                    $line['pack_unit']                  = null;
+                    $line['pack_price']                 = null;
+                    $line['pack_price_manually_edited'] = false;
+                    $line['receiving_quantity']         = 1.0;
+                }
                 $line['free_quantity'] = 0;
                 $line['vat_rate']      = 0;
+            } elseif ($shop_layout && $mode === 'return' && ! empty($line['pack_unit']) && (float) ($line['receiving_quantity'] ?? 0) <= 1) {
+                $line['pack_unit']                  = null;
+                $line['pack_price']                 = null;
+                $line['pack_price_manually_edited'] = false;
+                $line['price']                      = (float) ($line['piece_price_before_pack'] ?? $line['price']);
+                $line['receiving_quantity']         = 1.0;
             } elseif (! $line['saved_receiving']) {
                 $line['vat_rate'] = $this->get_item_vat_rate((int) $line['item_id']);
             }
@@ -572,10 +671,18 @@ class Receiving_lib
 
             if (! $line['saved_receiving']) {
                 $line['vat_rate'] = $this->get_item_vat_rate($item_id);
-                if (! $line['price_manually_edited']) {
+                if (! empty($line['pack_unit']) && empty($line['pack_price_manually_edited'])) {
+                    $line['piece_price_before_pack'] = (float) $item_info->cost_price;
+                    $line['pack_price']              = (float) ($line['receiving_quantity'] ?? 0) > 1
+                        ? round((float) $item_info->cost_price * (float) $line['receiving_quantity'], 2, PHP_ROUND_HALF_UP)
+                        : null;
+                    $line['price'] = (float) $item_info->cost_price;
+                } elseif (empty($line['pack_unit']) && ! $line['price_manually_edited']) {
                     $line['price'] = (float) $item_info->cost_price;
                 }
             }
+
+            $line['item_receiving_quantity'] = (float) ($item_info->receiving_quantity ?? 1);
 
             // The line keeps the pack size it was received in, even when the item no longer offers it.
             // It comes first because the screen preselects the first choice.
@@ -645,7 +752,7 @@ class Receiving_lib
 
         foreach ($receiving_items as $row) {
             $discount = $row->discount_type == FIXED ? -$row->discount : $row->discount;
-            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0))) {
+            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null)) {
                 $this->set_cart($original_cart);
 
                 return false;
@@ -686,7 +793,7 @@ class Receiving_lib
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
 
         foreach ($this->receiving->get_receiving_items($receiving_id)->getResult() as $row) {
-            $this->add_item($row->item_id, $row->quantity_purchased, $row->item_location, $row->discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, (float) ($row->free_quantity ?? 0), (float) ($row->vat_rate ?? 0));
+            $this->add_item($row->item_id, $row->quantity_purchased, $row->item_location, $row->discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, (float) ($row->free_quantity ?? 0), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null);
         }
     }
 
@@ -707,10 +814,10 @@ class Receiving_lib
     /**
      * Returns the amount due for a line, preserving the former calculation for callers without free units or VAT.
      */
-    public function get_item_total(float $quantity, float $price, float $discount, ?int $discount_type, float $receiving_quantity, ?float $freeQuantity = null, ?float $vatRate = null): string
+    public function get_item_total(float $quantity, float $price, float $discount, ?int $discount_type, float $receiving_quantity, ?float $freeQuantity = null, ?float $vatRate = null, ?float $packPrice = null): string
     {
-        if ($freeQuantity !== null || $vatRate !== null) {
-            return $this->get_item_amounts($quantity, $price, $discount, $discount_type, $receiving_quantity, $freeQuantity ?? 0, $vatRate ?? 0)['total'];
+        if ($packPrice !== null || $freeQuantity !== null || $vatRate !== null) {
+            return $this->get_item_amounts($quantity, $price, $discount, $discount_type, $receiving_quantity, $freeQuantity ?? 0, $vatRate ?? 0, $packPrice)['total'];
         }
 
         $extended_quantity = bcmul($quantity, $receiving_quantity);
@@ -731,12 +838,14 @@ class Receiving_lib
      *
      * @return array{net: string, vat: string, total: string}
      */
-    public function get_item_amounts(float $quantity, float $price, float $discount, ?int $discountType, float $receivingQuantity, float $freeQuantity = 0, float $vatRate = 0): array
+    public function get_item_amounts(float $quantity, float $price, float $discount, ?int $discountType, float $receivingQuantity, float $freeQuantity = 0, float $vatRate = 0, ?float $packPrice = null): array
     {
         $scale = 16;
         $pack  = $receivingQuantity == 0 ? '0' : $this->decimal($receivingQuantity, 3);
         $paid  = bcsub($this->decimal($quantity, 3), $this->decimal($freeQuantity, 3), $scale);
-        $gross = bcmul(bcmul($this->decimal($price, 2), $paid, $scale), $pack, $scale);
+        $gross = $packPrice === null
+            ? bcmul(bcmul($this->decimal($price, 2), $paid, $scale), $pack, $scale)
+            : bcmul($this->decimal($packPrice, 2), $paid, $scale);
         if ($discountType == PERCENT) {
             $discountAmount = bcdiv(bcmul($gross, $this->decimal($discount, 2), $scale), '100', $scale);
         } else {
@@ -808,7 +917,7 @@ class Receiving_lib
         $total = 0;
 
         foreach ($this->get_cart() as $item) {
-            $amount = $this->get_item_amounts($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $item['receiving_quantity'], $item['free_quantity'] ?? 0, $item['vat_rate'] ?? 0);
+            $amount = $this->get_item_amounts($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $item['receiving_quantity'], $item['free_quantity'] ?? 0, $item['vat_rate'] ?? 0, isset($item['pack_price']) ? (float) $item['pack_price'] : null);
             $total  = bcadd($total, $amount['total'], 8);
         }
 

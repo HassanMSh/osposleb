@@ -184,6 +184,7 @@ class Receiving extends Model
                     (float) $item_data['receiving_quantity'],
                     (float) ($item_data['free_quantity'] ?? 0),
                     (float) ($item_data['vat_rate'] ?? 0),
+                    isset($item_data['pack_price']) ? (float) $item_data['pack_price'] : null,
                 );
                 $net_amount = $amounts['net'];
                 $vat_amount = $amounts['vat'];
@@ -196,6 +197,8 @@ class Receiving extends Model
                     'serialnumber'       => $item_data['serialnumber'],
                     'quantity_purchased' => $item_data['quantity'],
                     'receiving_quantity' => $item_data['receiving_quantity'],
+                    'pack_price'         => $item_data['pack_price'] ?? null,
+                    'pack_unit'          => $item_data['pack_unit'] ?? null,
                     'discount'           => $item_data['discount'],
                     'discount_type'      => $item_data['discount_type'],
                     'item_cost_price'    => $cur_item_info->cost_price,
@@ -207,6 +210,16 @@ class Receiving extends Model
                 ];
 
                 $builder->insert($receivings_items_data);
+
+                if (! $is_requisition && ! $is_return && ($item_data['pack_unit'] ?? null) === 'carton'
+                    && (float) ($item_data['receiving_quantity'] ?? 0) > 1
+                ) {
+                    if (! $item->set_receiving_quantity_for_receiving((int) $item_data['item_id'], (float) $item_data['receiving_quantity'], $employee_id)) {
+                        $this->db->transRollback();
+
+                        return -1;
+                    }
+                }
 
                 $items_received = $item_data['receiving_quantity'] != 0 ? $item_data['quantity'] * $item_data['receiving_quantity'] : $item_data['quantity'];
 
@@ -476,7 +489,7 @@ class Receiving extends Model
         }
 
         $lines = $this->db->table('receivings_items')
-            ->select('receivings_items.item_id, items.name AS item_name, items.item_number, receivings_items.item_location AS location_id, stock_locations.location_name, receivings_items.quantity_purchased, receivings_items.receiving_quantity, receivings_items.free_quantity, receivings_items.item_unit_price, receivings_items.item_cost_price, receivings_items.discount, receivings_items.discount_type, receivings_items.vat_rate, receivings_items.vat_amount, receivings_items.description, receivings_items.serialnumber')
+            ->select('receivings_items.item_id, items.name AS item_name, items.item_number, receivings_items.item_location AS location_id, stock_locations.location_name, receivings_items.quantity_purchased, receivings_items.receiving_quantity, receivings_items.pack_price, receivings_items.pack_unit, receivings_items.free_quantity, receivings_items.item_unit_price, receivings_items.item_cost_price, receivings_items.discount, receivings_items.discount_type, receivings_items.vat_rate, receivings_items.vat_amount, receivings_items.description, receivings_items.serialnumber')
             ->join('items', 'items.item_id = receivings_items.item_id', 'left')
             ->join('stock_locations', 'stock_locations.location_id = receivings_items.item_location', 'left')
             ->where('receivings_items.receiving_id', $receiving_id)
@@ -497,6 +510,8 @@ class Receiving extends Model
                 $line['discount_type'] === null ? null : (int) $line['discount_type'],
                 (float) $line['receiving_quantity'],
                 (float) ($line['free_quantity'] ?? 0),
+                (float) ($line['vat_rate'] ?? 0),
+                isset($line['pack_price']) ? (float) $line['pack_price'] : null,
             );
             $line_vat         = (string) ($line['vat_amount'] ?? '0');
             $line_total       = bcadd($amounts['net'], $line_vat, 8);
@@ -511,6 +526,8 @@ class Receiving extends Model
                 'location_name' => $line['location_name'],
                 'quantity'      => $line['quantity_purchased'],
                 'pack_size'     => $line['receiving_quantity'],
+                'pack_price'    => $line['pack_price'],
+                'pack_unit'     => $line['pack_unit'],
                 'free_quantity' => $line['free_quantity'] ?? 0,
                 'price'         => $line['item_unit_price'],
                 'cost'          => $line['item_cost_price'],
@@ -610,10 +627,11 @@ class Receiving extends Model
             $supplier_id        = $parsed_supplier_id === false ? null : (int) $parsed_supplier_id;
         }
 
-        $builder    = $this->db->table('receivings_items');
-        $net_amount = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT
-            . ' THEN `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` * `discount` / 100'
-            . ' ELSE `item_unit_price` * (`quantity_purchased` - `free_quantity`) * `' . $db_prefix . 'receivings_items`.`receiving_quantity` - `discount` END';
+        $builder      = $this->db->table('receivings_items');
+        $gross_amount = 'COALESCE(`pack_price`, `item_unit_price` * `' . $db_prefix . 'receivings_items`.`receiving_quantity`) * (`quantity_purchased` - `free_quantity`)';
+        $net_amount   = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT
+            . ' THEN ' . $gross_amount . ' - (' . $gross_amount . ') * `discount` / 100'
+            . ' ELSE ' . $gross_amount . ' - `discount` END';
         $builder->select([
             'MAX(DATE(`receiving_time`)) AS receiving_date',
             'MAX(`receiving_time`) AS receiving_time',
@@ -629,6 +647,8 @@ class Receiving extends Model
             'MAX(`' . $db_prefix . 'receivings`.`currency`) AS currency',
             'MAX(`quantity_purchased`) AS quantity_purchased',
             'MAX(`' . $db_prefix . 'receivings_items`.`receiving_quantity`) AS item_receiving_quantity',
+            'MAX(`' . $db_prefix . 'receivings_items`.`pack_price`) AS pack_price',
+            'MAX(`' . $db_prefix . 'receivings_items`.`pack_unit`) AS pack_unit',
             'MAX(`item_cost_price`) AS item_cost_price',
             'MAX(`item_unit_price`) AS item_unit_price',
             'MAX(`discount`) AS discount',
@@ -641,7 +661,7 @@ class Receiving extends Model
             'MAX(' . $net_amount . ') AS subtotal',
             'MAX((' . $net_amount . ') + `vat_amount`) AS total',
             'MAX(`vat_amount`) AS vat_amount',
-            'MAX((' . $net_amount . ') - (`item_cost_price` * `quantity_purchased`)) AS profit',
+            'MAX((' . $net_amount . ') - (CASE WHEN `pack_unit` IS NOT NULL THEN `item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ELSE `item_cost_price` * `quantity_purchased` END)) AS profit',
             'MAX(`item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ) AS cost',
         ]);
         $builder->join('receivings', 'receivings_items.receiving_id = receivings.receiving_id', 'inner');

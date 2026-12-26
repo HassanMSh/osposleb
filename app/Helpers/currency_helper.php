@@ -316,10 +316,13 @@ function get_receiving_lbp_totals(array $cart, float|int|string $rate, ?string $
     $vat_total     = 0;
 
     foreach ($cart as $line => $item) {
-        $price              = is_numeric($item['price'] ?? null) ? (float) $item['price'] : 0.0;
+        $is_pack = ! empty($item['pack_unit']);
+        $price   = $is_pack
+            ? (is_numeric($item['pack_price'] ?? null) ? (float) $item['pack_price'] : 0.0)
+            : (is_numeric($item['price'] ?? null) ? (float) $item['price'] : 0.0);
         $line_total         = is_numeric($item['total'] ?? null) ? (float) $item['total'] : 0.0;
         $receiving_quantity = is_numeric($item['receiving_quantity'] ?? null) ? (float) $item['receiving_quantity'] : 0.0;
-        $quantity           = (float) ($item['quantity'] ?? 0) * ($receiving_quantity != 0 ? $receiving_quantity : 1.0);
+        $quantity           = (float) ($item['quantity'] ?? 0) * ($is_pack ? 1.0 : ($receiving_quantity != 0 ? $receiving_quantity : 1.0));
         $customer_unit_usd  = $quantity == 0.0 ? $price : $line_total / $quantity;
         $price_lbp          = round_lbp_to_thousand($price * $exchange_rate);
         if ($currency === null) {
@@ -333,10 +336,14 @@ function get_receiving_lbp_totals(array $cart, float|int|string $rate, ?string $
         } elseif ($currency === 'LBP') {
             $free_units    = (float) ($item['free_quantity'] ?? 0);
             $paid_quantity = (float) ($item['quantity'] ?? 0) - $free_units;
-            $paid_units    = $paid_quantity * $receiving_quantity;
+            $paid_units    = $paid_quantity * ($is_pack ? 1.0 : $receiving_quantity);
             $gross_lbp     = $price_lbp * $paid_units;
-            $discount_lbp  = ($item['discount_type'] ?? FIXED) == PERCENT
-                ? (int) round($gross_lbp * (float) ($item['discount'] ?? 0) / 100, 0, PHP_ROUND_HALF_UP)
+            $discount      = (float) ($item['discount'] ?? 0);
+            if ($is_pack && ($item['discount_type'] ?? FIXED) == PERCENT) {
+                $discount = round($discount, 2, PHP_ROUND_HALF_UP);
+            }
+            $discount_lbp = ($item['discount_type'] ?? FIXED) == PERCENT
+                ? (int) round($gross_lbp * $discount / 100, 0, PHP_ROUND_HALF_UP)
                 : round_lbp_to_thousand((float) ($item['discount'] ?? 0) * $exchange_rate);
             $net_lbp   = (int) round($gross_lbp - $discount_lbp, 0, PHP_ROUND_HALF_UP);
             $vat_lbp   = round_lbp_to_whole_pound($net_lbp * (float) ($item['vat_rate'] ?? 0) / 100);

@@ -80,21 +80,22 @@ echo view('partial/print_receipt', ['print_after_sale' => $print_after_sale, 'se
         </tr>
 
         <?php foreach (array_reverse($cart, true) as $line => $item) { ?>
+            <?php $receipt_price = isset($item['pack_price']) ? (float) $item['pack_price'] : (float) $item['price']; ?>
             <tr>
                 <td><?= esc($item['name'] . ' ' . $item['attribute_values']) ?></td>
                 <td>
                     <?php if ($currency === null) { ?>
                         <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></div><?php } ?>
-                        <small class="text-muted" dir="ltr"><?= to_currency((string) $item['price']) ?></small>
+                        <small class="text-muted" dir="ltr"><?= to_currency((string) $receipt_price) ?></small>
                     <?php } elseif ($currency == 'LBP') { ?>
                         <div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></div>
-                        <small class="text-muted" dir="ltr"><?= to_currency((string) $item['price']) ?></small>
+                        <small class="text-muted" dir="ltr"><?= to_currency((string) $receipt_price) ?></small>
                     <?php } else { ?>
-                        <div dir="ltr"><?= to_currency((string) $item['price']) ?></div>
+                        <div dir="ltr"><?= to_currency((string) $receipt_price) ?></div>
                         <small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></small>
                     <?php } ?>
                 </td>
-                <td><?= to_quantity_decimals($item['quantity']) . ' ' . ($show_stock_locations ? ' [' . esc($item['stock_name']) . ']' : '') ?>&nbsp;&nbsp;&nbsp;x <?= $item['receiving_quantity'] != 0 ? to_quantity_decimals($item['receiving_quantity']) : 1 ?>
+                <td><?= to_quantity_decimals($item['quantity']) . ' ' . ($show_stock_locations ? ' [' . esc($item['stock_name']) . ']' : '') ?><?php if (! empty($item['pack_unit'])) { ?> <?= esc(lang('Receivings.unit_' . $item['pack_unit'])) ?> &nbsp;&nbsp;&nbsp;× <?= to_quantity_decimals($item['receiving_quantity']) ?><?php } else { ?>&nbsp;&nbsp;&nbsp;x <?= $item['receiving_quantity'] != 0 ? to_quantity_decimals($item['receiving_quantity']) : 1 ?><?php } ?>
                     <?php if ($currency !== null && (float) ($item['free_quantity'] ?? 0) != 0) { ?><br><small><?= lang('Receivings.free') ?>: <?= to_quantity_decimals((string) abs($item['free_quantity'])) ?></small><?php } ?>
                 </td>
                 <td>

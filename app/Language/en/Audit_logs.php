@@ -67,6 +67,7 @@ return [
     'field_offers'               => 'Multipack offers',
     'field_location'             => 'Location',
     'field_quantity'             => 'Quantity',
+    'field_receiving_quantity'   => 'Pieces per carton',
     'field_quantity_change'      => 'Quantity change',
     'field_grants_added'         => 'Grants added (permission IDs)',
     'field_grants_removed'       => 'Grants removed (permission IDs)',

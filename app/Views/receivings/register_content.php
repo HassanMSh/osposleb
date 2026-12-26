@@ -22,9 +22,19 @@
  * @var float      $subtotal
  * @var float      $vat_total
  */
-$op_status = $op_status ?? (isset($error) ? 'error' : 'ok');
-$message   = $error ?? '';
-$pieces    = 0.0;
+$op_status     = $op_status ?? (isset($error) ? 'error' : 'ok');
+$message       = $error ?? '';
+$pieces        = 0.0;
+$shop_layout   = App\Libraries\Till_layout::get_layout($config) === 'shop';
+$has_pack_line = false;
+
+foreach ($cart as $cart_line) {
+    if (! empty($cart_line['pack_unit'])) {
+        $has_pack_line = true;
+        break;
+    }
+}
+$show_pack_columns = $shop_layout && ($mode === 'receive' || ($mode === 'return' && $has_pack_line));
 
 foreach ($cart as $cart_line) {
     $pieces += abs((float) ($cart_line['quantity'] ?? 0)) * (float) ($cart_line['receiving_quantity'] ?? 1);
@@ -67,7 +77,7 @@ $client_config = [
         'items'             => lang('Receivings.items_count'),
         'pieces'            => lang('Receivings.pieces_count'),
         'stock'             => lang('Receivings.in_stock'),
-        'cost'              => lang('Receivings.cost_per_piece'),
+        'cost'              => lang($show_pack_columns ? 'Receivings.cost' : 'Receivings.cost_per_piece'),
         'qty'               => lang('Receivings.quantity'),
         'free'              => lang('Receivings.free'),
     ],
@@ -159,10 +169,14 @@ $client_config = [
         </div>
 
         <div class="receiving-table-scroll">
-            <table class="sales_table_100" id="register">
+            <table class="sales_table_100<?= $show_pack_columns ? ' receiving-pack-register' : '' ?>" id="register">
                 <colgroup>
                     <col class="receiving-col-item">
                     <col class="receiving-col-qty">
+                    <?php if ($show_pack_columns) { ?>
+                        <col class="receiving-col-unit">
+                        <col class="receiving-col-pieces">
+                    <?php } ?>
                     <col class="receiving-col-cost">
                     <?php if ($mode !== 'requisition') { ?>
                         <col class="receiving-col-free">
@@ -176,7 +190,13 @@ $client_config = [
                     <tr>
                         <th><?= lang('Receivings.item_name') ?></th>
                         <th><?= lang('Receivings.quantity') ?></th>
-                        <th><?= lang('Receivings.cost_per_piece') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
+                        <?php if ($show_pack_columns) { ?>
+                            <th><?= lang('Receivings.unit') ?></th>
+                            <th><?= lang('Receivings.pieces_heading') ?></th>
+                            <th><?= lang('Receivings.cost') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
+                        <?php } else { ?>
+                            <th><?= lang('Receivings.cost_per_piece') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
+                        <?php } ?>
                         <?php if ($mode !== 'requisition') { ?>
                             <th><?= lang('Receivings.free') ?></th>
                             <th><?= lang('Receivings.discount_label') ?></th>
@@ -189,18 +209,30 @@ $client_config = [
                 <tbody id="cart_contents">
                     <?php if ($cart === []) { ?>
                         <tr class="receiving-empty-row">
-                            <td colspan="<?= $mode === 'requisition' ? 5 : 8 ?>"><div class="alert alert-info"><?= lang('Sales.no_items_in_cart') ?></div></td>
+                            <td colspan="<?= $show_pack_columns ? 10 : ($mode === 'requisition' ? 5 : 8) ?>"><div class="alert alert-info"><?= lang('Sales.no_items_in_cart') ?></div></td>
                         </tr>
                     <?php } else { ?>
                         <?php foreach (array_reverse($cart, true) as $line => $item) {
-                            $lbp_line        = $lbp_totals['lines'][$line] ?? ['price_lbp' => 0, 'discount_lbp' => 0, 'subtotal_lbp' => 0, 'vat_lbp' => 0, 'total_lbp' => 0];
-                            $line_name       = trim($item['name'] . ' ' . $item['attribute_values'] . ' ' . $item['attribute_dtvalues']);
-                            $pack_size       = (float) ($item['receiving_quantity'] ?? 1);
-                            $is_editable     = $items_module_allowed && $mode !== 'requisition';
-                            $discount_amount = $item['discount_type'] == FIXED
+                            $lbp_line         = $lbp_totals['lines'][$line] ?? ['price_lbp' => 0, 'discount_lbp' => 0, 'subtotal_lbp' => 0, 'vat_lbp' => 0, 'total_lbp' => 0];
+                            $line_name        = trim($item['name'] . ' ' . $item['attribute_values'] . ' ' . $item['attribute_dtvalues']);
+                            $pack_size        = (float) ($item['receiving_quantity'] ?? 1);
+                            $item_carton_size = (float) ($item['item_receiving_quantity'] ?? 0);
+                            $carton_pieces    = is_finite($item_carton_size) && $item_carton_size > 1 && floor($item_carton_size) === $item_carton_size ? sprintf('%.0f', $item_carton_size) : '';
+                            $line_pieces      = is_finite($pack_size) && $pack_size > 1 && floor($pack_size) === $pack_size ? sprintf('%.0f', $pack_size) : '';
+                            $plain_pack_size  = rtrim(rtrim(sprintf('%.3F', $pack_size), '0'), '.');
+                            $pack_unit        = $show_pack_columns ? ($item['pack_unit'] ?? null) : null;
+                            $is_pack_line     = $pack_unit !== null;
+                            $display_price    = $is_pack_line ? (isset($item['pack_price']) ? (float) $item['pack_price'] : null) : (float) $item['price'];
+                            $is_editable      = $items_module_allowed && $mode !== 'requisition';
+                            $discount_amount  = $item['discount_type'] == FIXED
                                 ? ($currency === 'LBP' ? format_lbp(abs($lbp_line['discount_lbp'])) : to_currency(abs((float) $item['discount'])))
                                 : to_decimals((string) $item['discount']) . '%';
-                            $unit_price    = $currency === 'LBP' ? format_lbp($lbp_line['price_lbp']) : to_currency((string) $item['price']);
+                            $unit_price         = $display_price === null ? '' : ($currency === 'LBP' ? format_lbp($lbp_line['price_lbp']) : to_currency((string) $display_price));
+                            $pack_piece_price   = $is_pack_line && isset($item['pack_price']) && $pack_size > 1 ? (float) $item['pack_price'] / $pack_size : null;
+                            $price_input        = $display_price === null ? '' : ($currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $display_price));
+                            $pack_piece_display = $pack_piece_price === null ? '' : ($currency === 'LBP'
+                                ? format_lbp(round_lbp_to_whole_pound((float) $lbp_line['price_lbp'] / $pack_size))
+                                : to_currency((string) $pack_piece_price));
                             $main_total    = $currency === 'LBP' ? format_lbp($lbp_line['total_lbp']) : to_currency((string) $item['total']);
                             $other_total   = $currency === 'LBP' ? to_currency((string) $item['total']) : format_lbp($lbp_line['total_lbp']);
                             $vat_main      = $currency === 'LBP' ? format_lbp($lbp_line['vat_lbp']) : to_currency((string) ($item['vat'] ?? 0));
@@ -213,7 +245,7 @@ $client_config = [
                                 ? ($currency === 'LBP' ? format_lbp_input(abs($lbp_line['discount_lbp'])) : to_currency_no_money((string) abs((float) $item['discount'])))
                                 : to_decimals((string) $item['discount']);
                             ?>
-                            <tr class="receiving-line" data-line="<?= esc((string) $line) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>">
+                            <tr class="receiving-line" data-line="<?= esc((string) $line) ?>" data-item-id="<?= esc((string) $item['item_id']) ?>"<?= $show_pack_columns ? ' data-pack-unit="' . esc((string) ($pack_unit ?? ''), 'attr') . '" data-carton-pieces="' . esc($carton_pieces, 'attr') . '"' : '' ?>>
                                 <td class="receiving-item-cell">
                                     <strong class="receiving-item-name" data-live="item-name" title="<?= esc($line_name, 'attr') ?>"><bdi><?= esc($line_name) ?></bdi></strong>
                                     <?= form_input(['type' => 'hidden', 'name' => 'location', 'value' => (string) $item['item_location'], 'form' => 'cart_' . $line]) ?>
@@ -226,26 +258,82 @@ $client_config = [
                                         'value'      => to_quantity_decimals($item['quantity']), 'dir' => 'ltr', 'inputmode' => 'decimal',
                                         'aria-label' => lang('Receivings.quantity') . ' - ' . $line_name, 'form' => 'cart_' . $line,
                                     ]) ?>
-                                    <?= form_input(['type' => 'hidden', 'name' => 'receiving_quantity', 'value' => (string) $pack_size, 'form' => 'cart_' . $line]) ?>
-                                    <small class="receiving-secondary" data-live="qty-pack"><?php if ($pack_size != 1) { ?>×<?= esc(to_quantity_decimals($pack_size)) ?><?php } ?></small>
+                                    <?php if (! $show_pack_columns) { ?><?= form_input(['type' => 'hidden', 'name' => 'receiving_quantity', 'value' => (string) $pack_size, 'form' => 'cart_' . $line]) ?><?php } ?>
+                                    <?php if (! $show_pack_columns) { ?><small class="receiving-secondary" data-live="qty-pack"><?php if ($pack_size != 1) { ?>×<?= esc(to_quantity_decimals($pack_size)) ?><?php } ?></small><?php } ?>
                                 </td>
-                                <td class="receiving-cost-cell">
-                                    <span class="receiving-mobile-label"><?= lang('Receivings.cost_per_piece') ?></span>
-                                    <?php if ($is_editable) { ?>
-                                        <?= form_input([
-                                            'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
-                                            'value' => $currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']),
-                                            'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => lang('Receivings.cost_per_piece') . ' - ' . $line_name,
-                                            'form'  => 'cart_' . $line,
-                                        ]) ?>
-                                    <?php } else { ?>
-                                        <bdi dir="ltr" class="receiving-number" data-live="cost-main"><?= esc($unit_price) ?></bdi>
-                                        <?= form_input(['type' => 'hidden', 'name' => 'price', 'value' => $currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']), 'form' => 'cart_' . $line]) ?>
-                                    <?php } ?>
-                                    <small class="receiving-secondary" data-live="cost-secondary">
-                                        <bdi dir="ltr" class="receiving-number"><?= $currency === 'LBP' ? esc(to_currency((string) $item['price'])) : esc(format_lbp($lbp_line['price_lbp'])) ?></bdi>
-                                    </small>
-                                </td>
+                                <?php if ($show_pack_columns) { ?>
+                                    <td class="receiving-unit-cell">
+                                        <span class="receiving-mobile-label"><?= lang('Receivings.unit') ?></span>
+                                        <?php if ($mode === 'receive') { ?>
+                                            <span class="receiving-pack-unit-wrap">
+                                                <?= form_dropdown('pack_unit', [
+                                                    ''       => lang('Receivings.unit_piece'),
+                                                    'box'    => lang('Receivings.unit_box'),
+                                                    'carton' => lang('Receivings.unit_carton'),
+                                                ], $pack_unit ?? '', [
+                                                    'class'      => 'form-control receiving-pack-unit', 'form' => 'cart_' . $line,
+                                                    'aria-label' => lang('Receivings.unit') . ' - ' . $line_name,
+                                                ]) ?>
+                                            </span>
+                                        <?php } elseif ($is_pack_line) { ?>
+                                            <span class="receiving-pack-unit-readonly"><?= lang('Receivings.unit_' . $pack_unit) ?></span>
+                                            <?= form_input(['type' => 'hidden', 'name' => 'pack_unit', 'value' => $pack_unit, 'form' => 'cart_' . $line]) ?>
+                                        <?php } else { ?><span class="receiving-pack-none">—</span><?php } ?>
+                                    </td>
+                                    <td class="receiving-pieces-cell">
+                                        <span class="receiving-mobile-label"><?= lang('Receivings.pieces_heading') ?></span>
+                                        <?php if ($mode === 'receive') { ?>
+                                            <span class="receiving-pack-none">—</span>
+                                            <?= form_input([
+                                                'name'         => 'receiving_quantity', 'class' => 'form-control input-sm receiving-number-input receiving-pieces-input',
+                                                'value'        => $is_pack_line ? $line_pieces : $plain_pack_size, 'dir' => 'ltr', 'inputmode' => 'numeric',
+                                                'aria-label'   => lang('Receivings.pieces_heading') . ' - ' . $line_name,
+                                                'aria-invalid' => ! empty($invalid_pack_line) && (string) $invalid_pack_line === (string) $line ? 'true' : null,
+                                                'form'         => 'cart_' . $line,
+                                            ]) ?>
+                                        <?php } elseif ($is_pack_line) { ?>
+                                            <span class="receiving-number"><?= esc($line_pieces) ?></span>
+                                            <?= form_input(['type' => 'hidden', 'name' => 'receiving_quantity', 'value' => (string) $pack_size, 'form' => 'cart_' . $line]) ?>
+                                        <?php } else { ?><span class="receiving-pack-none">—</span><?= form_input(['type' => 'hidden', 'name' => 'receiving_quantity', 'value' => (string) $pack_size, 'form' => 'cart_' . $line]) ?><?php } ?>
+                                    </td>
+                                <?php } ?>
+                                <?php if ($show_pack_columns) { ?>
+                                    <td class="receiving-cost-cell">
+                                        <span class="receiving-mobile-label" data-live="cost-label"><?= $is_pack_line ? lang($pack_unit === 'box' ? 'Receivings.price_per_box' : 'Receivings.price_per_carton') : lang('Receivings.cost') ?></span>
+                                        <?php if ($is_editable && ! ($mode === 'return' && $is_pack_line)) { ?>
+                                            <?= form_input([
+                                                'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
+                                                'value' => $price_input,
+                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => ($is_pack_line ? lang($pack_unit === 'box' ? 'Receivings.price_per_box' : 'Receivings.price_per_carton') : lang('Receivings.cost')) . ' - ' . $line_name,
+                                                'form'  => 'cart_' . $line,
+                                            ]) ?>
+                                        <?php } else { ?>
+                                            <bdi dir="ltr" class="receiving-number" data-live="cost-main"><?= esc($unit_price) ?></bdi>
+                                            <?= form_input(['type' => 'hidden', 'name' => 'price', 'value' => $price_input, 'form' => 'cart_' . $line]) ?>
+                                        <?php } ?>
+                                        <small class="receiving-secondary" data-live="cost-secondary"><?php if ($display_price !== null) { ?><bdi dir="ltr" class="receiving-number"><?= $currency === 'LBP' ? esc(to_currency((string) $display_price)) : esc(format_lbp($lbp_line['price_lbp'])) ?></bdi><?php } ?></small>
+                                        <small class="receiving-secondary receiving-pack-piece-price" data-live="pack-piece-price"><?php if ($pack_piece_display !== '') { ?>= <bdi dir="ltr" class="receiving-number"><?= esc($pack_piece_display) ?></bdi><?php } ?></small>
+                                        <?= form_input(['type' => 'hidden', 'name' => 'price_unit', 'value' => '', 'form' => 'cart_' . $line]) ?>
+                                    </td>
+                                <?php } else { ?>
+                                    <td class="receiving-cost-cell">
+                                        <span class="receiving-mobile-label"><?= lang('Receivings.cost_per_piece') ?></span>
+                                        <?php if ($is_editable) { ?>
+                                            <?= form_input([
+                                                'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
+                                                'value' => $currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']),
+                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => lang('Receivings.cost_per_piece') . ' - ' . $line_name,
+                                                'form'  => 'cart_' . $line,
+                                            ]) ?>
+                                        <?php } else { ?>
+                                            <bdi dir="ltr" class="receiving-number" data-live="cost-main"><?= esc($unit_price) ?></bdi>
+                                            <?= form_input(['type' => 'hidden', 'name' => 'price', 'value' => $currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']), 'form' => 'cart_' . $line]) ?>
+                                        <?php } ?>
+                                        <small class="receiving-secondary" data-live="cost-secondary">
+                                            <bdi dir="ltr" class="receiving-number"><?= $currency === 'LBP' ? esc(to_currency((string) $item['price'])) : esc(format_lbp($lbp_line['price_lbp'])) ?></bdi>
+                                        </small>
+                                    </td>
+                                <?php } ?>
                                 <?php if ($mode !== 'requisition') { ?>
                                     <td class="receiving-free-cell">
                                         <span class="receiving-mobile-label"><?= lang('Receivings.free') ?></span>

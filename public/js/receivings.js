@@ -449,7 +449,7 @@
             if (!form || !form.elements) {
                 return fields;
             }
-            var names = ['price', 'quantity', 'receiving_quantity', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber'];
+            var names = ['price', 'price_unit', 'quantity', 'receiving_quantity', 'pack_unit', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber'];
             for (var i = 0; i < names.length; i++) {
                 var control = getControl(form, names[i]);
                 if (control) {
@@ -692,6 +692,23 @@
             var serverForm = document.getElementById('cart_' + line);
             var otherForm = $partial.find('#cart_' + line)[0];
 
+            if (currentRow && serverForm && otherForm) {
+                var shapeChanged = currentRow.cells.length !== serverRow.cells.length || ['price', 'pack_unit', 'receiving_quantity'].some(function(name) {
+                    var currentControl = getControl(serverForm, name);
+                    var serverControl = getControl(otherForm, name);
+                    return !!currentControl !== !!serverControl
+                        || (currentControl && serverControl && (currentControl.tagName !== serverControl.tagName || currentControl.type !== serverControl.type));
+                });
+                if (shapeChanged) {
+                    var replacement = serverRow.cloneNode(true);
+                    currentRow.parentNode.replaceChild(replacement, currentRow);
+                    currentRow = replacement;
+                    var replacementForm = otherForm.cloneNode(true);
+                    serverForm.parentNode.replaceChild(replacementForm, serverForm);
+                    serverForm = replacementForm;
+                }
+            }
+
             if (!currentRow) {
                 currentRow = serverRow.cloneNode(true);
                 $('#cart_contents').append(currentRow);
@@ -704,7 +721,7 @@
             }
 
             if (otherForm && serverForm) {
-                var names = ['price', 'quantity', 'receiving_quantity', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber', 'currency', 'location'];
+                var names = ['price', 'price_unit', 'quantity', 'receiving_quantity', 'pack_unit', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber', 'currency', 'location'];
                 for (var i = 0; i < names.length; i++) {
                     var name = names[i];
                     var currentControl = getControl(serverForm, name);
@@ -739,6 +756,13 @@
 
             currentRow.setAttribute('data-line', line);
             currentRow.setAttribute('data-item-id', itemId);
+            if (serverRow.hasAttribute('data-pack-unit')) {
+                var currentPackUnit = getControl(serverForm, 'pack_unit');
+                currentRow.setAttribute('data-pack-unit', hasPendingLineField(key, 'pack_unit', null) && currentPackUnit
+                    ? currentPackUnit.value
+                    : serverRow.getAttribute('data-pack-unit'));
+                currentRow.setAttribute('data-carton-pieces', serverRow.getAttribute('data-carton-pieces') || '');
+            }
             ['.receiving-item-name', '.receiving-stock-line'].forEach(function(selector) {
                 var current = currentRow.querySelector(selector);
                 var updated = serverRow.querySelector(selector);
@@ -900,8 +924,12 @@
             var nextPlace = $tbody.children('.receiving-line')[0] || null;
             $serverRows.each(function() {
                 var line = this.getAttribute('data-line');
+                var previousRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
                 syncLine(this, job, $partial);
                 var currentRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
+                if (previousRow && previousRow === nextPlace && currentRow !== previousRow) {
+                    nextPlace = currentRow;
+                }
                 if (currentRow) {
                     if (currentRow === nextPlace) {
                         nextPlace = currentRow.nextElementSibling;
@@ -923,6 +951,18 @@
             var serverRegister = $partial.find('#register_wrapper')[0];
             var currentRegister = document.getElementById('register_wrapper');
             if (serverRegister && currentRegister) {
+                var serverTable = serverRegister.querySelector('#register');
+                var currentTable = currentRegister.querySelector('#register');
+                if (serverTable && currentTable) {
+                    currentTable.className = serverTable.className;
+                    ['colgroup', 'thead'].forEach(function(selector) {
+                        var serverPart = serverTable.querySelector(selector);
+                        var currentPart = currentTable.querySelector(selector);
+                        if (serverPart && currentPart) {
+                            currentPart.parentNode.replaceChild(serverPart.cloneNode(true), currentPart);
+                        }
+                    });
+                }
                 var serverBanner = $partial.find('.receiving-return-banner')[0];
                 var currentBanner = document.querySelector('.receivings-page > .receiving-return-banner');
                 if (serverBanner && currentBanner) {
@@ -1197,6 +1237,16 @@
                         queue.shift();
                     }
                     editFailure(job, reason);
+                    var invalidPieces = $partial.find('.receiving-pieces-input[aria-invalid="true"]')[0];
+                    if (invalidPieces) {
+                        var invalidRow = invalidPieces.closest('.receiving-line');
+                        var invalidKey = invalidRow ? lineKey(invalidRow.getAttribute('data-line'), invalidRow.getAttribute('data-item-id')) : '';
+                        var currentPieces = invalidKey ? lineFields(invalidKey).receiving_quantity : null;
+                        if (currentPieces) {
+                            $(currentPieces).attr('aria-invalid', 'true');
+                            currentPieces.focus();
+                        }
+                    }
                 } else if (job.type === 'add') {
                     if (queue[0] === job) {
                         queue.shift();
@@ -1425,12 +1475,19 @@
                 return;
             }
             var stringValue = String(value);
+            // Says which unit a typed price is for. The server ignores every price without it on box lines.
+            var priceUnit = fieldName === 'price' && fieldValues.price_unit
+                ? (fieldValues.pack_unit && fieldValues.pack_unit.value) || 'piece'
+                : '';
             var pendingValue;
             for (var i = queue.length - 1; i >= 0; i--) {
                 var job = queue[i];
                 if (job.type === 'edit' && lineKey(job.line, job.itemId) === key
                     && Object.prototype.hasOwnProperty.call(job.changes, fieldName)) {
-                    pendingValue = String(job.changes[fieldName]);
+                    // The same amount typed for another unit is a different price.
+                    if (!priceUnit || job.changes.price_unit === priceUnit) {
+                        pendingValue = String(job.changes[fieldName]);
+                    }
                     break;
                 }
             }
@@ -1444,12 +1501,38 @@
             var last = queue.length ? queue[queue.length - 1] : null;
             if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key) {
                 last.changes[fieldName] = stringValue;
+                if (priceUnit) {
+                    last.changes.price_unit = priceUnit;
+                }
                 last.op = null;
             } else {
                 var changes = {};
                 changes[fieldName] = stringValue;
+                if (priceUnit) {
+                    changes.price_unit = priceUnit;
+                }
                 queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: changes, staleRetries: 0 });
             }
+            runQueue();
+        };
+
+        // The unit and its pieces travel together, so an earlier answer cannot put the old pieces back.
+        var enqueueUnit = function(line, itemId, unit, pieces) {
+            var key = lineKey(line, itemId);
+            if (!lineFields(key).pack_unit) {
+                return;
+            }
+            var values = { pack_unit: String(unit), receiving_quantity: String(pieces) };
+            var last = queue.length ? queue[queue.length - 1] : null;
+            // A waiting price belongs to the old unit, so it is saved first, on its own.
+            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key
+                && !Object.prototype.hasOwnProperty.call(last.changes, 'price')) {
+                $.extend(last.changes, values);
+                last.op = null;
+            } else {
+                queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: values, staleRetries: 0 });
+            }
+            lineGoneReason = '';
             runQueue();
         };
 
@@ -1922,6 +2005,37 @@
                 this.textContent = nextType === percentType ? '%' : (root.getAttribute('data-currency') === 'LBP' ? 'LL' : '$');
             });
 
+            $('#register').off('change.receivingpack', '.receiving-pack-unit').on('change.receivingpack', '.receiving-pack-unit', function() {
+                var form = this.form;
+                var row = this.closest('.receiving-line');
+                if (!form || !row) {
+                    return;
+                }
+                var unit = String(this.value || '');
+                var oldUnit = row.getAttribute('data-pack-unit') || '';
+                var pieces = row.querySelector('.receiving-pieces-input');
+                var price = getControl(form, 'price');
+                row.setAttribute('data-pack-unit', unit);
+                if (pieces) {
+                    if (unit === 'carton') {
+                        var cartonText = row.getAttribute('data-carton-pieces') || '';
+                        var cartonPieces = /^[0-9]+$/.test(cartonText) ? Number(cartonText) : 0;
+                        pieces.value = Number.isSafeInteger(cartonPieces) && cartonPieces > 1 ? String(cartonPieces) : '';
+                    } else if (unit === 'box') {
+                        pieces.value = '';
+                    } else {
+                        pieces.value = '1';
+                    }
+                    pieces.defaultValue = pieces.value;
+                    pieces.removeAttribute('aria-invalid');
+                }
+                if (oldUnit === '' && unit !== '' && price) {
+                    price.value = '';
+                    price.defaultValue = '';
+                }
+                enqueueUnit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), unit, pieces ? pieces.value : '1');
+            });
+
             $('.receiving-delete').off('click.receiving').on('click.receiving', function(event) {
                 event.preventDefault();
                 enqueueDelete(this.getAttribute('data-line'), this.getAttribute('data-item-id'));
@@ -1931,6 +2045,9 @@
             $('#register').off('change.receiving', 'input,select,textarea').on('change.receiving', 'input,select,textarea', function() {
                 var form = this.form;
                 if (!form || !form.id || form.id.indexOf('cart_') !== 0 || !this.name) {
+                    return;
+                }
+                if (this.name === 'pack_unit') {
                     return;
                 }
                 enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val());

@@ -67,6 +67,7 @@ return [
     'field_offers'               => 'عروض العبوات',
     'field_location'             => 'الموقع',
     'field_quantity'             => 'الكمية',
+    'field_receiving_quantity'   => 'عدد القطع في الكرتونة',
     'field_quantity_change'      => 'تغيير الكمية',
     'field_grants_added'         => 'الصلاحيات المضافة (معرّفات)',
     'field_grants_removed'       => 'الصلاحيات المحذوفة (معرّفات)',

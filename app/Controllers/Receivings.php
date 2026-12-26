@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
+use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
 use App\Models\Item;
 use App\Models\Item_kit;
@@ -378,6 +379,8 @@ class Receivings extends Secure_Controller
         $description            = $this->request->getPost('description');
         $serialnumber           = $this->request->getPost('serialnumber');
         $free_input             = $this->request->getPost('free_quantity');
+        $posted_pack_unit       = $this->request->getPost('pack_unit');
+        $posted_price_unit      = $this->request->getPost('price_unit');
         $posted_currency        = $this->request->getPost('currency');
         $currency               = $this->receiving_lib->get_currency();
 
@@ -395,6 +398,7 @@ class Receivings extends Secure_Controller
             || ! is_string($description)
             || ! is_string($serialnumber)
             || ($free_input !== null && ! is_string($free_input))
+            || ($posted_price_unit !== null && ! is_string($posted_price_unit))
         ) {
             $data['error'] = lang('Receivings.error_editing_item');
             $this->_reload($data);
@@ -402,8 +406,31 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $cart        = $this->receiving_lib->get_cart();
+        $line_item   = $cart[$item_id] ?? [];
+        $mode        = $this->receiving_lib->get_mode();
+        $shop_layout = Till_layout::get_layout($this->config) === 'shop';
+        $pack_unit   = null;
+        if ($shop_layout && $mode === 'receive') {
+            if ($posted_pack_unit !== null && ! is_string($posted_pack_unit)) {
+                $this->_reload(['error' => lang('Receivings.error_editing_item')]);
+
+                return;
+            }
+            $pack_unit = is_string($posted_pack_unit) && in_array($posted_pack_unit, ['box', 'carton'], true) ? $posted_pack_unit : null;
+        } elseif ($mode === 'return' && ! empty($line_item['pack_unit'])) {
+            $pack_unit = $line_item['pack_unit'];
+        }
+        $is_pack_line = $shop_layout && $mode === 'receive' && $pack_unit !== null;
+
+        // The page names the unit only when a person typed the price. Any other price is kept from the saved line.
+        $is_transition_to_piece = $shop_layout && $mode === 'receive' && $pack_unit === null && ! empty($line_item['pack_unit']);
+        $price_was_typed        = $shop_layout && $mode === 'receive' && trim($price_input) !== '' && $posted_price_unit === ($pack_unit ?? 'piece');
+        $keep_saved_price       = $shop_layout && $mode === 'receive' && ! $price_was_typed
+            && ($is_pack_line || $is_transition_to_piece || ! in_array($posted_price_unit, [null, 'piece'], true));
+
         $validation_rule = [
-            'price'         => 'trim|required|decimal_locale',
+            'price'         => $keep_saved_price ? 'permit_empty' : 'trim|required|decimal_locale',
             'quantity'      => 'trim|required|decimal_locale',
             'discount'      => 'trim|permit_empty|decimal_locale',
             'free_quantity' => 'trim|permit_empty|decimal_locale',
@@ -416,7 +443,7 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        $price_input_value = parse_decimals($price_input);
+        $price_input_value = $keep_saved_price ? 0 : parse_decimals($price_input);
         if (! is_numeric($price_input_value) || $price_input_value < 0) {
             $data['error'] = lang('Receivings.price_non_negative');
             $this->_reload($data);
@@ -463,8 +490,6 @@ class Receivings extends Secure_Controller
             $discount_input = '0';
         }
 
-        $cart                 = $this->receiving_lib->get_cart();
-        $line_item            = $cart[$item_id] ?? [];
         $posted_discount_type = $this->request->getPost('discount_type', FILTER_SANITIZE_NUMBER_INT);
         $discount_type        = $posted_discount_type === null ? ($line_item['discount_type'] ?? FIXED) : (int) $posted_discount_type;
         $currency_decimals    = (int) ($this->config['currency_decimals'] ?? 2);
@@ -489,17 +514,35 @@ class Receivings extends Secure_Controller
             $discount = parse_quantity($discount_input);
         }
 
-        $price = $currency === 'USD'
-            ? number_format((float) $price_input_value, 2, '.', '')
-            : lbp_to_dollar_string(
-                (string) $price_input_value,
-                $entry_rate,
-                $line_item['price'] ?? null,
-                true,
-                $currency_decimals,
-            );
+        $stored_price = $is_pack_line ? ($line_item['pack_price'] ?? null) : ($line_item['price'] ?? null);
+        if ($keep_saved_price) {
+            $price = (float) ($line_item['price'] ?? 0);
+        } else {
+            $price = $currency === 'USD'
+                ? number_format((float) $price_input_value, 2, '.', '')
+                : lbp_to_dollar_string(
+                    (string) $price_input_value,
+                    $entry_rate,
+                    $is_transition_to_piece ? null : $stored_price,
+                    true,
+                    $currency_decimals,
+                );
+        }
 
-        $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+        if ($is_pack_line) {
+            $pieces_text = trim($raw_receiving_quantity);
+            if ($pieces_text === '') {
+                $receiving_quantity = 0;
+            } elseif (! preg_match('/^[0-9]+$/D', $pieces_text) || filter_var($pieces_text, FILTER_VALIDATE_INT) === false || (int) $pieces_text <= 1) {
+                $this->_reload(['error' => lang('Receivings.pack_pieces_required'), 'invalid_pack_line' => $item_id]);
+
+                return;
+            } else {
+                $receiving_quantity = (float) (int) $pieces_text;
+            }
+        } else {
+            $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+        }
         if (! is_numeric($receiving_quantity) || (float) $receiving_quantity < 0) {
             $data['error'] = lang('Receivings.pack_size_non_negative');
             $this->_reload($data);
@@ -507,7 +550,8 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity);
+        $pack_price = $is_pack_line && $price_was_typed ? (float) $price : null;
+        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity, $pack_unit, $pack_price, $price_was_typed);
 
         $this->_reload($data);    // TODO: Hungarian notation
     }
@@ -631,6 +675,13 @@ class Receivings extends Secure_Controller
             }
 
             $quantity = (float) ($item['quantity'] ?? 0);
+            if (Till_layout::get_layout($this->config) === 'shop' && $mode === 'receive'
+                && ! empty($item['pack_unit']) && (float) ($item['receiving_quantity'] ?? 0) <= 1
+            ) {
+                $this->_reload(['error' => lang('Receivings.pack_pieces_required'), 'invalid_pack_line' => $item['line'] ?? null]);
+
+                return;
+            }
             if ($mode === 'receive' && $quantity < 0) {
                 $this->_reload(['error' => lang('Receivings.negative_quantity_use_return')]);
 

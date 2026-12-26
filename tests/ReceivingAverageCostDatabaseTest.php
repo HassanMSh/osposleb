@@ -102,6 +102,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('audit_log')->where('record_type', 'item')->where('record_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
                 $this->database->table('items')->where('item_id', $item_id)->delete();
@@ -288,6 +289,106 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Saves a carton at its whole-pack price, updates stock and the item carton size, and returns its exact totals.
+     */
+    public function testCartonPriceStockReportAndReturnUseSavedPackPrice(): void
+    {
+        helper('currency');
+        $session_before = $_SESSION ?? [];
+        $item_id        = $this->createStockItem('0.00', 0);
+        $cart           = [1 => [
+            'item_id'            => $item_id,
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 3,
+            'receiving_quantity' => 120,
+            'pack_price'         => 60,
+            'pack_unit'          => 'carton',
+            'discount'           => 0,
+            'discount_type'      => FIXED,
+            'price'              => 0.50,
+            'total'              => '133.2000000000000000',
+            'net'                => '120.0000000000000000',
+            'vat'                => '13.20',
+            'item_location'      => $this->location_id,
+            'free_quantity'      => 1,
+            'vat_rate'           => 11,
+        ]];
+        $lbp_total    = get_receiving_lbp_totals($cart, 90_000, 'USD')['total'];
+        $receiving_id = (new Receiving())->save_value(
+            $cart,
+            null,
+            $this->administrator_id,
+            'Carton pack test',
+            'carton-pack-test',
+            'Cash',
+            NEW_ENTRY,
+            $lbp_total,
+            90_000,
+            'USD',
+        );
+        $this->assertGreaterThan(0, $receiving_id);
+        $this->receiving_ids[] = $receiving_id;
+
+        $line = $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $this->assertSame('60.00', $line['pack_price']);
+        $this->assertSame('carton', $line['pack_unit']);
+        $this->assertSame('0.50', $line['item_unit_price']);
+        $this->assertSame('13.20', $line['vat_amount']);
+        $receiving_audit = $this->database->table('audit_log')->where('record_type', 'receiving')->where('record_id', $receiving_id)->where('action', 'finish')->get()->getRowArray();
+        $audit_line      = json_decode((string) $receiving_audit['new_values'], true, 512, JSON_THROW_ON_ERROR)['lines'][0];
+        $this->assertSame('60.00', $audit_line['pack_price']);
+        $this->assertSame('carton', $audit_line['pack_unit']);
+        $this->assertSame('120.000', $this->database->table('items')->select('receiving_quantity')->where('item_id', $item_id)->get()->getRow()->receiving_quantity);
+        $item_audit = $this->database->table('audit_log')->where('record_type', 'item')->where('record_id', $item_id)->where('action', 'edit')->get()->getRowArray();
+        $this->assertNotNull($item_audit);
+        $this->assertStringContainsString('receiving_quantity', (string) $item_audit['old_values']);
+        $this->assertStringContainsString('receiving_quantity', (string) $item_audit['new_values']);
+        $this->assertSame('360.000', $this->savedQuantity($item_id));
+        $this->assertSame('360.000', $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getRow()->trans_inventory);
+
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS `' . $this->database->prefixTable('receivings_items_temp') . '`');
+        $report = new Detailed_receivings();
+        $report->create(['receiving_id' => $receiving_id]);
+        $this->assertEqualsWithDelta(133.20, (float) $report->getDataByReceivingId((string) $receiving_id)['total'], 0.000001);
+
+        try {
+            $library = new Receiving_lib();
+            $library->copy_entire_receiving($receiving_id);
+            $this->assertEqualsWithDelta(133.20, (float) $library->get_total(), 0.000001);
+            $library->set_mode('return');
+            $this->assertTrue($library->return_entire_receiving('RECV ' . $receiving_id));
+            $this->assertEqualsWithDelta(-133.20, (float) $library->get_total(), 0.000001);
+        } finally {
+            $_SESSION = $session_before;
+        }
+
+        $already_sized_item = $this->createStockItem('0.00', 0);
+        $this->database->table('items')->where('item_id', $already_sized_item)->update(['receiving_quantity' => 12]);
+        $box_item        = $this->createStockItem('0.00', 0);
+        $other_pack_cart = [
+            1 => [
+                'item_id'       => $already_sized_item, 'line' => 1, 'description' => '', 'serialnumber' => '',
+                'quantity'      => 1, 'receiving_quantity' => 120, 'pack_price' => 60, 'pack_unit' => 'carton',
+                'discount'      => 0, 'discount_type' => FIXED, 'price' => 0.50, 'total' => '60', 'net' => '60', 'vat' => '0',
+                'item_location' => $this->location_id, 'free_quantity' => 0, 'vat_rate' => 0,
+            ],
+            2 => [
+                'item_id'       => $box_item, 'line' => 2, 'description' => '', 'serialnumber' => '',
+                'quantity'      => 1, 'receiving_quantity' => 10, 'pack_price' => 5, 'pack_unit' => 'box',
+                'discount'      => 0, 'discount_type' => FIXED, 'price' => 0.50, 'total' => '5', 'net' => '5', 'vat' => '0',
+                'item_location' => $this->location_id, 'free_quantity' => 0, 'vat_rate' => 0,
+            ],
+        ];
+        $other_id = (new Receiving())->save_value($other_pack_cart, null, $this->administrator_id, 'Pack save rule test', 'pack-save-rule-test', 'Cash', NEW_ENTRY, null, 90_000, 'USD');
+        $this->assertGreaterThan(0, $other_id);
+        $this->receiving_ids[] = $other_id;
+        $this->assertSame('12.000', $this->database->table('items')->select('receiving_quantity')->where('item_id', $already_sized_item)->get()->getRow()->receiving_quantity);
+        $this->assertSame('1.000', $this->database->table('items')->select('receiving_quantity')->where('item_id', $box_item)->get()->getRow()->receiving_quantity);
+    }
+
+    /**
      * Reverses saved free units, fixed discounts, VAT rates, currency, and pound totals exactly.
      */
     public function testWholeSupplierReturnReversesSavedVatAndPoundTotals(): void
@@ -364,6 +465,72 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps pack details separate, preserves the old piece rollup, and subtracts per-piece cost for packs.
+     */
+    public function testDetailedReportSeparatesPackLinesAndUsesTheirPieceCost(): void
+    {
+        helper('currency');
+        config(OSPOS::class)->settings['receiving_calculate_average_price'] = false;
+        $item_id                                                            = $this->createStockItem('0.50', 10);
+        $line                                                               = fn (int $number, float $quantity, float $receiving_quantity, float $price, ?float $pack_price, ?string $pack_unit): array => [
+            'item_id'       => $item_id, 'line' => $number, 'description' => '', 'serialnumber' => '',
+            'quantity'      => $quantity, 'receiving_quantity' => $receiving_quantity, 'pack_price' => $pack_price,
+            'pack_unit'     => $pack_unit, 'discount' => 0, 'discount_type' => FIXED, 'price' => $price,
+            'total'         => '0.00', 'net' => '0.00', 'vat' => '0.00', 'item_location' => $this->location_id,
+            'free_quantity' => 0, 'vat_rate' => 0,
+        ];
+        $cart = [
+            1 => $line(1, 1, 120, 0.37, 44, 'carton'),
+            2 => $line(2, 1, 1, 0.60, null, null),
+            3 => $line(3, 1, 1, 0.60, null, null),
+        ];
+        $lbp_total    = get_receiving_lbp_totals($cart, 90_000, 'USD')['total'];
+        $receiving_id = (new Receiving())->save_value(
+            $cart,
+            null,
+            $this->administrator_id,
+            'Pack report detail test',
+            'pack-report-detail-test',
+            'Cash',
+            NEW_ENTRY,
+            $lbp_total,
+            90_000,
+            'USD',
+        );
+        $this->assertGreaterThan(0, $receiving_id);
+        $this->receiving_ids[] = $receiving_id;
+
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS `' . $this->database->prefixTable('receivings_items_temp') . '`');
+        $report = new Detailed_receivings();
+        $report->create(['receiving_id' => $receiving_id]);
+        $temp_rows = $this->database->table('receivings_items_temp')->select('line, profit')->orderBy('line')->get()->getResultArray();
+        $this->assertSame(-16.0, round((float) $temp_rows[0]['profit'], 2));
+
+        $report_data = $report->getData([
+            'start_date'  => date('Y-m-d'), 'end_date' => date('Y-m-d'), 'receiving_type' => 'all',
+            'location_id' => 'all', 'definition_ids' => [], 'supplier_id' => 'all',
+        ]);
+        $this->assertCount(2, $report_data['details'][0]);
+        $pack_detail  = null;
+        $piece_detail = null;
+
+        foreach ($report_data['details'][0] as $detail) {
+            if ((float) $detail['receiving_quantity'] === 120.0) {
+                $pack_detail = $detail;
+            } else {
+                $piece_detail = $detail;
+            }
+        }
+        $this->assertNotNull($pack_detail);
+        $this->assertNotNull($piece_detail);
+        $this->assertSame(1.0, (float) $pack_detail['quantity_purchased']);
+        $this->assertSame(44.0, (float) $pack_detail['total']);
+        $this->assertSame(1.0, (float) $piece_detail['quantity_purchased']);
+        $this->assertSame(0.6, (float) $piece_detail['total']);
+        $this->assertSame(-15.8, round((float) $report->getDataByReceivingId((string) $receiving_id)['profit'], 2));
+    }
+
+    /**
      * Reprints an old supplier return with the same total as the report, although its fixed discount was stored positive.
      */
     public function testOldReturnReprintMatchesTheReport(): void
@@ -424,11 +591,25 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
                 2 => $make_line(2, $edited_id, ['price_manually_edited' => true]),
                 3 => $make_line(3, $edited_id, ['saved_receiving' => true]),
                 4 => $make_line(4, $other_id),
+                5 => $make_line(5, $edited_id, [
+                    'pack_unit'                  => 'carton',
+                    'pack_price'                 => 12.00,
+                    'pack_price_manually_edited' => false,
+                    'piece_price_before_pack'    => 1.00,
+                    'price'                      => 1.00,
+                ]),
+                6 => $make_line(6, $edited_id, [
+                    'pack_unit'                  => 'carton',
+                    'pack_price'                 => 18.00,
+                    'pack_price_manually_edited' => true,
+                    'piece_price_before_pack'    => 1.00,
+                    'price'                      => 1.50,
+                ]),
             ]);
             $this->assertTrue($library->refresh_item($edited_id));
             $cart = $library->get_cart();
 
-            $this->assertCount(4, $cart);
+            $this->assertCount(6, $cart);
             $this->assertSame('New name', $cart[1]['name']);
             $this->assertSame(3.0, (float) $cart[1]['price']);
             $this->assertSame(0.0, (float) $cart[1]['vat_rate']);
@@ -440,6 +621,14 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             $this->assertSame(1.0, (float) $cart[3]['price']);
             $this->assertSame(11.0, (float) $cart[3]['vat_rate']);
             $this->assertSame('Old name', $cart[4]['name']);
+            $this->assertSame('carton', $cart[5]['pack_unit']);
+            $this->assertSame(12.0, (float) $cart[5]['receiving_quantity']);
+            $this->assertSame(36.0, (float) $cart[5]['pack_price']);
+            $this->assertSame(3.0, (float) $cart[5]['price']);
+            $this->assertSame('carton', $cart[6]['pack_unit']);
+            $this->assertSame(12.0, (float) $cart[6]['receiving_quantity']);
+            $this->assertSame(18.0, (float) $cart[6]['pack_price']);
+            $this->assertSame(1.5, (float) $cart[6]['price']);
             $this->assertFalse($library->refresh_item(999_999_999));
         } finally {
             $library->clear_all();

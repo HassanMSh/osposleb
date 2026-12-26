@@ -110,6 +110,153 @@ final class ReceivingControllerTest extends CIUnitTestCase
         }
 
         $this->assertSame([true, true, false], $shows_print_after_sale);
+
+        $pack_column_cases = [
+            ['shop', 'receive', false, true],
+            ['restaurant', 'receive', false, false],
+            ['shop', 'requisition', false, false],
+            ['shop', 'return', false, false],
+            ['shop', 'return', true, true],
+        ];
+
+        foreach ($pack_column_cases as [$layout, $mode, $has_pack_line, $expected]) {
+            $view_data                          = $data;
+            $view_data['mode']                  = $mode;
+            $view_data['config']['till_layout'] = $layout;
+            if ($layout === 'restaurant' && $mode === 'receive') {
+                $view_data['items_module_allowed'] = true;
+            }
+            $view_data['cart'] = [1 => array_replace($line, $has_pack_line ? [
+                'pack_unit'          => 'box',
+                'pack_price'         => 20,
+                'receiving_quantity' => 10,
+            ] : [])];
+            $html = view('receivings/register_content', $view_data, ['saveData' => false]);
+
+            $this->assertSame($expected, str_contains($html, 'receiving-pack-register'), $layout . ' ' . $mode);
+            if ($expected) {
+                $this->assertStringNotContainsString('data-live="qty-pack"', $html, $layout . ' ' . $mode);
+            }
+            if (! $has_pack_line) {
+                $this->assertStringNotContainsString('data-live="pack-piece-price">=', $html, $layout . ' ' . $mode);
+            }
+            if (! $expected) {
+                $this->assertStringNotContainsString('name="price_unit"', $html, $layout . ' ' . $mode);
+                $this->assertStringNotContainsString('data-live="cost-label"', $html, $layout . ' ' . $mode);
+                $this->assertStringNotContainsString('receiving-pack-piece-price', $html, $layout . ' ' . $mode);
+                $this->assertStringContainsString('class="receiving-mobile-label">' . lang('Receivings.cost_per_piece') . '</span>', $html, $layout . ' ' . $mode);
+                if ($layout === 'restaurant' && $mode === 'receive') {
+                    $this->assertStringContainsString('aria-label="' . lang('Receivings.cost_per_piece') . ' - Register test item"', $html);
+                }
+            }
+        }
+
+        $carton_prefill_data                          = $data;
+        $carton_prefill_data['mode']                  = 'receive';
+        $carton_prefill_data['config']['till_layout'] = 'shop';
+
+        foreach ([[12.5, ''], [12.0, '12']] as [$carton_size, $expected_pieces]) {
+            $carton_prefill_data['cart'] = [1 => array_replace($line, ['item_receiving_quantity' => (float) $carton_size])];
+            $html                        = view('receivings/register_content', $carton_prefill_data, ['saveData' => false]);
+            $this->assertStringContainsString('data-carton-pieces="' . $expected_pieces . '"', $html);
+        }
+    }
+
+    /**
+     * Rejects every pack size representation except a plain whole number greater than one.
+     */
+    public function testPackPiecesRequirePlainWholeNumbersGreaterThanOne(): void
+    {
+        foreach (['12abc', '1.5', '1e2', '1,000', '1', '0'] as $pieces) {
+            [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+                $this->validEditPost([
+                    'currency'           => 'LBP',
+                    'price'              => '425000',
+                    'pack_unit'          => 'box',
+                    'price_unit'         => 'piece',
+                    'receiving_quantity' => $pieces,
+                ]),
+            );
+            $receiving_lib->expects($this->never())->method('edit_item');
+
+            $this->runEditUntilReload($controller, $reload_exception);
+        }
+    }
+
+    /**
+     * Treats an explicitly entered carton price as a changed carton price even when its amount matches the piece cost.
+     */
+    public function testCartonPriceEqualToPieceCostIsStillStoredAsCartonPrice(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'           => 'USD',
+                'price'              => '0.60',
+                'pack_unit'          => 'box',
+                'price_unit'         => 'box',
+                'receiving_quantity' => '10',
+            ]),
+            readsBeforeReload: 2,
+            currency: 'USD',
+            line_item: ['price' => '0.60'],
+        );
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame(0.60, (float) $edit_arguments[6]);
+        $this->assertSame('box', $edit_arguments[9]);
+        $this->assertSame(0.60, (float) $edit_arguments[10]);
+        $this->assertTrue($edit_arguments[11]);
+    }
+
+    /**
+     * Allows a blank displayed pack price when changing back to Piece so the library can restore its stored piece cost.
+     */
+    public function testBlankPackPriceCanSwitchBackToStoredPiecePrice(): void
+    {
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'           => 'USD',
+                'price'              => '',
+                'pack_unit'          => '',
+                'price_unit'         => 'none',
+                'receiving_quantity' => '1',
+            ]),
+            readsBeforeReload: 2,
+            currency: 'USD',
+            line_item: [
+                'price'                      => '0.37',
+                'pack_unit'                  => 'carton',
+                'pack_price'                 => '44.00',
+                'pack_price_manually_edited' => true,
+                'piece_price_before_pack'    => '0.37',
+                'receiving_quantity'         => '120',
+            ],
+        );
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame(0.37, (float) $edit_arguments[6]);
+        $this->assertSame(1.0, (float) $edit_arguments[7]);
+        $this->assertNull($edit_arguments[9]);
+        $this->assertNull($edit_arguments[10]);
+        $this->assertFalse($edit_arguments[11]);
     }
 
     /**
@@ -331,10 +478,10 @@ final class ReceivingControllerTest extends CIUnitTestCase
      *
      * @return array{0: Receivings, 1: \PHPUnit\Framework\MockObject\MockObject&Receiving_lib, 2: RuntimeException}
      */
-    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP', string $mode = 'receive'): array
+    private function makeEditController(array $post, int $readsBeforeReload = 1, string $currency = 'LBP', string $mode = 'receive', array $line_item = []): array
     {
         $reload_exception = new RuntimeException('receiving reload reached');
-        $cart             = [1 => [
+        $cart             = [1 => array_replace([
             'item_id'            => 7,
             'price'              => '0.95',
             'discount'           => '0',
@@ -342,7 +489,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
             'quantity'           => '5',
             'receiving_quantity' => 1,
             'item_location'      => 1,
-        ]];
+        ], $line_item)];
         $cart_reads    = 0;
         $receiving_lib = $this->getMockBuilder(Receiving_lib::class)
             ->disableOriginalConstructor()

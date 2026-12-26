@@ -186,6 +186,211 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Scanning the same item never joins a box or carton line, including a line with unknown pieces.
+     */
+    public function testScanningAgainKeepsPackLinesSeparateFromPieceLines(): void
+    {
+        $item_id = $this->createItem('1.00', 12, 0, 10, 'Scan pack separation item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+
+        foreach ([120.0, 0.0] as $pack_size) {
+            $library->set_cart([1 => array_merge($this->directLine($item_id, $this->location_id, 1, 1), [
+                'receiving_quantity' => $pack_size,
+                'pack_unit'          => 'box',
+                'pack_price'         => null,
+                'saved_receiving'    => true,
+            ])]);
+            $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+            $cart = $library->get_cart();
+
+            $this->assertCount(2, $cart);
+            $this->assertSame('box', $cart[1]['pack_unit']);
+            $this->assertSame(1.0, (float) $cart[2]['quantity']);
+            $this->assertSame(1.0, (float) $cart[2]['receiving_quantity']);
+        }
+
+        $library->set_cart([1 => $this->directLine($item_id, $this->location_id, 1, 1)]);
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->assertCount(1, $library->get_cart());
+        $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+    }
+
+    /**
+     * Refuses to finish an incomplete pack line and marks its pieces field for correction.
+     */
+    public function testIncompletePackCannotFinish(): void
+    {
+        $item_id = $this->createItem('1.00', 0, 0, 10, 'Incomplete carton item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $cart                          = $library->get_cart();
+        $cart[1]['pack_unit']          = 'carton';
+        $cart[1]['pack_price']         = null;
+        $cart[1]['receiving_quantity'] = 0;
+        $library->set_cart($cart);
+        $receivings_before = $this->database->table('receivings')->countAllResults();
+
+        $response = $this->captureAction($this->makeController($library, ['payment_type' => lang('Sales.cash')]), 'postComplete');
+
+        $this->assertStringContainsString('data-op-status="error"', $response);
+        $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_pieces_required')) . '"', $response);
+        $this->assertStringContainsString('receiving-pieces-input', $response);
+        $this->assertStringContainsString('aria-invalid="true"', $response);
+        $this->assertSame($receivings_before, $this->database->table('receivings')->countAllResults());
+    }
+
+    /**
+     * Keeps box counts unchanged when switching units and expands cartons only for requisitions.
+     */
+    public function testPackUnitSwitchKeepsQuantityAndRequisitionConvertsToPieces(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Pack unit switch item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, [
+            'currency' => 'USD', 'price' => '44.00', 'price_unit' => 'carton',
+            'quantity' => '2', 'free_quantity' => '1', 'receiving_quantity' => '120', 'pack_unit' => 'carton',
+        ]);
+        $cart = $library->get_cart();
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame(120.0, (float) $cart[1]['receiving_quantity']);
+
+        $this->edit($library, 1, $item_id, [
+            'currency' => 'USD', 'price' => '44.00', 'price_unit' => '',
+            'quantity' => '2', 'free_quantity' => '1', 'receiving_quantity' => '1', 'pack_unit' => '',
+        ]);
+        $cart = $library->get_cart();
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['free_quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertEqualsWithDelta(0.37, (float) $cart[1]['price'], 0.000001);
+
+        $requisition = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($requisition->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($requisition, 1, $item_id, [
+            'currency'      => 'USD', 'price' => '44.00', 'price_unit' => 'carton', 'quantity' => '2',
+            'free_quantity' => '1', 'receiving_quantity' => '120', 'pack_unit' => 'carton',
+        ]);
+        $this->changeMode($requisition, 'requisition');
+        $cart = $requisition->get_cart();
+        $this->assertSame(240.0, (float) $cart[1]['quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertNull($cart[1]['pack_unit']);
+        $this->assertSame(0.0, (float) $cart[1]['free_quantity']);
+    }
+
+    /**
+     * Uses a posted price only when it was typed for the posted unit, so waiting or repeated saves cannot store a wrong price.
+     */
+    public function testUntypedPricesNeverReplaceTheBoxOrPiecePrice(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Untyped price item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $post = ['currency' => 'USD', 'quantity' => '1', 'free_quantity' => '0'];
+        $box  = fn (string $pieces, string $price, string $price_unit) => $this->edit($library, 1, $item_id, $post + [
+            'price' => $price, 'price_unit' => $price_unit, 'receiving_quantity' => $pieces, 'pack_unit' => 'box',
+        ]);
+        $piece = fn (string $price) => $this->edit($library, 1, $item_id, $post + [
+            'price' => $price, 'price_unit' => '', 'receiving_quantity' => '1', 'pack_unit' => '',
+        ]);
+
+        $box('10', '', '');
+        $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
+        $box('20', '6.00', '');
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
+        $box('30', '6.00', '');
+        $this->assertSame(18.0, (float) $library->get_cart()[1]['pack_price']);
+
+        // The second save repeats the first after a lost answer.
+        $piece('18.00');
+        $piece('18.00');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['price']);
+        $this->assertSame('0.60', number_format((float) $library->get_cart()[1]['total'], 2));
+
+        $box('', '', '');
+        $piece('');
+        $piece('');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['price']);
+        $this->assertNull($library->get_cart()[1]['pack_unit']);
+
+        // A refused piece price does not block a later change to a box.
+        $box('10', '-1', 'piece');
+        $this->assertSame('box', $library->get_cart()[1]['pack_unit']);
+        $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
+        $piece('');
+
+        // A typed box price that equals the piece cost is still the price of the whole box.
+        $box('', '', '');
+        $box('', '0.60', 'box');
+        $box('10', '0.60', '');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['pack_price']);
+        $this->assertSame('0.60', number_format((float) $library->get_cart()[1]['total'], 2));
+    }
+
+    /**
+     * Keeps box counts at the precision the database stores, so stock and money reverse exactly.
+     */
+    public function testBoxCountsUseStoredPrecision(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Box precision item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $library->edit_item(1, '', '', 1.0004, 0, FIXED, 0, 120, 0.0004, 'carton', 100.0, true);
+        $line = $library->get_cart()[1];
+        $this->assertSame(1.0, (float) $line['quantity']);
+        $this->assertSame(0.0, (float) $line['free_quantity']);
+        $this->assertSame(100.0, (float) $line['total']);
+    }
+
+    /**
+     * Moves every piece of a saved carton when it is turned into a stock move, also in the restaurant version.
+     */
+    public function testSavedCartonBecomesPiecesInRestaurantRequisition(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Restaurant carton item');
+        $library = $this->prepareReceiving('return', 'USD', 'restaurant');
+        $this->assertTrue($library->add_item((string) $item_id, -1, $this->location_id));
+        $cart    = $library->get_cart();
+        $cart[1] = array_replace($cart[1], ['receiving_quantity' => 120, 'pack_unit' => 'carton', 'pack_price' => 44, 'price' => 0.37, 'saved_receiving' => true]);
+        $library->set_cart($cart);
+        $this->changeMode($library, 'requisition');
+        $line = $library->get_cart()[1];
+        $this->assertSame(120.0, (float) $line['quantity']);
+        $this->assertSame(1.0, (float) $line['receiving_quantity']);
+        $this->assertNull($line['pack_unit']);
+    }
+
+    /**
+     * Saves and reprints a whole-carton price with its exact displayed quantity and total.
+     */
+    public function testPackReceiptShowsWholePackPriceAndQuantity(): void
+    {
+        $item_id = $this->createItem('0.00', 0, 0, 0, 'Carton receipt item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, [
+            'currency'           => 'USD',
+            'price'              => '44.00',
+            'quantity'           => '1',
+            'receiving_quantity' => '120',
+            'price_unit'         => 'carton',
+            'pack_unit'          => 'carton',
+        ]);
+        $library->set_reference($this->newReference('carton-receipt'));
+        $receiving_id = $this->complete($library);
+        $line         = $this->receivingRows($receiving_id)[0];
+        $receipt      = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+
+        $this->assertSame('44.00', $line['pack_price']);
+        $this->assertSame('0.37', $line['item_unit_price']);
+        $this->assertSame('120.000', $line['receiving_quantity']);
+        $this->assertSame(120.0, $this->stockQuantity($item_id, $this->location_id));
+        $this->assertStringContainsString(to_currency('44.00'), $receipt);
+        $this->assertStringContainsString(lang('Receivings.unit_carton') . ' &nbsp;&nbsp;&nbsp;× ' . to_quantity_decimals(120), $receipt);
+    }
+
+    /**
      * Checks positive and negative typed quantities for percent and fixed returns.
      */
     public function testTypedReturnSignsTotalsStockWholesalePriceAndAuditMatch(): void
@@ -891,7 +1096,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     private function receivingRows(int $receiving_id): array
     {
         return $this->database->table('receivings_items')
-            ->select('item_id, line, quantity_purchased, receiving_quantity, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
+            ->select('item_id, line, quantity_purchased, receiving_quantity, pack_price, pack_unit, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
             ->where('receiving_id', $receiving_id)
             ->orderBy('line', 'asc')
             ->get()

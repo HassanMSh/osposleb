@@ -1482,6 +1482,12 @@
             var pendingValue;
             for (var i = queue.length - 1; i >= 0; i--) {
                 var job = queue[i];
+                // A price from before a waiting unit change does not count, even when the amount is the same.
+                if (priceUnit && job.type === 'edit' && lineKey(job.line, job.itemId) === key
+                    && Object.prototype.hasOwnProperty.call(job.changes, 'pack_unit')
+                    && !Object.prototype.hasOwnProperty.call(job.changes, 'price')) {
+                    break;
+                }
                 if (job.type === 'edit' && lineKey(job.line, job.itemId) === key
                     && Object.prototype.hasOwnProperty.call(job.changes, fieldName)) {
                     // The same amount typed for another unit is a different price.

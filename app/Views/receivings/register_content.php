@@ -47,6 +47,7 @@ $client_config = [
         'refresh'     => site_url($controller_name . '/refreshItem'),
         'currency'    => site_url($controller_name . '/changeCurrency'),
         'supplier'    => site_url($controller_name . '/setSupplier'),
+        'reference'   => site_url($controller_name . '/setReference'),
         'print'       => site_url($controller_name . '/setPrintAfterSale'),
         'mode'        => site_url($controller_name . '/changeMode'),
         'stockSearch' => site_url($controller_name . '/stockItemSearch'),

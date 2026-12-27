@@ -92,7 +92,7 @@ export const RECEIVINGS = {
     },
 };
 
-// Sales. subtotal is before TVA and after discounts. changeLL is the change helper figure, rounded to the nearest 1,000 LL (#374).
+// Sales. subtotal is before TVA and after discounts. changeUsd and changeLL are the change helper figures: both come from the LL total (#449), and changeLL is rounded to the nearest 1,000 LL (#374).
 export const SALES = {
     S1: {
         who: "ar",
@@ -101,7 +101,7 @@ export const SALES = {
         tax: "0.11",
         total: "4.13",
         ll: 369000,
-        tender: { currency: "usd", amount: 5, changeUsd: "0.87", changeLL: 79000 },
+        tender: { currency: "usd", amount: 5, changeUsd: "0.88", changeLL: 79000 },
     },
     S2: {
         who: "ar",
@@ -119,7 +119,7 @@ export const SALES = {
         tax: "0.70",
         total: "7.03",
         ll: 628000,
-        tender: { currency: "usd", amount: 10, changeUsd: "2.97", changeLL: 267000 },
+        tender: { currency: "usd", amount: 10, changeUsd: "2.98", changeLL: 267000 },
     },
     S4: {
         who: "ar",
@@ -137,7 +137,7 @@ export const SALES = {
         tax: "1.33",
         total: "22.40",
         ll: 2006000,
-        tender: { currency: "usd", amount: 25, changeUsd: "2.60", changeLL: 232000 },
+        tender: { currency: "usd", amount: 25, changeUsd: "2.59", changeLL: 232000 },
     },
     // 10% of the $14.92 pre-tax subtotal is $1.49 after line-share rounding. VAT is $1.33, so the total is
     // $14.76. The line totals before the whole-sale discount are 1,467,000 LL; 10% rounds to 147,000 LL,

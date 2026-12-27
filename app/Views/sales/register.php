@@ -349,7 +349,7 @@ if ($restaurant_till) {
 
 <!-- Overall Sale -->
 
-<div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-total="<?= esc((string) (float) $total, 'attr') ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
+<div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
     <div class="panel-body">
         <?php if (! $restaurant_till) { ?>
             <section class="shop-sale-box shop-discount-box">
@@ -627,7 +627,7 @@ if ($restaurant_till) {
         };
 
         /**
-         * Validates the response, removes the old pickers, replaces the register, sets up its pickers again, keeps the entered tender, and refreshes the helper from both sale totals.
+         * Validates the response, removes the old pickers, replaces the register, sets up its pickers again, keeps the entered tender, and refreshes the helper from the LL sale total.
          */
         const renderAddItemResponse = function(response) {
             if (typeof response !== 'string') {
@@ -644,17 +644,12 @@ if ($restaurant_till) {
             const $sale = $response.find('#overall_sale');
             const $messages = $response.find('.alert-danger, .alert-warning, .alert-success');
             const $message = $messages.first();<?= $restaurant_till ? '' : '$(document).trigger("register:add-item-message", [$messages.clone(), $response]);' ?>
-            const totalValue = $sale.attr('data-change-helper-total');
             const poundsTotalValue = $sale.attr('data-change-helper-pounds-total');
-            const responseTotal = Number(totalValue);
             const responsePoundsTotal = Number(poundsTotalValue);
 
             if (
                 $register.length !== 1 ||
                 $sale.length !== 1 ||
-                totalValue === undefined ||
-                totalValue.trim() === '' ||
-                !Number.isFinite(responseTotal) ||
                 poundsTotalValue === undefined ||
                 poundsTotalValue.trim() === '' ||
                 !Number.isFinite(responsePoundsTotal)
@@ -676,7 +671,6 @@ if ($restaurant_till) {
             $('#register_wrapper .selectpicker').selectpicker();
             $('#overall_sale').replaceWith($sale);
             restorePendingRegisterValues(preservedValues);
-            changeHelperTotal = responseTotal;
             changeHelperPoundsTotal = responsePoundsTotal;
             if (changeHelperAmount !== undefined) {
                 $('#change_helper_amount').val(changeHelperAmount);
@@ -1035,11 +1029,10 @@ if ($restaurant_till) {
         $('#item').focus();
     });
 
-    let changeHelperTotal = <?= json_encode((float) $total) ?>;
     let changeHelperPoundsTotal = <?= json_encode((int) $lbp_total) ?>;
 
     /**
-     * Updates both change figures from the tendered currency and rounded LBP sale total, or shows zero when the rate is invalid.
+     * Updates both change figures from the rounded LBP sale total, so they are worth the same apart from rounding, or shows zero when the rate is invalid.
      * The pound change is rounded to 1,000 LL because the shop gives no smaller notes.
      */
     function updateChangeHelper() {
@@ -1071,9 +1064,9 @@ if ($restaurant_till) {
         }
 
         const isPoundTender = $('#change_helper_currency').val() === 'lbp';
-        const tenderedPounds = isPoundTender ? amount : amount * rate;
+        const tenderedPounds = isPoundTender ? amount : Math.round(amount * rate);
         const changePounds = tenderedPounds - changeHelperPoundsTotal;
-        const changeDollars = isPoundTender ? changePounds / rate : amount - changeHelperTotal;
+        const changeDollars = changePounds / rate;
 
         $('#change_helper_dollars').text(formatChangeDollars(changeDollars));
         $('#change_helper_pounds').text(formatChangePounds(roundPoundsToThousand(changePounds)));
@@ -1086,11 +1079,11 @@ if ($restaurant_till) {
         const magnitude = Math.round(Math.abs(amount));
         const rounded = Math.floor((magnitude + 500) / 1000) * 1000;
 
-        return amount < 0 ? -rounded : rounded;
+        return amount < 0 && rounded > 0 ? -rounded : rounded;
     }
 
     /**
-     * Formats a dollar amount using the register's configured symbol and decimals.
+     * Formats a dollar amount using the register's configured symbol and decimals, without a minus sign on zero.
      */
     function formatChangeDollars(amount) {
         const formatter = new Intl.NumberFormat(<?= json_encode(str_replace('_', '-', $config['number_locale'])) ?>, {
@@ -1098,7 +1091,8 @@ if ($restaurant_till) {
             maximumFractionDigits: <?= (int) $config['currency_decimals'] ?>,
             useGrouping: <?= json_encode($config['thousands_separator'] !== '0') ?>
         });
-        const value = formatter.format(amount);
+        const roundsToZero = Math.abs(amount) < 0.5 * 10 ** -<?= (int) $config['currency_decimals'] ?>;
+        const value = formatter.format(roundsToZero ? 0 : amount);
         const symbol = <?= json_encode($config['currency_symbol']) ?>;
 
         return <?= json_encode(is_right_side_currency_symbol()) ?> ? value + symbol : symbol + value;

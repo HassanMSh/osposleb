@@ -287,7 +287,8 @@ export async function returns(ctx) {
     await run.screenshot(en, "S7-receipt-loaded");
     const colaForm = await lineForm(en, I.cola.name).catch(() => null);
     if (colaForm) {
-        await en.locator(`#cart_contents tr:has(input[form=${colaForm}]) a[href*='deleteItem']`).first().click();
+        await en.locator(`#cart_contents tr:has(input[form=${colaForm}]) .cart-delete-button`).first().click();
+        await en.locator("#remove_line_confirm").click();
         await settle(en, 800);
     }
     const milkForm = await lineForm(en, I.milk.name);

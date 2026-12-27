@@ -137,6 +137,10 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-48 | In return mode, scans an item and presses Complete with the prefilled negative cash amount. | The return saves with a negative line and a negative cash payment. |
 | SALE-49 | In return mode, enters `POS <number>` of an earlier sale. | The earlier lines come back as negative lines. |
 | SALE-50 | A cashier tries to delete a finished sale, then the admin does. | The cashier is refused. The admin succeeds and the stock goes back. |
+| SALE-51 | Clicks the trash button on a cart line. | A question names the item and asks whether to remove it; the line stays in the cart. A click while a scan is still being saved does nothing. |
+| SALE-52 | Opens the remove question, then clicks Cancel or presses Esc. | The question closes, the line stays in the cart, and focus returns to the item box. |
+| SALE-53 | Opens the remove question, then scans another barcode by typing it and pressing Enter or Tab. | The question stays open; nothing is removed or added, and no text lands in the item box. |
+| SALE-54 | Opens the remove question and presses Del, then repeats with Esc and the numpad decimal key. | Del removes the line once; Esc cancels and leaves the line; the numpad decimal key does not remove it. |
 
 Money checks to repeat on SALE-30, SALE-44, and SALE-49:
 

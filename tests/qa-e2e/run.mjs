@@ -189,7 +189,7 @@ function instrumentLocators(page) {
 const allIds = [
     "SETUP",
     ...Array.from({ length: 40 }, (_, i) => `ITEM-${String(i + 1).padStart(2, "0")}`),
-    ...Array.from({ length: 50 }, (_, i) => `SALE-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 54 }, (_, i) => `SALE-${String(i + 1).padStart(2, "0")}`),
     ...Array.from({ length: 5 }, (_, i) => `PERF-${String(i + 1).padStart(2, "0")}`),
 ];
 const patterns = selection ? selection.split(",") : allIds;

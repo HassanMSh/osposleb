@@ -312,7 +312,11 @@ if ($restaurant_till) {
                             </td>
 
                             <td class="cart-delete-cell">
-                                <?= anchor("{$controller_name}/deleteItem/{$line}", '<span class="glyphicon glyphicon-trash" aria-hidden="true"></span>', ['class' => 'cart-delete-button', 'title' => lang('Common.delete'), 'aria-label' => lang('Common.delete') . ': ' . $item['name']]) ?>
+                                <?php if ($restaurant_till) { ?>
+                                    <?= anchor("{$controller_name}/deleteItem/{$line}", '<span class="glyphicon glyphicon-trash" aria-hidden="true"></span>', ['class' => 'cart-delete-button', 'title' => lang('Common.delete'), 'aria-label' => lang('Common.delete') . ': ' . $item['name']]) ?>
+                                <?php } else { ?>
+                                    <button type="button" class="cart-delete-button" title="<?= esc(lang('Common.delete'), 'attr') ?>" aria-label="<?= esc(lang('Common.delete') . ': ' . $item['name'], 'attr') ?>" data-remove-url="<?= esc(site_url("{$controller_name}/deleteItem/{$line}"), 'attr') ?>" data-item-name="<?= esc($item['name'], 'attr') ?>"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                <?php } ?>
                             </td>
                         </tr>
                         <tr<?= (int) $item['allow_alt_description'] === 0 && (int) $item['item_type'] !== ITEM_TEMP && (string) $item['description'] === '' && ! $item['is_serialized'] ? ' class="cart-description-empty"' : '' ?>>
@@ -563,7 +567,7 @@ if ($restaurant_till) {
         }
 ?>
     </div>
-</div></div><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'cart' => $cart, 'config' => $config]) ?>
+</div></div><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'cart' => $cart, 'config' => $config]) ?><?= $restaurant_till ? '' : view('sales/remove_line_question') ?>
 
 <script type="text/javascript">
     $(document).ready(function() {
@@ -745,7 +749,7 @@ if ($restaurant_till) {
                     continueAfterRegisterRequest();
                 }
             });
-        };<?= $restaurant_till ? '' : view('sales/quick_categories_script') ?>
+        };<?= $restaurant_till ? '' : view('sales/quick_categories_script') . view('sales/remove_line_question_script') ?>
 
         const f12ShortcutEnabled = <?= $pos_mode ? 'true' : 'false' ?>;
         <?= view('sales/cart_line_save_script', ['restaurant_till' => $restaurant_till]) ?>

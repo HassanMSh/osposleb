@@ -59,6 +59,7 @@ return [
     'daily_sales'                      => '',
     'date'                             => 'Sale Date',
     'date_range'                       => 'Date Range',
+    'invalid_date_range'               => 'Choose a valid date range. The start date must not be after the end date.',
     'date_required'                    => 'A correct date must be entered.',
     'date_type'                        => 'Date is a required field.',
     'debit'                            => 'Debit Card',

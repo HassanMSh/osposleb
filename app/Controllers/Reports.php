@@ -1814,7 +1814,8 @@ class Reports extends Secure_Controller
 
         $can_view_receipt = $this->employee->has_module_grant('receivings', (int) session('person_id'));
         if ($can_view_receipt) {
-            $columns['summary'][] = ['receipt' => '', 'sortable' => false, 'escape' => false, 'forceHide' => true];
+            // Next to the number, because a wide table hides its last columns on a small screen.
+            array_splice($columns['summary'], 1, 0, [['receipt' => '', 'sortable' => false, 'escape' => false, 'forceHide' => true]]);
         }
 
         $headers     = $columns;
@@ -1907,8 +1908,8 @@ class Reports extends Secure_Controller
     {
         return anchor(
             "receivings/receipt/{$receiving_id}",
-            '<span class="glyphicon glyphicon-list-alt" aria-hidden="true"></span> ' . esc(lang('Sales.show_receipt')),
-            ['class' => 'btn btn-default btn-xs print_hide'],
+            esc(lang('Reports.receipt')),
+            ['class' => 'btn btn-default btn-xs print_hide', 'title' => lang('Sales.show_receipt')],
         );
     }
 

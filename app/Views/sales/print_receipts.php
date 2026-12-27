@@ -18,5 +18,15 @@
 <?php } ?>
 
 <?= view('partial/print_slip_then_close') ?>
+<script>
+    $(window).on('load', function() {
+        if (!(window.posApp && typeof window.posApp.print === 'function')) {
+            window.addEventListener('afterprint', function() {
+                window.close();
+            }, {once: true});
+            window.print();
+        }
+    });
+</script>
 
 <?= view('partial/footer') ?>

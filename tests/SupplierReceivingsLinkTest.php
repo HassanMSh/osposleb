@@ -73,14 +73,14 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
             $row = $this->reportRows($html)[$index];
             $this->assertSame((string) $receiving_id, $row['id']);
             $this->assertStringContainsString("/receivings/receipt/{$receiving_id}\"", $row['receipt']);
-            $this->assertStringContainsString(esc(lang('Sales.show_receipt')), $row['receipt']);
+            $this->assertStringContainsString(esc(lang('Reports.receipt')), $row['receipt']);
         }
 
         $headers              = $this->reportHeaders($html);
         $fields               = array_column($headers, 'field');
         $receipt_header_index = array_search('receipt', $fields, true);
         $this->assertNotFalse($receipt_header_index);
-        $this->assertSame('edit', $fields[$receipt_header_index + 1]);
+        $this->assertSame('id', $fields[$receipt_header_index - 1]);
         $this->assertSame('', $headers[$receipt_header_index]['title']);
         $this->assertFalse($headers[$receipt_header_index]['sortable']);
         $this->assertFalse($headers[$receipt_header_index]['escape']);

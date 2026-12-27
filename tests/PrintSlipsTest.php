@@ -6,6 +6,7 @@ use App\Controllers\Expenses as ExpensesController;
 use App\Controllers\Sales as SalesController;
 use App\Models\Employee;
 use App\Models\Expense;
+use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\ResultInterface;
@@ -16,11 +17,12 @@ use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
 use Config\OSPOS;
+use DateTimeImmutable;
+use DateTimeZone;
 use ReflectionClass;
-use ReflectionMethod;
 
 /**
- * Covers the Daily Sales and Expenses print flows used by the Till desktop app.
+ * Covers period summary and selected receipt printing, plus the Expenses print flow.
  *
  * @internal
  */
@@ -36,135 +38,260 @@ final class PrintSlipsTest extends CIUnitTestCase
         helper(['currency', 'locale']);
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
-            'address'                   => 'Test address',
-            'company'                   => 'Test shop',
-            'currency_decimals'         => 2,
-            'currency_symbol'           => '$',
-            'dateformat'                => 'Y-m-d',
-            'invoice_enable'            => true,
-            'lbp_exchange_rate'         => '90000',
-            'number_locale'             => 'en_US',
-            'receipt_font_size'         => 12,
-            'receipt_show_company_name' => true,
-            'theme'                     => 'flatly',
-            'timeformat'                => 'H:i:s',
-            'thousands_separator'       => '1',
+            'language_code'              => 'en',
+            'address'                    => 'Test address',
+            'company'                    => 'Test shop',
+            'currency_decimals'          => 2,
+            'currency_symbol'            => '$',
+            'dateformat'                 => 'Y-m-d',
+            'date_or_time_format'        => '',
+            'invoice_enable'             => true,
+            'lbp_exchange_rate'          => '90000',
+            'number_locale'              => 'en_US',
+            'notify_horizontal_position' => 'right',
+            'notify_vertical_position'   => 'top',
+            'print_bottom_margin'        => '0',
+            'print_footer'               => false,
+            'print_header'               => false,
+            'print_left_margin'          => '0',
+            'print_right_margin'         => '0',
+            'print_silently'             => false,
+            'print_top_margin'           => '0',
+            'receipt_font_size'          => 12,
+            'receipt_show_company_name'  => true,
+            'theme'                      => 'flatly',
+            'timeformat'                 => 'H:i:s',
+            'thousands_separator'        => '1',
         ];
         Factories::injectMock('config', OSPOS::class, $ospos);
     }
 
     /**
-     * Refuses Daily Sales printing without the Reports Sales grant.
+     * Refuses the period figures and slip without the Sales Reports grant.
      */
-    public function testDailySalesPrintRequiresReportsSalesGrant(): void
+    public function testPeriodFiguresAndSlipRequireReportsSalesGrant(): void
     {
-        $sales = $this->createMock(Sale::class);
-        $sales->expects($this->never())->method('search');
-        $controller = $this->makeSalesController(['reports_sales' => false], $sales);
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->never())->method('getReceiptData');
 
-        $response = $controller->getPrintDaily();
+        $jsonController = $this->makeSalesController(['reports_sales' => false], $this->createMock(Sale::class));
+        $this->setProperty($jsonController, 'periodReports', $overview);
+        $jsonResponse = $jsonController->getPeriodFigures();
+        $this->assertSame(403, $jsonResponse->getStatusCode());
 
-        $this->assertSame(302, $response->getStatusCode());
-        $this->assertStringContainsString('no_access/sales/reports_sales', $response->getHeaderLine('Location'));
+        $slipController = $this->makeSalesController(['reports_sales' => false], $this->createMock(Sale::class));
+        $this->setProperty($slipController, 'periodReports', $overview);
+        $slipResponse = $slipController->getPrintSummary();
+
+        $this->assertSame(302, $slipResponse->getStatusCode());
+        $this->assertStringContainsString('no_access/sales/reports_sales', $slipResponse->getHeaderLine('Location'));
     }
 
     /**
-     * Loads every filtered Daily Sales row in the same search and sort order, without a page limit.
+     * Returns a period summary and slip from one report calculation with the same totals and date bounds.
      */
-    public function testDailySalesPrintUsesAllMatchingRowsAndScreenFilters(): void
+    public function testPeriodFiguresAndSlipUseTheSameReportData(): void
     {
-        $rows = [];
-
-        for ($id = 1; $id <= 35; $id++) {
-            $rows[] = (object) ['sale_id' => $id, 'sale_time' => '2026-12-13 10:00:00', 'total' => '1.00'];
-        }
-
-        $result = $this->createMock(ResultInterface::class);
-        $result->method('getResult')->willReturn($rows);
-        $sale = $this->createMock(Sale::class);
-        $sale->method('is_valid_receipt')->with('Hamra')->willReturn(false);
-        $sale->expects($this->once())
-            ->method('search')
-            ->with('Hamra', [
-                'sale_type'         => 'all',
-                'location_id'       => 'all',
-                'start_date'        => '2026-12-01',
-                'end_date'          => '2026-12-13',
-                'only_cash'         => true,
-                'only_due'          => false,
-                'only_check'        => false,
-                'selected_customer' => false,
-                'only_creditcard'   => false,
-                'only_invoices'     => true,
-                'is_valid_receipt'  => false,
-            ], 0, 0, 'sale_time', 'desc')
-            ->willReturn($result);
-
-        $controller = $this->getMockBuilder(SalesController::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getDailySalesPrintTotals', 'renderDailySalesSlip'])
-            ->getMock();
-        $controller->expects($this->once())
-            ->method('getDailySalesPrintTotals')
-            ->with($rows, range(1, 35), $this->anything())
-            ->willReturn(['payments' => [], 'sales_total' => '35.00', 'lbp_total' => 3150000, 'sales_count' => 35, 'returns_count' => 0]);
-        $controller->expects($this->once())
-            ->method('renderDailySalesSlip')
-            ->with($this->callback(static fn (array $data): bool => count($data['rows']) === 35
-                && array_map(static fn (object $sale): int => (int) $sale->sale_id, $data['rows']) === range(1, 35)
-                && $data['show_sale_date']))
-            ->willReturn('35 rows');
-
-        $this->configureSalesController($controller, ['reports_sales' => true], $sale, [
-            'search'     => 'Hamra',
-            'start_date' => '2026-12-01',
-            'end_date'   => '2026-12-13',
-            'filters'    => ['only_cash', 'only_invoices'],
-            'sort'       => 'sale_time',
-            'order'      => 'desc',
+        $receiptData = $this->periodReceiptData();
+        $overview    = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->exactly(2))
+            ->method('getReceiptData')
+            ->with(
+                $this->callback(static fn (DateTimeImmutable $start): bool => $start->format('Y-m-d H:i:s') === '2026-12-01 00:00:00'),
+                $this->callback(static fn (DateTimeImmutable $end): bool => $end->format('Y-m-d H:i:s') === '2026-12-13 23:59:59'),
+                true,
+            )
+            ->willReturn($receiptData);
+        $overview->method('formatDrawerAccounts')->willReturn([
+            ['id' => 42, 'name' => 'Test Employee', 'username' => null, 'total' => '$3.00', 'cash_in' => '$8.00', 'receivings' => '$3.00', 'expenses' => '$2.00'],
         ]);
 
-        $response = $controller->getPrintDaily();
+        $controller = $this->makeSalesController(['reports_sales' => true, 'reports_receivings' => true], $this->createMock(Sale::class));
+        $this->setSalesRequestValues($controller, [
+            'period'     => 'range',
+            'start_date' => '2026-12-01',
+            'end_date'   => '2026-12-13',
+        ]);
+        $this->setProperty($controller, 'periodReports', $overview);
 
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame('35 rows', $response->getBody());
+        $jsonResponse = $controller->getPeriodFigures();
+        $json         = json_decode($jsonResponse->getBody(), true);
+        $slipResponse = $controller->getPrintSummary();
+
+        $this->assertSame(200, $jsonResponse->getStatusCode());
+        $this->assertSame('$7.00', $json['sold']['store']);
+        $this->assertSame('$9.50', $json['bought']);
+        $this->assertSame('$2.50', $json['expenses']);
+        $this->assertSame('-$5.00', $json['net']);
+        $this->assertSame(200, $slipResponse->getStatusCode());
+        $this->assertStringContainsString(to_currency(7.0), $slipResponse->getBody());
+        $this->assertStringContainsString(to_currency(-5.0), $slipResponse->getBody());
+        $this->assertStringContainsString(esc(format_lbp(630000)), $slipResponse->getBody());
+        $this->assertStringContainsString('2026-12-01', $slipResponse->getBody());
+        $this->assertStringContainsString('2026-12-13', $slipResponse->getBody());
+        $this->assertStringContainsString(lang('Reports.sales_period_slip_title'), $slipResponse->getBody());
     }
 
     /**
-     * Includes completed returns in store and pound totals, and marks missing saved pounds unavailable.
+     * Hides bought, expense, net, and drawer figures from an employee without Receiving Reports access.
      */
-    public function testDailySalesTotalsIncludeReturnsAndDetectMissingPounds(): void
+    public function testPeriodFiguresOmitProtectedAmountsWithoutReceivingGrant(): void
     {
-        $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
-        $summarize  = new ReflectionMethod(SalesController::class, 'summarizeDailySalesPrintRows');
-        $sales      = [
-            (object) ['total' => '10.00'],
-            (object) ['total' => '-3.00'],
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->exactly(2))
+            ->method('getReceiptData')
+            ->with($this->isInstanceOf(DateTimeImmutable::class), $this->isInstanceOf(DateTimeImmutable::class), false)
+            ->willReturn([
+                'sales_total'   => ['total' => 7.0, 'lbp_total' => 630000],
+                'sales_count'   => 1,
+                'returns_count' => 0,
+                'payments'      => ['Cash' => ['total' => 7.0]],
+            ]);
+        $controller = $this->makeSalesController(['reports_sales' => true, 'reports_receivings' => false], $this->createMock(Sale::class));
+        $this->setSalesRequestValues($controller, [
+            'period'     => 'range',
+            'start_date' => '2026-12-01',
+            'end_date'   => '2026-12-13',
+        ]);
+        $this->setProperty($controller, 'periodReports', $overview);
+
+        $data = json_decode($controller->getPeriodFigures()->getBody(), true);
+
+        $this->assertArrayHasKey('sold', $data);
+        $this->assertArrayNotHasKey('bought', $data);
+        $this->assertArrayNotHasKey('expenses', $data);
+        $this->assertArrayNotHasKey('net', $data);
+        $this->assertArrayNotHasKey('drawer', $data);
+        $body = $controller->getPrintSummary()->getBody();
+        $this->assertStringContainsString(lang('Reports.sold'), $body);
+        $this->assertStringNotContainsString(lang('Reports.bought'), $body);
+        $this->assertStringNotContainsString(lang('Reports.expenses'), $body);
+        $this->assertStringNotContainsString(lang('Reports.net'), $body);
+        $this->assertStringNotContainsString(lang('Reports.overview_drawer_cash'), $body);
+    }
+
+    /**
+     * Rejects malformed and reversed date ranges before any report query runs.
+     */
+    public function testPeriodEndpointsRejectBadDates(): void
+    {
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->never())->method('getReceiptData');
+
+        foreach ([
+            ['start_date' => '2026-13-40', 'end_date' => '2026-12-13'],
+            ['start_date' => '2026-12-14', 'end_date' => '2026-12-13'],
+        ] as $range) {
+            $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setProperty($controller, 'periodReports', $overview);
+            $this->setSalesRequestValues($controller, ['period' => 'range'] + $range);
+            $response = $controller->getPeriodFigures();
+
+            $this->assertSame(400, $response->getStatusCode());
+            $this->assertArrayHasKey('error', json_decode($response->getBody(), true));
+        }
+
+        $slipController = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+        $this->setProperty($slipController, 'periodReports', $overview);
+        $this->setSalesRequestValues($slipController, ['period' => 'range', 'start_date' => '2026-12-14', 'end_date' => '2026-12-13']);
+        $this->assertSame(400, $slipController->getPrintSummary()->getStatusCode());
+    }
+
+    /**
+     * Returns 400 for arrays and NUL bytes in date inputs across the figures and slip endpoints.
+     */
+    public function testPeriodEndpointsRejectArraysAndNullBytes(): void
+    {
+        $invalidRanges = [
+            ['period' => ['range'], 'start_date' => '2026-12-01', 'end_date' => '2026-12-13'],
+            ['period'     => "range\0invalid", 'start_date' => '2026-12-01', 'end_date' => '2026-12-13'],
+            ['start_date' => ['2026-12-01'], 'end_date' => '2026-12-13'],
+            ['start_date' => "2026-12-01\0invalid", 'end_date' => '2026-12-13'],
+            ['start_date' => '2026-12-01', 'end_date' => ["2026-12-13\0"]],
         ];
-        $metadata = [
-            ['sale_id' => 1, 'sale_type' => SALE_TYPE_POS, 'lbp_total' => 900000],
-            ['sale_id' => 2, 'sale_type' => SALE_TYPE_RETURN, 'lbp_total' => -270000],
-        ];
-        $payments = [
-            ['sale_id' => 1, 'payment_type' => 'Cash', 'payment_amount' => '10.00'],
-            ['sale_id' => 2, 'payment_type' => 'Cash', 'payment_amount' => '-3.00'],
-        ];
 
-        $summarize->setAccessible(true);
-        $totals = $summarize->invoke($controller, $sales, [1, 2], $metadata, $payments, []);
+        foreach ($invalidRanges as $range) {
+            $query = array_replace(['period' => 'range'], $range);
 
-        $this->assertSame('7.00', $totals['sales_total']);
-        $this->assertSame(1, $totals['sales_count']);
-        $this->assertSame(1, $totals['returns_count']);
-        $this->assertSame(630000, $totals['lbp_total']);
-        $this->assertSame('7.00', $totals['payments'][0]['payment_amount']);
-        $this->assertSame([['type' => lang('Sales.cash'), 'amount' => '10.00']], $totals['payments_by_sale'][1]);
-        $this->assertSame([['type' => lang('Sales.cash'), 'amount' => '-3.00']], $totals['payments_by_sale'][2]);
+            $figuresController = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($figuresController, $query);
+            $this->assertSame(400, $figuresController->getPeriodFigures()->getStatusCode());
 
-        $metadata[1]['lbp_total'] = null;
-        $totals                   = $summarize->invoke($controller, $sales, [1, 2], $metadata, $payments, []);
+            $slipController = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($slipController, $query);
+            $this->assertSame(400, $slipController->getPrintSummary()->getStatusCode());
+        }
+    }
 
-        $this->assertNull($totals['lbp_total']);
+    /**
+     * Ends every named period at 23:59:59 in date-only and timestamp modes, including the initial Today range.
+     */
+    public function testNamedPeriodsEndAtTheEndOfTodayInBothDateModes(): void
+    {
+        $today = new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get()));
+        $today = $today->setTime(0, 0);
+
+        foreach (['', 1] as $dateMode) {
+            config(OSPOS::class)->settings['date_or_time_format'] = $dateMode;
+            $overview                                             = $this->createMock(ReportsOverview::class);
+            $overview->expects($this->exactly(4))
+                ->method('getReceiptData')
+                ->with(
+                    $this->isInstanceOf(DateTimeImmutable::class),
+                    $this->callback(static fn (DateTimeImmutable $end): bool => $end->format('Y-m-d H:i:s') === $today->format('Y-m-d') . ' 23:59:59'),
+                    false,
+                )
+                ->willReturn([
+                    'sales_total'   => ['total' => 2.0, 'lbp_total' => 180000],
+                    'sales_count'   => 1,
+                    'returns_count' => 0,
+                    'payments'      => [],
+                ]);
+
+            foreach (['today', 'week', 'month', 'year'] as $period) {
+                $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+                $this->setProperty($controller, 'periodReports', $overview);
+                $this->setSalesRequestValues($controller, ['period' => $period]);
+                $response    = $controller->getPeriodFigures();
+                $expectedEnd = empty($dateMode) ? $today->format('Y-m-d') : $today->format('Y-m-d') . ' 23:59:59';
+
+                $this->assertSame(200, $response->getStatusCode());
+                $this->assertSame($expectedEnd, json_decode($response->getBody(), true)['end_date']);
+            }
+        }
+    }
+
+    /**
+     * Accepts timestamp bounds when the shop has enabled date and time filtering.
+     */
+    public function testPeriodFiguresAcceptTimestampBounds(): void
+    {
+        config(OSPOS::class)->settings['date_or_time_format'] = 1;
+        $overview                                             = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->once())
+            ->method('getReceiptData')
+            ->with(
+                $this->callback(static fn (DateTimeImmutable $start): bool => $start->format('Y-m-d H:i:s') === '2026-12-01 09:15:00'),
+                $this->callback(static fn (DateTimeImmutable $end): bool => $end->format('Y-m-d H:i:s') === '2026-12-13 15:45:00'),
+                false,
+            )
+            ->willReturn([
+                'sales_total'   => ['total' => 2.0, 'lbp_total' => 180000],
+                'sales_count'   => 1,
+                'returns_count' => 0,
+                'payments'      => [],
+            ]);
+        $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+        $this->setProperty($controller, 'periodReports', $overview);
+        $this->setSalesRequestValues($controller, [
+            'period'     => 'range',
+            'start_date' => '2026-12-01 09:15:00',
+            'end_date'   => '2026-12-13 15:45:00',
+        ]);
+
+        $response = $controller->getPeriodFigures();
+
+        $this->assertSame(200, $response->getStatusCode());
     }
 
     /**
@@ -200,19 +327,6 @@ final class PrintSlipsTest extends CIUnitTestCase
         $routes = file_get_contents(APPPATH . 'Config/Routes.php');
         $this->assertIsString($routes);
         $this->assertDoesNotMatchRegularExpression('/[\'"](Sales|Expenses)::/', $routes);
-    }
-
-    /**
-     * The printed total equals the printed lines when a saved sale total holds more decimals than the currency shows.
-     */
-    public function testDailySalesTotalRoundsEachSaleBeforeAdding(): void
-    {
-        $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
-        $sales      = [(object) ['sale_id' => 1, 'total' => '3.4278'], (object) ['sale_id' => 2, 'total' => '7.0672'], (object) ['sale_id' => 3, 'total' => '-6.7600']];
-        $summary    = (new ReflectionClass(SalesController::class))->getMethod('summarizeDailySalesPrintRows')
-            ->invoke($controller, $sales, [1, 2, 3], [], [], []);
-
-        $this->assertSame(0, bccomp('3.74', $summary['sales_total'], 2));
     }
 
     /**
@@ -340,17 +454,21 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps normal browser printing on the current page when posApp is not available.
+     * Opens the period slip or selected receipts in a browser, while Expenses keeps its browser print fallback.
      */
-    public function testManagePrintButtonsKeepTheBrowserPrintFallback(): void
+    public function testManagePrintButtonsOpenTheRightBrowserPrintPage(): void
     {
-        foreach (['sales/manage.php', 'expenses/manage.php'] as $path) {
-            $source = file_get_contents(APPPATH . 'Views/' . $path);
-            $this->assertIsString($source);
-            $this->assertStringContainsString("if (!(window.posApp && typeof window.posApp.print === 'function'))", $source);
-            $this->assertStringContainsString('printdoc();', $source);
-            $this->assertStringContainsString('window.open(', $source);
-        }
+        $sales = file_get_contents(APPPATH . 'Views/sales/manage.php');
+        $this->assertIsString($sales);
+        $this->assertStringContainsString('sales/printReceipts', $sales);
+        $this->assertStringContainsString('sales/printSummary', $sales);
+        $this->assertStringContainsString('window.open(', $sales);
+        $this->assertStringNotContainsString('printdoc();', $sales);
+
+        $expenses = file_get_contents(APPPATH . 'Views/expenses/manage.php');
+        $this->assertIsString($expenses);
+        $this->assertStringContainsString("if (!(window.posApp && typeof window.posApp.print === 'function'))", $expenses);
+        $this->assertStringContainsString('printdoc();', $expenses);
     }
 
     /**
@@ -362,7 +480,7 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertIsString($printSource);
         $this->assertStringContainsString("window.posApp.print('<?= \$print_kind ?>')", $printSource);
 
-        foreach (['sales/print_daily.php', 'expenses/print_list.php', 'sales/print_receipts.php'] as $path) {
+        foreach (['reports/today_sales_receipt.php', 'expenses/print_list.php', 'sales/print_receipts.php'] as $path) {
             $source = file_get_contents(APPPATH . 'Views/' . $path);
             $this->assertIsString($source);
             $this->assertStringContainsString("'selected_printer' => 'receipt_printer'", $source);
@@ -374,6 +492,17 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertIsString($script);
         $this->assertStringContainsString('if (printed) {', $script);
         $this->assertStringContainsString('window.close();', $script);
+
+        $selectedReceipts = file_get_contents(APPPATH . 'Views/sales/print_receipts.php');
+        $this->assertIsString($selectedReceipts);
+        $this->assertStringContainsString('window.print();', $selectedReceipts);
+        $this->assertStringContainsString("window.addEventListener('afterprint'", $selectedReceipts);
+        $this->assertStringContainsString('window.close();', $selectedReceipts);
+
+        $periodSlip = file_get_contents(APPPATH . 'Views/reports/today_sales_receipt.php');
+        $this->assertIsString($periodSlip);
+        $this->assertStringContainsString("window.addEventListener('afterprint'", $periodSlip);
+        $this->assertStringContainsString('window.close();', $periodSlip);
 
         $styles = file_get_contents(APPPATH . 'Views/partial/receipt_slip_styles.php');
         $this->assertIsString($styles);
@@ -396,6 +525,43 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
+     * Supplies query parameters to a Sales action without calling the secure controller constructor.
+     *
+     * @param array<string, mixed> $get Query values sent by the Daily Sales page.
+     */
+    private function setSalesRequestValues(SalesController $controller, array $get): void
+    {
+        $request = new IncomingRequest(new App(), new URI('/sales/periodFigures'), null, new UserAgent());
+        $request->setGlobal('get', $get);
+        $this->setProperty($controller, 'request', $request);
+    }
+
+    /**
+     * Supplies representative period figures shared by JSON and slip endpoint tests.
+     *
+     * @return array<string, mixed> Summary, payment, and drawer figures from ReportsOverview.
+     */
+    private function periodReceiptData(): array
+    {
+        return [
+            'sales_total'     => ['total' => 7.0, 'lbp_total' => 630000],
+            'sales_count'     => 1,
+            'returns_count'   => 1,
+            'payments'        => ['Cash' => ['total' => 8.0], 'Credit Card' => ['total' => -1.0]],
+            'bought_total'    => 9.5,
+            'expenses_total'  => 2.5,
+            'net_total'       => -5.0,
+            'drawer_cash'     => ['total' => 3.0],
+            'cash_in'         => ['total' => 8.0],
+            'cash_receivings' => ['total' => 3.0],
+            'cash_expenses'   => ['total' => 2.0],
+            'cash_accounts'   => [
+                ['id' => 42, 'name' => 'Test Employee', 'username' => null, 'total' => 3.0, 'cash_in' => 8.0, 'receivings' => 3.0, 'expenses' => 2.0],
+            ],
+        ];
+    }
+
+    /**
      * Injects request state and the dependencies used by a Sales print action.
      */
     private function configureSalesController(SalesController $controller, array $grants, Sale $sale, array $get): void
@@ -403,11 +569,9 @@ final class PrintSlipsTest extends CIUnitTestCase
         $employee = $this->createMock(Employee::class);
         $employee->method('has_grant')->willReturnCallback(static fn (string $grant): bool => $grants[$grant] ?? false);
         $employee->method('get_info')->willReturn((object) ['first_name' => 'Test', 'last_name' => 'Employee']);
-        $request = new IncomingRequest(new App(), new URI('/sales/printDaily'), null, new UserAgent());
-        $request->setGlobal('get', $get);
         $response = service('response');
         $response->setStatusCode(200)->setBody('');
-        $this->setProperty($controller, 'request', $request);
+        $this->setSalesRequestValues($controller, $get);
         $this->setProperty($controller, 'response', $response);
         $this->setProperty($controller, 'session', session());
         $this->setProperty($controller, 'employee', $employee);
@@ -423,6 +587,7 @@ final class PrintSlipsTest extends CIUnitTestCase
             'user_info'       => (object) ['person_id' => 42, 'first_name' => 'Test', 'last_name' => 'Employee'],
             'config'          => array_replace(config(OSPOS::class)->settings, ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i:s']),
         ];
+        view('viewData', $controller->global_view_data);
         session()->set('person_id', 42);
     }
 

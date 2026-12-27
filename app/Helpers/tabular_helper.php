@@ -62,7 +62,7 @@ function sales_headers(): array
     return [
         ['sale_id' => lang('Common.id')],
         ['sale_time'       => lang('Sales.sale_time')],
-        ['customer_name'   => lang('Customers.customer')],
+        ['employee_name'   => lang('Reports.user')],
         ['amount_due'      => lang('Sales.amount_due')],
         ['amount_tendered' => lang('Sales.amount_tendered')],
         ['change_due'      => lang('Sales.change_due')],
@@ -107,7 +107,7 @@ function get_sale_data_row(object $sale): array
     $row = [
         'sale_id'         => $sale->sale_id,
         'sale_time'       => to_datetime(strtotime($sale->sale_time)),
-        'customer_name'   => $sale->customer_name,
+        'employee_name'   => $sale->employee_name,
         'amount_due'      => to_currency($sale->amount_due),
         'amount_tendered' => to_currency($sale->amount_tendered),
         'change_due'      => to_currency($sale->change_due),

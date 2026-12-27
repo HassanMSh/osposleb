@@ -84,7 +84,7 @@ Drawer cash today is cash sale payments minus cash paid for receivings (includin
 
 The drawer tile lists the three parts so you can check the result, and the cash of each account is listed below the tiles.
 
-Open Reports and choose Print today's sales to print the daily summary on the receipt printer.
+Open Reports and choose Show sales. Daily Sales opens on Today; use the period buttons or date picker to change the figures, then Print to print the period summary on the receipt printer.
 
 Each sales tile compares its total with the same time yesterday, the same weekday and time last week, or the same day and time last month.
 

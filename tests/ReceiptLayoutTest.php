@@ -595,14 +595,15 @@ final class ReceiptLayoutTest extends CIUnitTestCase
     /**
      * Reuses the shared print-and-return helper for the today-sales receipt.
      */
-    public function testTodaySalesReceiptUsesSharedPrintAndReturnLogic(): void
+    public function testSalesPeriodSlipUsesReceiptPrinterAndBrowserPrint(): void
     {
         $viewSource = file_get_contents(APPPATH . 'Views/reports/today_sales_receipt.php');
 
         $this->assertIsString($viewSource);
         $this->assertStringContainsString("'selected_printer' => 'receipt_printer'", $viewSource);
-        $this->assertStringContainsString('printdocThenReturn(', $viewSource);
-        $this->assertStringContainsString("site_url('reports')", $viewSource);
+        $this->assertStringContainsString("view('partial/print_slip_then_close')", $viewSource);
+        $this->assertStringContainsString('window.print();', $viewSource);
+        $this->assertStringContainsString('net_total', $viewSource);
     }
 
     /**

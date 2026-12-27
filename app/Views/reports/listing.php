@@ -1,4 +1,7 @@
 <?php
+
+use App\Models\Employee;
+
 /**
  * @var int   $person_id
  * @var array $permission_ids
@@ -42,7 +45,10 @@ if (isset($error)) {
 <?php } ?>
 
 <?php if (in_array('reports_sales', $permission_ids, true)) { ?>
-    <?= view('reports/overview', ['can_view_receivings' => in_array('reports_receivings', $permission_ids, true)]) ?>
+    <?= view('reports/overview', [
+        'can_view_receivings' => in_array('reports_receivings', $permission_ids, true),
+        'can_open_sales'      => model(Employee::class)->has_module_grant('sales', (int) $person_id),
+    ]) ?>
 <?php } ?>
 
 <div class="row">

@@ -113,7 +113,6 @@ return [
     'overview_sales_month'                    => 'Sales this month',
     'overview_sales_today'                    => 'Sales today',
     'overview_sales_week'                     => 'Sales this week',
-    'overview_total_sales'                    => 'Total sales',
     'overview_returns_count'                  => 'Number of returns',
     'inventory'                               => 'Inventory',
     'inventory_low'                           => 'Low Inventory',

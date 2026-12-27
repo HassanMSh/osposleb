@@ -18,6 +18,9 @@
         var salesPeriodRequest = 0;
         var currentSalesPeriod = 'today';
         var salesTableInitialized = false;
+        // Dates of the figures on screen. The date picker changes start_date and end_date before the new figures arrive.
+        var shownStart = <?= json_encode($period_start) ?>;
+        var shownEnd = <?= json_encode($period_end) ?>;
 
         // When any filter is clicked and the dropdown window is closed
         $('#filters').on('hidden.bs.select', function() {
@@ -145,6 +148,8 @@
 
                     start_date = data.start_date;
                     end_date = data.end_date;
+                    shownStart = start_date;
+                    shownEnd = end_date;
                     currentSalesPeriod = period;
                     setPeriodButton(period);
                     updateDatePicker(start_date, end_date);
@@ -153,7 +158,14 @@
                     if (!salesTableInitialized) {
                         initializeSalesTable();
                     } else if (refreshList !== false) {
+                        // Print waits for the new list, so rows of the old period cannot be ticked and printed.
+                        $('#table').one('load-success.bs.table load-error.bs.table', function() {
+                            if (requestNumber === salesPeriodRequest) {
+                                $('#sales-print-button').prop('disabled', false);
+                            }
+                        });
                         table_support.refresh();
+                        return;
                     }
                     $('#sales-print-button').prop('disabled', false);
                 })
@@ -163,6 +175,9 @@
                     }
 
                     setPeriodButton(currentSalesPeriod);
+                    start_date = shownStart;
+                    end_date = shownEnd;
+                    updateDatePicker(start_date, end_date);
                     var message = response.responseJSON && response.responseJSON.error
                         ? response.responseJSON.error
                         : <?= json_encode(lang('Sales.invalid_date_range')) ?>;
@@ -199,7 +214,8 @@
             }
 
             if (response && response.success) {
-                loadSalesPeriod(currentSalesPeriod, start_date, end_date, false);
+                // Deleting already reloads the list. A saved sale may have moved to another date, so its list reloads here.
+                loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd, /sales\/save/i.test(settings.url));
             }
         });
 

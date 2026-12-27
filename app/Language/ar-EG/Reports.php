@@ -113,7 +113,6 @@ return [
     'overview_sales_month'                    => 'مبيعات هذا الشهر',
     'overview_sales_today'                    => 'مبيعات اليوم',
     'overview_sales_week'                     => 'مبيعات هذا الأسبوع',
-    'overview_total_sales'                    => 'إجمالي المبيعات',
     'overview_returns_count'                  => 'عدد المرتجعات',
     'inventory'                               => 'المخزن',
     'inventory_low'                           => 'نواقص المخزون',

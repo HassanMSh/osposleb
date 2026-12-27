@@ -1760,7 +1760,7 @@ class Reports extends Secure_Controller
         $this->detailed_receivings->create($inputs);
 
         $report_data      = $this->detailed_receivings->getDataByReceivingId($receiving_id);
-        $can_view_receipt = $this->employee->has_grant('receivings', $this->employee->get_logged_in_employee_info()->person_id);
+        $can_view_receipt = $this->employee->has_module_grant('receivings', (int) session('person_id'));
 
         $summary_data = [
             'receiving_id'   => $report_data['receiving_id'],
@@ -1812,9 +1812,9 @@ class Reports extends Secure_Controller
         $columns            = $this->detailed_receivings->getDataColumns();
         $columns['details'] = array_merge($columns['details'], $definition_names);
 
-        $can_view_receipt = $this->employee->has_grant('receivings', $this->employee->get_logged_in_employee_info()->person_id);
+        $can_view_receipt = $this->employee->has_module_grant('receivings', (int) session('person_id'));
         if ($can_view_receipt) {
-            $columns['summary'][] = ['receipt' => '', 'sortable' => false, 'escape' => false];
+            $columns['summary'][] = ['receipt' => '', 'sortable' => false, 'escape' => false, 'forceHide' => true];
         }
 
         $headers     = $columns;

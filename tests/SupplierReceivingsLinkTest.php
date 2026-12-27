@@ -68,12 +68,13 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $html = $this->captureOutput(static function () use ($controller): void {
             $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all');
         });
-        $html = str_replace('\\/', '/', $html);
 
-        $this->assertStringContainsString('/receivings/receipt/101', $html);
-        $this->assertStringContainsString('/receivings/receipt/102', $html);
-        $this->assertSame(2, substr_count($html, 'btn btn-default btn-xs print_hide'));
-        $this->assertStringContainsString(trim(json_encode(esc(lang('Sales.show_receipt')), JSON_THROW_ON_ERROR), '"'), $html);
+        foreach ([101, 102] as $index => $receiving_id) {
+            $row = $this->reportRows($html)[$index];
+            $this->assertSame((string) $receiving_id, $row['id']);
+            $this->assertStringContainsString("/receivings/receipt/{$receiving_id}\"", $row['receipt']);
+            $this->assertStringContainsString(esc(lang('Sales.show_receipt')), $row['receipt']);
+        }
 
         $headers              = $this->reportHeaders($html);
         $fields               = array_column($headers, 'field');
@@ -83,6 +84,7 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $this->assertSame('', $headers[$receipt_header_index]['title']);
         $this->assertFalse($headers[$receipt_header_index]['sortable']);
         $this->assertFalse($headers[$receipt_header_index]['escape']);
+        $this->assertTrue($headers[$receipt_header_index]['forceHide']);
     }
 
     /**
@@ -97,7 +99,7 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         });
 
         $this->assertNotContains('receipt', array_column($this->reportHeaders($html), 'field'));
-        $this->assertStringNotContainsString('receivings/receipt/', $html);
+        $this->assertArrayNotHasKey('receipt', $this->reportRows($html)[0]);
     }
 
     /**
@@ -132,10 +134,13 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         helper(['currency', 'locale', 'report']);
         $this->useReportSettings();
 
+        session()->set('person_id', 17);
         $controller = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
         $employee   = $this->createMock(Employee::class);
-        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 17]);
-        $employee->method('has_grant')->willReturnCallback(static fn (?string $permission_id, ?int $person_id): bool => $permission_id == 'receivings' && $person_id == 17 && $receivings_grant);
+        $employee->method('has_module_grant')->willReturnCallback(static fn (string $permission_id, int $person_id): bool => $permission_id == 'receivings' && $person_id == 17 && $receivings_grant);
+        // The page header reads the signed-in language through the shared model.
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 17, 'language_code' => 'en', 'language' => 'english']);
+        Factories::injectMock('models', Employee::class, $employee);
 
         $attribute = $this->createMock(Attribute::class);
         $attribute->method('get_definitions_by_flags')->willReturn([]);
@@ -206,6 +211,18 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
     private function reportHeaders(string $html): array
     {
         $this->assertSame(1, preg_match('/columns:\s*(\[.*?\]),\s*stickyHeader:/s', $html, $matches));
+
+        return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Extracts the report rows from the rendered tabular report.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function reportRows(string $html): array
+    {
+        $this->assertSame(1, preg_match('/data:\s*(\[.*?\]),\s*iconSize:/s', $html, $matches));
 
         return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
     }

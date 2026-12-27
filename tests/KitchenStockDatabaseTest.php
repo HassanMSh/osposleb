@@ -443,6 +443,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $merchant_rows     = $report->getData($report_inputs);
         $merchant_summary  = $report->getSummaryData($report_inputs);
         $report_controller = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
+        $this->setControllerProperty($report_controller, 'employee', new Employee());
         $this->setControllerProperty($report_controller, 'attribute', model(Attribute::class));
         $this->setControllerProperty($report_controller, 'stock_location', new Stock_location());
         $this->setControllerProperty($report_controller, 'supplier', new Supplier());

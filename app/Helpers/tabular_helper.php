@@ -26,7 +26,7 @@ function transform_headers_readonly(array $headers): string
 }
 
 /**
- * Basic tabular headers function
+ * Returns the table columns as JSON. A column with `forceHide` stays on screen but is left out of exports.
  */
 function transform_headers(array $headers, bool $readonly = false, bool $editable = true): string    // TODO: $array needs to be refactored to a new name.  Perhaps $headers?
 {
@@ -51,7 +51,7 @@ function transform_headers(array $headers, bool $readonly = false, bool $editabl
             'checkbox'   => $element['checkbox'] ?? false,
             'class'      => isset($element['checkbox']) || preg_match('(^$|&nbsp)', current($element)) ? 'print_hide' : '',
             'sorter'     => $element['sorter'] ?? '',
-        ];
+        ] + (isset($element['forceHide']) ? ['forceHide' => $element['forceHide']] : []);
     }
 
     return json_encode($result);

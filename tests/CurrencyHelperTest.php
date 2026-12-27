@@ -450,7 +450,7 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps the register change helper read-only and based on the rounded LBP total.
+     * Keeps the register change helper read-only, with both change figures based on the rounded LBP total (#449).
      */
     public function testRegisterChangeHelperUsesRoundedLbpTotalWithoutWriting(): void
     {
@@ -458,8 +458,9 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $this->assertIsString($source);
         $this->assertStringContainsString('id="change_helper_amount"', $source);
+        $this->assertStringContainsString('const tenderedPounds = isPoundTender ? amount : Math.round(amount * rate);', $source);
         $this->assertStringContainsString('const changePounds = tenderedPounds - changeHelperPoundsTotal;', $source);
-        $this->assertStringContainsString('const changeDollars = isPoundTender ? changePounds / rate : amount - changeHelperTotal;', $source);
+        $this->assertStringContainsString('const changeDollars = changePounds / rate;', $source);
         $this->assertStringContainsString('if (!Number.isFinite(rate) || rate <= 0)', $source);
 
         $helper_start = strpos($source, 'function updateChangeHelper');
@@ -473,19 +474,19 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
-     * Exposes the current sale total on the fragment read by scan updates.
+     * Exposes the current LBP sale total, and no dollar total, on the fragment read by scan updates.
      */
     public function testRegisterChangeHelperTotalUsesOverallSaleAttribute(): void
     {
         $source = file_get_contents(APPPATH . 'Views/sales/register.php');
 
         $this->assertIsString($source);
-        $this->assertStringContainsString('data-change-helper-total="<?= esc((string) (float) $total, \'attr\') ?>"', $source);
-        $this->assertStringContainsString("\$sale.attr('data-change-helper-total')", $source);
-        $this->assertStringContainsString('!Number.isFinite(responseTotal)', $source);
+        $this->assertStringContainsString('data-change-helper-pounds-total="<?= esc((string) $lbp_total, \'attr\') ?>"', $source);
+        $this->assertStringContainsString("\$sale.attr('data-change-helper-pounds-total')", $source);
+        $this->assertStringContainsString('!Number.isFinite(responsePoundsTotal)', $source);
         $this->assertStringContainsString("const changeHelperAmount = \$('#change_helper_amount').val();", $source);
         $this->assertStringContainsString("\$('#change_helper_amount').val(changeHelperAmount);", $source);
-        $this->assertStringNotContainsString('response.match(/let changeHelperTotal', $source);
+        $this->assertStringNotContainsString('changeHelperTotal', $source);
     }
 
     /**

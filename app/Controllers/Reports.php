@@ -1749,7 +1749,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Returns a detailed receiving row, including its saved pound total, for the report table.
+     * Returns a detailed receiving row, including its saved pound total and receipt link, for the report table.
      *
      * @noinspection PhpUnused
      */
@@ -1759,7 +1759,8 @@ class Reports extends Secure_Controller
 
         $this->detailed_receivings->create($inputs);
 
-        $report_data = $this->detailed_receivings->getDataByReceivingId($receiving_id);
+        $report_data      = $this->detailed_receivings->getDataByReceivingId($receiving_id);
+        $can_view_receipt = $this->employee->has_grant('receivings', $this->employee->get_logged_in_employee_info()->person_id);
 
         $summary_data = [
             'receiving_id'   => $report_data['receiving_id'],
@@ -1774,23 +1775,28 @@ class Reports extends Secure_Controller
             'payment_type'   => $report_data['payment_type'],
             'reference'      => $report_data['reference'],
             'comment'        => $report_data['comment'],
-            'edit'           => anchor(
-                'receivings/edit/' . $report_data['receiving_id'],
-                '<span class="glyphicon glyphicon-edit"></span>',
-                [
-                    'class'           => 'modal-dlg print_hide',
-                    'data-btn-submit' => lang('Common.submit'),
-                    'data-btn-delete' => lang('Common.delete'),
-                    'title'           => lang('Receivings.update'),
-                ],
-            ),
         ];
+
+        if ($can_view_receipt) {
+            $summary_data['receipt'] = $this->receivingReceiptButton($report_data['receiving_id']);
+        }
+
+        $summary_data['edit'] = anchor(
+            'receivings/edit/' . $report_data['receiving_id'],
+            '<span class="glyphicon glyphicon-edit"></span>',
+            [
+                'class'           => 'modal-dlg print_hide',
+                'data-btn-submit' => lang('Common.submit'),
+                'data-btn-delete' => lang('Common.delete'),
+                'title'           => lang('Receivings.update'),
+            ],
+        );
 
         echo json_encode([$receiving_id => $summary_data]);
     }
 
     /**
-     * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds.
+     * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds, with receipt links when permitted.
      */
     public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): void
     {
@@ -1806,6 +1812,11 @@ class Reports extends Secure_Controller
         $columns            = $this->detailed_receivings->getDataColumns();
         $columns['details'] = array_merge($columns['details'], $definition_names);
 
+        $can_view_receipt = $this->employee->has_grant('receivings', $this->employee->get_logged_in_employee_info()->person_id);
+        if ($can_view_receipt) {
+            $columns['summary'][] = ['receipt' => '', 'sortable' => false, 'escape' => false];
+        }
+
         $headers     = $columns;
         $report_data = $this->detailed_receivings->getData($inputs);
 
@@ -1820,7 +1831,7 @@ class Reports extends Secure_Controller
         }
 
         foreach ($report_data['summary'] as $key => $row) {
-            $summary_data[] = [
+            $summary_row = [
                 'id'             => $row['receiving_id'],
                 'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
                 'quantity'       => to_quantity_decimals($row['items_purchased']),
@@ -1834,17 +1845,23 @@ class Reports extends Secure_Controller
                 'payment_type'   => $row['payment_type'],
                 'reference'      => $row['reference'],
                 'comment'        => $row['comment'],
-                'edit'           => anchor(
-                    'receivings/edit/' . $row['receiving_id'],
-                    '<span class="glyphicon glyphicon-edit"></span>',
-                    [
-                        'class'           => 'modal-dlg print_hide',
-                        'data-btn-delete' => lang('Common.delete'),
-                        'data-btn-submit' => lang('Common.submit'),
-                        'title'           => lang('Receivings.update'),
-                    ],
-                ),
             ];
+
+            if ($can_view_receipt) {
+                $summary_row['receipt'] = $this->receivingReceiptButton($row['receiving_id']);
+            }
+
+            $summary_row['edit'] = anchor(
+                'receivings/edit/' . $row['receiving_id'],
+                '<span class="glyphicon glyphicon-edit"></span>',
+                [
+                    'class'           => 'modal-dlg print_hide',
+                    'data-btn-delete' => lang('Common.delete'),
+                    'data-btn-submit' => lang('Common.submit'),
+                    'title'           => lang('Receivings.update'),
+                ],
+            );
+            $summary_data[] = $summary_row;
 
             foreach ($report_data['details'][$key] as $drow) {
                 $quantity_purchased = $drow['receiving_quantity'] > 1 ? to_quantity_decimals($drow['quantity_purchased']) . ' x ' . to_quantity_decimals($drow['receiving_quantity']) : to_quantity_decimals($drow['quantity_purchased']);
@@ -1881,6 +1898,18 @@ class Reports extends Secure_Controller
         ];
 
         echo view('reports/tabular_details', $data);
+    }
+
+    /**
+     * Returns the small print-hidden link to a receiving's receipt page.
+     */
+    private function receivingReceiptButton(string $receiving_id): string
+    {
+        return anchor(
+            "receivings/receipt/{$receiving_id}",
+            '<span class="glyphicon glyphicon-list-alt" aria-hidden="true"></span> ' . esc(lang('Sales.show_receipt')),
+            ['class' => 'btn btn-default btn-xs print_hide'],
+        );
     }
 
     public function inventory_low(): void

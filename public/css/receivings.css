@@ -1162,10 +1162,10 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page #register.receiving-pack-register .receiving-col-qty { width: 46px; }
     .receivings-page #register.receiving-pack-register .receiving-col-unit { width: 66px; }
     .receivings-page #register.receiving-pack-register .receiving-col-pieces { width: 42px; }
-    .receivings-page #register.receiving-pack-register .receiving-col-cost { width: 118px; }
+    .receivings-page #register.receiving-pack-register .receiving-col-cost { width: 112px; }
     .receivings-page #register.receiving-pack-register .receiving-col-free { width: 40px; }
     .receivings-page #register.receiving-pack-register .receiving-col-discount { width: 88px; }
-    .receivings-page #register.receiving-pack-register .receiving-col-vat { width: 54px; }
+    .receivings-page #register.receiving-pack-register .receiving-col-vat { width: 62px; }
     .receivings-page #register.receiving-pack-register .receiving-col-total { width: 84px; }
     .receivings-page #register.receiving-pack-register .receiving-col-actions { width: 76px; }
     .receivings-page #register.receiving-pack-register .receiving-pack-unit { font-size: 11px; }
@@ -1187,7 +1187,8 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
         min-width: 700px;
     }
 
-    .receivings-page #register.receiving-pack-register .receiving-cost-line {
+    .receivings-page #register.receiving-pack-register .receiving-cost-line,
+    .receivings-page #register.receiving-pack-register .receiving-vat-cell * {
         white-space: normal;
     }
 }

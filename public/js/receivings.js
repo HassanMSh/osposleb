@@ -2390,13 +2390,14 @@
         });
 
         $(document).off('keydown.receivingmissingcapture').on('keydown.receivingmissingcapture', function(event) {
+            // The time of the key press itself, so a busy page cannot split one scan in two.
+            var now = event.timeStamp || Date.now();
             // A scan that began before the form appeared ends here, not in a form field.
-            var scanRunning = missingScan && Date.now() - missingScan.last < 100;
+            var scanRunning = missingScan && now - missingScan.last < 100;
             if (!scanRunning && missingDialogStage !== 'choice' && missingDialogStage !== 'transition'
                 && !(missingDialogStage === 'item' && missingDialogOpen && !$('#item_form').length)) {
                 return;
             }
-            var now = Date.now();
             if (event.key && event.key.length === 1 && /^[A-Za-z0-9._-]$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
                 if (missingScan && now - missingScan.last < 100) {
                     missingScan.value += event.key;
@@ -2411,6 +2412,12 @@
             if ((event.key === 'Enter' || event.key === 'Tab') && missingScan) {
                 var code = missingScan.value;
                 missingScan = null;
+                // The item form saves when Enter is released, so that part of this scan is stopped too.
+                document.addEventListener('keyup', function(upEvent) {
+                    if (upEvent.key === event.key) {
+                        upEvent.stopImmediatePropagation();
+                    }
+                }, { capture: true, once: true });
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (code.length >= 3) {

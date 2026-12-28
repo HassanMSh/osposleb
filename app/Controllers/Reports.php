@@ -1216,7 +1216,7 @@ class Reports extends Secure_Controller
                     $drow['category'],
                     $drow['item_number'],
                     $drow['description'],
-                    to_quantity_decimals($drow['quantity_purchased']),
+                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
                     to_currency($drow['subtotal']),
                     to_currency_tax($drow['tax']),
                     to_currency($drow['total']),
@@ -1339,7 +1339,7 @@ class Reports extends Secure_Controller
                     $drow['category'],
                     $drow['item_number'],
                     $drow['description'],
-                    to_quantity_decimals($drow['quantity_purchased']),
+                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
                     to_currency($drow['subtotal']),
                     to_currency_tax($drow['tax']),
                     to_currency($drow['total']),
@@ -1466,7 +1466,7 @@ class Reports extends Secure_Controller
                     $drow['category'],
                     $drow['item_number'],
                     $drow['description'],
-                    to_quantity_decimals($drow['quantity_purchased']),
+                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
                     to_currency($drow['subtotal']),
                     to_currency_tax($drow['tax']),
                     to_currency($drow['total']),
@@ -1706,7 +1706,7 @@ class Reports extends Secure_Controller
             ];
 
             foreach ($report_data['details'][$key] as $drow) {
-                $quantity_purchased = to_quantity_decimals($drow['quantity_purchased']);
+                $quantity_purchased = $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']);
                 if ($show_locations) {
                     $quantity_purchased .= ' [' . $this->stock_location->get_location_name($drow['item_location']) . ']';
                 }

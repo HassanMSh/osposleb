@@ -6,6 +6,7 @@ use App\Controllers\Items;
 use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_offer;
 use App\Models\Item_quantity;
 use App\Models\Item_taxes;
@@ -339,6 +340,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $item_offer = $this->createMock(Item_offer::class);
         $item_offer->method('get_for_item')->willReturn([]);
         Factories::injectMock('models', Item_offer::class, $item_offer);
+        Factories::injectMock('models', Item_box::class, $this->createMock(Item_box::class));
 
         $item_quantity = $this->createMock(Item_quantity::class);
         $item_quantity->method('get_item_quantity')->willReturn((object) ['quantity' => 0]);

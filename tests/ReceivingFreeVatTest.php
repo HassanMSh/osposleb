@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Libraries\Receiving_lib;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_taxes;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -27,6 +28,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = ['currency_decimals' => '2', 'lbp_exchange_rate' => '90000', 'quantity_decimals' => '0'];
         Factories::injectMock('config', OSPOS::class, $ospos);
+        Factories::injectMock('models', Item_box::class, $this->createMock(Item_box::class));
     }
 
     /**
@@ -61,6 +63,51 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $this->assertSame('-95.0000000000000000', $return['net']);
         $this->assertSame('-10.45', $return['vat']);
         $this->assertSame('-105.4500000000000000', $return['total']);
+    }
+
+    /**
+     * Uses each whole-pack price once while keeping the piece-price field at its rounded display value.
+     */
+    public function testPackPricesUseWholePacksAndFreePackCounts(): void
+    {
+        $library = $this->makeReceivingLibrary();
+
+        $forty_four  = $library->get_item_amounts(1, 0.37, 0, FIXED, 120, 0, 0, 44);
+        $three_boxes = $library->get_item_amounts(3, 0.55, 0, FIXED, 10, 0, 0, 5.50);
+        $free_olbas  = $library->get_item_amounts(3, 0.50, 0, FIXED, 120, 1, 11, 60);
+        $percent     = $library->get_item_amounts(2, 0.50, 10, PERCENT, 120, 0, 0, 60);
+        $fixed       = $library->get_item_amounts(2, 0.50, 5, FIXED, 120, 0, 0, 60);
+
+        $this->assertSame('44.0000000000000000', $forty_four['net']);
+        $this->assertSame('16.5000000000000000', $three_boxes['net']);
+        $this->assertSame('120.0000000000000000', $free_olbas['net']);
+        $this->assertSame('13.20', $free_olbas['vat']);
+        $this->assertSame('133.2000000000000000', $free_olbas['total']);
+        $this->assertSame('108.0000000000000000', $percent['net']);
+        $this->assertSame('115.0000000000000000', $fixed['net']);
+    }
+
+    /**
+     * Normalises LBP percentage discounts to database precision only for pack lines.
+     */
+    public function testLbpPercentDiscountUsesStoredPrecisionOnlyForPackLines(): void
+    {
+        helper('currency');
+        $cart = [
+            1 => [
+                'quantity'           => 1, 'free_quantity' => 0, 'price' => 0.37, 'pack_price' => 100, 'pack_unit' => 'olba',
+                'receiving_quantity' => 120, 'discount_type' => PERCENT, 'discount' => 12.345, 'vat_rate' => 0,
+            ],
+            2 => [
+                'quantity'      => 1, 'free_quantity' => 0, 'price' => 100, 'receiving_quantity' => 1,
+                'discount_type' => PERCENT, 'discount' => 12.345, 'vat_rate' => 0,
+            ],
+        ];
+
+        $totals = get_receiving_lbp_totals($cart, 90_000, 'LBP');
+
+        $this->assertSame(7_888_500, $totals['lines'][1]['total_lbp']);
+        $this->assertSame(7_888_950, $totals['lines'][2]['total_lbp']);
     }
 
     /**
@@ -176,6 +223,229 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
+     * Uses the saved whole-pack price for exact totals and keeps piece lines on their former calculation.
+     */
+    public function testWholePackAndPieceAmounts(): void
+    {
+        $library = $this->makeReceivingLibrary();
+
+        $fortyFour = $library->get_item_amounts(1, 0.37, 0, FIXED, 120, 0, 0, 44);
+        $threeBox  = $library->get_item_amounts(3, 0.55, 0, FIXED, 10, 0, 0, 5.50);
+        $pieces    = $library->get_item_amounts(24, 0.60, 0, FIXED, 1);
+        $returned  = $library->get_item_amounts(-1, 0.37, 0, FIXED, 120, 0, 0, 44);
+
+        $this->assertSame('44.0000000000000000', $fortyFour['net']);
+        $this->assertSame('44.0000000000000000', $fortyFour['total']);
+        $this->assertSame('44.0000000000000000', $library->get_item_total(1, 0.37, 0, FIXED, 120, null, null, 44));
+        $this->assertSame('16.5000000000000000', $threeBox['net']);
+        $this->assertSame('14.4000000000000000', $pieces['net']);
+        $this->assertSame('-44.0000000000000000', $returned['total']);
+    }
+
+    /**
+     * Applies discounts and VAT to paid whole boxes, then rounds VAT to cents.
+     */
+    public function testWholePackFreeQuantityDiscountsAndVat(): void
+    {
+        $library = $this->makeReceivingLibrary();
+
+        $freeVat = $library->get_item_amounts(3, 0.50, 0, FIXED, 120, 1, 11, 60);
+        $percent = $library->get_item_amounts(2, 0.50, 10, PERCENT, 10, 0, 11, 10);
+        $fixed   = $library->get_item_amounts(2, 0.50, 2, FIXED, 10, 0, 11, 10);
+
+        $this->assertSame('120.0000000000000000', $freeVat['net']);
+        $this->assertSame('13.20', $freeVat['vat']);
+        $this->assertSame('133.2000000000000000', $freeVat['total']);
+        $this->assertSame('18.0000000000000000', $percent['net']);
+        $this->assertSame('1.98', $percent['vat']);
+        $this->assertSame('18.0000000000000000', $fixed['net']);
+        $this->assertSame('1.98', $fixed['vat']);
+    }
+
+    /**
+     * Rounds the whole pack price to thousands before multiplying paid boxes in LBP mode.
+     */
+    public function testLbpPackPriceUsesWholeBoxes(): void
+    {
+        helper('currency');
+        $totals = get_receiving_lbp_totals([
+            1 => [
+                'quantity'  => 3, 'receiving_quantity' => 120, 'price' => 0.05, 'pack_price' => 5.56,
+                'pack_unit' => 'olba', 'free_quantity' => 1, 'discount' => 0, 'discount_type' => FIXED,
+                'vat_rate'  => 0, 'net' => '11.12', 'total' => '11.12',
+            ],
+        ], 90_000, 'LBP');
+
+        $this->assertSame(500_000, $totals['lines'][1]['price_lbp']);
+        $this->assertSame(1_000_000, $totals['lines'][1]['total_lbp']);
+    }
+
+    /**
+     * Drops an incomplete box to a piece line on Return and expands a known box for requisition.
+     */
+    public function testModeChangesConvertPackLinesAsRequired(): void
+    {
+        $library  = $this->makeReceivingLibrary();
+        $session  = session();
+        $old      = $session->get('recv_cart');
+        $had      = $session->has('recv_cart');
+        $oldMode  = $session->get('recv_mode');
+        $hadMode  = $session->has('recv_mode');
+        $settings = config(OSPOS::class)->settings;
+        $this->setLibraryProperty($library, 'session', $session);
+
+        try {
+            config(OSPOS::class)->settings['till_layout'] = 'shop';
+            $library->set_cart([1 => [
+                'line'                    => 1, 'item_id' => 9, 'quantity' => 3, 'receiving_quantity' => 10, 'price' => 0.55,
+                'discount'                => 0, 'discount_type' => FIXED, 'free_quantity' => 1, 'vat_rate' => 0,
+                'pack_unit'               => 'box', 'pack_price' => 5.50, 'pack_price_manually_edited' => true,
+                'piece_price_before_pack' => 0.60, 'saved_receiving' => true,
+            ]]);
+            $library->set_mode('requisition');
+            $library->apply_mode_to_lines('receive');
+            $line = $library->get_cart()[1];
+            $this->assertSame(30.0, (float) $line['quantity']);
+            $this->assertSame(1.0, (float) $line['receiving_quantity']);
+            $this->assertNull($line['pack_unit']);
+            $this->assertSame(0.0, (float) $line['free_quantity']);
+            $this->assertSame(0.55, (float) $line['price']);
+
+            $library->set_cart([1 => [
+                'line'                    => 1, 'item_id' => 9, 'quantity' => 2, 'receiving_quantity' => 0, 'price' => 0.60,
+                'discount'                => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
+                'pack_unit'               => 'box', 'pack_price' => null, 'pack_price_manually_edited' => false,
+                'piece_price_before_pack' => 0.60, 'saved_receiving' => true,
+            ]]);
+            $library->set_mode('return');
+            $library->apply_mode_to_lines('receive');
+            $line = $library->get_cart()[1];
+            $this->assertNull($line['pack_unit']);
+            $this->assertSame(1.0, (float) $line['receiving_quantity']);
+            $this->assertSame(-2.0, (float) $line['quantity']);
+        } finally {
+            if ($had) {
+                $session->set('recv_cart', $old);
+            } else {
+                $session->remove('recv_cart');
+            }
+            if ($hadMode) {
+                $session->set('recv_mode', $oldMode);
+            } else {
+                $session->remove('recv_mode');
+            }
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
+     * Converts an edited whole-box line to a piece quantity and ignores a posted pack unit in restaurant layout.
+     */
+    public function testSwitchingBackToPiecesAndRestaurantPackInput(): void
+    {
+        $library = $this->makeReceivingLibrary();
+        $session = session();
+        $keys    = ['recv_cart', 'recv_mode'];
+        $saved   = [];
+
+        foreach ($keys as $key) {
+            $saved[$key] = $session->has($key) ? ['present' => true, 'value' => $session->get($key)] : ['present' => false];
+        }
+        $settings = config(OSPOS::class)->settings;
+        $this->setLibraryProperty($library, 'session', $session);
+
+        try {
+            config(OSPOS::class)->settings['till_layout'] = 'shop';
+            $library->set_mode('receive');
+            $library->set_cart([1 => [
+                'line'                    => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 120, 'price' => 0.37,
+                'discount'                => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
+                'pack_unit'               => 'olba', 'pack_price' => 44, 'pack_price_manually_edited' => true,
+                'piece_price_before_pack' => 0.40, 'saved_receiving' => false, 'price_manually_edited' => false,
+            ]]);
+            $library->edit_item(1, '', '', 1, 0, FIXED, 44, 1, 0, null, 44, false);
+            $piece = $library->get_cart()[1];
+            $this->assertSame(1.0, (float) $piece['quantity']);
+            $this->assertSame(0.37, (float) $piece['price']);
+            $this->assertSame(1.0, (float) $piece['receiving_quantity']);
+            $this->assertNull($piece['pack_unit']);
+
+            config(OSPOS::class)->settings['till_layout'] = 'restaurant';
+            $library->set_cart([1 => [
+                'line'      => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 0.60,
+                'discount'  => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
+                'pack_unit' => null, 'pack_price' => null, 'saved_receiving' => false,
+            ]]);
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 1, 0, 'olba', 6, true);
+            $restaurant = $library->get_cart()[1];
+            $this->assertNull($restaurant['pack_unit']);
+            $this->assertSame(0.60, (float) $restaurant['price']);
+            $this->assertSame('0.6000000000000000', $restaurant['total']);
+        } finally {
+            foreach ($saved as $key => $state) {
+                if ($state['present']) {
+                    $session->set($key, $state['value']);
+                } else {
+                    $session->remove($key);
+                }
+            }
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
+     * Tracks the piece cost while a pack price is automatic and keeps a typed pack price until another box is chosen.
+     */
+    public function testAutomaticPackPriceTracksPiecesAndTypedPriceStays(): void
+    {
+        $library = $this->makeReceivingLibrary();
+        $session = session();
+        $keys    = ['recv_cart', 'recv_mode'];
+        $saved   = [];
+
+        foreach ($keys as $key) {
+            $saved[$key] = $session->has($key) ? ['present' => true, 'value' => $session->get($key)] : ['present' => false];
+        }
+        $settings = config(OSPOS::class)->settings;
+        $this->setLibraryProperty($library, 'session', $session);
+
+        try {
+            config(OSPOS::class)->settings['till_layout'] = 'shop';
+            $library->set_mode('receive');
+            $library->set_cart([1 => [
+                'line'                       => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 0.60,
+                'discount'                   => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
+                'pack_unit'                  => null, 'pack_price' => null, 'piece_price_before_pack' => 0.60,
+                'pack_price_manually_edited' => false, 'saved_receiving' => false, 'price_manually_edited' => false,
+            ]]);
+
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 10, 0, 'olba');
+            $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertSame(0.60, (float) $library->get_cart()[1]['price']);
+
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 20, 0, 'olba', 6, false);
+            $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
+
+            $library->edit_item(1, '', '', 1, 0, FIXED, 7.50, 20, 0, 'olba', 7.50, true);
+            $this->assertSame(7.50, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertTrue($library->get_cart()[1]['pack_price_manually_edited']);
+
+            $library->edit_item(1, '', '', 1, 0, FIXED, 7.50, 25, 0, 'box', 7.50, false);
+            $this->assertSame(15.0, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertSame(0.60, (float) $library->get_cart()[1]['price']);
+        } finally {
+            foreach ($saved as $key => $state) {
+                if ($state['present']) {
+                    $session->set($key, $state['value']);
+                } else {
+                    $session->remove($key);
+                }
+            }
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
      * Uses item taxes before the default, suppresses exempt and destination based tax, and ignores tax inclusion.
      */
     public function testVatRateUsesTillTaxPriorityAndDestinationRules(): void
@@ -220,7 +490,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $saved_cart = $session->get('recv_cart');
         $this->setLibraryProperty($library, 'session', $session);
         $library->set_cart([1 => [
-            'line'                  => 1, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => '1.00',
+            'line'                  => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => '1.00',
             'discount'              => '0.00', 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
             'price_manually_edited' => false,
         ]]);

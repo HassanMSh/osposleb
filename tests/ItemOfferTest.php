@@ -1640,72 +1640,56 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
-     * Refuses box scans in return mode, skips box receipt lines, and leaves box barcodes unknown in restaurant mode.
+     * Requires no-receipt permission for shop box scans, adds whole boxes at their current prices, and keeps restaurant scans unknown.
      */
-    public function testBoxReturnsAreRefusedAndRestaurantTillDoesNotRecognizeBoxes(): void
+    public function testNoReceiptBoxReturnsRequirePermissionAndUseCurrentPrice(): void
     {
-        [$item_id, $location_id, $employee_id] = $this->createStockItem('0.50');
-        $barcode                               = $this->trackBarcode('box-return-refusal');
-        $box                                   = new Item_box();
-        $this->assertNull($box->save_for_item($item_id, [[
-            'box_kind'     => 'olba',
-            'quantity'     => '6',
-            'box_cost'     => '0',
-            'price'        => null,
-            'offer_number' => $barcode,
-        ]], 90000));
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '90000';
+        [$item_id, $location_id]                            = $this->createStockItem('0.45');
+        $priced_barcode                                     = $this->trackBarcode('box-return-priced');
+        $derived_barcode                                    = $this->trackBarcode('box-return-derived');
+        $box                                                = new Item_box();
+        $this->assertNull($box->save_for_item($item_id, [
+            ['box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '0', 'price' => '269100', 'offer_number' => $priced_barcode],
+            ['box_kind' => 'box', 'quantity' => '12', 'box_cost' => '0', 'price' => null, 'offer_number' => $derived_barcode],
+        ], 90000));
+
         $reload_data                   = null;
         [$sale_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload($reload_data);
         $sale_lib->set_mode('return');
         $sale_lib->set_sale_location($location_id);
-        $controller = $this->makeSalesController(['item' => $barcode], $sale_lib, 'shop', ['sales_return_items' => true]);
+        $controller = $this->makeSalesController(['item' => $priced_barcode], $sale_lib, 'shop', ['sales_return_items' => true]);
         $this->invokeUntilRegisterReload($controller, $reload_exception, 'postAdd');
-        $this->assertSame(lang('Items.box_return_forbidden'), $reload_data['error']);
+        $this->assertSame(lang('Sales.return_no_receipt_not_allowed'), $reload_data['error']);
         $this->assertSame([], $sale_lib->get_cart());
 
-        $source = new Sale_lib();
-        $source->empty_cart();
-        $source->set_mode('sale');
-        $source->set_sale_location($location_id);
-        $box_item_id  = (string) $item_id;
-        $box_discount = '0';
-        $box_row      = $box->get_by_number($barcode);
-        $this->assertTrue($source->add_item($box_item_id, $location_id, '6.000', $box_discount, PERCENT, offer: [
-            'offer_id'       => (int) $box_row['offer_id'],
-            'offer_quantity' => (string) $box_row['quantity'],
-            'offer_price'    => '3.00',
-            'box_kind'       => 'olba',
-        ]));
-        $piece_item_id  = (string) $item_id;
-        $piece_discount = '0';
-        $this->assertTrue($source->add_item($piece_item_id, $location_id, '1.000', $piece_discount, PERCENT));
-        $source_cart  = $source->get_cart();
-        $sale_id      = $this->saveOfferSale($source_cart, $employee_id, COMPLETED, get_lbp_cart_totals($source_cart, [], '90000')['total']);
-        $return_error = null;
-        $source->set_mode('return');
-        $this->assertTrue($source->return_entire_sale('POS ' . $sale_id, $return_error));
-        $this->assertSame('box_return_skipped', $return_error);
-        $return_cart = array_values($source->get_cart());
-        $this->assertCount(1, $return_cart);
-        $this->assertSame('-1.00000000', $return_cart[0]['quantity']);
+        $sale_lib->set_mode('return');
+        $sale_lib->set_sale_location($location_id);
+        foreach ([$priced_barcode, $priced_barcode, $derived_barcode] as $barcode) {
+            $reload_data = null;
+            $controller = $this->makeSalesController(
+                ['item' => $barcode],
+                $sale_lib,
+                'shop',
+                ['sales_return_items' => true, 'sales_return_no_receipt' => true],
+                null,
+                ['lbp_exchange_rate' => '90000'],
+            );
+            $this->invokeUntilRegisterReload($controller, $reload_exception, 'postAdd');
+        }
 
-        $box_only = new Sale_lib();
-        $box_only->empty_cart();
-        $box_only->set_mode('sale');
-        $box_only->set_sale_location($location_id);
-        $box_only_item_id  = (string) $item_id;
-        $box_only_discount = '0';
-        $this->assertTrue($box_only->add_item($box_only_item_id, $location_id, '6.000', $box_only_discount, PERCENT, offer: [
-            'offer_id'       => (int) $box_row['offer_id'],
-            'offer_quantity' => (string) $box_row['quantity'],
-            'offer_price'    => '3.00',
-            'box_kind'       => 'olba',
-        ]));
-        $box_only_cart = $box_only->get_cart();
-        $box_only_id   = $this->saveOfferSale($box_only_cart, $employee_id, COMPLETED, get_lbp_cart_totals($box_only_cart, [], '90000')['total']);
-        $return_error  = null;
-        $this->assertFalse($box_only->return_entire_sale('POS ' . $box_only_id, $return_error));
-        $this->assertSame('box_return_only', $return_error);
+        $cart = array_values($sale_lib->get_cart());
+        $this->assertCount(2, $cart);
+        $this->assertSame(['olba', 'box'], array_column($cart, 'box_kind'));
+        $this->assertSame(['-12.00000000', '-12.00000000'], array_column($cart, 'quantity'));
+        $this->assertSame(0, bccomp('2.99', (string) $cart[0]['offer_price'], 2));
+        $rounded_piece_lbp = round_lbp_to_thousand(0.45 * 90000);
+        $expected_box_price = lbp_to_dollar_string((string) ($rounded_piece_lbp * 12), '90000', null, true, 2);
+        $this->assertSame(0, bccomp($expected_box_price, (string) $cart[1]['offer_price'], 2));
+
+        $this->invokeUntilRegisterReload($this->makeSalesController(['mode' => 'sale'], $sale_lib, 'shop', ['sales_return_items' => true]), $reload_exception, 'postChangeMode');
+        $this->assertSame(lang('Items.box_return_remove_before_sale'), $reload_data['error']);
+        $this->assertSame('return', $sale_lib->get_mode());
 
         $restaurant_barcode = $this->trackBarcode('restaurant-box-unknown');
         $this->assertNull($box->save_for_item($item_id, [[
@@ -1722,6 +1706,388 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->invokeUntilRegisterReload($restaurant_controller, $restaurant_reload, 'postAdd');
         $this->assertSame(lang('Sales.item_not_found', [isolate_direction($restaurant_barcode)]), $reload_data['error']);
         $this->assertSame([], $restaurant_lib->get_cart());
+    }
+
+    /**
+     * Returns boxes with pieces from a mixed shop receipt, keeps offer refusal text, and leaves the restaurant receipt result unchanged.
+     */
+    public function testMixedReceiptReturnsShopBoxesAndPiecesButSkipsOffers(): void
+    {
+        [$item_id, $location_id, $employee_id] = $this->createStockItem('0.45');
+        $box_barcode   = $this->trackBarcode('mixed-return-box');
+        $offer_barcode = $this->trackBarcode('mixed-return-offer');
+        $box_model     = new Item_box();
+        $this->assertNull($box_model->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '0',
+            'price'        => '270000',
+            'offer_number' => $box_barcode,
+        ]], 90000));
+        $this->assertNull($this->offer_model->save_for_item($item_id, [[
+            'quantity'     => '3',
+            'price'        => '1.25',
+            'offer_number' => $offer_barcode,
+        ]]));
+        $box   = $box_model->get_by_number($box_barcode);
+        $offer = $this->offer_model->get_offer_by_number($offer_barcode);
+
+        $source = new Sale_lib();
+        $source->set_mode('sale');
+        $source->set_sale_location($location_id);
+        $box_item_id  = (string) $item_id;
+        $box_discount = '0';
+        $this->assertTrue($source->add_item($box_item_id, $location_id, '6.000', $box_discount, PERCENT, offer: [
+            'offer_id'       => (int) $box['offer_id'],
+            'offer_quantity' => '6',
+            'offer_price'    => '3.00',
+            'box_kind'       => 'olba',
+        ]));
+        $piece_item_id  = (string) $item_id;
+        $piece_discount = '0';
+        $this->assertTrue($source->add_item($piece_item_id, $location_id, '1.000', $piece_discount, PERCENT));
+        $offer_item_id  = (string) $item_id;
+        $offer_discount = '0';
+        $this->assertTrue($source->add_item($offer_item_id, $location_id, '3.000', $offer_discount, PERCENT, offer: [
+            'offer_id'       => (int) $offer->offer_id,
+            'offer_quantity' => (string) $offer->quantity,
+            'offer_price'    => (string) $offer->price,
+        ]));
+        $source_cart = $source->get_cart();
+        $sale_id     = $this->saveOfferSale($source_cart, $employee_id, COMPLETED, get_lbp_cart_totals($source_cart, [], '89500')['total']);
+
+        $return_error = null;
+        $source->set_mode('return');
+        $this->assertTrue($source->return_entire_sale('POS ' . $sale_id, $return_error));
+        $this->assertSame('offer_return_skipped', $return_error);
+        $shop_return = array_values($source->get_cart());
+        $this->assertCount(2, $shop_return);
+        $box_return = array_values(array_filter($shop_return, static fn (array $line): bool => ($line['box_kind'] ?? null) === 'olba'))[0];
+        $piece_return = array_values(array_filter($shop_return, static fn (array $line): bool => ($line['box_kind'] ?? null) === null))[0];
+        $this->assertSame('-6.00000000', $box_return['quantity']);
+        $this->assertSame(0, bccomp('-3.00', (string) $box_return['discounted_total'], 2));
+        $this->assertSame('-1.00000000', $piece_return['quantity']);
+        $this->assertSame($sale_id, (int) $box_return['return_sale_id']);
+        $this->assertSame(1, (int) $box_return['return_line']);
+
+        config(OSPOS::class)->settings['till_layout'] = 'restaurant';
+        $restaurant = new Sale_lib();
+        $restaurant->set_mode('return');
+        $return_error = null;
+        $this->assertTrue($restaurant->return_entire_sale('POS ' . $sale_id, $return_error));
+        $this->assertSame('box_offer_return_skipped', $return_error);
+        $restaurant_return = array_values($restaurant->get_cart());
+        $this->assertCount(1, $restaurant_return);
+        $this->assertNull($restaurant_return[0]['box_kind']);
+        $this->assertSame('-1.00000000', $restaurant_return[0]['quantity']);
+    }
+
+    /**
+     * Returns a changed or removed shop box at its saved price and allocates the source discount remainder to the final box return.
+     */
+    public function testShopReceiptBoxReturnsKeepSavedTermsAndRefundEveryBoxExactly(): void
+    {
+        config(OSPOS::class)->settings = array_replace(config(OSPOS::class)->settings, [
+            'lbp_exchange_rate' => '90000',
+            'till_layout'       => 'shop',
+            'tax_included'      => false,
+        ]);
+        [$item_id, $location_id, $employee_id] = $this->createStockItem('0.45');
+        $this->database->table('items')->where('item_id', $item_id)->update(['taxable' => 1]);
+        $this->database->table('items_taxes')->insert(['item_id' => $item_id, 'name' => 'Box return TVA', 'percent' => '11']);
+        $barcode   = $this->trackBarcode('receipt-box-return');
+        $box_model = new Item_box();
+        $this->assertNull($box_model->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '0',
+            'price'        => '269100',
+            'offer_number' => $barcode,
+        ]], 90000));
+        $box = $box_model->get_by_number($barcode);
+        $this->assertNotNull($box);
+
+        $source = new Sale_lib();
+        $source->empty_cart();
+        $source->set_mode('sale');
+        $source->set_sale_location($location_id);
+        $box_item_id  = (string) $item_id;
+        $box_discount = '10';
+        $this->assertTrue($source->add_item(
+            item_id: $box_item_id,
+            item_location: $location_id,
+            quantity: '18.000',
+            discount: $box_discount,
+            discount_type: PERCENT,
+            offer: [
+                'offer_id'       => (int) $box['offer_id'],
+                'offer_quantity' => '6',
+                'offer_price'    => '2.99',
+                'box_kind'       => 'olba',
+            ],
+        ));
+        $source->set_sale_discount('0.01', FIXED);
+        $source_cart   = $source->get_cart();
+        $source_taxes  = (new Tax_lib())->get_taxes($source_cart);
+        $source_totals = $source->get_totals($source_taxes[0]);
+        $source_lbp    = get_lbp_cart_totals($source_cart, $source_taxes[1], '90000')['total'];
+        $source_discount = $source->get_sale_discount_details('90000');
+        $sale_id = $this->saveOfferSale(
+            $source_cart,
+            $employee_id,
+            COMPLETED,
+            $source_lbp,
+            $source_discount['value'],
+            $source_discount['type'],
+        );
+        $this->assertSame('8.06', number_format((float) $source_totals['subtotal'], 2, '.', ''));
+        $this->assertSame('90000', (string) $this->database->table('sales')->select('lbp_exchange_rate')->where('sale_id', $sale_id)->get()->getRow()->lbp_exchange_rate);
+        $this->assertNull($box_model->save_for_item($item_id, [[
+            'offer_id'     => (int) $box['offer_id'],
+            'box_kind'     => 'olba',
+            'quantity'     => '8',
+            'box_cost'     => '0',
+            'price'        => '360000',
+            'offer_number' => $barcode,
+        ]], 90000));
+        $this->assertSame('8', (string) $box_model->get_by_number($barcode)['quantity']);
+
+        $held_return = new Sale_lib();
+        $held_return->set_mode('return');
+        $held_return->set_sale_type(SALE_TYPE_RETURN);
+        $held_return->set_sale_location($location_id);
+        $this->assertTrue($held_return->return_entire_sale('POS ' . $sale_id));
+        $held_line = array_values($held_return->get_cart())[0];
+        $held_return->edit_item((string) $held_line['line'], (string) $held_line['description'], (string) $held_line['serialnumber'], '-6.000', (string) $held_line['discount'], (int) $held_line['discount_type'], (string) $held_line['price']);
+        $held_cart   = $held_return->get_cart();
+        $held_status = (string) SUSPENDED;
+        $held_discount = $held_return->get_sale_discount_details('90000');
+        $held_id = (new Sale())->save_value(
+            NEW_ENTRY,
+            $held_status,
+            $held_cart,
+            NEW_ENTRY,
+            $employee_id,
+            'Held whole box return test',
+            null,
+            null,
+            null,
+            SALE_TYPE_RETURN,
+            [],
+            null,
+            [[], []],
+            null,
+            null,
+            $held_discount['value'],
+            $held_discount['type'],
+        );
+        $this->assertGreaterThan(0, $held_id);
+        $this->test_sale_ids[] = $held_id;
+        $resumed_return = new Sale_lib();
+        $resumed_return->set_mode('return');
+        $resumed_return->copy_entire_sale($held_id);
+        $resumed_line = array_values($resumed_return->get_cart())[0];
+        $this->assertSame('olba', $resumed_line['box_kind']);
+        $this->assertSame('-6.00000000', $resumed_line['quantity']);
+        $this->assertSame('18.00000000', $resumed_line['return_quantity_limit']);
+
+        $returned_total = '0.00';
+        $returned_lbp   = 0;
+        $return_ids     = [];
+        foreach (['-2.69', '-2.69', '-2.68'] as $expected_subtotal) {
+            $return_lib = new Sale_lib();
+            $return_lib->set_mode('return');
+            $return_lib->set_sale_type(SALE_TYPE_RETURN);
+            $return_lib->set_sale_location($location_id);
+            $return_error = null;
+            $this->assertTrue($return_lib->return_entire_sale('POS ' . $sale_id, $return_error));
+            $this->assertNull($return_error);
+            $return_line = array_values($return_lib->get_cart())[0];
+            $this->assertSame('olba', $return_line['box_kind']);
+            $this->assertSame('6.000', number_format((float) $return_line['offer_quantity'], 3, '.', ''));
+            $this->assertSame(0, bccomp('2.99', (string) $return_line['offer_price'], 2));
+            $this->assertSame('-' . (count($return_ids) === 0 ? '18' : (count($return_ids) === 1 ? '12' : '6')) . '.00000000', $return_line['quantity']);
+            $return_lib->edit_item(
+                (string) $return_line['line'],
+                (string) $return_line['description'],
+                (string) $return_line['serialnumber'],
+                '-6.000',
+                (string) $return_line['discount'],
+                (int) $return_line['discount_type'],
+                (string) $return_line['price'],
+            );
+
+            $return_cart   = $return_lib->get_cart();
+            $return_line   = array_values($return_cart)[0];
+            $expected_share = count($return_ids) === 2 ? '-0.01' : '0.00';
+            $this->assertSame($expected_share, (string) $return_line['sale_discount_share']);
+            $return_taxes  = (new Tax_lib())->get_taxes($return_cart);
+            $return_totals = $return_lib->get_totals($return_taxes[0]);
+            $return_lbp    = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000')['total'];
+            $this->assertSame($expected_subtotal, number_format((float) $return_totals['subtotal'], 2, '.', ''));
+            $returned_total = bcadd($returned_total, (string) $return_totals['total'], 2);
+            $returned_lbp  += $return_lbp;
+
+            $return_status  = (string) COMPLETED;
+            $return_discount = $return_lib->get_sale_discount_details('90000');
+            $return_id = (new Sale())->save_value(
+                NEW_ENTRY,
+                $return_status,
+                $return_cart,
+                NEW_ENTRY,
+                $employee_id,
+                'Whole box return test',
+                null,
+                null,
+                null,
+                SALE_TYPE_RETURN,
+                [],
+                null,
+                $return_taxes,
+                $return_lbp,
+                90000.0,
+                $return_discount['value'],
+                $return_discount['type'],
+            );
+            $this->assertGreaterThan(0, $return_id);
+            $this->test_sale_ids[] = $return_id;
+            $return_ids[] = $return_id;
+            if (count($return_ids) === 1) {
+                $this->assertNull($box_model->save_for_item($item_id, [], 90000));
+            }
+        }
+
+        $this->assertSame(bcsub('0', (string) $source_totals['total'], 2), $returned_total);
+        $this->assertSame(-$source_lbp, $returned_lbp);
+        $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $item_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
+        $this->assertSame('empty', (new Sale())->get_returnable_sale_data($sale_id, true)['reason']);
+
+        $saved_return = (new Sale())->get_sale_items_ordered($return_ids[2])->getRow();
+        $this->assertNotNull($saved_return);
+        $report_line = add_report_display_quantities([get_object_vars($saved_return)])[0];
+        $this->assertSame('-1 ' . lang('Receivings.unit_olba') . ' × 6', preg_replace('/[\x{2066}\x{2069}]/u', '', $report_line['display_quantity']));
+
+        $reopened = new Sale_lib();
+        $reopened->set_mode('return');
+        $reopened->copy_entire_sale($return_ids[2]);
+        $reopened_line = array_values($reopened->get_cart())[0];
+        $this->assertSame('olba', $reopened_line['box_kind']);
+        $this->assertSame('-6.00000000', $reopened_line['quantity']);
+        $this->assertSame('6.00000000', $reopened_line['return_quantity_limit']);
+        $this->assertSame(0, bccomp('2.99', (string) $reopened_line['offer_price'], 2));
+        $receipt = view('sales/receipt_default', [
+            'transaction_time'     => '28/12/2026 12:00:00',
+            'sale_id'              => 'POS ' . $return_ids[2],
+            'sale_id_num'          => $return_ids[2],
+            'invoice_number'       => '',
+            'employee'             => 'Test employee',
+            'cart'                 => [$reopened_line],
+            'discount'             => 0.0,
+            'prediscount_subtotal' => 0.0,
+            'subtotal'             => 0.0,
+            'taxes'                => [],
+            'total'                => 0.0,
+            'lbp_total'            => 0,
+            'payments'             => [],
+            'amount_change'        => 0.0,
+            'barcode'              => '',
+            'config'               => config(OSPOS::class)->settings,
+        ]);
+        $this->assertStringContainsString('-1 ' . lang('Receivings.unit_olba') . ' × 6', preg_replace('/[\x{2066}\x{2069}]/u', '', $receipt));
+    }
+
+    /**
+     * Refuses zero and fractional shop box lines for linked, no-receipt, and held returns at sale-save time.
+     */
+    public function testSaleSaveRefusesZeroAndPartialBoxReturnQuantities(): void
+    {
+        [$item_id, $location_id, $employee_id] = $this->createStockItem('0.45');
+        $barcode = $this->trackBarcode('box-return-whole-save');
+        $box     = new Item_box();
+        $this->assertNull($box->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '0',
+            'price'        => '270000',
+            'offer_number' => $barcode,
+        ]], 90000));
+        $box_row = $box->get_by_number($barcode);
+        $source  = new Sale_lib();
+        $source->set_mode('sale');
+        $source->set_sale_location($location_id);
+        $item_id_text  = (string) $item_id;
+        $box_discount  = '0';
+        $this->assertTrue($source->add_item($item_id_text, $location_id, '12.000', $box_discount, PERCENT, offer: [
+            'offer_id'       => (int) $box_row['offer_id'],
+            'offer_quantity' => '6',
+            'offer_price'    => '3.00',
+            'box_kind'       => 'olba',
+        ]));
+        $source_cart = $source->get_cart();
+        $sale_id     = $this->saveOfferSale($source_cart, $employee_id, COMPLETED, get_lbp_cart_totals($source_cart, [], '90000')['total']);
+
+        $return_lib = new Sale_lib();
+        $return_lib->set_mode('return');
+        $return_lib->set_sale_location($location_id);
+        $this->assertTrue($return_lib->return_entire_sale('POS ' . $sale_id));
+        $return_line = array_values($return_lib->get_cart())[0];
+        $reload_data = null;
+        [$edit_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+        $edit_lib->set_cart($return_lib->get_cart());
+        $edit_lib->set_mode('return');
+        $before_edit = $edit_lib->get_cart();
+        foreach (['1.5', '0', 'text', '3'] as $bad_count) {
+            $reload_data = null;
+            $controller = $this->makeSalesController(['quantity' => $bad_count], $edit_lib, 'shop', ['sales_return_items' => true]);
+            $this->invokeUntilRegisterReload($controller, $reload_exception, 'postEditItem', ['1']);
+            $this->assertSame(lang('Items.box_return_quantity_invalid'), $reload_data['error']);
+            $this->assertSame($before_edit, $edit_lib->get_cart());
+        }
+
+        foreach (['-3.000', '0.000', '-18.000'] as $bad_quantity) {
+            $invalid_line              = $return_line;
+            $invalid_line['quantity']  = $bad_quantity;
+            $invalid_line['line']      = 1;
+            $invalid_line['offer_discount'] = $return_lib->calculate_offer_discount($bad_quantity, (string) $return_line['price'], (string) $return_line['offer_quantity'], (string) $return_line['offer_price']);
+            $invalid_status = (string) COMPLETED;
+            $result = (new Sale())->save_value(
+                NEW_ENTRY,
+                $invalid_status,
+                [1 => $invalid_line],
+                NEW_ENTRY,
+                $employee_id,
+                'Invalid partial box return test',
+                null,
+                null,
+                null,
+                SALE_TYPE_RETURN,
+                [],
+                null,
+                [[], []],
+            );
+            $this->assertSame(Sale::RETURN_LINK_INVALID, $result, $bad_quantity);
+        }
+
+        $unlinked_line = $return_line;
+        unset($unlinked_line['return_sale_id'], $unlinked_line['return_line'], $unlinked_line['return_quantity_limit']);
+        $unlinked_line['quantity'] = '-3.000';
+        $held_status = (string) SUSPENDED;
+        $held_result = (new Sale())->save_value(
+            NEW_ENTRY,
+            $held_status,
+            [1 => $unlinked_line],
+            NEW_ENTRY,
+            $employee_id,
+            'Invalid held partial box return test',
+            null,
+            null,
+            null,
+            SALE_TYPE_RETURN,
+            [],
+            null,
+            [[], []],
+        );
+        $this->assertSame(Sale::RETURN_LINK_INVALID, $held_result);
     }
 
     /**

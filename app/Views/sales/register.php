@@ -211,6 +211,7 @@ if ($restaurant_till) {
                     $lbp_line                   = $lbp_totals['lines'][$line];
                     $offer_line                 = ($item['offer_id'] ?? null) !== null;
                     $offer_pack_editable        = $offer_line && ! $restaurant_till && empty($item['return_sale_id']) && ! $return_mode;
+                    $box_return_pack_editable   = ($item['box_kind'] ?? null) !== null && $offer_line && ! $restaurant_till && ! empty($item['return_sale_id']) && $return_mode;
                     $display_unit_price         = $offer_line ? (float) $item['offer_price'] : (float) $item['price'];
                     $customer_paid_unit_differs = abs((float) $lbp_line['customer_unit_usd'] - $display_unit_price) > 0.00000001;
                     $is_addon                   = Till_layout::is_addon_category($item['category'] ?? null, $config);
@@ -277,6 +278,12 @@ if ($restaurant_till) {
                             : to_quantity_decimals((string) $item['offer_quantity']);
                         echo '<span class="input-group-addon">× ' . esc($offer_pieces) . '</span></div>';
                         echo '<small class="text-muted shop-offer-pieces" dir="auto">' . esc(lang('Sales.quick_offer_pieces', [(int) $item['quantity']])) . '</small>';
+                    } elseif ($box_return_pack_editable) {
+                        $box_count = (int) round(abs((float) $item['quantity']) / (float) $item['offer_quantity']);
+                        $max_count = (int) bcdiv((string) ($item['return_quantity_limit'] ?? '0'), (string) $item['offer_quantity'], 0);
+                        echo '<div class="shop-offer-packs input-group input-group-sm" dir="ltr">';
+                        echo form_input(['name' => 'quantity', 'type' => 'number', 'min' => '1', 'max' => (string) $max_count, 'step' => '1', 'inputmode' => 'numeric', 'class' => 'form-control', 'value' => (string) $box_count, 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
+                        echo '<span class="input-group-addon">× ' . esc((string) (int) $item['offer_quantity']) . '</span></div>';
                     } elseif ($offer_line) {
                         echo ($item['box_kind'] ?? null) !== null
                             ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>'

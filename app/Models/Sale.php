@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
+use App\Libraries\Till_layout;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
@@ -431,12 +432,15 @@ class Sale extends Model
     }
 
     /**
-     * Returns positive receipt lines still available for return and identifies offer or box lines that stay refused.
+     * Returns positive receipt lines still available for return, including shop boxes when requested, and identifies skipped offers.
+     *
+     * @param int|null $exclude_return_sale_id Saved return being reopened, which must not reduce its own available quantity or discount share.
      *
      * @return array{reason: ?string, sale: ?object, items: array<int, object>, has_offer_line?: bool, has_box_line?: bool}
      */
-    public function get_returnable_sale_data(int $sale_id): array
+    public function get_returnable_sale_data(int $sale_id, bool $include_boxes = false, ?int $exclude_return_sale_id = null): array
     {
+        $include_boxes = $include_boxes && Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
         $sale = $this->db->table('sales')
             ->select('sale_id, sale_status, sale_type, sale_time')
             ->where('sale_id', $sale_id)
@@ -451,18 +455,24 @@ class Sale extends Model
             return ['reason' => 'old', 'sale' => $sale, 'items' => []];
         }
 
-        $returned_rows = $this->db->query(
-            'SELECT `sales_items`.`return_line`, SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`
+        $returned_sql = 'SELECT `sales_items`.`return_line`, SUM(-`sales_items`.`quantity_purchased`) AS `returned_quantity`, SUM(-`sales_items`.`sale_discount_share`) AS `returned_sale_discount_share`
              FROM `' . $this->db->prefixTable('sales_items') . '` AS `sales_items`
              INNER JOIN `' . $this->db->prefixTable('sales') . '` AS `sales` ON `sales`.`sale_id` = `sales_items`.`sale_id`
              WHERE `sales_items`.`return_sale_id` = ? AND `sales`.`sale_status` = ? AND `sales_items`.`quantity_purchased` < 0
-             GROUP BY `sales_items`.`return_line`',
-            [$sale_id, COMPLETED],
-        )->getResultArray();
+             ';
+        $returned_bindings = [$sale_id, COMPLETED];
+        if ($exclude_return_sale_id !== null && $exclude_return_sale_id !== NEW_ENTRY) {
+            $returned_sql .= 'AND `sales_items`.`sale_id` != ? ';
+            $returned_bindings[] = $exclude_return_sale_id;
+        }
+        $returned_rows = $this->db->query($returned_sql . 'GROUP BY `sales_items`.`return_line`', $returned_bindings)->getResultArray();
         $returned_by_line = [];
 
         foreach ($returned_rows as $row) {
-            $returned_by_line[(int) $row['return_line']] = (string) $row['returned_quantity'];
+            $returned_by_line[(int) $row['return_line']] = [
+                'quantity' => (string) $row['returned_quantity'],
+                'share'    => (string) $row['returned_sale_discount_share'],
+            ];
         }
 
         $items                   = [];
@@ -475,8 +485,9 @@ class Sale extends Model
                 continue;
             }
 
-            if (($row->offer_id ?? null) !== null) {
-                if (($row->box_kind ?? null) !== null) {
+            $box_line = ($row->box_kind ?? null) !== null;
+            if (($row->offer_id ?? null) !== null && (! $include_boxes || ! $box_line)) {
+                if ($box_line) {
                     $has_box_line = true;
                 } else {
                     $has_offer_line = true;
@@ -485,13 +496,17 @@ class Sale extends Model
                 continue;
             }
 
-            $remaining = bcsub((string) $row->quantity_purchased, $returned_by_line[(int) $row->line] ?? '0', 8);
+            $returned  = $returned_by_line[(int) $row->line] ?? ['quantity' => '0', 'share' => '0'];
+            $remaining = bcsub((string) $row->quantity_purchased, $returned['quantity'], 8);
             if (bccomp($remaining, '0', 8) <= 0) {
                 continue;
             }
             $has_other_positive_line = true;
 
             $row->remaining_quantity = $remaining;
+            if ($box_line) {
+                $row->remaining_sale_discount_share = bcsub((string) ($row->sale_discount_share ?? '0.00'), $returned['share'], 2);
+            }
             $items[]                 = $row;
         }
 
@@ -537,7 +552,7 @@ class Sale extends Model
     }
 
     /**
-     * Checks linked cart lines against their original sales. The locking form is used inside save_value().
+     * Checks linked cart lines against their original sales and refuses incomplete shop box counts. The locking form is used inside save_value().
      */
     public function check_return_links(array $items, int $sale_id = NEW_ENTRY): bool
     {
@@ -545,10 +560,15 @@ class Sale extends Model
     }
 
     /**
-     * Returns whether every linked line still fits in what is left of its original line.
+     * Returns whether every linked line fits what remains on its source receipt and every shop box return is a whole number of boxes.
      */
     private function validate_return_links(array $items, int $sale_id, bool $lock_sales): bool
     {
+        if (! $this->validate_whole_box_lines($items)) {
+            return false;
+        }
+
+        $shop_layout = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
         $linked = [];
 
         foreach ($items as $item) {
@@ -584,12 +604,18 @@ class Sale extends Model
         foreach ($linked as $original_sale_id => $lines) {
             foreach ($lines as $original_line => $cart_lines) {
                 $original = $this->db->table('sales_items')
-                    ->select('item_id, quantity_purchased, offer_id')
+                    ->select('item_id, quantity_purchased, offer_id, offer_quantity, box_kind')
                     ->where('sale_id', $original_sale_id)
                     ->where('line', $original_line)
                     ->get()
                     ->getRow();
-                if ($original === null || $original->offer_id !== null || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
+                $box_return = $shop_layout
+                    && $original !== null
+                    && $original->offer_id !== null
+                    && $original->box_kind !== null;
+                if ($original === null
+                    || ($original->offer_id !== null && ! $box_return)
+                    || bccomp((string) $original->quantity_purchased, '0', 8) <= 0) {
                     return false;
                 }
 
@@ -599,13 +625,54 @@ class Sale extends Model
                     if ((int) $cart_line['item_id'] !== (int) $original->item_id || bccomp((string) ($cart_line['quantity'] ?? '0'), '0', 8) >= 0) {
                         return false;
                     }
+                    if ($box_return && (
+                        ($cart_line['box_kind'] ?? null) !== $original->box_kind
+                        || (int) ($cart_line['offer_id'] ?? 0) !== (int) $original->offer_id
+                        || bccomp((string) ($cart_line['offer_quantity'] ?? '0'), (string) $original->offer_quantity, 8) !== 0
+                    )) {
+                        return false;
+                    }
                     $proposed = bcadd($proposed, bcsub('0', (string) $cart_line['quantity'], 8), 8);
+                }
+
+                if ($box_return && (
+                    bccomp((string) $original->offer_quantity, '0', 8) <= 0
+                    || bccomp(bcmul(bcdiv($proposed, (string) $original->offer_quantity, 0), (string) $original->offer_quantity, 8), $proposed, 8) !== 0
+                )) {
+                    return false;
                 }
 
                 $remaining = $this->get_returnable_line_quantity($original_sale_id, $original_line, $sale_id);
                 if ($remaining === null || bccomp($proposed, $remaining, 8) > 0) {
                     return false;
                 }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Refuses shop box lines whose piece count is zero or not an exact whole number of saved boxes.
+     */
+    private function validate_whole_box_lines(array $items): bool
+    {
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'shop') {
+            return true;
+        }
+
+        foreach ($items as $item) {
+            if (($item['box_kind'] ?? null) === null) {
+                continue;
+            }
+
+            $offer_quantity = (string) ($item['offer_quantity'] ?? '0');
+            $quantity       = (string) ($item['quantity'] ?? '0');
+            $pieces         = bccomp($quantity, '0', 8) < 0 ? bcsub('0', $quantity, 8) : $quantity;
+            if (bccomp($pieces, '0', 8) <= 0
+                || bccomp($offer_quantity, '0', 8) <= 0
+                || bccomp(bcmul(bcdiv($pieces, $offer_quantity, 0), $offer_quantity, 8), $pieces, 8) !== 0) {
+                return false;
             }
         }
 
@@ -853,6 +920,7 @@ class Sale extends Model
      *
      * The rounded Lebanese pound total and the exchange rate are written to the sale row on every save.
      * Pass them only for completed sales; null clears them, for example when a sale is suspended.
+     * Shop box return quantities are refused unless each negative piece quantity is an exact number of saved boxes.
      *
      * @param int|null    $lbp_total         Rounded pound total the till showed, negative for returns.
      * @param float|null  $lbp_exchange_rate Pounds per dollar used for that total.
@@ -927,6 +995,12 @@ class Sale extends Model
 
                     return $held_check;
                 }
+            }
+
+            if (! $this->validate_whole_box_lines($items)) {
+                $this->db->transRollback();
+
+                return self::RETURN_LINK_INVALID;
             }
 
             if ((int) $sale_status === COMPLETED && ! $this->validate_return_links($items, $sale_id, true)) {

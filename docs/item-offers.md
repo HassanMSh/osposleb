@@ -11,8 +11,15 @@
 - A box with no saved selling price uses the item price shown on the till, rounded to the nearest 1,000 LL per piece and multiplied by the saved piece count.
 - Box sales lower stock by their pieces, use the saved box price for sales totals, and use the item's piece cost for profit.
 - Box lines use offer-style discount, tax, held-sale, and quantity rules while keeping their saved box name, piece count, and price in sale history.
-- Box lines cannot be returned, and returning a receipt skips box lines while returning its other eligible lines.
-- Remove box lines from the cart before switching the till to Return.
+- In the shop Return mode, a receipt return includes each box's remaining whole-box count and uses its saved box size, price, line discount, and whole-sale discount share.
+- Returning boxes one at a time assigns any rounding remainder to the final box return, so the completed returns add up to the original paid amount.
+- Shop box return quantities can be edited only as a whole number of boxes, from one up to the count still returnable on the receipt.
+- Returning boxes adds their saved piece count to stock, and simultaneous returns use the same receipt locks and limits as piece returns.
+- In shop Return mode, scanning a saved box barcode without a receipt returns one box at its current saved box price or its current rounded piece-price calculation, and another scan adds another box.
+- Returning a shop receipt that contains offers returns its eligible boxes and other eligible lines and leaves the offers out with the existing offer warning.
+- The restaurant till continues to leave box lines out when it returns a shop receipt, as it does today.
+- A box already in the till cannot be changed from a sale line to a return or from a returned line back to a sale line.
+- Box names and negative whole-box counts appear on return receipts, reprints, and sales reports.
 - Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, another live offer, or a saved box.
 - Numeric offer and box barcodes need at least eight digits.
 - Scan an offer barcode to add the whole offer, scan it again to add another offer to the same line, and scan the regular item barcode to sell single pieces.
@@ -22,7 +29,7 @@
 - An offer can cost more than buying its pieces separately because the till charges its saved offer price.
 - Removing an offer or box stops future scans while keeping its barcode reserved for a message and possible reuse.
 - Deleting an item stops its offers and boxes from scanning, and restoring the item makes its saved offers and boxes work again.
-- Old receipts and reports keep the sold offer or box price and saved box name after an offer or box changes or is removed.
+- Old receipts and reports keep the sold offer or box price and saved box name after an offer or box changes or is removed, and saved box lines remain returnable after the box is changed or removed.
 - The Discounts report lists cashier discounts and does not list the saving built into an offer.
 - Use **Print label** beside a saved offer to print its barcode, item name, pieces, and LL price.
 - Test an offer label on the shop's actual scanner before relying on it.

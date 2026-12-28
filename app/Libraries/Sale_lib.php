@@ -618,6 +618,29 @@ class Sale_lib
         return bccomp($amount, '0', $scale) < 0 ? bcmul($amount, '-1', $scale) : $amount;
     }
 
+    /**
+     * Allocates a box return's saved whole-sale discount share and reserves any cent remainder for the final boxes.
+     */
+    private function box_return_discount_share(string $return_quantity, string $remaining_quantity, string $remaining_share): string
+    {
+        $return_quantity    = $this->absolute_decimal($return_quantity, 8);
+        $remaining_quantity = $this->absolute_decimal($remaining_quantity, 8);
+        $remaining_share    = $this->absolute_decimal($remaining_share, 2);
+        if (bccomp($remaining_quantity, '0', 8) <= 0 || bccomp($remaining_share, '0', 2) <= 0) {
+            return '0.00';
+        }
+        if (bccomp($return_quantity, $remaining_quantity, 8) >= 0) {
+            return bcsub('0', $remaining_share, 2);
+        }
+
+        $share = $this->round_decimal_string(bcdiv(bcmul($remaining_share, $return_quantity, 8), $remaining_quantity, 8), 2);
+        if (bccomp($share, $remaining_share, 2) >= 0) {
+            $share = '0.00';
+        }
+
+        return bcsub('0', $share, 2);
+    }
+
     private function round_decimal_string(string $amount, int $decimals): string
     {
         if (bccomp($amount, '0', 8) < 0) {
@@ -1874,17 +1897,31 @@ class Sale_lib
         return -1;    // TODO: Replace -1 with constant
     }
 
+    /**
+     * Edits cart quantity and terms while keeping saved pack prices; linked shop box returns may change only by whole boxes.
+     */
     public function edit_item(string $line, string $description, string $serialnumber, string $quantity, string $discount, ?string $discount_type, ?string $price, ?string $discounted_total = null): bool
     {
         $items = $this->get_cart();
         if (isset($items[$line])) {
             $line       = &$items[$line];
             $offer_line = ($line['offer_id'] ?? null) !== null;
+            $box_return = Till_layout::get_layout($this->config) === 'shop'
+                && $this->get_mode() === 'return'
+                && ($line['box_kind'] ?? null) !== null
+                && ! empty($line['return_sale_id']);
             if ($offer_line) {
                 $price            = (string) $line['price'];
                 $discounted_total = null;
                 $serialnumber     = (string) $line['serialnumber'];
                 if (Till_layout::get_layout($this->config) === 'shop' && $this->get_mode() !== 'return' && empty($line['return_sale_id'])) {
+                    $line['offer_discount'] = $this->calculate_offer_discount(
+                        $quantity,
+                        $price,
+                        (string) $line['offer_quantity'],
+                        (string) $line['offer_price'],
+                    );
+                } elseif ($box_return) {
                     $line['offer_discount'] = $this->calculate_offer_discount(
                         $quantity,
                         $price,
@@ -1917,11 +1954,15 @@ class Sale_lib
                 $original_quantity = (string) ($line['sale_discount_original_quantity'] ?? $this->absolute_decimal($old_quantity, 8));
                 $original_share    = (string) ($line['sale_discount_original_share'] ?? $this->absolute_decimal((string) ($line['sale_discount_share'] ?? '0.00'), 2));
                 if (bccomp($original_quantity, '0', 8) !== 0) {
-                    $unrounded_share             = bcdiv(bcmul($original_share, $quantity, 8), $original_quantity, 8);
-                    $rounded_share               = $this->round_decimal_string($this->absolute_decimal($unrounded_share, 8), 2);
-                    $line['sale_discount_share'] = bccomp($unrounded_share, '0', 8) < 0
-                        ? bcsub('0', $rounded_share, 2)
-                        : $rounded_share;
+                    if ($box_return) {
+                        $line['sale_discount_share'] = $this->box_return_discount_share($quantity, $original_quantity, $original_share);
+                    } else {
+                        $unrounded_share             = bcdiv(bcmul($original_share, $quantity, 8), $original_quantity, 8);
+                        $rounded_share               = $this->round_decimal_string($this->absolute_decimal($unrounded_share, 8), 2);
+                        $line['sale_discount_share'] = bccomp($unrounded_share, '0', 8) < 0
+                            ? bcsub('0', $rounded_share, 2)
+                            : $rounded_share;
+                    }
                 }
             }
             $this->set_cart($items);
@@ -1971,14 +2012,15 @@ class Sale_lib
     }
 
     /**
-     * Builds a receipt return from eligible lines and reports any skipped offers or boxes.
+     * Builds a receipt return from eligible lines, returns saved shop boxes, and reports skipped offers.
      */
     public function return_entire_sale(string $receipt_sale_id, ?string &$error = null): bool
     {
         // POS #
         $pieces      = explode(' ', $receipt_sale_id);
         $sale_id     = isset($pieces[1]) ? (int) $pieces[1] : 0;
-        $return_data = $this->sale->get_returnable_sale_data($sale_id);
+        $shop_layout = Till_layout::get_layout($this->config) === 'shop';
+        $return_data = $this->sale->get_returnable_sale_data($sale_id, $shop_layout);
         if ($return_data['reason'] !== null) {
             $error = match ($return_data['reason']) {
                 'old'            => 'receipt_return_old',
@@ -2015,11 +2057,22 @@ class Sale_lib
             $item_id         = (string) $row->item_id;
             $discount        = (string) $row->discount;
             $quantity        = bcsub('0', (string) $row->remaining_quantity, 8);
+            $box_line        = ($row->box_kind ?? null) !== null;
             $original_qty    = $this->absolute_decimal((string) $row->quantity_purchased, 8);
             $original_share  = (string) ($row->sale_discount_share ?? '0.00');
-            $unrounded_share = bcdiv(bcmul($original_share, (string) $row->remaining_quantity, 8), $original_qty, 8);
-            $saved_share     = bcsub('0', $this->round_decimal_string($unrounded_share, 2), 2);
-            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity);
+            if ($box_line) {
+                $original_qty   = (string) $row->remaining_quantity;
+                $original_share = (string) ($row->remaining_sale_discount_share ?? '0.00');
+                $saved_share    = bcsub('0', $original_share, 2);
+            } else {
+                $unrounded_share = bcdiv(bcmul($original_share, (string) $row->remaining_quantity, 8), $original_qty, 8);
+                $saved_share     = bcsub('0', $this->round_decimal_string($unrounded_share, 2), 2);
+            }
+            $saved_offer = $box_line ? $this->get_saved_offer_data($row) : null;
+            if ($saved_offer !== null) {
+                unset($saved_offer['offer_discount']);
+            }
+            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
@@ -2054,6 +2107,9 @@ class Sale_lib
         return $result;
     }
 
+    /**
+     * Reopens saved sales and returns with their original pack terms, and refreshes each linked box return's remaining limit and discount share.
+     */
     public function copy_entire_sale(int $sale_id): void
     {
         $this->session->set('held_version', $this->sale->get_held_sale_version($sale_id));
@@ -2067,6 +2123,21 @@ class Sale_lib
         $is_return     = $sale_type == SALE_TYPE_RETURN;
         $shop_till     = Till_layout::get_layout($this->config) !== 'restaurant';
         $reopen_live   = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
+        $returnable_box_lines = [];
+
+        if ($is_return && $shop_till) {
+            foreach ($rows as $row) {
+                if (($row->box_kind ?? null) === null || $row->return_sale_id === null || $row->return_line === null) {
+                    continue;
+                }
+
+                $original_sale_id = (int) $row->return_sale_id;
+                if (! isset($returnable_box_lines[$original_sale_id])) {
+                    $returnable = $this->sale->get_returnable_sale_data($original_sale_id, true, $sale_id);
+                    $returnable_box_lines[$original_sale_id] = array_column($returnable['items'], null, 'line');
+                }
+            }
+        }
 
         if (! $is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
             $this->set_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type']);
@@ -2095,16 +2166,27 @@ class Sale_lib
                 $original       = $return_sale_id !== null && $return_line !== null
                     ? $this->sale->get_return_original_line($return_sale_id, $return_line)
                     : null;
-                $original_quantity = $original !== null
+                $returnable_box = ($row->box_kind ?? null) !== null && $return_sale_id !== null && $return_line !== null
+                    ? ($returnable_box_lines[$return_sale_id][$return_line] ?? null)
+                    : null;
+                $original_quantity = $returnable_box !== null
+                    ? (string) $returnable_box->remaining_quantity
+                    : ($original !== null
                     ? (string) $original->quantity_purchased
-                    : $this->absolute_decimal((string) $row->quantity_purchased, 8);
-                $original_share = $original !== null
+                    : $this->absolute_decimal((string) $row->quantity_purchased, 8));
+                $original_share = $returnable_box !== null
+                    ? (string) ($returnable_box->remaining_sale_discount_share ?? '0.00')
+                    : ($original !== null
                     ? (string) ($original->sale_discount_share ?? '0.00')
-                    : $this->absolute_decimal((string) ($row->sale_discount_share ?? '0.00'), 2);
+                    : $this->absolute_decimal((string) ($row->sale_discount_share ?? '0.00'), 2));
+                $saved_return_share = (string) ($row->sale_discount_share ?? '0.00');
+                if ($returnable_box !== null) {
+                    $saved_return_share = $this->box_return_discount_share((string) $row->quantity_purchased, $original_quantity, $original_share);
+                }
                 $return_limit = $return_sale_id !== null && $return_line !== null
                     ? $this->sale->get_returnable_line_quantity($return_sale_id, $return_line, $sale_id) ?? '0'
                     : null;
-                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, (string) ($row->sale_discount_share ?? '0.00'), true, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer);
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, true, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer);
             }
         }
 
@@ -2216,7 +2298,7 @@ class Sale_lib
     }
 
     /**
-     * Rebuilds offer or box terms from the immutable saved sales_items row.
+     * Reconstructs a saved pack price from the sale row so edits to the current offer or box cannot change a held or reopened line.
      */
     private function get_saved_offer_data(object $row): ?array
     {

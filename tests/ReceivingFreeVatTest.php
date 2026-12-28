@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Libraries\Receiving_lib;
+use App\Models\Item_box;
 use App\Models\Item;
 use App\Models\Item_taxes;
 use CodeIgniter\Config\Factories;
@@ -27,6 +28,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = ['currency_decimals' => '2', 'lbp_exchange_rate' => '90000', 'quantity_decimals' => '0'];
         Factories::injectMock('config', OSPOS::class, $ospos);
+        Factories::injectMock('models', Item_box::class, $this->createMock(Item_box::class));
     }
 
     /**

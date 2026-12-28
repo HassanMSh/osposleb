@@ -1494,8 +1494,8 @@
             });
         };
 
-        /** Queues a receiving line edit and associates typed prices with their selected unit. */
-        var enqueueEdit = function(line, itemId, fieldName, value) {
+        /** Queues a receiving line edit and associates typed prices with their selected unit. A box cost typed again is sent even when the amount is the same. */
+        var enqueueEdit = function(line, itemId, fieldName, value, typedAgain) {
             var key = lineKey(line, itemId);
             var fieldValues = lineFields(key);
             var control = fieldValues[fieldName];
@@ -1529,7 +1529,8 @@
                 return;
             }
             if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)
-                && !(priceUnit && hasPendingLineField(key, 'pack_unit', null))) {
+                && !(priceUnit && hasPendingLineField(key, 'pack_unit', null))
+                && !(typedAgain && priceUnit && priceUnit !== 'piece')) {
                 return;
             }
             lineGoneReason = '';
@@ -2261,6 +2262,16 @@
                     return;
                 }
                 enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val());
+                $(this).removeData('receivingTyped');
+            });
+            $('#register').off('.receivingtyped', '[name="price"]').on('input.receivingtyped', '[name="price"]', function() {
+                $(this).data('receivingTyped', true);
+            }).on('focusout.receivingtyped', '[name="price"]', function() {
+                var form = this.form;
+                if (form && $(this).data('receivingTyped')) {
+                    $(this).removeData('receivingTyped');
+                    enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), 'price', $(this).val(), true);
+                }
             });
             $('#register').off('keydown.receivingline', 'input,select,textarea').on('keydown.receivingline', 'input,select,textarea', function(event) {
                 if (event.which === 13 || event.key === 'Enter') {
@@ -2268,6 +2279,7 @@
                     if (scanKeyState && scanKeyState.target === this && scanKeyState.count >= 6 && scanKeyState.valid) {
                         var code = scanKeyState.text;
                         this.value = scanKeyState.before;
+                        $(this).removeData('receivingTyped');
                         scanKeyState = null;
                         enqueueScan(code);
                         $('#item').focus();
@@ -2275,7 +2287,8 @@
                     }
                     var form = this.form;
                     if (form && form.id.indexOf('cart_') === 0) {
-                        enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val());
+                        enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val(), !!$(this).data('receivingTyped'));
+                        $(this).removeData('receivingTyped');
                         $('#item').focus();
                     }
                 }
@@ -2338,6 +2351,7 @@
                     event.preventDefault();
                     var code = scanKeyState.text;
                     this.value = scanKeyState.before;
+                    $(this).removeData('receivingTyped');
                     scanKeyState = null;
                     enqueueScan(code);
                     if ($(this).closest('.bootstrap-dialog').length) {

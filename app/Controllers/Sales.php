@@ -174,7 +174,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Returns the selected period's sales figures and, when granted, its costs and drawer data as JSON.
+     * Returns the selected period's sales figures and, when granted, item profit, costs, and drawer data as JSON.
      */
     public function getPeriodFigures(): ResponseInterface
     {
@@ -212,10 +212,17 @@ class Sales extends Secure_Controller
         if ($includeCosts) {
             $drawer = $figures['drawer_cash']['total'];
             $result += [
-                'bought'   => to_currency($figures['bought_total']),
-                'expenses' => to_currency($figures['expenses_total']),
-                'net'      => to_currency($figures['net_total']),
-                'drawer'   => [
+                'bought'      => to_currency($figures['bought_total']),
+                'expenses'    => to_currency($figures['expenses_total']),
+                'net'         => to_currency($figures['net_total']),
+                'item_profit' => [
+                    'sales_before_tax'  => to_currency($figures['item_profit']['sales_before_tax']),
+                    'sales_with_tax'    => to_currency($figures['item_profit']['sales_with_tax']),
+                    'cost'              => to_currency($figures['item_profit']['cost']),
+                    'profit_before_tax' => to_currency($figures['item_profit']['profit_before_tax']),
+                    'profit_with_tax'   => to_currency($figures['item_profit']['profit_with_tax']),
+                ],
+                'drawer' => [
                     'cash_in'    => to_currency($figures['cash_in']['total']),
                     'receivings' => to_currency($figures['cash_receivings']['total']),
                     'expenses'   => to_currency($figures['cash_expenses']['total']),

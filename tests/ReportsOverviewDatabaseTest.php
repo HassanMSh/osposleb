@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Libraries\Tax_lib;
 use App\Models\Item;
 use App\Models\Reports\Summary_sales;
 use App\Models\ReportsOverview;
@@ -18,7 +19,7 @@ use Throwable;
 require_once APPPATH . 'Database/Migrations/20260926000000_sale_lbp_total.php';
 
 /**
- * Checks the overview figures against seeded sales, returns, receivings, and expenses.
+ * Checks sales overview, period, item-profit, return, receiving, and expense figures against saved records.
  *
  * @internal
  */
@@ -29,6 +30,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     private ?BaseConnection $database    = null;
     private ?array $fixture              = null;
     private array $saleIds               = [];
+    private array $offerIds              = [];
     private array $receivingIds          = [];
     private array $expenseIds            = [];
     private array $createdEmployeeIds    = [];
@@ -251,6 +253,182 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertArrayNotHasKey('expenses_total', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('net_total', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('cash_accounts', $withoutReceivingAccess);
+    }
+
+    /**
+     * Calculates saved item profit from one period summary across VAT, discounts, boxes, offers, returns, and saved costs.
+     */
+    public function testReceiptIncludesSavedItemProfitForTheSelectedPeriod(): void
+    {
+        $itemId = $this->getFixture()['item_id'];
+        $this->database->table('item_offers')->insert([
+            'item_id'      => $itemId,
+            'box_kind'     => 'olba',
+            'quantity'     => '4.000',
+            'price'        => '11.00',
+            'box_cost'     => '8.00',
+            'offer_number' => 'profit-box-' . bin2hex(random_bytes(4)),
+            'deleted'      => 0,
+        ]);
+        $boxOfferId       = (int) $this->database->insertID();
+        $this->offerIds[] = $boxOfferId;
+        $this->database->table('item_offers')->insert([
+            'item_id'      => $itemId,
+            'box_kind'     => null,
+            'quantity'     => '3.000',
+            'price'        => '4.00',
+            'box_cost'     => null,
+            'offer_number' => 'profit-offer-' . bin2hex(random_bytes(4)),
+            'deleted'      => 0,
+        ]);
+        $offerId          = (int) $this->database->insertID();
+        $this->offerIds[] = $offerId;
+
+        $this->saveProfitSale('2031-03-03 08:00:00', [[
+            'quantity'   => '1',
+            'price'      => '15.00',
+            'cost_price' => '10.00',
+            'tax_rate'   => '11',
+            'tax_amount' => '1.65',
+        ]]);
+        $this->saveProfitSale('2031-03-03 08:10:00', [[
+            'quantity'   => '1',
+            'price'      => '10.00',
+            'cost_price' => '4.00',
+        ]]);
+        $this->saveProfitSale('2031-03-03 08:20:00', [
+            [
+                'quantity'            => '1',
+                'price'               => '10.00',
+                'cost_price'          => '3.00',
+                'sale_discount_share' => '1.00',
+            ],
+            [
+                'quantity'            => '1',
+                'price'               => '5.00',
+                'cost_price'          => '2.50',
+                'sale_discount_share' => '0.50',
+            ],
+        ], saleDiscount: '10.00', saleDiscountType: PERCENT);
+        $this->saveProfitSale('2031-03-03 08:30:00', [[
+            'quantity'       => '4',
+            'price'          => '3.00',
+            'cost_price'     => '2.00',
+            'offer_id'       => $boxOfferId,
+            'offer_quantity' => '4.000',
+            'offer_discount' => '1.00',
+            'box_kind'       => 'olba',
+        ]]);
+        $this->saveProfitSale('2031-03-03 08:40:00', [[
+            'quantity'       => '3',
+            'price'          => '2.00',
+            'cost_price'     => '1.00',
+            'offer_id'       => $offerId,
+            'offer_quantity' => '3.000',
+            'offer_discount' => '2.00',
+        ]]);
+        $this->saveProfitSale('2031-03-03 08:50:00', [[
+            'quantity'   => '1',
+            'price'      => '20.00',
+            'cost_price' => '12.00',
+        ]]);
+        $this->saveProfitSale('2031-03-03 08:55:00', [[
+            'quantity'   => '1',
+            'price'      => '11.10',
+            'cost_price' => '6.00',
+            'tax_rate'   => '11',
+            'tax_amount' => '1.10',
+            'tax_type'   => Tax_lib::TAX_TYPE_INCLUDED,
+        ]]);
+        $returnSourceId = $this->saveProfitSale('2031-02-28 10:00:00', [[
+            'quantity'   => '1',
+            'price'      => '5.00',
+            'cost_price' => '2.50',
+            'tax_rate'   => '11',
+            'tax_amount' => '0.55',
+        ]]);
+        $this->saveProfitSale('2031-03-03 09:00:00', [[
+            'quantity'       => '-1',
+            'price'          => '5.00',
+            'cost_price'     => '2.50',
+            'tax_rate'       => '11',
+            'tax_amount'     => '-0.55',
+            'return_sale_id' => $returnSourceId,
+            'return_line'    => 1,
+        ]], saleType: SALE_TYPE_RETURN);
+        $this->database->table('items')->where('item_id', $this->getFixture()['item_id'])->update(['cost_price' => '99.00']);
+
+        $start    = new DateTimeImmutable('2031-03-03 00:00:00', new DateTimeZone(date_default_timezone_get()));
+        $end      = new DateTimeImmutable('2031-03-03 23:59:59', new DateTimeZone(date_default_timezone_get()));
+        $figures  = (new ReportsOverview())->getReceiptData($start, $end, true);
+        $expected = [
+            'sales_before_tax'  => 78.5,
+            'sales_with_tax'    => 80.7,
+            'cost'              => 46.0,
+            'profit_before_tax' => 32.5,
+        ];
+
+        foreach ($expected as $key => $amount) {
+            $this->assertSame($amount, $figures['item_profit'][$key]);
+        }
+        $this->assertEqualsWithDelta(34.7, $figures['item_profit']['profit_with_tax'], 0.000001);
+
+        $this->assertSame(['total', 'lbp_total'], array_keys($figures['sales_total']));
+        $this->assertSame($figures['item_profit']['sales_with_tax'], $figures['sales_total']['total']);
+        $this->assertEqualsWithDelta($figures['item_profit']['sales_with_tax'], $figures['item_profit']['profit_with_tax'] + $figures['item_profit']['cost'], 0.000001);
+
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp'] as $tableName) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($tableName));
+        }
+        $summary = (new Summary_sales())->getSummaryData([
+            'start_date'  => '2031-03-03',
+            'end_date'    => '2031-03-03',
+            'sale_type'   => 'complete',
+            'location_id' => 'all',
+        ]);
+        $this->assertSame($expected['sales_before_tax'], (float) $summary['subtotal']);
+        $this->assertSame($expected['sales_with_tax'], (float) $summary['total']);
+        $this->assertSame($expected['cost'], (float) $summary['cost']);
+        $this->assertSame($expected['profit_before_tax'], (float) $summary['profit']);
+        $this->assertSame((float) $summary['subtotal'], $figures['item_profit']['sales_before_tax']);
+        $this->assertSame((float) $summary['total'], $figures['item_profit']['sales_with_tax']);
+        $this->assertSame((float) $summary['cost'], $figures['item_profit']['cost']);
+        $this->assertSame((float) $summary['profit'], $figures['item_profit']['profit_before_tax']);
+        $this->assertEqualsWithDelta((float) $summary['total'] - (float) $summary['cost'], $figures['item_profit']['profit_with_tax'], 0.000001);
+
+        $emptyPeriod = (new ReportsOverview())->getReceiptData(
+            new DateTimeImmutable('2031-03-04 00:00:00', new DateTimeZone(date_default_timezone_get())),
+            new DateTimeImmutable('2031-03-04 23:59:59', new DateTimeZone(date_default_timezone_get())),
+            true,
+        );
+        $this->assertSame([
+            'sales_before_tax'  => 0.0,
+            'sales_with_tax'    => 0.0,
+            'cost'              => 0.0,
+            'profit_before_tax' => 0.0,
+            'profit_with_tax'   => 0.0,
+        ], $emptyPeriod['item_profit']);
+
+        // Half a unit at 20.00 that costs 19.99 earns 0.005: without VAT both profits must be the same number.
+        $this->saveProfitSale('2031-03-05 08:00:00', [[
+            'quantity'   => '0.5',
+            'price'      => '20.00',
+            'cost_price' => '19.99',
+        ]]);
+        $halfUnit = (new ReportsOverview())->getReceiptData(
+            new DateTimeImmutable('2031-03-05 00:00:00', new DateTimeZone(date_default_timezone_get())),
+            new DateTimeImmutable('2031-03-05 23:59:59', new DateTimeZone(date_default_timezone_get())),
+            true,
+        );
+        $this->assertSame(0.005, $halfUnit['item_profit']['profit_before_tax']);
+        $this->assertSame(0.005, $halfUnit['item_profit']['profit_with_tax']);
+
+        $withoutReceivingAccess = (new ReportsOverview())->getReceiptData($start, $end, false);
+        $this->assertArrayNotHasKey('item_profit', $withoutReceivingAccess);
+        $this->assertSame(['total', 'lbp_total'], array_keys($withoutReceivingAccess['sales_total']));
+        $this->assertArrayNotHasKey('subtotal', $withoutReceivingAccess);
+        $this->assertArrayNotHasKey('cost', $withoutReceivingAccess);
+        $this->assertArrayNotHasKey('profit', $withoutReceivingAccess);
     }
 
     /**
@@ -797,6 +975,123 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Saves report lines with their saved TVA, discounts, offer data, return links, and item cost snapshots.
+     *
+     * @param list<array<string, mixed>> $lines Saved sale-line values.
+     */
+    private function saveProfitSale(
+        string $saleTime,
+        array $lines,
+        int $saleType = SALE_TYPE_POS,
+        ?string $saleDiscount = null,
+        ?int $saleDiscountType = null,
+    ): int {
+        $fixture     = $this->getFixture();
+        $items       = [];
+        $taxByRate   = [];
+        $itemTaxRows = [];
+        $this->database->table('items')->where('item_id', $fixture['item_id'])->update(['cost_price' => $lines[0]['cost_price']]);
+
+        foreach ($lines as $index => $line) {
+            $lineNumber = $index + 1;
+            $items[]    = [
+                'item_id'             => $fixture['item_id'],
+                'line'                => $lineNumber,
+                'description'         => 'Reports overview profit fixture',
+                'serialnumber'        => '',
+                'quantity'            => $line['quantity'],
+                'discount'            => '0.00',
+                'discount_type'       => PERCENT,
+                'sale_discount_share' => $line['sale_discount_share'] ?? '0.00',
+                'cost_price'          => $line['cost_price'],
+                'price'               => $line['price'],
+                'item_location'       => $fixture['location_id'],
+                'print_option'        => PRINT_YES,
+                'return_sale_id'      => $line['return_sale_id'] ?? null,
+                'return_line'         => $line['return_line'] ?? null,
+                'offer_id'            => $line['offer_id'] ?? null,
+                'offer_quantity'      => $line['offer_quantity'] ?? null,
+                'offer_discount'      => $line['offer_discount'] ?? '0.00',
+                'box_kind'            => $line['box_kind'] ?? null,
+            ];
+
+            if (! isset($line['tax_rate'])) {
+                continue;
+            }
+
+            $rate          = (string) $line['tax_rate'];
+            $taxAmount     = (string) $line['tax_amount'];
+            $itemTaxRows[] = [
+                'item_id'           => $fixture['item_id'],
+                'line'              => $lineNumber,
+                'name'              => 'TVA',
+                'percent'           => $rate,
+                'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
+                'rounding_code'     => 1,
+                'cascade_sequence'  => 0,
+                'item_tax_amount'   => $taxAmount,
+                'sales_tax_code_id' => null,
+                'tax_category_id'   => null,
+                'jurisdiction_id'   => null,
+            ];
+
+            if (! isset($taxByRate[$rate])) {
+                $taxByRate[$rate] = [
+                    'jurisdiction_id'   => null,
+                    'tax_category_id'   => null,
+                    'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
+                    'tax_group'         => 'TVA',
+                    'sale_tax_basis'    => '0.0000',
+                    'sale_tax_amount'   => '0.00',
+                    'print_sequence'    => count($taxByRate) + 1,
+                    'name'              => 'TVA',
+                    'tax_rate'          => $rate,
+                    'sales_tax_code_id' => null,
+                    'rounding_code'     => 1,
+                ];
+            }
+            $taxByRate[$rate]['sale_tax_amount'] = number_format((float) $taxByRate[$rate]['sale_tax_amount'] + (float) $taxAmount, 2, '.', '');
+        }
+
+        $salesTaxes = [array_values($taxByRate), $itemTaxRows];
+        $saleStatus = (string) COMPLETED;
+        $payments   = [[
+            'payment_type'    => lang('Sales.cash'),
+            'payment_amount'  => '0.00',
+            'cash_refund'     => '0.00',
+            'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+        ]];
+        $saleId = (new Sale())->save_value(
+            NEW_ENTRY,
+            $saleStatus,
+            $items,
+            NEW_ENTRY,
+            $this->employeeId,
+            'Reports overview profit fixture',
+            null,
+            null,
+            null,
+            $saleType,
+            $payments,
+            null,
+            $salesTaxes,
+            null,
+            null,
+            $saleDiscount,
+            $saleDiscountType,
+        );
+
+        if ($saleId < 1) {
+            throw new RuntimeException('Unable to create a Reports overview profit sale fixture.');
+        }
+
+        $this->saleIds[] = $saleId;
+        $this->database->table('sales')->where('sale_id', $saleId)->update(['sale_time' => $saleTime]);
+
+        return $saleId;
+    }
+
+    /**
      * Adds a saved receiving total for the report's cash payment filter.
      */
     private function addReceiving(
@@ -1006,6 +1301,10 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             foreach ($this->saleIds as $saleId) {
                 $this->database->table('inventory')->where('trans_comment', 'POS ' . $saleId)->delete();
             }
+        }
+
+        if ($this->offerIds !== [] && $this->database->tableExists('item_offers')) {
+            $this->database->table('item_offers')->whereIn('offer_id', $this->offerIds)->delete();
         }
 
         if ($this->fixture !== null) {

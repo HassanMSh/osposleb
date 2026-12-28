@@ -36,6 +36,34 @@
 
     <table id="receipt_items" class="receipt-slip">
         <tbody>
+            <?php if ($include_receiving_lines) { ?>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.item_profit')) ?></strong></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.sales_before_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['sales_before_tax'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.sales_with_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['sales_with_tax'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.cost_of_items_sold')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.profit_before_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['profit_before_tax'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.profit_with_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['profit_with_tax'])) ?></span></td>
+                </tr>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.sales_period_totals')) ?></strong></td>
+                </tr>
+            <?php } ?>
             <tr>
                 <td><bdi dir="auto"><?= esc(lang('Reports.sold')) ?></bdi></td>
                 <td class="total-value">

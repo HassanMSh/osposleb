@@ -1193,7 +1193,9 @@ class Sales extends Secure_Controller
                     $box_quantity = $mode === 'return'
                         ? bcsub('0', (string) $box_info['quantity'], 8)
                         : (string) $box_info['quantity'];
-                    if ($this->shopCartAddWouldBeRefused($cart_before, $box_quantity, $mode)) {
+                    if ($this->shopCartAddWouldMixReturnSources($cart_before, $mode)) {
+                        $data['error'] = lang('Sales.receipt_and_loose_returns_mixed');
+                    } elseif ($this->shopCartAddWouldBeRefused($cart_before, $box_quantity, $mode)) {
                         $data['error'] = lang('Sales.sold_returned_items_mixed');
                     } elseif (! $this->sale_lib->add_item(
                         item_id: $box_item_id,
@@ -1262,7 +1264,9 @@ class Sales extends Secure_Controller
             $data['error'] = lang('Sales.unable_to_add_item');
         } elseif ($mode == 'return' && $this->sale->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
             $return_error = null;
-            if ($shop_layout && $this->cartHasQuantitySign($cart_before, 1)) {
+            if ($shop_layout && $this->cartHasLooseReturnLine($cart_before)) {
+                $data['error'] = lang('Sales.receipt_and_loose_returns_mixed');
+            } elseif ($shop_layout && $this->cartHasQuantitySign($cart_before, 1)) {
                 $data['error'] = lang('Sales.sold_returned_items_mixed');
             } elseif (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
                 $data['error'] = $return_error === 'offer_return_only'
@@ -1291,6 +1295,12 @@ class Sales extends Secure_Controller
 
             // Kit components are added with their saved positive quantities, so Return mode cannot add a no-receipt kit safely.
             $kit_line_quantity = $mode === 'return' ? '1' : (string) $quantity;
+            if ($this->shopCartAddWouldMixReturnSources($cart_before, $mode)) {
+                $data['error'] = lang('Sales.receipt_and_loose_returns_mixed');
+                $this->_reload($data);
+
+                return;
+            }
             if ($this->shopCartAddWouldBeRefused($cart_before, $kit_line_quantity, $mode)) {
                 $data['error'] = lang('Sales.sold_returned_items_mixed');
                 $this->_reload($data);
@@ -1328,7 +1338,9 @@ class Sales extends Secure_Controller
                 $data['warning'] = $stock_warning;
             }
         } else {
-            if (is_object($item_info) && $this->shopCartAddWouldBeRefused($cart_before, (string) $quantity, $mode)) {
+            if (is_object($item_info) && $this->shopCartAddWouldMixReturnSources($cart_before, $mode)) {
+                $data['error'] = lang('Sales.receipt_and_loose_returns_mixed');
+            } elseif (is_object($item_info) && $this->shopCartAddWouldBeRefused($cart_before, (string) $quantity, $mode)) {
                 $data['error'] = lang('Sales.sold_returned_items_mixed');
             } elseif ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
                 if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
@@ -1814,12 +1826,13 @@ class Sales extends Secure_Controller
             $data['tax_id']            = $customer_info->tax_id;
         }
         $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code
+        $lbp_rate                            = get_lbp_cart_rate($data['cart'], $this->config['lbp_exchange_rate'] ?? 0);
         $data['taxes']                       = $tax_details[0];
-        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $lbp_rate);
         $data['lbp_total']                   = $data['lbp_totals']['total'];
-        $data['lbp_rate']                    = $this->config['lbp_exchange_rate'] ?? 0;
+        $data['lbp_rate']                    = $lbp_rate;
         $data['discount']                    = $this->sale_lib->get_discount();
-        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details((string) $lbp_rate);
         $data['sale_discount_value']         = $sale_discount_data['value'];
         $data['sale_discount_type']          = $sale_discount_data['type'];
         $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
@@ -2389,11 +2402,13 @@ class Sales extends Secure_Controller
         $data['stock_location']              = $this->sale_lib->get_sale_location();
         $data['tax_exclusive_subtotal']      = $this->sale_lib->get_subtotal(true, true);
         $tax_details                         = $this->tax_lib->get_taxes($data['cart']);    // TODO: Duplicated code.
-        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $this->config['lbp_exchange_rate'] ?? 0);
+        $lbp_rate                            = get_lbp_cart_rate($data['cart'], $this->config['lbp_exchange_rate'] ?? 0);
+        $data['lbp_totals']                  = get_lbp_cart_totals($data['cart'], $tax_details[1], $lbp_rate);
         $data['lbp_total']                   = $data['lbp_totals']['total'];
+        $data['lbp_rate']                    = $lbp_rate;
         $data['taxes']                       = $tax_details[0];
         $data['discount']                    = $this->sale_lib->get_discount();
-        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details();
+        $sale_discount_data                  = $this->sale_lib->get_sale_discount_details((string) $lbp_rate);
         $data['sale_discount_value']         = $sale_discount_data['value'];
         $data['sale_discount_type']          = $sale_discount_data['type'];
         $data['sale_discount_share_total']   = $sale_discount_data['share_total'];
@@ -2406,7 +2421,7 @@ class Sales extends Secure_Controller
 
         $data['lbp_amount_due'] = $totals['payments_cover_total']
             ? 0
-            : round_lbp_to_whole_pound($data['lbp_total'] - $totals['payment_total'] * (float) ($this->config['lbp_exchange_rate'] ?? 0));
+            : round_lbp_to_whole_pound($data['lbp_total'] - $totals['payment_total'] * (float) $lbp_rate);
 
         $data['item_count']           = $totals['item_count'];
         $data['total_units']          = $totals['total_units'];
@@ -2817,6 +2832,44 @@ class Sales extends Secure_Controller
     }
 
     /**
+     * Returns true when a no-receipt return would be added to a shop cart with receipt-linked return lines.
+     */
+    private function shopCartAddWouldMixReturnSources(array $cart, string $mode): bool
+    {
+        return Till_layout::get_layout($this->config) === 'shop'
+            && $mode === 'return'
+            && $this->cartHasLinkedReturnLine($cart);
+    }
+
+    /**
+     * Returns true when the cart has at least one line linked to a source receipt.
+     */
+    private function cartHasLinkedReturnLine(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            if (isset($line['return_sale_id'], $line['return_line'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true when the cart has a negative quantity with no source receipt link.
+     */
+    private function cartHasLooseReturnLine(array $cart): bool
+    {
+        foreach ($cart as $line) {
+            if (bccomp((string) ($line['quantity'] ?? '0'), '0', 8) < 0 && ! isset($line['return_sale_id'], $line['return_line'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Returns whether this sale is in return mode or contains a negative line.
      */
     private function cartIsReturn(array $cart): bool
@@ -3085,7 +3138,7 @@ class Sales extends Secure_Controller
             return $value;
         }
 
-        $rate = $this->config['lbp_exchange_rate'] ?? null;
+        $rate = get_lbp_cart_rate($cart, $this->config['lbp_exchange_rate'] ?? null);
         if (! is_numeric($rate) || (float) $rate <= 0) {
             return null;
         }

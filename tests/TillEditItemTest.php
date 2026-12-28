@@ -256,6 +256,86 @@ final class TillEditItemTest extends CIUnitTestCase
         }
     }
 
+    /**
+     * Shows a linked line's fixed item discount at the receipt rate when today's rate is different.
+     */
+    public function testLinkedReceiptDiscountShowsItsSavedExchangeRate(): void
+    {
+        $html = view('sales/shop_discount_cell', [
+            'config'        => ['lbp_exchange_rate' => '100000'],
+            'item'          => ['discount' => '1.00', 'discount_type' => FIXED, 'return_lbp_rate' => 89_500.0],
+            'line'          => 1,
+            'tabindex'      => 1,
+            'give_discount' => false,
+            'locked'        => true,
+            'unit_hint'     => '',
+        ]);
+
+        $this->assertStringContainsString(format_lbp(90_000), $html);
+        $this->assertStringNotContainsString(format_lbp(100_000), $html);
+    }
+
+    /**
+     * Keeps a linked return's dollar price when an edit posts its receipt pounds after the current rate changes.
+     */
+    public function testLinkedReturnItemEditKeepsItsReceiptDollarPrice(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '895000',
+            'quantity'     => '-1',
+            'description'  => '',
+            'serialnumber' => '',
+        ], expectOutOfStock: true, exchangeRate: '100000', mockEditItem: true, cartLineOverrides: [
+            'quantity'         => '-1',
+            'price'            => '10.00',
+            'discounted_total' => '-10.00',
+            'return_sale_id'   => 12,
+            'return_line'      => 1,
+        ]);
+        $edit_arguments = [];
+        $saleLibrary->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return false;
+            });
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('10.00', $edit_arguments[6]);
+    }
+
+    /**
+     * Keeps the existing missing-rate refusal for linked return edits.
+     */
+    public function testLinkedReturnItemEditStillRefusesAMissingCurrentRate(): void
+    {
+        $reload_data                                  = null;
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '895000',
+            'quantity'     => '-1',
+            'description'  => '',
+            'serialnumber' => '',
+        ], expectOutOfStock: false, exchangeRate: null, cartLineOverrides: [
+            'quantity'         => '-1',
+            'price'            => '10.00',
+            'discounted_total' => '-10.00',
+            'return_sale_id'   => 12,
+            'return_line'      => 1,
+        ], reloadData: $reload_data);
+        $cart_before = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame(lang('Common.lbp_rate_missing'), $reload_data['error']);
+        $this->assertSame($cart_before, $saleLibrary->get_cart());
+    }
+
     public function testShopAndRestaurantCartMarkupKeepTheirApprovedColumns(): void
     {
         $employee = $this->createMock(Employee::class);
@@ -600,6 +680,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'subtotal'                       => 2.46,
             'taxes'                          => [],
             'lbp_totals'                     => $lbpTotals,
+            'lbp_rate'                       => '90000',
             'lbp_total'                      => $lbpTotals['total'],
             'lbp_amount_due'                 => $lbpTotals['total'],
             'total'                          => $linkedReturn ? -2.46 : 2.46,

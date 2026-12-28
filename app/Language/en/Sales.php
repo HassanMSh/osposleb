@@ -199,6 +199,7 @@ return [
     'quote_sent'                       => 'Quote sent to',
     'quote_unsent'                     => 'Quote failed to be sent to',
     'receipt'                          => 'Sales Receipt',
+    'receipt_and_loose_returns_mixed'  => 'Items with a receipt and items without one cannot be in the same return. Finish this return first, then return the other item separately.',
     'receipt_no_email'                 => 'This customer does not have a valid email address.',
     'receipt_number'                   => 'Sale #',
     'receipt_sent'                     => 'Receipt sent to',

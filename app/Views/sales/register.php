@@ -17,6 +17,7 @@
  * @var float       $subtotal
  * @var array       $taxes
  * @var array       $lbp_totals
+ * @var float       $lbp_rate
  * @var int         $lbp_total
  * @var int         $lbp_amount_due
  * @var float       $total
@@ -1061,7 +1062,7 @@ if ($restaurant_till) {
      * The pound change is rounded to 1,000 LL because the shop gives no smaller notes.
      */
     function updateChangeHelper() {
-        const rate = <?= json_encode((float) ($config['lbp_exchange_rate'] ?? 0)) ?>;
+        const rate = <?= json_encode((float) $lbp_rate) ?>;
 
         if (!Number.isFinite(rate) || rate <= 0) {
             $('#change_helper_dollars').text(formatChangeDollars(0));

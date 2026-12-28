@@ -354,6 +354,7 @@ final class ItemDatesQuickCategoriesDatabaseTest extends CIUnitTestCase
             'subtotal'               => 0,
             'taxes'                  => [],
             'lbp_totals'             => ['lines' => []],
+            'lbp_rate'               => (string) (config(OSPOS::class)->settings['lbp_exchange_rate'] ?? '0'),
             'lbp_total'              => 0,
             'lbp_amount_due'         => 0,
             'total'                  => 0,

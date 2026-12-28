@@ -883,6 +883,7 @@ final class ItemOfferTest extends CIUnitTestCase
                 'subtotal'                   => 2.24,
                 'taxes'                      => [],
                 'lbp_totals'                 => get_lbp_cart_totals($cart, [], '89500'),
+                'lbp_rate'                   => '89500',
                 'lbp_total'                  => 200000,
                 'lbp_amount_due'             => 200000,
                 'total'                      => 2.24,
@@ -1880,6 +1881,127 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses both receipt and loose return mixing in the shop while leaving the existing cart and payments intact.
+     */
+    public function testShopPostAddRefusesReceiptAndLooseReturnMixingBothWays(): void
+    {
+        [$item_id, $location_id, $employee_id] = $this->createStockItem();
+        $item_number                           = (string) $this->database->table('items')->where('item_id', $item_id)->get()->getRow('item_number');
+        $box_barcode                           = $this->trackBarcode('linked-return-box-mix');
+        $this->assertNull((new Item_box())->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '0',
+            'price'        => '540000',
+            'offer_number' => $box_barcode,
+        ]], 90000));
+        $kit = $this->createMock(Item_kit::class);
+        $kit->method('is_valid_item_kit')->willReturn(true);
+        $kit->method('get_info')->willReturn((object) [
+            'kit_item_id'       => '',
+            'price_option'      => PRICE_OPTION_ALL,
+            'print_option'      => PRINT_ALL,
+            'kit_discount_type' => PERCENT,
+            'kit_discount'      => '0',
+        ]);
+
+        foreach ([$item_number, $box_barcode, 'KIT 77'] as $scan) {
+            $reload_data         = null;
+            [$sale_lib, $reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+            $sale_lib->set_mode('return');
+            $sale_lib->set_sale_type(SALE_TYPE_RETURN);
+            $sale_lib->set_sale_location($location_id);
+            $sale_lib->set_cart([1 => [
+                'item_id'          => $item_id,
+                'quantity'         => '-1.000',
+                'price'            => '-10.00',
+                'discounted_total' => '-10.00',
+                'return_sale_id'   => 90001,
+                'return_line'      => 1,
+            ]]);
+            $sale_lib->add_payment(lang('Sales.cash'), '-2.00');
+            $cart_before     = $sale_lib->get_cart();
+            $payments_before = $sale_lib->get_payments();
+            $controller      = $this->makeSalesController(
+                ['item' => $scan],
+                $sale_lib,
+                'shop',
+                ['sales_return_items' => true, 'sales_return_no_receipt' => true],
+            );
+            if ($scan === 'KIT 77') {
+                $this->setControllerProperty($controller, 'item_kit', $kit);
+            }
+
+            $this->invokeUntilRegisterReload($controller, $reload, 'postAdd');
+
+            $this->assertSame(lang('Sales.receipt_and_loose_returns_mixed'), $reload_data['error'], $scan);
+            $this->assertSame($cart_before, $sale_lib->get_cart(), $scan);
+            $this->assertSame($payments_before, $sale_lib->get_payments(), $scan);
+        }
+
+        $reload_data         = null;
+        [$sale_lib, $reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+        $sale_lib->set_mode('return');
+        $sale_lib->set_sale_type(SALE_TYPE_RETURN);
+        $sale_lib->set_sale_location($location_id);
+        $sale_lib->set_cart([1 => [
+            'item_id'          => $item_id,
+            'quantity'         => '-1.000',
+            'price'            => '10.00',
+            'discounted_total' => '-10.00',
+        ]]);
+        $sale_lib->add_payment(lang('Sales.cash'), '-2.00');
+        $cart_before     = $sale_lib->get_cart();
+        $payments_before = $sale_lib->get_payments();
+        $sale            = $this->createMock(Sale::class);
+        $sale->expects($this->once())->method('is_valid_receipt')->with('POS 123')->willReturn(true);
+        $sale->expects($this->never())->method('get_returnable_sale_data');
+        $controller = $this->makeSalesController(['item' => 'POS 123'], $sale_lib, 'shop', ['sales_return_items' => true]);
+        $this->setControllerProperty($controller, 'sale', $sale);
+
+        $this->invokeUntilRegisterReload($controller, $reload, 'postAdd');
+
+        $this->assertSame(lang('Sales.receipt_and_loose_returns_mixed'), $reload_data['error']);
+        $this->assertSame($cart_before, $sale_lib->get_cart());
+        $this->assertSame($payments_before, $sale_lib->get_payments());
+    }
+
+    /**
+     * Scanning a second receipt still replaces existing linked return lines in the shop.
+     */
+    public function testShopReceiptScanReplacesExistingLinkedReturnLines(): void
+    {
+        [$item_id, $location_id, $employee_id] = $this->createStockItem();
+        $source                                = new Sale_lib();
+        $source->set_sale_location($location_id);
+        $source_item_id  = (string) $item_id;
+        $source_discount = '0';
+        $this->assertTrue($source->add_item($source_item_id, $location_id, '1.000', $source_discount, PERCENT));
+        $source_cart = $source->get_cart();
+        $source_id   = $this->saveOfferSale($source_cart, $employee_id, COMPLETED, get_lbp_cart_totals($source_cart, [], '89500')['total']);
+
+        $reload_data         = null;
+        [$sale_lib, $reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+        $sale_lib->set_mode('return');
+        $sale_lib->set_sale_type(SALE_TYPE_RETURN);
+        $sale_lib->set_sale_location($location_id);
+        $sale_lib->set_cart([1 => [
+            'item_id'          => $item_id,
+            'quantity'         => '-1.000',
+            'price'            => '-10.00',
+            'discounted_total' => '-10.00',
+            'return_sale_id'   => $source_id + 100,
+            'return_line'      => 1,
+        ]]);
+        $controller = $this->makeSalesController(['item' => 'POS ' . $source_id], $sale_lib, 'shop', ['sales_return_items' => true]);
+
+        $this->invokeUntilRegisterReload($controller, $reload, 'postAdd');
+
+        $this->assertArrayNotHasKey('error', $reload_data ?? []);
+        $this->assertSame([$source_id], array_values(array_unique(array_column($sale_lib->get_cart(), 'return_sale_id'))));
+    }
+
+    /**
      * Refuses to sell a saved box once its item no longer keeps stock, because the sale would not take its pieces out.
      */
     public function testBoxOfAnItemWithoutStockIsRefused(): void
@@ -2114,6 +2236,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame(1, bccomp($source_share, '0', 2));
         $this->assertNotSame(0, bccomp(bcmul(bcdiv($source_share, '3', 2), '3', 2), $source_share, 2), 'The discount must not divide evenly over three boxes.');
         $this->assertSame(90000.0, (float) $this->database->table('sales')->select('lbp_exchange_rate')->where('sale_id', $sale_id)->get()->getRow()->lbp_exchange_rate);
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
         $this->assertNull($box_model->save_for_item($item_id, [[
             'offer_id'     => (int) $box['offer_id'],
             'box_kind'     => 'olba',
@@ -2130,6 +2253,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $held_return->set_sale_location($location_id);
         $this->assertTrue($held_return->return_entire_sale('POS ' . $sale_id));
         $held_line = array_values($held_return->get_cart())[0];
+        $this->assertSame(90000.0, $held_line['return_lbp_rate']);
         $held_return->edit_item((string) $held_line['line'], (string) $held_line['description'], (string) $held_line['serialnumber'], '-6.000', (string) $held_line['discount'], (int) $held_line['discount_type'], (string) $held_line['price']);
         $held_cart     = $held_return->get_cart();
         $held_status   = (string) SUSPENDED;
@@ -2161,6 +2285,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $resumed_return->copy_entire_sale($held_id);
         $resumed_line = array_values($resumed_return->get_cart())[0];
         $this->assertSame('olba', $resumed_line['box_kind']);
+        $this->assertSame(90000.0, $resumed_line['return_lbp_rate']);
         $this->assertSame(-6.0, (float) $resumed_line['quantity']);
         $this->assertSame(18.0, (float) $resumed_line['return_quantity_limit']);
 
@@ -2198,6 +2323,7 @@ final class ItemOfferTest extends CIUnitTestCase
             $return_taxes   = (new Tax_lib())->get_taxes($return_cart);
             $return_totals  = $return_lib->get_totals($return_taxes[0]);
             $return_lbp     = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000')['total'];
+            $this->assertSame($return_lbp, get_lbp_cart_totals($return_cart, $return_taxes[1], '100000')['total']);
             $returned_total = bcadd($returned_total, (string) $return_totals['total'], 2);
             $returned_lbp += $return_lbp;
 
@@ -2240,8 +2366,10 @@ final class ItemOfferTest extends CIUnitTestCase
             $reprint = new Sale_lib();
             $reprint->set_mode('return');
             $reprint->copy_entire_sale($completed_id);
-            $saved_share = (new Sale())->get_sale_items_ordered($completed_id)->getRow()->sale_discount_share;
-            $this->assertSame(0, bccomp((string) $saved_share, (string) array_values($reprint->get_cart())[0]['sale_discount_share'], 2), 'A completed return keeps its saved discount share.');
+            $saved_share    = (new Sale())->get_sale_items_ordered($completed_id)->getRow()->sale_discount_share;
+            $reprinted_line = array_values($reprint->get_cart())[0];
+            $this->assertSame(0, bccomp((string) $saved_share, (string) $reprinted_line['sale_discount_share'], 2), 'A completed return keeps its saved discount share.');
+            $this->assertNull($reprinted_line['return_lbp_rate'], 'A completed return keeps its own saved exchange rate.');
         }
 
         $saved_return = (new Sale())->get_sale_items_ordered($return_ids[2])->getRow();

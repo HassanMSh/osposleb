@@ -10,7 +10,8 @@
  */
 $discount_type  = (int) ($item['discount_type'] ?? PERCENT);
 $discount       = (string) ($item['discount'] ?? '0');
-$discount_lbp   = round_lbp_to_thousand(bcmul($discount, (string) ($config['lbp_exchange_rate'] ?? 0), 4));
+$line_rate      = lbp_rate_to_save($item['return_lbp_rate'] ?? null) ?? ($config['lbp_exchange_rate'] ?? 0);
+$discount_lbp   = round_lbp_to_thousand(bcmul($discount, (string) $line_rate, 4));
 $discount_value = $discount_type === FIXED ? format_lbp_input($discount_lbp) : to_decimals($discount);
 if ($discount_type === PERCENT && str_contains($discount_value, '.')) {
     $discount_value = rtrim(rtrim($discount_value, '0'), '.');

@@ -433,6 +433,29 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
+     * Hands the change helper values over only for the trash button and the whole-sale discount, and only on the shop till.
+     */
+    public function testChangeHelperValuesAreKeptOnlyByTheShopTill(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $shopHtml = $this->renderRegisterWithPriceLine(false, true, true);
+            $this->assertStringContainsString("$(document).on('submit', '#sale_discount_form', keepChangeHelperValues);", $shopHtml);
+            $this->assertMatchesRegularExpression('/keepChangeHelperValues\(\);\s+window\.location\.href = removeUrl;/', $shopHtml);
+            $this->assertSame(1, substr_count($shopHtml, 'keepChangeHelperValues();'));
+            $this->assertStringContainsString('sessionStorage.removeItem(changeHelperKeepKey);', $shopHtml);
+
+            $restaurantHtml = $this->renderRegisterWithPriceLine(false, true, true, layout: 'restaurant');
+            $this->assertStringNotContainsString('ChangeHelperValues', $restaurantHtml);
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
+    /**
      * Shows the customer-paid unit only when a line discount changes it from the base price.
      */
     public function testCustomerUnitHintRequiresALineDiscount(): void

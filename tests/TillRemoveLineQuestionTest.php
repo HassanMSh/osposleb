@@ -20,7 +20,7 @@ final class TillRemoveLineQuestionTest extends CIUnitTestCase
 
         $this->assertNotFalse($registerView);
         $this->assertStringContainsString("<?= \$restaurant_till ? '' : view('sales/remove_line_question') ?>", $registerView);
-        $this->assertStringContainsString("<?= \$restaurant_till ? '' : view('sales/quick_categories_script') . view('sales/remove_line_question_script') ?>", $registerView);
+        $this->assertStringContainsString("<?= \$restaurant_till ? '' : view('sales/quick_categories_script') . view('sales/change_helper_keep_script') . view('sales/remove_line_question_script') ?>", $registerView);
     }
 
     /**

@@ -105,7 +105,7 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-16 | A cashier with the price-change permission sets the price to 1790000 LL without a line discount. | The stored base price is $20.00 and the total is $22.20; no customer-paid unit hint appears. |
 | SALE-17 | A cashier with Give Discount enters 10% on a line. | The line and sale total update; the input has no LL option. |
 | SALE-18 | Looks for a fixed LL discount on a line. | The input has no LL option. A fixed request is refused without changing the cart. |
-| SALE-19 | A cashier with Give Discount enters 10% on the whole sale in the shop till. | The sale discount is applied; the input has no LL option. |
+| SALE-19 | A cashier with Give Discount enters 10% on the whole sale in the shop till. | The sale discount is applied; the input has no LL option. Cash already typed in the change helper stays, and the change follows the new total. |
 | SALE-20 | Admin sets a default 10% discount. The cashier scans the item. | Total $9.99. |
 | SALE-21 | Admin sets a default 1% discount. The cashier scans the item. | Total $10.99. |
 | SALE-22 | Adds two items and removes the first. | Only the second remains. |
@@ -140,7 +140,7 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-51 | Clicks the trash button on a cart line. | A question names the item and asks whether to remove it; the line stays in the cart. A click while a scan is still being saved does nothing. |
 | SALE-52 | Opens the remove question, then clicks Cancel or presses Esc. | The question closes, the line stays in the cart, and focus returns to the item box. |
 | SALE-53 | Opens the remove question, then scans another barcode by typing it and pressing Enter or Tab. | The question stays open; nothing is removed or added, and no text lands in the item box. |
-| SALE-54 | Opens the remove question and presses Del, then repeats with Esc and the numpad decimal key. | Del removes the line once; Esc cancels and leaves the line; the numpad decimal key does not remove it. |
+| SALE-54 | Opens the remove question and presses Del, then repeats with Esc and the numpad decimal key. | Del removes the line once; Esc cancels and leaves the line; the numpad decimal key does not remove it. After Del, cash already typed in the change helper stays when other lines remain. |
 
 Money checks to repeat on SALE-30, SALE-44, and SALE-49:
 

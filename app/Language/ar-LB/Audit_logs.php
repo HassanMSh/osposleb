@@ -65,6 +65,7 @@ return [
     'field_supplier'             => 'التاجر',
     'field_extra_barcodes'       => 'باركودات إضافية',
     'field_offers'               => 'عروض العبوات',
+    'field_boxes'                => 'العلب والصناديق المحفوظة',
     'field_location'             => 'الموقع',
     'field_quantity'             => 'الكمية',
     'field_quantity_change'      => 'تغيير الكمية',

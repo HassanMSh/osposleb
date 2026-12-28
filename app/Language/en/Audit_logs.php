@@ -65,6 +65,7 @@ return [
     'field_supplier'             => 'Merchant',
     'field_extra_barcodes'       => 'Extra barcodes',
     'field_offers'               => 'Multipack offers',
+    'field_boxes'                => 'Saved boxes',
     'field_location'             => 'Location',
     'field_quantity'             => 'Quantity',
     'field_quantity_change'      => 'Quantity change',

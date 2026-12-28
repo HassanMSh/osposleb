@@ -18,6 +18,7 @@ use App\Models\Dinner_table;
 use App\Models\Employee;
 use App\Models\Giftcard;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_offer;
 use App\Models\ReportsOverview;
@@ -515,7 +516,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Gets search suggestions for items and item kits, hiding kitchen stock items in restaurant mode.
+     * Gets item, kit, shop box, and returnable receipt suggestions, hiding kitchen stock items in restaurant mode.
      *
      * @noinspection PhpUnused
      */
@@ -534,8 +535,9 @@ class Sales extends Secure_Controller
             }
 
             if ($this->sale->is_valid_receipt($receipt)) {
-                $sale_id = (int) explode(' ', $receipt)[1];
-                if ($this->sale->get_returnable_sale_data($sale_id)['reason'] === null) {
+                $sale_id       = (int) explode(' ', $receipt)[1];
+                $include_boxes = Till_layout::get_layout($this->config) === 'shop';
+                if ($this->sale->get_returnable_sale_data($sale_id, $include_boxes)['reason'] === null) {
                     // If a returnable receipt or invoice was found, suggest its POS number.
                     $suggestions[] = $receipt;
                 }
@@ -551,6 +553,9 @@ class Sales extends Secure_Controller
             ? (string) ($this->config['till_kitchen_stock_category'] ?? '')
             : null;
         $suggestions = array_merge($suggestions, $this->item->get_search_suggestions($search, ['search_custom' => false, 'is_deleted' => false], true, 25, $kitchen_stock_category));
+        if (Till_layout::get_layout($this->config) === 'shop' && $this->sale_lib->get_mode() !== 'return' && is_string($search)) {
+            $suggestions = array_merge($suggestions, model(Item_box::class)->get_search_suggestions($search));
+        }
         $suggestions = array_merge($suggestions, $this->item_kit->get_search_suggestions($search));
 
         echo json_encode($suggestions);
@@ -591,6 +596,7 @@ class Sales extends Secure_Controller
 
     /**
      * Changes the register mode for sales receipts, quotes, or returns and resets the restaurant add-on target.
+     * Refuses Return while a sold box is in the cart, and refuses Sale or Quote while a returned box is in the shop cart.
      *
      * @noinspection PhpUnused
      */
@@ -604,6 +610,27 @@ class Sales extends Secure_Controller
 
         if ($mode === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
             $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
+        $cart             = $this->sale_lib->get_cart();
+        $shop_layout      = Till_layout::get_layout($this->config) === 'shop';
+        $sold_box_in_cart = $mode === 'return' && array_filter(
+            $cart,
+            static fn (array $item): bool => ($item['box_kind'] ?? null) !== null && (! $shop_layout || bccomp((string) ($item['quantity'] ?? '0'), '0', 8) > 0),
+        ) !== [];
+        $returned_box_in_sale_cart = $shop_layout && $mode !== 'return' && array_filter(
+            $cart,
+            static fn (array $item): bool => ($item['box_kind'] ?? null) !== null && bccomp((string) ($item['quantity'] ?? '0'), '0', 8) < 0,
+        ) !== [];
+        if ($sold_box_in_cart) {
+            $this->_reload(['error' => lang('Items.box_remove_before_return')]);
+
+            return;
+        }
+        if ($returned_box_in_sale_cart) {
+            $this->_reload(['error' => lang('Items.box_return_remove_before_sale')]);
 
             return;
         }
@@ -1064,7 +1091,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Adds an item to the sale unless it belongs to the hidden restaurant kitchen stock category.
+     * Adds an item, shop offer, or box to the sale and requires no-receipt permission for a whole shop box return.
      *
      * @noinspection PhpUnused
      */
@@ -1107,16 +1134,18 @@ class Sales extends Secure_Controller
         $scanned_text                             = mb_substr(trim((string) $this->request->getPost('item')), 0, 60);
         $mode                                     = $this->sale_lib->get_mode();
         $shop_layout                              = Till_layout::get_layout($this->config) !== 'restaurant';
-        $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number(trim((string) $item_id_or_number_or_item_kit_or_receipt)) : null;
+        $scan_barcode                             = trim((string) $item_id_or_number_or_item_kit_or_receipt);
+        $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number($scan_barcode) : null;
         $offer_info                               = $any_offer !== null && (int) $any_offer->offer_deleted === 0 ? $any_offer : null;
+        $any_box                                  = $shop_layout ? model(Item_box::class)->get_by_number($scan_barcode, true) : null;
+        $box_info                                 = $any_box !== null && (int) $any_box['deleted'] === 0 ? $any_box : null;
 
         if ($mode === 'return' && $offer_info !== null) {
             $this->_reload(['error' => lang('Items.offer_return_forbidden')]);
 
             return;
         }
-
-        if ($offer_info === null) {
+        if ($offer_info === null && $box_info === null) {
             $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
             $quantity = ($mode == 'return') ? -$quantity : $quantity;
         }
@@ -1126,7 +1155,62 @@ class Sales extends Secure_Controller
         $hidden_kitchen_stock_item = is_object($item_info)
             && Till_layout::is_kitchen_stock_category($item_info->category ?? null, $this->config);
 
-        if ($offer_info !== null) {
+        if ($box_info !== null) {
+            if ($mode === 'return' && ! $this->hasSalesPermission('sales_return_no_receipt')) {
+                $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart_before);
+
+                return;
+            }
+            if ($box_info['item_deleted'] === null || (int) $box_info['item_deleted'] !== 0) {
+                $data['error'] = lang('Items.box_item_deleted');
+            } elseif ((int) $box_info['item_type'] !== ITEM || (int) $box_info['is_serialized'] !== 0 || (int) $box_info['stock_type'] !== HAS_STOCK) {
+                $data['error'] = lang('Sales.unable_to_add_item');
+            } else {
+                $box_price = $box_info['price'];
+                if ($box_price === null) {
+                    $lbp_rate = $this->config['lbp_exchange_rate'] ?? null;
+                    if (! is_numeric($lbp_rate) || (float) $lbp_rate <= 0) {
+                        $data['error'] = lang('Common.lbp_rate_missing');
+                    } else {
+                        $piece_price_lbp = round_lbp_to_thousand((float) $box_info['unit_price'] * (float) $lbp_rate);
+                        $box_price_lbp   = $piece_price_lbp * (int) $box_info['quantity'];
+                        $box_price       = lbp_to_dollar_string(
+                            $box_price_lbp,
+                            $lbp_rate,
+                            null,
+                            true,
+                            (int) ($this->config['currency_decimals'] ?? 2),
+                            $box_price_lbp,
+                        );
+                    }
+                }
+
+                if (! isset($data['error'])) {
+                    $box_item_id  = (string) $box_info['item_id'];
+                    $box_discount = '0.00';
+                    $box_quantity = $mode === 'return'
+                        ? bcsub('0', (string) $box_info['quantity'], 8)
+                        : (string) $box_info['quantity'];
+                    if (! $this->sale_lib->add_item(
+                        item_id: $box_item_id,
+                        item_location: $item_location,
+                        quantity: $box_quantity,
+                        discount: $box_discount,
+                        discount_type: PERCENT,
+                        offer: [
+                            'offer_id'       => (int) $box_info['offer_id'],
+                            'offer_quantity' => (string) $box_info['quantity'],
+                            'offer_price'    => (string) $box_price,
+                            'box_kind'       => (string) $box_info['box_kind'],
+                        ],
+                    )) {
+                        $data['error'] = lang('Sales.unable_to_add_item');
+                    } else {
+                        $data['warning'] = $this->sale_lib->out_of_stock($box_item_id, $item_location);
+                    }
+                }
+            }
+        } elseif ($offer_info !== null) {
             if ($offer_info->item_deleted === null || (int) $offer_info->item_deleted !== 0) {
                 $data['error'] = lang('Items.offer_item_deleted');
             } elseif ((int) $offer_info->item_type !== ITEM || (int) $offer_info->is_serialized !== 0) {
@@ -1175,9 +1259,13 @@ class Sales extends Secure_Controller
             if (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
                 $data['error'] = $return_error === 'offer_return_only'
                     ? lang('Items.offer_return_only')
-                    : lang('Sales.' . $return_error);
+                    : (in_array($return_error, ['box_return_only', 'box_offer_return_only'], true)
+                        ? lang('Items.' . $return_error)
+                        : lang('Sales.' . $return_error));
             } elseif ($return_error === 'offer_return_skipped') {
                 $data['warning'] = lang('Items.offer_return_skipped');
+            } elseif (in_array($return_error, ['box_return_skipped', 'box_offer_return_skipped'], true)) {
+                $data['warning'] = lang('Items.' . $return_error);
             }
         } elseif (($mode === 'return' || bccomp((string) $quantity, '0', 8) < 0) && ! $this->hasSalesPermission('sales_return_no_receipt')) {
             $this->reloadWithPermissionError('return_no_receipt_not_allowed', $cart_before);
@@ -1226,6 +1314,8 @@ class Sales extends Secure_Controller
             if ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
                 if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
                     $data['error'] = lang('Items.offer_removed');
+                } elseif ($any_box !== null && (int) $any_box['deleted'] !== 0) {
+                    $data['error'] = lang('Items.box_removed');
                 } elseif ($scanned_text !== '') {
                     // Name what was scanned and what to do next (#356).
                     $data['error'] = lang('Sales.item_not_found', [isolate_direction((string) $scanned_text)]);
@@ -1253,6 +1343,7 @@ class Sales extends Secure_Controller
      * quantities stay allowed because returns use them.
      * Keeps an absent discount field, treats a sent blank as zero, and resolves invalid location
      * fields from the cart line or sale location for stock checks.
+     * Saved box lines keep their box terms, and linked shop box returns accept only a whole count within the remaining receipt limit.
      *
      * @noinspection PhpUnused
      */
@@ -1260,22 +1351,37 @@ class Sales extends Secure_Controller
     {
         $data = [];
 
-        $cart                = $this->sale_lib->get_cart();
-        $line_item           = $cart[$line] ?? [];
-        $linked_return       = isset($line_item['return_sale_id'], $line_item['return_line']);
-        $offer_line          = ($line_item['offer_id'] ?? null) !== null;
-        $posted_fields       = $this->request->getPost();
+        $cart                     = $this->sale_lib->get_cart();
+        $line_item                = $cart[$line] ?? [];
+        $linked_return            = isset($line_item['return_sale_id'], $line_item['return_line']);
+        $offer_line               = ($line_item['offer_id'] ?? null) !== null;
+        $box_line                 = ($line_item['box_kind'] ?? null) !== null;
+        $posted_fields            = $this->request->getPost();
+        $box_return_pack_editable = $box_line
+            && $linked_return
+            && Till_layout::get_layout($this->config) === 'shop'
+            && $this->sale_lib->get_mode() === 'return';
         $offer_pack_editable = $offer_line
             && Till_layout::get_layout($this->config) === 'shop'
             && $this->sale_lib->get_mode() !== 'return'
             && ! $linked_return;
 
-        if ($offer_pack_editable) {
+        if ($offer_pack_editable || $box_return_pack_editable) {
             $posted_offer_count = is_array($posted_fields) ? ($posted_fields['quantity'] ?? null) : null;
             if (! is_string($posted_offer_count) || preg_match('/^[0-9]+$/', $posted_offer_count) !== 1 || bccomp($posted_offer_count, '1', 0) < 0) {
-                $this->_reload(['error' => lang('Sales.offer_pack_quantity_invalid')]);
+                $this->_reload(['error' => $box_return_pack_editable
+                    ? lang('Items.box_return_quantity_invalid')
+                    : ($box_line ? lang('Items.box_pack_quantity_invalid') : lang('Sales.offer_pack_quantity_invalid'))]);
 
                 return;
+            }
+            if ($box_return_pack_editable) {
+                $requested_pieces = bcmul($posted_offer_count, (string) ($line_item['offer_quantity'] ?? '0'), 8);
+                if (bccomp((string) ($line_item['return_quantity_limit'] ?? '0'), $requested_pieces, 8) < 0) {
+                    $this->_reload(['error' => lang('Items.box_return_quantity_invalid')]);
+
+                    return;
+                }
             }
         }
 
@@ -1284,8 +1390,10 @@ class Sales extends Secure_Controller
 
             return;
         }
-        $price    = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
-        $quantity = $offer_pack_editable ? $posted_offer_count : ($offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity'));
+        $price    = $linked_return       || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $quantity = $offer_pack_editable || $box_return_pack_editable
+            ? $posted_offer_count
+            : ($offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity'));
 
         if ((! $linked_return && ! is_string($price)) || ! is_string($quantity)) {
             $data['error'] = lang('Sales.error_editing_item');
@@ -1320,10 +1428,13 @@ class Sales extends Secure_Controller
         if ($this->validate($rules)) {
             $description  = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $serialnumber = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp    = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
-            $quantity     = $offer_pack_editable
+            $price_lbp    = $linked_return       || $offer_line ? null : parse_decimals($this->request->getPost('price'));
+            $quantity     = $offer_pack_editable || $box_return_pack_editable
                 ? bcmul($posted_offer_count, (string) $line_item['offer_quantity'], quantity_decimals())
                 : ($offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity')));
+            if ($box_return_pack_editable) {
+                $quantity = bcsub('0', $quantity, quantity_decimals());
+            }
             $currency_decimals = (int) ($this->config['currency_decimals'] ?? 2);
             $discount_posted   = is_array($posted_fields) && array_key_exists('discount', $posted_fields);
             $discount_type     = $this->request->getPost('discount_type', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
@@ -1345,7 +1456,7 @@ class Sales extends Secure_Controller
                     : parse_decimals($discount_input);
             }
 
-            if ((int) $discount_type === PERCENT && (float) $discount > 100) {
+            if (((int) $discount_type === PERCENT && (float) $discount > 100) || ($box_line && (float) $discount < 0)) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 
@@ -1472,7 +1583,7 @@ class Sales extends Secure_Controller
                 'discount'      => $discount,
                 'discount_type' => $result_discount_type,
             ]);
-            if ($offer_pack_editable) {
+            if ($offer_pack_editable || $box_return_pack_editable) {
                 $result_line['offer_discount'] = $this->sale_lib->calculate_offer_discount(
                     (string) $result_quantity,
                     (string) $price,

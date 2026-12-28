@@ -4,9 +4,12 @@ namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
+use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_kit;
+use App\Models\Item_offer;
 use App\Models\Receiving;
 use App\Models\Stock_location;
 use App\Models\Supplier;
@@ -73,7 +76,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Gets search suggestions for a stock item. Used in app/Views/receivings/receiving.php
+     * Gets stocked-item, saved-box, and kit suggestions for the receiving search field.
      *
      * @noinspection PhpUnused
      */
@@ -81,9 +84,96 @@ class Receivings extends Secure_Controller
     {
         $search      = $this->request->getGet('term');
         $suggestions = $this->item->get_stock_search_suggestions($search, ['search_custom' => false, 'is_deleted' => false], true);
+        if (Till_layout::get_layout($this->config) === 'shop' && in_array($this->receiving_lib->get_mode(), ['receive', 'return'], true) && is_string($search)) {
+            $suggestions = array_merge($suggestions, model(Item_box::class)->get_search_suggestions($search));
+        }
         $suggestions = array_merge($suggestions, $this->item_kit->get_search_suggestions($search));
 
         echo json_encode($suggestions);
+    }
+
+    /**
+     * Returns items and their extra barcodes for updating a missing receiving barcode.
+     *
+     * @noinspection PhpUnused
+     */
+    public function getMissingItemSearch(): void
+    {
+        if (! $this->canResolveMissingReceivingItem()) {
+            echo json_encode([]);
+
+            return;
+        }
+
+        $search = $this->request->getGet('term');
+        if (! is_string($search) || trim($search) === '') {
+            echo json_encode([]);
+
+            return;
+        }
+
+        $suggestions = $this->item->get_receiving_box_item_suggestions($search);
+        $suggestions = array_merge(
+            $suggestions,
+            model(Item_box::class)->get_search_suggestions($search),
+            model(Item_offer::class)->get_receiving_search_suggestions($search),
+        );
+
+        echo json_encode($suggestions);
+    }
+
+    /**
+     * Resolves a saved piece, box, or offer barcode for the missing item picker.
+     *
+     * @noinspection PhpUnused
+     */
+    public function postResolveMissingItem(): void
+    {
+        if (! $this->canResolveMissingReceivingItem()) {
+            echo json_encode(['item_id' => null, 'kind' => null]);
+
+            return;
+        }
+
+        $lookup = $this->request->getPost('lookup');
+        if (! is_string($lookup) || trim($lookup) === '') {
+            echo json_encode(['item_id' => null, 'kind' => null]);
+
+            return;
+        }
+        $lookup = trim($lookup);
+
+        $owner = $this->item->get_item_number_owner($lookup);
+        if ($owner !== null && (int) $owner->deleted === 0 && $this->item->is_receiving_box_item((int) $owner->item_id)) {
+            echo json_encode(['item_id' => (int) $owner->item_id, 'kind' => 'piece']);
+
+            return;
+        }
+
+        $named_item = $this->item->get_receiving_box_item_by_name($lookup);
+        if ($named_item !== null) {
+            echo json_encode(['item_id' => (int) $named_item->item_id, 'kind' => 'item']);
+
+            return;
+        }
+
+        $box = model(Item_box::class)->get_by_number($lookup);
+        if ($box !== null && (int) $box['item_deleted'] === 0 && $this->item->is_receiving_box_item((int) $box['item_id'])) {
+            echo json_encode(['item_id' => (int) $box['item_id'], 'kind' => 'box']);
+
+            return;
+        }
+
+        $offer = model(Item_offer::class)->get_offer_by_number($lookup);
+        if ($offer !== null && (int) $offer->offer_deleted === 0 && (int) $offer->item_deleted === 0
+            && $this->item->is_receiving_box_item((int) $offer->item_id)
+        ) {
+            echo json_encode(['item_id' => (int) $offer->item_id, 'kind' => 'offer']);
+
+            return;
+        }
+
+        echo json_encode(['item_id' => null, 'kind' => null]);
     }
 
     /**
@@ -280,7 +370,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Checks current grants and saved receipt locations before adding items or loading a return.
+     * Checks current grants before adding an item, box, kit, saved receiving, or missing-barcode entry.
      *
      * @noinspection PhpUnused
      */
@@ -302,13 +392,24 @@ class Receivings extends Secure_Controller
 
         $mode                                     = $this->receiving_lib->get_mode();
         $item_id_or_number_or_item_kit_or_receipt = $this->request->getPost('item', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $raw_scan                                 = $this->request->getPost('item');
+        $scanned_barcode                          = is_string($raw_scan) ? trim($raw_scan) : '';
         $this->token_lib->parse_barcode($quantity, $price, $item_id_or_number_or_item_kit_or_receipt);
         $quantity      = ($mode == 'receive' || $mode == 'requisition') ? $quantity : -$quantity;
         $item_location = $this->receiving_lib->get_stock_source();
         $discount      = $this->config['default_receivings_discount'];
         $discount_type = $this->config['default_receivings_discount_type'];
 
-        if ($mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
+        // An exact box barcode comes before a delivery whose reference is the same number.
+        $box = Till_layout::get_layout($this->config) === 'shop' && in_array($mode, ['receive', 'return'], true)
+            ? model(Item_box::class)->get_by_number($scanned_barcode)
+            : null;
+
+        if ($box !== null) {
+            if (! $this->addReceivingBox($box, $scanned_barcode, $quantity, $item_location, (float) $discount, (int) $discount_type)) {
+                $data['error'] = lang('Receivings.unable_to_add_item');
+            }
+        } elseif ($mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
             $receipt_pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
             $receiving_id   = count($receipt_pieces) === 2 && in_array($receipt_pieces[0], ['RECV', 'KIT'], true)
                 ? $receipt_pieces[1]
@@ -332,6 +433,9 @@ class Receivings extends Secure_Controller
         } else {
             if (! $this->receiving_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $quantity, $item_location, $discount, $discount_type)) {
                 $data['error'] = lang('Receivings.unable_to_add_item');
+                if ($this->canResolveMissingReceivingItem() && $this->isUnknownReceivingBarcode($scanned_barcode)) {
+                    $data['unknown_barcode'] = $scanned_barcode;
+                }
             }
         }
 
@@ -339,9 +443,79 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Validates and saves line values in the currency shown by that line's form.
-     * Refuses stale currency forms, invalid free quantities, negative prices, and zero quantities.
-     * Stores line text as typed so the views can escape it once when shown.
+     * Adds the unit that owns the scanned barcode after its item was saved.
+     * A new item saved with another barcode is added as one piece, and an existing item without this barcode is refused, so the scan stays in the list.
+     *
+     * @noinspection PhpUnused
+     */
+    public function postAddAssignedBarcode(): void
+    {
+        if (! $this->hasReceivingLocationAccess() || ! $this->canResolveMissingReceivingItem()) {
+            return;
+        }
+
+        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
+            $this->_reload();
+
+            return;
+        }
+
+        $this->persistPostedSupplierSelection();
+
+        $barcode = $this->request->getPost('item');
+        $item_id = $this->request->getPost('item_id');
+        if (! is_string($barcode) || trim($barcode) === '' || ! is_numeric($item_id) || (int) $item_id < 1) {
+            $this->_reload();
+
+            return;
+        }
+        $barcode = trim($barcode);
+        $item_id = (int) $item_id;
+
+        $location      = $this->receiving_lib->get_stock_source();
+        $discount      = (float) $this->config['default_receivings_discount'];
+        $discount_type = (int) $this->config['default_receivings_discount_type'];
+        $item_owner    = $this->item->get_item_number_owner($barcode);
+        $owns_piece    = $item_owner !== null && (int) $item_owner->deleted === 0 && (int) $item_owner->item_id === $item_id;
+        $box           = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
+
+        if ($box !== null && (int) $box['item_id'] === $item_id) {
+            $added = $this->addReceivingBox($box, $barcode, 1, $location, $discount, $discount_type);
+        } else {
+            $added = ($owns_piece || $this->request->getPost('new_item') === '1')
+                && $this->receiving_lib->add_item((string) $item_id, 1, $location, $discount, $discount_type, addById: true);
+        }
+
+        $this->_reload($added ? [] : [
+            'error'           => lang('Receivings.unable_to_add_item'),
+            'unknown_barcode' => $this->isUnknownReceivingBarcode($barcode) ? $barcode : '',
+        ]);
+    }
+
+    /**
+     * Adds a saved box at its saved cost or the current piece cost multiplied by its size.
+     *
+     * @param array<string, mixed> $box
+     */
+    private function addReceivingBox(array $box, string $barcode, float $quantity, int $item_location, float $discount, int $discount_type): bool
+    {
+        if ((int) $box['item_deleted'] !== 0 || (int) $box['item_type'] !== ITEM || (int) $box['is_serialized'] !== 0) {
+            return false;
+        }
+
+        $box_pieces = (float) $box['quantity'];
+        if ($box_pieces < 2 || floor($box_pieces) !== $box_pieces) {
+            return false;
+        }
+        $box_cost   = $box['box_cost'] === null ? null : (float) $box['box_cost'];
+        $item_info  = $this->item->get_info((int) $box['item_id']);
+        $piece_cost = $box_cost === null ? (float) $item_info->cost_price : round($box_cost / $box_pieces, 2, PHP_ROUND_HALF_UP);
+
+        return $this->receiving_lib->add_item((string) $box['item_id'], $quantity, $item_location, $discount, $discount_type, $piece_cost, null, null, $box_pieces, null, false, null, null, (string) $box['box_kind'], $box_cost, $barcode, true);
+    }
+
+    /**
+     * Validates a receiving line's selected saved box, entered prices, free quantity, and VAT inputs.
      *
      * @noinspection PhpUnused
      *
@@ -378,6 +552,8 @@ class Receivings extends Secure_Controller
         $description            = $this->request->getPost('description');
         $serialnumber           = $this->request->getPost('serialnumber');
         $free_input             = $this->request->getPost('free_quantity');
+        $posted_pack_unit       = $this->request->getPost('pack_unit');
+        $posted_price_unit      = $this->request->getPost('price_unit');
         $posted_currency        = $this->request->getPost('currency');
         $currency               = $this->receiving_lib->get_currency();
 
@@ -395,6 +571,7 @@ class Receivings extends Secure_Controller
             || ! is_string($description)
             || ! is_string($serialnumber)
             || ($free_input !== null && ! is_string($free_input))
+            || ($posted_price_unit !== null && ! is_string($posted_price_unit))
         ) {
             $data['error'] = lang('Receivings.error_editing_item');
             $this->_reload($data);
@@ -402,8 +579,57 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $cart         = $this->receiving_lib->get_cart();
+        $line_item    = $cart[$item_id] ?? [];
+        $mode         = $this->receiving_lib->get_mode();
+        $shop_layout  = Till_layout::get_layout($this->config) === 'shop';
+        $pack_unit    = null;
+        $selected_box = null;
+        if ($shop_layout && $mode === 'receive') {
+            if ($posted_pack_unit !== null && ! is_string($posted_pack_unit)) {
+                $this->_reload(['error' => lang('Receivings.error_editing_item')]);
+
+                return;
+            }
+            if (is_string($posted_pack_unit) && ! in_array($posted_pack_unit, ['', 'olba', 'box'], true)) {
+                $this->_reload(['error' => lang('Receivings.error_editing_item')]);
+
+                return;
+            }
+            $pack_unit = is_string($posted_pack_unit) && $posted_pack_unit !== '' ? $posted_pack_unit : null;
+            if ($pack_unit !== null) {
+                foreach (model(Item_box::class)->get_for_item((int) ($line_item['item_id'] ?? 0)) as $box) {
+                    if ($box['box_kind'] === $pack_unit) {
+                        $selected_box = $box;
+                        break;
+                    }
+                }
+                if ($selected_box === null && ($line_item['pack_unit'] ?? null) !== $pack_unit) {
+                    $this->_reload(['error' => lang('Receivings.error_editing_item')]);
+
+                    return;
+                }
+                if ($selected_box !== null && ($line_item['pack_unit'] ?? null) !== $pack_unit) {
+                    $raw_receiving_quantity = (string) (int) $selected_box['quantity'];
+                }
+            }
+        } elseif ($mode === 'return' && ! empty($line_item['pack_unit'])) {
+            $pack_unit = $line_item['pack_unit'];
+        }
+        $own_return_box = $mode === 'return' && $pack_unit !== null && empty($line_item['saved_receiving']);
+        $unit_pricing   = $shop_layout && ($mode === 'receive' || $own_return_box);
+        $is_pack_line   = $unit_pricing && $pack_unit !== null;
+        $may_edit_cost  = ! $shop_layout || $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
+
+        // The page names the unit only when a person typed the price. Any other price is kept from the saved line.
+        $is_transition_to_piece = $shop_layout && $mode === 'receive' && $pack_unit === null && ! empty($line_item['pack_unit']);
+        $price_was_typed        = $may_edit_cost && $unit_pricing && trim($price_input) !== '' && $posted_price_unit === ($pack_unit ?? 'piece');
+        $box_cost_typed         = $price_was_typed && $is_pack_line;
+        $keep_saved_price       = ! $may_edit_cost || ($unit_pricing && ! $price_was_typed
+            && ($is_pack_line || $is_transition_to_piece || ! in_array($posted_price_unit, [null, 'piece'], true)));
+
         $validation_rule = [
-            'price'         => 'trim|required|decimal_locale',
+            'price'         => $keep_saved_price ? 'permit_empty' : 'trim|required|decimal_locale',
             'quantity'      => 'trim|required|decimal_locale',
             'discount'      => 'trim|permit_empty|decimal_locale',
             'free_quantity' => 'trim|permit_empty|decimal_locale',
@@ -416,7 +642,7 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        $price_input_value = parse_decimals($price_input);
+        $price_input_value = $keep_saved_price ? 0 : parse_decimals($price_input);
         if (! is_numeric($price_input_value) || $price_input_value < 0) {
             $data['error'] = lang('Receivings.price_non_negative');
             $this->_reload($data);
@@ -463,8 +689,6 @@ class Receivings extends Secure_Controller
             $discount_input = '0';
         }
 
-        $cart                 = $this->receiving_lib->get_cart();
-        $line_item            = $cart[$item_id] ?? [];
         $posted_discount_type = $this->request->getPost('discount_type', FILTER_SANITIZE_NUMBER_INT);
         $discount_type        = $posted_discount_type === null ? ($line_item['discount_type'] ?? FIXED) : (int) $posted_discount_type;
         $currency_decimals    = (int) ($this->config['currency_decimals'] ?? 2);
@@ -489,17 +713,35 @@ class Receivings extends Secure_Controller
             $discount = parse_quantity($discount_input);
         }
 
-        $price = $currency === 'USD'
-            ? number_format((float) $price_input_value, 2, '.', '')
-            : lbp_to_dollar_string(
-                (string) $price_input_value,
-                $entry_rate,
-                $line_item['price'] ?? null,
-                true,
-                $currency_decimals,
-            );
+        $stored_price = $is_pack_line ? ($line_item['pack_price'] ?? null) : ($line_item['price'] ?? null);
+        if ($keep_saved_price) {
+            $price = (float) ($line_item['price'] ?? 0);
+        } else {
+            $price = $currency === 'USD'
+                ? number_format((float) $price_input_value, 2, '.', '')
+                : lbp_to_dollar_string(
+                    (string) $price_input_value,
+                    $entry_rate,
+                    $is_transition_to_piece ? null : $stored_price,
+                    true,
+                    $currency_decimals,
+                );
+        }
 
-        $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+        if ($is_pack_line) {
+            $pieces_text = trim($raw_receiving_quantity);
+            if ($pieces_text === '') {
+                $receiving_quantity = 0;
+            } elseif (! preg_match('/^[0-9]+$/D', $pieces_text) || filter_var($pieces_text, FILTER_VALIDATE_INT) === false || (int) $pieces_text <= 1) {
+                $this->_reload(['error' => lang('Receivings.pack_pieces_required'), 'invalid_pack_line' => $item_id]);
+
+                return;
+            } else {
+                $receiving_quantity = (float) (int) $pieces_text;
+            }
+        } else {
+            $receiving_quantity = filter_var($raw_receiving_quantity, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+        }
         if (! is_numeric($receiving_quantity) || (float) $receiving_quantity < 0) {
             $data['error'] = lang('Receivings.pack_size_non_negative');
             $this->_reload($data);
@@ -507,7 +749,16 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity);
+        $pack_price   = $is_pack_line && $price_was_typed ? (float) $price : null;
+        $unit_barcode = null;
+        if ($selected_box !== null) {
+            $unit_barcode = (string) $selected_box['offer_number'];
+            if (($line_item['pack_unit'] ?? null) !== $pack_unit && ! $price_was_typed && $selected_box['box_cost'] !== null) {
+                $pack_price      = (float) $selected_box['box_cost'];
+                $price_was_typed = true;
+            }
+        }
+        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity, $pack_unit, $pack_price, $price_was_typed, $unit_barcode, $box_cost_typed);
 
         $this->_reload($data);    // TODO: Hungarian notation
     }
@@ -631,6 +882,13 @@ class Receivings extends Secure_Controller
             }
 
             $quantity = (float) ($item['quantity'] ?? 0);
+            if (Till_layout::get_layout($this->config) === 'shop' && $mode === 'receive'
+                && ! empty($item['pack_unit']) && (float) ($item['receiving_quantity'] ?? 0) <= 1
+            ) {
+                $this->_reload(['error' => lang('Receivings.pack_pieces_required'), 'invalid_pack_line' => $item['line'] ?? null]);
+
+                return;
+            }
             if ($mode === 'receive' && $quantity < 0) {
                 $this->_reload(['error' => lang('Receivings.negative_quantity_use_return')]);
 
@@ -850,6 +1108,7 @@ class Receivings extends Secure_Controller
         if (! isset($data['op_status'])) {
             $data['op_status'] = isset($data['error']) ? 'error' : 'ok';
         }
+        $data['unknown_barcode'] ??= '';
         $data['cart']                 = $this->receiving_lib->get_cart();
         $data['modes']                = ['receive' => lang('Receivings.receiving'), 'return' => lang('Receivings.return')];
         $data['mode']                 = $this->receiving_lib->get_mode();
@@ -985,6 +1244,28 @@ class Receivings extends Secure_Controller
         }
 
         return true;
+    }
+
+    /**
+     * Checks the shop receiving mode and item grant required for missing barcode recovery.
+     */
+    private function canResolveMissingReceivingItem(): bool
+    {
+        $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
+
+        return Till_layout::get_layout($this->config) === 'shop'
+            && $this->receiving_lib->get_mode() === 'receive'
+            && $this->employee->has_grant('items', $employee_id);
+    }
+
+    /**
+     * Confirms that a failed scan looks like a barcode, not a typed name, and that no item, offer, or box owns it.
+     */
+    private function isUnknownReceivingBarcode(string $barcode): bool
+    {
+        return preg_match('/^[A-Za-z0-9._-]*[0-9][A-Za-z0-9._-]*$/D', $barcode) === 1
+            && $this->item->get_item_number_owner($barcode) === null
+            && model(Item_offer::class)->get_live_extra_barcode($barcode) === null;
     }
 
     /**

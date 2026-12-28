@@ -9,6 +9,7 @@ use App\Libraries\Tax_lib;
 use App\Models\Employee;
 use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_taxes;
 use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_taxes;
@@ -91,6 +92,9 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $_FILES = [];
     }
 
+    /**
+     * Deletes test sales, offer rows, and stock fixtures, then restores the test session settings.
+     */
     protected function tearDown(): void
     {
         if ($this->database !== null) {
@@ -106,6 +110,10 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
                 foreach (['sales_payments', 'sales_items_taxes', 'sales_taxes', 'sales_items', 'sales'] as $table) {
                     $this->database->table($table)->whereIn('sale_id', $sale_ids)->delete();
                 }
+            }
+
+            if ($this->item_ids !== []) {
+                $this->database->table('item_offers')->whereIn('item_id', $this->item_ids)->delete();
             }
 
             foreach ($this->item_ids as $item_id) {
@@ -447,6 +455,53 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $this->assertCount(1, $failures, json_encode($results));
         $this->sale_ids[] = (int) $successes[0]['result'];
         $this->assertSame('10.000', $this->quantity($item_id));
+        $this->assertSame(1, $this->database->table('sales_items')->where('return_sale_id', $sale_id)->join('sales', 'sales.sale_id = sales_items.sale_id')->where('sales.sale_status', COMPLETED)->countAllResults());
+    }
+
+    /**
+     * Keeps the receipt lock and one-winner limit when two registers return the same saved box line at once.
+     */
+    public function testConcurrentBoxReturnsHaveOneWinner(): void
+    {
+        $item_id = $this->createItem('20.000');
+        $barcode = 'return-box-race-' . bin2hex(random_bytes(4));
+        $box     = new Item_box();
+        $this->assertNull($box->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '0',
+            'price'        => '2700000',
+            'offer_number' => $barcode,
+        ]], 90000));
+        $box_row = $box->get_by_number($barcode);
+        $this->assertNotNull($box_row);
+        $line = $this->saleLine($item_id, 1, '12.000', '5.00') + [
+            'offer_id'       => (int) $box_row['offer_id'],
+            'offer_quantity' => '6',
+            'offer_discount' => '30.00',
+            'box_kind'       => 'olba',
+        ];
+        $sale_status = (string) COMPLETED;
+        $sale_lines  = [$line];
+        $sale_taxes  = [[], []];
+        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, $sale_lines, NEW_ENTRY, $this->employee_id, 'Concurrent box sale', null, null, null, SALE_TYPE_POS, [], null, $sale_taxes);
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+
+        $return_line = $this->workerLine($item_id, '-12.000', $sale_id, 1) + [
+            'offer_id'       => (int) $box_row['offer_id'],
+            'offer_quantity' => '6',
+            'offer_discount' => '-30.00',
+            'box_kind'       => 'olba',
+        ];
+        $results   = $this->runParallelWorkers([$this->returnTask($return_line), $this->returnTask($return_line)]);
+        $successes = array_values(array_filter($results, static fn (array $result): bool => ($result['result'] ?? 0) > 0));
+        $failures  = array_values(array_filter($results, static fn (array $result): bool => ($result['result'] ?? 0) === Sale::RETURN_LINK_INVALID));
+
+        $this->assertCount(1, $successes, json_encode($results));
+        $this->assertCount(1, $failures, json_encode($results));
+        $this->sale_ids[] = (int) $successes[0]['result'];
+        $this->assertSame('20.000', $this->quantity($item_id));
         $this->assertSame(1, $this->database->table('sales_items')->where('return_sale_id', $sale_id)->join('sales', 'sales.sale_id = sales_items.sale_id')->where('sales.sale_status', COMPLETED)->countAllResults());
     }
 
@@ -956,6 +1011,9 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         return $task;
     }
 
+    /**
+     * Creates a database worker request with its shared test settings and lines.
+     */
     private function workerTask(string $operation, array $lines): array
     {
         return [
@@ -964,6 +1022,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             'employee_id'       => $this->employee_id,
             'lbp_exchange_rate' => '0',
             'quantity_decimals' => 3,
+            'till_layout'       => 'shop',
             'location_id'       => $this->location_id,
         ];
     }

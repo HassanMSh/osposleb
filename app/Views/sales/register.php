@@ -17,6 +17,7 @@
  * @var float       $subtotal
  * @var array       $taxes
  * @var array       $lbp_totals
+ * @var float       $lbp_rate
  * @var int         $lbp_total
  * @var int         $lbp_amount_due
  * @var float       $total
@@ -364,7 +365,7 @@ if ($restaurant_till) {
 
 <!-- Overall Sale -->
 
-<div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>">
+<div id="overall_sale" class="panel panel-default<?= $return_mode ? ' register-return-mode' : '' ?>" data-change-helper-pounds-total="<?= esc((string) $lbp_total, 'attr') ?>" data-change-helper-rate="<?= esc((string) (float) $lbp_rate, 'attr') ?>">
     <div class="panel-body">
         <?php if (! $restaurant_till) { ?>
             <section class="shop-sale-box shop-discount-box">
@@ -697,6 +698,7 @@ if ($restaurant_till) {
             $('#overall_sale').replaceWith($sale);
             restorePendingRegisterValues(preservedValues);
             changeHelperPoundsTotal = responsePoundsTotal;
+            changeHelperRate = Number($sale.attr('data-change-helper-rate'));
             if (changeHelperAmount !== undefined) {
                 $('#change_helper_amount').val(changeHelperAmount);
                 $('#change_helper_currency').val(changeHelperCurrency);
@@ -1055,13 +1057,14 @@ if ($restaurant_till) {
     });
 
     let changeHelperPoundsTotal = <?= json_encode((int) $lbp_total) ?>;
+    let changeHelperRate = <?= json_encode((float) $lbp_rate) ?>;
 
     /**
      * Updates both change figures from the rounded LBP sale total, so they are worth the same apart from rounding, or shows zero when the rate is invalid.
      * The pound change is rounded to 1,000 LL because the shop gives no smaller notes.
      */
     function updateChangeHelper() {
-        const rate = <?= json_encode((float) ($config['lbp_exchange_rate'] ?? 0)) ?>;
+        const rate = changeHelperRate;
 
         if (!Number.isFinite(rate) || rate <= 0) {
             $('#change_helper_dollars').text(formatChangeDollars(0));

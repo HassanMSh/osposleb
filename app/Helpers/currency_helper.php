@@ -83,7 +83,64 @@ function lbp_rate_to_save(float|int|string|null $rate): ?float
 }
 
 /**
- * Builds display prices for cart lines and the sum of their rounded pound totals.
+ * Returns the rate shown for a cart whose linked lines all carry the same saved exchange rate.
+ * Loose lines, different source rates, or a receipt without a saved rate make the caller use the supplied rate.
+ *
+ * @param array                 $cart          Cart lines keyed by line id.
+ * @param float|int|string|null $fallback_rate Lebanese pounds per dollar to use when the cart has no single saved receipt rate.
+ *
+ * @return float|int|string|null The shared receipt rate, or the supplied fallback rate.
+ */
+function get_lbp_cart_rate(array $cart, float|int|string|null $fallback_rate): float|int|string|null
+{
+    if ($cart === []) {
+        return $fallback_rate;
+    }
+
+    $receipt_rate = null;
+
+    foreach ($cart as $item) {
+        if (! isset($item['return_sale_id'], $item['return_line'])) {
+            return $fallback_rate;
+        }
+
+        $line_rate = lbp_rate_to_save($item['return_lbp_rate'] ?? null);
+        if ($line_rate === null) {
+            return $fallback_rate;
+        }
+        if ($receipt_rate !== null && bccomp((string) $receipt_rate, (string) $line_rate, 8) !== 0) {
+            return $fallback_rate;
+        }
+
+        $receipt_rate = $line_rate;
+    }
+
+    return $receipt_rate ?? $fallback_rate;
+}
+
+/**
+ * Returns the exchange rate saved with the receipt that the cart's linked return lines came from.
+ * A cart without such a line, or a receipt without a saved rate, gives the supplied rate.
+ *
+ * @param array                 $cart          Cart lines keyed by line id.
+ * @param float|int|string|null $fallback_rate Lebanese pounds per dollar to use without a saved receipt rate.
+ *
+ * @return float|int|string|null The receipt's rate, or the supplied rate.
+ */
+function get_receipt_lbp_rate(array $cart, float|int|string|null $fallback_rate): float|int|string|null
+{
+    foreach ($cart as $item) {
+        $receipt_rate = lbp_rate_to_save($item['return_lbp_rate'] ?? null);
+        if ($receipt_rate !== null) {
+            return $receipt_rate;
+        }
+    }
+
+    return $fallback_rate;
+}
+
+/**
+ * Builds display prices for cart lines and the sum of their rounded pound totals, using saved return rates per linked line.
  *
  * The customer unit includes the discounted line amount and only excluded tax.
  * The separate price unit is the line's editable base price. Zero-quantity lines
@@ -104,6 +161,7 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
     $total = 0;
 
     foreach ($cart as $line_key => $item) {
+        $line_rate              = lbp_rate_to_save($item['return_lbp_rate'] ?? null) ?? $exchange_rate;
         $quantity               = (float) ($item['quantity'] ?? 0);
         $price                  = (float) ($item['price'] ?? 0);
         $offer_line             = ($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0;
@@ -118,8 +176,8 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
             ? $display_price
             : $baseline_total_usd / $line_units;
         $customer_paid_total_usd = $quantity == 0.0 ? 0.0 : $baseline_total_usd;
-        $price_unit_lbp          = round_lbp_to_thousand($display_price * $exchange_rate);
-        $customer_unit_lbp       = round_lbp_to_thousand($customer_paid_unit_usd * $exchange_rate);
+        $price_unit_lbp          = round_lbp_to_thousand($display_price * $line_rate);
+        $customer_unit_lbp       = round_lbp_to_thousand($customer_paid_unit_usd * $line_rate);
         $line_total_lbp          = $line_units == 0.0
             ? 0
             : (int) round($customer_unit_lbp * $line_units, 0, PHP_ROUND_HALF_UP);
@@ -151,7 +209,7 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
  * Calculates the LL value removed by the whole-sale discount. A typed LL amount is
  * deducted from the final amount, after TVA. Percent discounts use the line totals as
  * displayed before the whole-sale discount, then round the reduction to 1,000 LL.
- * Return carts prorate their saved LL amount and adjust it to today's saved-rate ratio.
+ * Return carts prorate their saved LL amount at the rate of the receipt they came from.
  *
  * @param array<int|string, array<string, float|int|string>> $baseline_lines Rounded line totals before the whole-sale discount.
  *
@@ -159,6 +217,7 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
  */
 function get_sale_discount_lbp_reduction(array $cart, array $item_taxes, float|int|string $rate, array $baseline_lines = [], int $baseline_total = 0): array
 {
+    $rate          = get_receipt_lbp_rate($cart, $rate);
     $exchange_rate = is_numeric($rate) ? (string) $rate : '0';
     if (bccomp($exchange_rate, '0', 8) <= 0 || $cart === []) {
         return ['reduction' => 0, 'dollars' => 0.0];

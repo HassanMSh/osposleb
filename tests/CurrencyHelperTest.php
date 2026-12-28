@@ -87,6 +87,149 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps piece and box receipt returns at their saved rate when today's rate rises or falls.
+     */
+    public function testLinkedPieceAndBoxReturnsKeepTheirReceiptRate(): void
+    {
+        $piece = [
+            1 => [
+                'line'             => 1,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discounted_total' => '-10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+        $box = [
+            1 => [
+                'line'             => 1,
+                'price'            => '0.45',
+                'quantity'         => '-12',
+                'discounted_total' => '-20.00',
+                'offer_id'         => 4,
+                'offer_quantity'   => '6',
+                'offer_price'      => '10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+
+        foreach (['100000', '80000'] as $current_rate) {
+            $this->assertSame(89_500.0, get_lbp_cart_rate($piece, $current_rate));
+            $this->assertSame(-895_000, get_lbp_cart_totals($piece, [], $current_rate)['total']);
+            $this->assertSame(-1_790_000, get_lbp_cart_totals($box, [], $current_rate)['total']);
+        }
+    }
+
+    /**
+     * Uses today's rate for a linked receipt without a saved rate and for mixed or different-source carts.
+     */
+    public function testCartRateFallsBackWhenReceiptRatesAreMissingOrMixed(): void
+    {
+        $receipt_line = [
+            'quantity'         => '-1',
+            'price'            => '-10.00',
+            'discounted_total' => '-10.00',
+            'return_sale_id'   => 7,
+            'return_line'      => 1,
+        ];
+        $missing_rate    = [1 => $receipt_line + ['return_lbp_rate' => null]];
+        $loose_line      = [2 => ['quantity' => '-1', 'price' => '10.00', 'discounted_total' => '-10.00']];
+        $different_rates = [
+            1 => $receipt_line + ['return_lbp_rate' => 89_500.0],
+            2 => $receipt_line + ['return_lbp_rate' => 90_000.0],
+        ];
+        $mixed = [1 => $receipt_line + ['return_lbp_rate' => 89_500.0]] + $loose_line;
+
+        $this->assertSame('100000', get_lbp_cart_rate($missing_rate, '100000'));
+        $this->assertSame('100000', get_lbp_cart_rate($mixed, '100000'));
+        $this->assertSame('100000', get_lbp_cart_rate($different_rates, '100000'));
+        $this->assertSame(-1_000_000, get_lbp_cart_totals($missing_rate, [], '100000')['total']);
+        $this->assertSame(-1_895_000, get_lbp_cart_totals($mixed, [], '100000')['total']);
+    }
+
+    /**
+     * Converts item discounts and included or excluded TVA at the linked receipt's rate.
+     */
+    public function testLinkedReturnLineDiscountAndTvaUseTheReceiptRate(): void
+    {
+        $cart = [
+            1 => [
+                'line'             => 1,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discount'         => '10',
+                'discount_type'    => PERCENT,
+                'discounted_total' => '-9.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+            2 => [
+                'line'             => 2,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discounted_total' => '-10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 2,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+        $item_taxes = [
+            ['line' => 1, 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED, 'item_tax_amount' => '-0.99', 'percent' => '11'],
+            ['line' => 2, 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'item_tax_amount' => '-1.00', 'percent' => '10'],
+        ];
+        $totals = get_lbp_cart_totals($cart, $item_taxes, '100000');
+
+        $this->assertSame(-806_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(-985_000, $totals['lines'][2]['line_total_lbp']);
+        $this->assertSame(-1_791_000, $totals['total']);
+        $this->assertSame(-9.0, $totals['lines'][1]['line_total_usd']);
+        $this->assertSame(-11.0, $totals['lines'][2]['line_total_usd']);
+    }
+
+    /**
+     * Applies percent and fixed receipt discounts at the same saved rate as the returned lines.
+     */
+    public function testLinkedReturnWholeSaleDiscountUsesReceiptRateForPoundsAndDollars(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-1',
+                'price'                            => '-10.00',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.50',
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.50',
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.50',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+                'return_sale_id'                   => 7,
+                'return_line'                      => 1,
+                'return_lbp_rate'                  => 89_500.0,
+            ],
+        ];
+        $baseline = [1 => ['line_total_lbp' => -895_000]];
+        $fixed    = get_sale_discount_lbp_reduction($cart, [], '100000', $baseline, -895_000);
+
+        $this->assertSame(-50_000, $fixed['reduction']);
+        $this->assertEqualsWithDelta(-50_000 / 89_500, $fixed['dollars'], 0.000001);
+
+        $cart[1]['sale_discount_return_value'] = '10';
+        $cart[1]['sale_discount_return_type']  = PERCENT;
+        $percent                               = get_sale_discount_lbp_reduction($cart, [], '100000', $baseline, -895_000);
+
+        $this->assertSame(-90_000, $percent['reduction']);
+        $this->assertEqualsWithDelta(-90_000 / 89_500, $percent['dollars'], 0.000001);
+    }
+
+    /**
      * Uses discounted dollars and adds only excluded TVA to the customer unit.
      */
     public function testCartTotalsIncludeDiscountAndExcludedTaxInCustomerUnit(): void
@@ -483,6 +626,9 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertIsString($source);
         $this->assertStringContainsString('data-change-helper-pounds-total="<?= esc((string) $lbp_total, \'attr\') ?>"', $source);
         $this->assertStringContainsString("\$sale.attr('data-change-helper-pounds-total')", $source);
+        $this->assertStringContainsString('data-change-helper-rate="<?= esc((string) (float) $lbp_rate, \'attr\') ?>"', $source);
+        $this->assertStringContainsString("changeHelperRate = Number(\$sale.attr('data-change-helper-rate'));", $source);
+        $this->assertStringContainsString('const rate = changeHelperRate;', $source);
         $this->assertStringContainsString('!Number.isFinite(responsePoundsTotal)', $source);
         $this->assertStringContainsString("const changeHelperAmount = \$('#change_helper_amount').val();", $source);
         $this->assertStringContainsString("\$('#change_helper_amount').val(changeHelperAmount);", $source);
@@ -561,5 +707,33 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $this->assertIsInt($item_row_start);
         $this->assertTrue($rate_position > $item_row_start && $rate_position < $item_row_end, 'The exchange rate is read outside get_item_data_row().');
+    }
+
+    /**
+     * An old held return with a loose line still gives back the receipt's fixed LL discount in the pounds of the receipt.
+     */
+    public function testMixedHeldReturnKeepsTheFixedDiscountAtTheReceiptRate(): void
+    {
+        $line = ['line' => 1, 'quantity' => '-1', 'price' => '10', 'discounted_total' => '-10'];
+        $cart = [
+            1 => $line + [
+                'return_sale_id'                   => 5,
+                'return_line'                      => 1,
+                'return_lbp_rate'                  => 89_500.0,
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.50',
+                'sale_discount_return_value'       => '45000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.50',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+            ],
+            2 => array_merge($line, ['line' => 2]),
+        ];
+
+        // -(895,000 - 45,000) for the receipt line and -1,000,000 for the loose line.
+        $totals = get_lbp_cart_totals($cart, [], '100000');
+        $this->assertSame(-45000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(-1_850_000, $totals['total']);
     }
 }

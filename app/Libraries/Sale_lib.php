@@ -312,8 +312,9 @@ class Sale_lib
                     }
                     $returned_share = bcadd($returned_share, $line_share, 8);
                 }
-                $active_rate = $current_rate ?? (string) ($this->config['lbp_exchange_rate'] ?? $return_discount['saved_rate']);
-                $rate_ratio  = is_numeric($return_discount['saved_rate'] ?? null) && bccomp((string) $return_discount['saved_rate'], '0', 8) > 0
+                $fallback_rate = $current_rate ?? $this->config['lbp_exchange_rate'] ?? $return_discount['saved_rate'];
+                $active_rate   = (string) get_receipt_lbp_rate($this->get_cart(), $fallback_rate);
+                $rate_ratio    = is_numeric($return_discount['saved_rate'] ?? null) && bccomp((string) $return_discount['saved_rate'], '0', 8) > 0
                     ? bcdiv($active_rate, (string) $return_discount['saved_rate'], 8)
                     : '1';
                 $value = (string) round_lbp_decimal_to_thousand(
@@ -1302,10 +1303,11 @@ class Sale_lib
     /**
      * Adds an item, offer, or saved box to the cart while keeping its category and restaurant tap order.
      * Restaurant add-ons go after the selected main line's group, and main item taps select their resulting line.
+     * Callers can attach the source receipt's saved exchange rate to a linked shop return line.
      *
      * @noinspection PhpUnused
      */
-    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null): bool
+    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null, ?float $return_lbp_rate = null): bool
     {
         // An offer or box names its item by ID, which may also be another item's barcode.
         $item_info = $offer !== null
@@ -1436,6 +1438,11 @@ class Sale_lib
             $updatekey = null;
         }
 
+        // An old shop sale can hold the same item sold and returned, so a sold line never merges into a returned one.
+        if ($updatekey !== null && ! $restaurant_layout && bccomp($quantity, '0', 8) * bccomp((string) $items[$updatekey]['quantity'], '0', 8) < 0) {
+            $updatekey = null;
+        }
+
         if ($updatekey !== null) {
             $itemalreadyinsale = true;
             $quantity          = bcadd($quantity, $items[$updatekey]['quantity']);
@@ -1514,6 +1521,7 @@ class Sale_lib
                     'return_sale_id'                  => $return_sale_id,
                     'return_line'                     => $return_line,
                     'return_quantity_limit'           => $return_quantity_limit,
+                    'return_lbp_rate'                 => $return_lbp_rate,
                     'print_option'                    => $print_option_selected,
                     'stock_type'                      => $stock_type,
                     'item_type'                       => $item_type,
@@ -2038,20 +2046,8 @@ class Sale_lib
         $this->remove_customer();
         $this->clear_restaurant_target_line();
 
-        $discount_data        = $this->sale->get_sale_discount_data((int) $sale_id);
-        $original_share_total = '0.00';
-
-        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $original_row) {
-            if (bccomp((string) $original_row->quantity_purchased, '0', 8) > 0) {
-                $original_share_total = bcadd($original_share_total, (string) ($original_row->sale_discount_share ?? '0.00'), 2);
-            }
-        }
-        $this->set_return_sale_discount(
-            $discount_data['sale_discount'] ?? null,
-            isset($discount_data['sale_discount_type']) ? (int) $discount_data['sale_discount_type'] : null,
-            $original_share_total,
-            isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null,
-        );
+        $discount_data = $this->set_return_sale_discount_from_receipt($sale_id);
+        $return_rate   = $shop_layout ? lbp_rate_to_save($discount_data['lbp_exchange_rate'] ?? null) : null;
 
         foreach ($return_data['items'] as $row) {
             $item_id        = (string) $row->item_id;
@@ -2072,7 +2068,7 @@ class Sale_lib
             if ($saved_offer !== null) {
                 unset($saved_offer['offer_discount']);
             }
-            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer);
+            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer, $return_rate);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
@@ -2108,7 +2104,34 @@ class Sale_lib
     }
 
     /**
-     * Reopens saved sales and returns with their original pack terms, and refreshes the discount share of each box in a held return. A completed return keeps the share it was saved with.
+     * Applies the source receipt's discount details and returns its saved exchange rate for linked lines.
+     *
+     * @return array<string, mixed> The source receipt's discount and exchange-rate values.
+     */
+    private function set_return_sale_discount_from_receipt(int $sale_id): array
+    {
+        $discount_data        = $this->sale->get_sale_discount_data($sale_id);
+        $original_share_total = '0.00';
+
+        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $original_row) {
+            if (bccomp((string) $original_row->quantity_purchased, '0', 8) > 0) {
+                $original_share_total = bcadd($original_share_total, (string) ($original_row->sale_discount_share ?? '0.00'), 2);
+            }
+        }
+        $this->set_return_sale_discount(
+            $discount_data['sale_discount'] ?? null,
+            isset($discount_data['sale_discount_type']) ? (int) $discount_data['sale_discount_type'] : null,
+            $original_share_total,
+            isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null,
+        );
+
+        return $discount_data;
+    }
+
+    /**
+     * Reopens saved sales and returns with their original pack terms and refreshes held box-return shares.
+     * Held shop returns with linked lines also carry each source receipt's saved exchange rate when reopened.
+     * Completed returns keep their saved shares and do not receive source-rate metadata.
      */
     public function copy_entire_sale(int $sale_id): void
     {
@@ -2123,6 +2146,7 @@ class Sale_lib
         $is_return            = $sale_type == SALE_TYPE_RETURN;
         $shop_till            = Till_layout::get_layout($this->config) !== 'restaurant';
         $reopen_live          = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
+        $reopen_held_return   = $shop_till && $is_return && $sale_status == SUSPENDED;
         $returnable_box_lines = [];
 
         if ($is_return && $shop_till && $sale_status == SUSPENDED) {
@@ -2149,9 +2173,23 @@ class Sale_lib
             $saved_share_total = bcadd($saved_share_total, (string) ($row->sale_discount_share ?? '0.00'), 2);
         }
 
-        if ($is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
+        $source_sale_id = null;
+        if ($reopen_held_return) {
+            foreach ($rows as $row) {
+                if ($row->return_sale_id !== null && $row->return_line !== null) {
+                    $source_sale_id = (int) $row->return_sale_id;
+                    break;
+                }
+            }
+        }
+
+        if ($source_sale_id !== null) {
+            $discount_data = $this->set_return_sale_discount_from_receipt($source_sale_id);
+        } elseif ($is_return && $discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
             $this->set_return_sale_discount((string) $discount_data['sale_discount'], (int) $discount_data['sale_discount_type'], $this->absolute_decimal($saved_share_total, 2), isset($discount_data['lbp_exchange_rate']) ? (string) $discount_data['lbp_exchange_rate'] : null);
         }
+
+        $source_rate = $source_sale_id !== null ? lbp_rate_to_save($discount_data['lbp_exchange_rate'] ?? null) : null;
 
         foreach ($rows as $row) {
             $item_id     = (string) $row->item_id;
@@ -2183,10 +2221,13 @@ class Sale_lib
                 if ($returnable_box !== null) {
                     $saved_return_share = $this->box_return_discount_share((string) $row->quantity_purchased, $original_quantity, $original_share);
                 }
-                $return_limit = $return_sale_id !== null && $return_line !== null
+                // In a return, a line without a receipt carries no share of the receipt's whole-sale discount.
+                $carries_discount = ! $is_return || $return_sale_id !== null || bccomp($saved_return_share, '0', 2) !== 0;
+                $return_limit     = $return_sale_id !== null && $return_line !== null
                     ? $this->sale->get_returnable_line_quantity($return_sale_id, $return_line, $sale_id) ?? '0'
                     : null;
-                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, true, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer);
+                $return_lbp_rate = $reopen_held_return && $return_sale_id !== null ? $source_rate : null;
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, $carries_discount, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer, $return_lbp_rate);
             }
         }
 
@@ -2394,7 +2435,7 @@ class Sale_lib
 
     public function apply_customer_discount(string $discount, int $discount_type): void
     {
-        if ($discount_type === FIXED) {
+        if ($discount_type === FIXED || (float) $discount < 0) {
             return;
         }
 

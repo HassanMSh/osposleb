@@ -11,6 +11,7 @@ use App\Models\Inventory;
 use App\Models\Item;
 use App\Models\Item_box;
 use App\Models\Item_taxes;
+use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_taxes;
 use App\Models\Sale;
@@ -18,6 +19,7 @@ use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Throwable;
 
@@ -435,6 +437,333 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             $this->assertSame(-675000, get_lbp_cart_totals($cart, $taxes[1], '90000')['total']);
             $this->assertSame('7.50', number_format((float) $sale_info['amount_due'], 2, '.', ''));
         } finally {
+            $library->clear_all();
+        }
+    }
+
+    /**
+     * Full and partial shop receipt returns keep the original rate, while a completed return reprints at its own saved rate.
+     */
+    #[DataProvider('currentReturnRateProvider')]
+    public function testShopReceiptReturnKeepsSourceRateAndReprintKeepsCompletedRate(string $current_rate): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = $current_rate;
+        $item_id                                            = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([
+            ['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00'],
+            ['item_id' => $item_id, 'line' => 2, 'quantity' => '1.000', 'price' => '10.00'],
+        ], null, null, COMPLETED, SALE_TYPE_POS, 1_790_000, 89_500.0, [[
+            'payment_type'    => lang('Sales.cash'),
+            'payment_amount'  => '20.00',
+            'cash_refund'     => '0.00',
+            'cash_adjustment' => 0,
+        ]]);
+
+        $library = new Sale_lib();
+        $library->set_mode('return');
+        $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+        $full_cart = $library->get_cart();
+        $this->assertCount(2, $full_cart);
+        $this->assertSame([1, 2], array_column($full_cart, 'return_line'));
+        $this->assertSame([89_500.0, 89_500.0], array_column($full_cart, 'return_lbp_rate'));
+        $this->assertSame(89_500.0, get_lbp_cart_rate($full_cart, $current_rate));
+        $this->assertSame(-1_790_000, get_lbp_cart_totals($full_cart, [], $current_rate)['total']);
+
+        $partial_cart = [1 => $full_cart[1]];
+        $library->set_cart($partial_cart);
+        $partial_line = $library->get_cart()[1];
+        $library->edit_item((string) $partial_line['line'], (string) $partial_line['description'], (string) $partial_line['serialnumber'], '-0.500', (string) $partial_line['discount'], (int) $partial_line['discount_type'], (string) $partial_line['price']);
+        $this->assertSame(-447_500, get_lbp_cart_totals($library->get_cart(), [], $current_rate)['total']);
+
+        $partial_return_id = $this->saveReturn(
+            $library->get_cart(),
+            COMPLETED,
+            true,
+            -447_500,
+            89_500.0,
+            [[
+                'payment_type'    => lang('Sales.cash'),
+                'payment_amount'  => '-5.00',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => 0,
+            ]],
+        );
+        $this->dropSalesTempTables();
+        $return_info = (new Sale())->get_info($partial_return_id)->getRowArray();
+        $this->assertSame('-447500', (string) $return_info['lbp_total']);
+        $this->assertSame('89500.0000', (string) $return_info['lbp_exchange_rate']);
+        $saved_payment = $this->database->table('sales_payments')->where('sale_id', $partial_return_id)->get()->getRowArray();
+        $this->assertSame('-5.00', (string) $saved_payment['payment_amount']);
+        $detailed_report = new Detailed_sales();
+        $detailed_report->create(['sale_id' => $partial_return_id, 'definition_ids' => []]);
+        $detail_report = $detailed_report->getDataBySaleId($partial_return_id);
+        $this->assertSame('-447500', (string) $detail_report['lbp_total']);
+        $receipt_controller = new SalesController();
+        $receipt_controller->initController(service('request'), service('response'), service('logger'));
+        $receipt = $this->capture(static fn () => $receipt_controller->getReceipt($partial_return_id));
+        $this->assertStringContainsString(format_lbp(-447_500), $receipt);
+        $this->assertStringContainsString(to_currency('-5.00'), $receipt);
+
+        $historical_return_cart = [2 => $full_cart[2]];
+        unset($historical_return_cart[2]['return_lbp_rate']);
+        $historical_return_id = $this->saveReturn($historical_return_cart, COMPLETED, true, -1_000_000, 100_000.0);
+        $reprint              = new Sale_lib();
+        $reprint->set_mode('return');
+        $reprint->copy_entire_sale($historical_return_id);
+        $reprinted_cart = $reprint->get_cart();
+        $this->dropSalesTempTables();
+        $reprinted_sale = (new Sale())->get_info($historical_return_id)->getRowArray();
+        $stored_values  = get_stored_sale_lbp_totals($reprinted_cart, [], $reprinted_sale, $current_rate);
+
+        $this->assertNull(array_values($reprinted_cart)[0]['return_lbp_rate']);
+        $this->assertSame(100_000.0, $stored_values['rate']);
+        $this->assertSame(-1_000_000, $stored_values['total']);
+    }
+
+    public static function currentReturnRateProvider(): array
+    {
+        return ['today is higher' => ['100000'], 'today is lower' => ['80000']];
+    }
+
+    /**
+     * A receipt without a saved rate uses today's rate, and restaurant receipt returns keep their previous calculation.
+     */
+    public function testMissingSourceRateAndRestaurantReturnKeepTheirExistingRateBehavior(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+        $item_id                                            = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00']]);
+
+        $shop_return = new Sale_lib();
+        $shop_return->set_mode('return');
+        $this->assertTrue($shop_return->return_entire_sale('POS ' . $sale_id));
+        $shop_line = array_values($shop_return->get_cart())[0];
+        $this->assertArrayHasKey('return_lbp_rate', $shop_line);
+        $this->assertNull($shop_line['return_lbp_rate']);
+        $this->assertSame(-1_000_000, get_lbp_cart_totals($shop_return->get_cart(), [], '100000')['total']);
+
+        $this->database->table('sales')->where('sale_id', $sale_id)->update([
+            'lbp_total'         => 895_000,
+            'lbp_exchange_rate' => 89_500.0,
+        ]);
+        config(OSPOS::class)->settings['till_layout'] = 'restaurant';
+        $restaurant_return                            = new Sale_lib();
+        $restaurant_return->set_mode('return');
+        $this->assertTrue($restaurant_return->return_entire_sale('POS ' . $sale_id));
+        $restaurant_line = array_values($restaurant_return->get_cart())[0];
+
+        $this->assertNull($restaurant_line['return_lbp_rate']);
+        $this->assertSame(-1_000_000, get_lbp_cart_totals($restaurant_return->get_cart(), [], '100000')['total']);
+    }
+
+    /**
+     * Reopening the same held shop return twice restores the source discount and rate after the setting changes.
+     */
+    public function testHeldReturnRestoresSourceDiscountAndRateOnRepeatedResume(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+        $item_id                                            = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([[
+            'item_id'             => $item_id,
+            'line'                => 1,
+            'quantity'            => '2.000',
+            'price'               => '10.00',
+            'sale_discount_share' => '1.00',
+        ]], '50000.00', FIXED, COMPLETED, SALE_TYPE_POS, 1_700_000, 89_500.0);
+        $library = new Sale_lib();
+        $library->set_mode('return');
+        $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+        $expected_total = get_lbp_cart_totals($library->get_cart(), [], '100000')['total'];
+
+        for ($round = 1; $round <= 2; $round++) {
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = $round === 1 ? '100000' : '110000';
+            $details                                            = $library->get_sale_discount_details();
+            $held_id                                            = $this->saveReturn($library->get_cart(), SUSPENDED, true, null, null, [], $details['value'], $details['type']);
+
+            $library = new Sale_lib();
+            $library->set_mode('return');
+            $library->copy_entire_sale($held_id);
+            $cart = $library->get_cart();
+
+            $this->assertSame(89_500.0, $cart[1]['return_lbp_rate'], 'Round ' . $round);
+            $this->assertSame('50000.00', $library->get_sale_discount_details()['value'], 'Round ' . $round);
+            $this->assertSame($expected_total, get_lbp_cart_totals($cart, [], '100000')['total'], 'Round ' . $round);
+        }
+    }
+
+    /**
+     * A previously held mixed return opens with both its receipt and loose lines and can still be completed.
+     */
+    public function testOldMixedHeldReturnKeepsItsLinesAndCanComplete(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+        $receipt_item                                       = $this->createItem('20.000');
+        $loose_item                                         = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([[
+            'item_id'             => $receipt_item,
+            'line'                => 1,
+            'quantity'            => '1.000',
+            'price'               => '10.00',
+            'sale_discount_share' => '1.00',
+        ]], '50000.00', FIXED, COMPLETED, SALE_TYPE_POS, 895_000, 89_500.0);
+
+        $return = new Sale_lib();
+        $return->set_mode('return');
+        $this->assertTrue($return->return_entire_sale('POS ' . $sale_id));
+        $loose_item_id = (string) $loose_item;
+        $discount      = '0';
+        $this->assertTrue($return->add_item($loose_item_id, $this->location_id, '-1.000', $discount, PERCENT, PRICE_MODE_STANDARD, null, null, '10.00'));
+        $held_discount = $return->get_sale_discount_details();
+        $held_id       = $this->saveReturn($return->get_cart(), SUSPENDED, true, null, null, [], $held_discount['value'], $held_discount['type']);
+
+        $resumed = new Sale_lib();
+        $resumed->set_mode('return');
+        $resumed->copy_entire_sale($held_id);
+        $cart   = $resumed->get_cart();
+        $linked = array_values(array_filter($cart, static fn (array $line): bool => isset($line['return_sale_id'], $line['return_line'])))[0];
+        $loose  = array_values(array_filter($cart, static fn (array $line): bool => ! isset($line['return_sale_id'], $line['return_line'])))[0];
+
+        $this->assertCount(2, $cart);
+        $this->assertSame(89_500.0, $linked['return_lbp_rate']);
+        $this->assertSame(-1.0, (float) $loose['quantity']);
+        $this->assertSame(100_000, get_lbp_cart_rate($cart, 100_000));
+        $this->assertSame(-1_845_000, get_lbp_cart_totals($cart, [], 100_000)['total']);
+        $this->assertSame($held_discount['value'], $resumed->get_sale_discount_details()['value']);
+
+        $completed_discount = $resumed->get_sale_discount_details();
+        $completed_id       = $this->saveReturn($cart, COMPLETED, true, get_lbp_cart_totals($cart, [], 100_000)['total'], 100_000.0, [], $completed_discount['value'], $completed_discount['type']);
+        $completed_sale     = (new Sale())->get_info($completed_id)->getRowArray();
+        $saved_lines        = $this->database->table('sales_items')->where('sale_id', $completed_id)->get()->getResultArray();
+
+        $this->assertCount(2, $saved_lines);
+        $this->assertSame('100000.0000', (string) $completed_sale['lbp_exchange_rate']);
+        $this->assertSame(COMPLETED, $this->saleStatus($completed_id));
+    }
+
+    /**
+     * A held return shows the same refund when it is opened again, and only the receipt's line carries the receipt's discount.
+     */
+    #[DataProvider('tillLayoutProvider')]
+    public function testHeldReturnKeepsItsRefundWhenALineHasNoReceipt(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+
+        $receipt_item = $this->createItem('20.000');
+        $loose_item   = $this->createItem('20.000');
+        $sale_id      = $this->createSale([[
+            'item_id'             => $receipt_item,
+            'line'                => 1,
+            'quantity'            => '1.000',
+            'price'               => '10.00',
+            'sale_discount_share' => '1.00',
+        ]], '10.00', PERCENT);
+        $library = new Sale_lib();
+        $library->set_mode('return');
+        $library->set_sale_type(SALE_TYPE_RETURN);
+
+        try {
+            $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+            $loose_item_id = (string) $loose_item;
+            $discount      = '0.0';
+            $this->assertTrue($library->add_item($loose_item_id, $this->location_id, '-1', $discount, PERCENT, PRICE_MODE_STANDARD, null, null, '10.00'));
+            $before = $this->returnTotals($library);
+            $this->assertSame(['-19.00', -1710000], $before);
+
+            for ($round = 1; $round <= 2; $round++) {
+                $cart    = $library->get_cart();
+                $details = $library->get_sale_discount_details();
+                $status  = (string) SUSPENDED;
+                $taxes   = [[], []];
+                $held_id = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Held mixed return', null, null, null, SALE_TYPE_RETURN, [], null, $taxes, null, null, $details['value'], $details['type']);
+                $this->assertGreaterThan(0, $held_id);
+                $this->sale_ids[] = $held_id;
+                $library->clear_all();
+                $library->copy_entire_sale($held_id);
+                $library->set_mode('return');
+
+                $this->assertSame($before, $this->returnTotals($library), 'Round ' . $round);
+                $this->assertSame([true, false], array_map(static fn (array $line): bool => $line['sale_discount_frozen'], array_values($library->get_cart())));
+            }
+        } finally {
+            $library->clear_all();
+        }
+    }
+
+    /**
+     * Provides both till layouts.
+     */
+    public static function tillLayoutProvider(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
+    }
+
+    /**
+     * Returns the refund of the open cart in dollars and, at 90,000 LL per dollar, in pounds.
+     */
+    private function returnTotals(Sale_lib $library): array
+    {
+        $cart  = $library->get_cart();
+        $taxes = (new Tax_lib())->get_taxes($cart);
+
+        return [
+            number_format((float) $library->get_totals($taxes[0])['total'], 2, '.', ''),
+            get_lbp_cart_totals($cart, $taxes[1], '90000')['total'],
+        ];
+    }
+
+    /**
+     * Completing a shop return by receipt at the till saves the pounds and the rate of the sale, with the same dollars.
+     */
+    public function testCompletingAReceiptReturnSavesThePoundsAndRateOfTheSale(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+        $item_id                                            = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00']], null, null, COMPLETED, SALE_TYPE_POS, 895_000, 89_500.0);
+        $library                                            = new Sale_lib();
+        $library->set_mode('return');
+        $library->set_sale_type(SALE_TYPE_RETURN);
+        $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+        $library->add_payment(lang('Sales.cash'), '-10.00');
+
+        $controller = new SalesController();
+        $controller->initController(service('request'), service('response'), service('logger'));
+        $receipt = $this->capture(static fn () => $controller->postComplete());
+
+        $line = $this->database->table('sales_items')->where('return_sale_id', $sale_id)->get()->getRow();
+        $this->assertNotNull($line);
+        $this->sale_ids[] = (int) $line->sale_id;
+        $saved            = $this->database->table('sales')->where('sale_id', $line->sale_id)->get()->getRow();
+        $payment          = $this->database->table('sales_payments')->where('sale_id', $line->sale_id)->get()->getRow();
+        $this->assertSame('-895000', (string) $saved->lbp_total);
+        $this->assertSame('89500.0000', (string) $saved->lbp_exchange_rate);
+        $this->assertSame('-10.00', (string) $payment->payment_amount);
+        $this->assertStringContainsString(format_lbp(-895_000), $receipt);
+        $this->assertStringContainsString(format_lbp(89_500), $receipt);
+        $this->assertStringNotContainsString(format_lbp(-1_000_000), $receipt);
+    }
+
+    /**
+     * An old shop sale with the same item sold and returned keeps both lines when it is opened or printed again.
+     */
+    public function testOldSaleWithTheSameItemSoldAndReturnedKeepsBothLines(): void
+    {
+        $item_id = $this->createItem('20.000');
+
+        foreach ([SUSPENDED, COMPLETED] as $status) {
+            $sale_id = $this->createSale([
+                ['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00'],
+                ['item_id' => $item_id, 'line' => 2, 'quantity' => '-1.000', 'price' => '10.00'],
+            ], null, null, $status);
+            $library = new Sale_lib();
+            $library->copy_entire_sale($sale_id);
+
+            $this->assertSame([1.0, -1.0], array_map('floatval', array_column(array_values($library->get_cart()), 'quantity')));
+
+            $scanned_id = (string) $item_id;
+            $discount   = '0.00';
+            $this->assertTrue($library->add_item($scanned_id, $this->location_id, '1', $discount, PERCENT, PRICE_MODE_STANDARD, null, null, '10.00'));
+            $quantities = array_map('floatval', array_column($library->get_cart(), 'quantity'));
+            $this->assertSame([2.0, -1.0], [array_sum(array_filter($quantities, static fn (float $quantity): bool => $quantity > 0)), array_sum(array_filter($quantities, static fn (float $quantity): bool => $quantity < 0))]);
             $library->clear_all();
         }
     }
@@ -922,7 +1251,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         return $item_id;
     }
 
-    private function createSale(array $lines, ?string $sale_discount = null, ?int $sale_discount_type = null, int $status = COMPLETED, int $sale_type = SALE_TYPE_POS): int
+    private function createSale(array $lines, ?string $sale_discount = null, ?int $sale_discount_type = null, int $status = COMPLETED, int $sale_type = SALE_TYPE_POS, ?int $lbp_total = null, ?float $lbp_rate = null, array $payments = []): int
     {
         $items = [];
 
@@ -939,7 +1268,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         }
         $sale_status = (string) $status;
         $taxes       = [[], []];
-        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, $items, NEW_ENTRY, $this->employee_id, 'Return link original sale', null, null, null, $sale_type, [], null, $taxes, null, null, $sale_discount, $sale_discount_type);
+        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, $items, NEW_ENTRY, $this->employee_id, 'Return link original sale', null, null, null, $sale_type, $payments, null, $taxes, $lbp_total, $lbp_rate, $sale_discount, $sale_discount_type);
         $this->assertGreaterThan(0, $sale_id);
         $this->sale_ids[] = $sale_id;
 
@@ -976,11 +1305,11 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         ];
     }
 
-    private function saveReturn(array $items, int $status = COMPLETED, bool $track = true): int
+    private function saveReturn(array $items, int $status = COMPLETED, bool $track = true, ?int $lbp_total = null, ?float $lbp_rate = null, array $payments = [], ?string $sale_discount = null, ?int $sale_discount_type = null): int
     {
         $sale_status = (string) $status;
         $taxes       = [[], []];
-        $result      = (new Sale())->save_value(NEW_ENTRY, $sale_status, $items, NEW_ENTRY, $this->employee_id, 'Return link return', null, null, null, SALE_TYPE_RETURN, [], null, $taxes);
+        $result      = (new Sale())->save_value(NEW_ENTRY, $sale_status, $items, NEW_ENTRY, $this->employee_id, 'Return link return', null, null, null, SALE_TYPE_RETURN, $payments, null, $taxes, $lbp_total, $lbp_rate, $sale_discount, $sale_discount_type);
         if ($track && $result > 0) {
             $this->sale_ids[] = $result;
         }

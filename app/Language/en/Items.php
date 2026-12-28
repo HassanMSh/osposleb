@@ -124,7 +124,6 @@ return [
     'box_return_only'                         => 'This receipt has only boxes and cannot be returned',
     'box_offer_return_skipped'                => 'Box and offer lines were left out of this return',
     'box_offer_return_only'                   => 'This receipt has only boxes and offers and cannot be returned',
-    'box_return_remove_before_sale'           => 'Remove returned boxes from the cart before switching to Sale. Nothing was changed.',
     'boxes_changed_elsewhere'                 => 'The boxes of this item were changed meanwhile, for example on another PC. Close this window, open the item again, and repeat your change.',
     'offer_title'                             => 'Offers',
     'offer_add'                               => 'Add offer',

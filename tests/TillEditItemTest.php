@@ -37,7 +37,7 @@ final class TillEditItemTest extends CIUnitTestCase
     {
         parent::setUp();
 
-        helper(['currency', 'locale']);
+        helper(['currency', 'locale', 'sale']);
         $this->previous_bcscale = bcscale();
         bcscale(2);
 

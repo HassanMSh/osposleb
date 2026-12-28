@@ -12,12 +12,13 @@
 - Box sales lower stock by their pieces, use the saved box price for sales totals, and use the item's piece cost for profit.
 - Box lines use offer-style discount, tax, held-sale, and quantity rules while keeping their saved box name, piece count, and price in sale history.
 - In the shop Return mode, a receipt return includes each box's remaining whole-box count and uses its saved box size, price, line discount, and whole-sale discount share.
-- Returning boxes one at a time assigns any rounding remainder to the final box return, so the completed returns add up to the original paid amount.
+- Returning boxes one at a time gives back exactly the saved discount share, with any remainder on the last box.
+- Each return receipt rounds its own VAT and pound total, as for pieces, so separate returns can differ from the original by a cent or 1,000 LL in all.
 - Shop box return quantities can be edited only as a whole number of boxes, from one up to the count still returnable on the receipt.
 - Returning boxes adds their saved piece count to stock, and simultaneous returns use the same receipt locks and limits as piece returns.
 - In shop Return mode, scanning a saved box barcode without a receipt returns one box at its current saved box price or its current rounded piece-price calculation, and another scan adds another box.
 - Returning a shop receipt that contains offers returns its eligible boxes and other eligible lines and leaves the offers out with the existing offer warning.
-- The restaurant till continues to leave box lines out when it returns a shop receipt, as it does today.
+- The restaurant till continues to leave box lines out when it returns a shop receipt.
 - A box already in the till cannot be changed from a sale line to a return or from a returned line back to a sale line.
 - Box names and negative whole-box counts appear on return receipts, reprints, and sales reports.
 - Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, another live offer, or a saved box.

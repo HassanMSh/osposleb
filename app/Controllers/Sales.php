@@ -535,7 +535,7 @@ class Sales extends Secure_Controller
             }
 
             if ($this->sale->is_valid_receipt($receipt)) {
-                $sale_id = (int) explode(' ', $receipt)[1];
+                $sale_id       = (int) explode(' ', $receipt)[1];
                 $include_boxes = Till_layout::get_layout($this->config) === 'shop';
                 if ($this->sale->get_returnable_sale_data($sale_id, $include_boxes)['reason'] === null) {
                     // If a returnable receipt or invoice was found, suggest its POS number.
@@ -614,8 +614,8 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $cart        = $this->sale_lib->get_cart();
-        $shop_layout = Till_layout::get_layout($this->config) === 'shop';
+        $cart             = $this->sale_lib->get_cart();
+        $shop_layout      = Till_layout::get_layout($this->config) === 'shop';
         $sold_box_in_cart = $mode === 'return' && array_filter(
             $cart,
             static fn (array $item): bool => ($item['box_kind'] ?? null) !== null && (! $shop_layout || bccomp((string) ($item['quantity'] ?? '0'), '0', 8) > 0),
@@ -1351,12 +1351,12 @@ class Sales extends Secure_Controller
     {
         $data = [];
 
-        $cart                = $this->sale_lib->get_cart();
-        $line_item           = $cart[$line] ?? [];
-        $linked_return       = isset($line_item['return_sale_id'], $line_item['return_line']);
-        $offer_line          = ($line_item['offer_id'] ?? null) !== null;
-        $box_line            = ($line_item['box_kind'] ?? null) !== null;
-        $posted_fields       = $this->request->getPost();
+        $cart                     = $this->sale_lib->get_cart();
+        $line_item                = $cart[$line] ?? [];
+        $linked_return            = isset($line_item['return_sale_id'], $line_item['return_line']);
+        $offer_line               = ($line_item['offer_id'] ?? null) !== null;
+        $box_line                 = ($line_item['box_kind'] ?? null) !== null;
+        $posted_fields            = $this->request->getPost();
         $box_return_pack_editable = $box_line
             && $linked_return
             && Till_layout::get_layout($this->config) === 'shop'
@@ -1390,7 +1390,7 @@ class Sales extends Secure_Controller
 
             return;
         }
-        $price    = $linked_return || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
+        $price    = $linked_return       || $offer_line ? (string) ($line_item['price'] ?? '0') : $this->request->getPost('price');
         $quantity = $offer_pack_editable || $box_return_pack_editable
             ? $posted_offer_count
             : ($offer_line ? (string) ($line_item['quantity'] ?? '0') : $this->request->getPost('quantity'));
@@ -1428,7 +1428,7 @@ class Sales extends Secure_Controller
         if ($this->validate($rules)) {
             $description  = $this->request->getPost('description', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $serialnumber = $this->request->getPost('serialnumber', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-            $price_lbp    = $linked_return || $offer_line ? null : parse_decimals($this->request->getPost('price'));
+            $price_lbp    = $linked_return       || $offer_line ? null : parse_decimals($this->request->getPost('price'));
             $quantity     = $offer_pack_editable || $box_return_pack_editable
                 ? bcmul($posted_offer_count, (string) $line_item['offer_quantity'], quantity_decimals())
                 : ($offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity')));

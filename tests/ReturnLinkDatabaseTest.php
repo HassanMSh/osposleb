@@ -92,7 +92,9 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $_FILES = [];
     }
 
-    /** Deletes test sales, offer rows, and stock fixtures, then restores the test session settings. */
+    /**
+     * Deletes test sales, offer rows, and stock fixtures, then restores the test session settings.
+     */
     protected function tearDown(): void
     {
         if ($this->database !== null) {
@@ -111,7 +113,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             }
 
             if ($this->item_ids !== []) {
-                $this->database->table('offers')->whereIn('item_id', $this->item_ids)->delete();
+                $this->database->table('item_offers')->whereIn('item_id', $this->item_ids)->delete();
             }
 
             foreach ($this->item_ids as $item_id) {
@@ -473,14 +475,16 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         ]], 90000));
         $box_row = $box->get_by_number($barcode);
         $this->assertNotNull($box_row);
-        $line    = $this->saleLine($item_id, 1, '12.000', '5.00') + [
+        $line = $this->saleLine($item_id, 1, '12.000', '5.00') + [
             'offer_id'       => (int) $box_row['offer_id'],
             'offer_quantity' => '6',
             'offer_discount' => '30.00',
             'box_kind'       => 'olba',
         ];
         $sale_status = (string) COMPLETED;
-        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, [$line], NEW_ENTRY, $this->employee_id, 'Concurrent box sale', null, null, null, SALE_TYPE_POS, [], null, [[], []]);
+        $sale_lines  = [$line];
+        $sale_taxes  = [[], []];
+        $sale_id     = (new Sale())->save_value(NEW_ENTRY, $sale_status, $sale_lines, NEW_ENTRY, $this->employee_id, 'Concurrent box sale', null, null, null, SALE_TYPE_POS, [], null, $sale_taxes);
         $this->assertGreaterThan(0, $sale_id);
         $this->sale_ids[] = $sale_id;
 
@@ -1007,7 +1011,9 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         return $task;
     }
 
-    /** Creates a database worker request with its shared test settings and lines. */
+    /**
+     * Creates a database worker request with its shared test settings and lines.
+     */
     private function workerTask(string $operation, array $lines): array
     {
         return [

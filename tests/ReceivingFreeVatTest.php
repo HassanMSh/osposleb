@@ -3,8 +3,8 @@
 namespace Tests;
 
 use App\Libraries\Receiving_lib;
-use App\Models\Item_box;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_taxes;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Test\CIUnitTestCase;

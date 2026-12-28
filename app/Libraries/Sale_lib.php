@@ -2054,12 +2054,12 @@ class Sale_lib
         );
 
         foreach ($return_data['items'] as $row) {
-            $item_id         = (string) $row->item_id;
-            $discount        = (string) $row->discount;
-            $quantity        = bcsub('0', (string) $row->remaining_quantity, 8);
-            $box_line        = ($row->box_kind ?? null) !== null;
-            $original_qty    = $this->absolute_decimal((string) $row->quantity_purchased, 8);
-            $original_share  = (string) ($row->sale_discount_share ?? '0.00');
+            $item_id        = (string) $row->item_id;
+            $discount       = (string) $row->discount;
+            $quantity       = bcsub('0', (string) $row->remaining_quantity, 8);
+            $box_line       = ($row->box_kind ?? null) !== null;
+            $original_qty   = $this->absolute_decimal((string) $row->quantity_purchased, 8);
+            $original_share = (string) ($row->sale_discount_share ?? '0.00');
             if ($box_line) {
                 $original_qty   = (string) $row->remaining_quantity;
                 $original_share = (string) ($row->remaining_sale_discount_share ?? '0.00');
@@ -2116,13 +2116,13 @@ class Sale_lib
         $this->empty_cart();
         $this->remove_customer();
 
-        $rows          = $this->sale->get_sale_items_ordered($sale_id)->getResult();
-        $discount_data = $this->sale->get_sale_discount_data($sale_id);
-        $sale_type     = $this->sale->get_sale_type($sale_id);
-        $sale_status   = $this->sale->get_sale_status($sale_id);
-        $is_return     = $sale_type == SALE_TYPE_RETURN;
-        $shop_till     = Till_layout::get_layout($this->config) !== 'restaurant';
-        $reopen_live   = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
+        $rows                 = $this->sale->get_sale_items_ordered($sale_id)->getResult();
+        $discount_data        = $this->sale->get_sale_discount_data($sale_id);
+        $sale_type            = $this->sale->get_sale_type($sale_id);
+        $sale_status          = $this->sale->get_sale_status($sale_id);
+        $is_return            = $sale_type == SALE_TYPE_RETURN;
+        $shop_till            = Till_layout::get_layout($this->config) !== 'restaurant';
+        $reopen_live          = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
         $returnable_box_lines = [];
 
         if ($is_return && $shop_till) {
@@ -2133,7 +2133,7 @@ class Sale_lib
 
                 $original_sale_id = (int) $row->return_sale_id;
                 if (! isset($returnable_box_lines[$original_sale_id])) {
-                    $returnable = $this->sale->get_returnable_sale_data($original_sale_id, true, $sale_id);
+                    $returnable                              = $this->sale->get_returnable_sale_data($original_sale_id, true, $sale_id);
                     $returnable_box_lines[$original_sale_id] = array_column($returnable['items'], null, 'line');
                 }
             }

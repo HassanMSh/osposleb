@@ -441,7 +441,7 @@ class Sale extends Model
     public function get_returnable_sale_data(int $sale_id, bool $include_boxes = false, ?int $exclude_return_sale_id = null): array
     {
         $include_boxes = $include_boxes && Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
-        $sale = $this->db->table('sales')
+        $sale          = $this->db->table('sales')
             ->select('sale_id, sale_status, sale_type, sale_time')
             ->where('sale_id', $sale_id)
             ->get()
@@ -465,7 +465,7 @@ class Sale extends Model
             $returned_sql .= 'AND `sales_items`.`sale_id` != ? ';
             $returned_bindings[] = $exclude_return_sale_id;
         }
-        $returned_rows = $this->db->query($returned_sql . 'GROUP BY `sales_items`.`return_line`', $returned_bindings)->getResultArray();
+        $returned_rows    = $this->db->query($returned_sql . 'GROUP BY `sales_items`.`return_line`', $returned_bindings)->getResultArray();
         $returned_by_line = [];
 
         foreach ($returned_rows as $row) {
@@ -507,7 +507,7 @@ class Sale extends Model
             if ($box_line) {
                 $row->remaining_sale_discount_share = bcsub((string) ($row->sale_discount_share ?? '0.00'), $returned['share'], 2);
             }
-            $items[]                 = $row;
+            $items[] = $row;
         }
 
         $reason = $items !== [] ? null : match (true) {
@@ -569,7 +569,7 @@ class Sale extends Model
         }
 
         $shop_layout = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
-        $linked = [];
+        $linked      = [];
 
         foreach ($items as $item) {
             $return_sale_id = $item['return_sale_id'] ?? null;

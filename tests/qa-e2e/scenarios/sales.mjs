@@ -119,6 +119,7 @@ export async function saleScenario(ctx, number) {
     if (number === 48) return returnSale(ctx);
     if (number === 49) return refundReceipt(ctx);
     if (number === 50) return voidSale(ctx);
+    if (number >= 51) return removeQuestionScenario(ctx, number);
     if (number === 16) return authorizedPriceChange(ctx);
     const itemName =
         number === 24
@@ -245,9 +246,10 @@ export async function saleScenario(ctx, number) {
         const second = await findItem(ctx, "Free sample");
         if (!second) return blocked("ITEM-06", "Free sample fixture absent; cannot create two lines");
         await addBarcode(ctx, second.barcode);
-        const remove = page.locator('#register_wrapper a[href*="deleteItem"]').first();
+        const remove = page.locator("#register_wrapper .cart-delete-button").first();
         if (await remove.count()) {
             await ui.click(remove);
+            await ui.click(page.locator("#remove_line_confirm"));
             await page.waitForTimeout(500);
         }
         const remainingRows = await page.locator('#register_wrapper form[id^="cart_"]').count();
@@ -706,6 +708,83 @@ async function temporaryItem(ctx) {
                 .catch(() => ""),
         },
         note: "Opened the sales item modal and submitted its temp item type.",
+    };
+}
+
+/** Opens the remove question on one cart line and checks that only the cashier's own answer closes it. */
+async function removeQuestionScenario(ctx, number) {
+    const { page, ui } = ctx,
+        milk = await findItem(ctx, "Milk");
+    if (!milk) return blocked("ITEM-01", "Milk fixture absent");
+    await addBarcode(ctx, milk.barcode);
+    const deleteRequests = [];
+    let addRequests = 0;
+    const recordRequest = (request) => {
+        if (request.url().includes("/sales/deleteItem")) deleteRequests.push(request.url());
+        if (request.url().includes("/sales/add")) addRequests++;
+    };
+    page.on("request", recordRequest);
+    const question = page.locator("#remove_line_question");
+    const ask = () => ui.click(page.locator("#register_wrapper .cart-delete-button").first());
+    const state = async () => ({
+        open: await question.isVisible(),
+        lines: await page.locator('#register_wrapper form[id^="cart_"]').count(),
+        itemBox: await page.locator("#item").inputValue(),
+        deletes: deleteRequests.length,
+    });
+    const actual = [];
+    const expected = [];
+    const step = async (open, lines, deletes) => {
+        await page.waitForTimeout(400);
+        actual.push(await state());
+        expected.push({ open, lines, itemBox: "", deletes });
+    };
+
+    await ask();
+    await step(true, 1, 0);
+    if (number === 51) {
+        actual.push((await question.innerText()).includes("Milk"));
+        expected.push(true);
+        await page.keyboard.press("Escape");
+        await page.route(/\/sales\/add/, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            await route.continue();
+        });
+        await page.locator("#item").fill(milk.barcode);
+        await page.locator("#item").press("Enter");
+        await ask();
+        await step(false, 1, 0);
+        await page.waitForTimeout(1000);
+        await page.unroute(/\/sales\/add/);
+    } else if (number === 52) {
+        await ui.click(page.locator("#remove_line_cancel"));
+        await step(false, 1, 0);
+        await ask();
+        await page.keyboard.press("Escape");
+        await step(false, 1, 0);
+        actual.push(await page.evaluate(() => document.activeElement.id));
+        expected.push("item");
+    } else if (number === 53) {
+        for (const end of ["Enter", "Tab"]) {
+            await page.keyboard.type(milk.barcode, { delay: 5 });
+            await page.keyboard.press(end);
+            await step(true, 1, 0);
+        }
+        actual.push({ addRequests });
+        expected.push({ addRequests: 0 });
+    } else {
+        await page.keyboard.press("NumpadDecimal");
+        await step(true, 1, 0);
+        await page.keyboard.press("Delete");
+        await page.waitForLoadState("load");
+        await step(false, 0, 1);
+    }
+    page.off("request", recordRequest);
+    return {
+        status: JSON.stringify(actual) === JSON.stringify(expected) ? "pass" : "fail",
+        expected,
+        actual,
+        note: "Remove question on the shop till; deletes counts the delete requests sent, addRequests the scans that reached the server.",
     };
 }
 

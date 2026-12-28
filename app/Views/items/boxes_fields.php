@@ -41,7 +41,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         . '<label for="box_price_' . $index . '">' . esc(lang('Items.box_selling_price')) . '</label>'
         . '<input class="form-control input-sm" type="text" inputmode="numeric" dir="ltr" id="box_price_' . $index . '" name="' . $name . '[price_lbp]" value="' . esc($price, 'attr') . '">'
         . '<div class="help-block" data-box-price-hint>' . esc(lang('Items.box_selling_price_hint')) . '</div>'
-        . '<div class="btn-toolbar item-offer-actions"><button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' hidden') . '>' . esc(lang('Items.offer_remove')) . '</button></div>'
+        . '<div class="btn-toolbar item-offer-actions"><button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' style="display:none"') . '>' . esc(lang('Items.offer_remove')) . '</button></div>'
         . '</div>';
 };
 ?>
@@ -83,7 +83,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         var index = nextItemBoxIndex++;
         $('#item_box_rows').append(itemBoxRowHtml.split('__INDEX__').join(String(index)));
         var rows = $('#item_box_rows [data-item-box-row]');
-        rows.last().find('[data-remove-item-box]').prop('hidden', removable === false);
+        rows.last().find('[data-remove-item-box]').toggle(removable !== false);
         var current = rows.last().find('[data-box-kind]');
         if (rows.length > 1 && !box) {
             var used = rows.not(':last').find('[data-box-kind]').map(function() { return this.value; }).get();
@@ -110,7 +110,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
             var hasValues = !!(kind.val() || row.find('[data-box-barcode]').val() || row.find('[name$="[quantity]"]').val()
                 || row.find('[name$="[cost_lbp]"]').val() || row.find('[name$="[price_lbp]"]').val());
             var saved = parseInt(row.find('input[type="hidden"]').val(), 10) > 0;
-            row.find('[data-remove-item-box]').prop('hidden', rows.length < 2 && !saved && !hasValues);
+            row.find('[data-remove-item-box]').toggle(!(rows.length < 2 && !saved && !hasValues));
             var pieces = parseFloat(row.find('[name$="[quantity]"]').val()) || 0;
             var retail = parseItemBoxAmount($('#unit_price').val());
             var hint = row.find('[data-box-price-hint]');
@@ -120,7 +120,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
                 $('<bdi dir="ltr"></bdi>').text(new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(retail * pieces / 1000) * 1000) + ' LL').appendTo(hint);
             }
         });
-        $('#add_item_box_row').prop('hidden', rows.length >= 2);
+        $('#add_item_box_row').toggle(!(rows.length >= 2));
     };
     $('#unit_price').on('input', syncItemBoxRows);
     $('#add_item_box_row').on('click', function() { addItemBoxRow(); });
@@ -130,8 +130,18 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         if (!$('#item_box_rows [data-item-box-row]').length) addItemBoxRow(null, false);
         syncItemBoxRows();
     });
-    $('#item_box_rows').on('keydown', '[data-box-barcode]', function(event) {
-        if (event.which === 13) event.preventDefault();
+    // The window saves when Enter is released, so a scanner's Enter in a barcode field must be stopped there too.
+    var barcodeEnterPressed = false;
+    $('#item_form').on('keydown', '#item_number, [data-box-barcode], [data-offer-barcode]', function(event) {
+        if (event.which === 13) {
+            event.preventDefault();
+            barcodeEnterPressed = true;
+        }
+    }).on('keyup', function(event) {
+        if (event.which === 13 && barcodeEnterPressed) {
+            barcodeEnterPressed = false;
+            event.stopPropagation();
+        }
     });
     $('#item_box_rows').on('input', '[name$="[cost_lbp]"], [name$="[quantity]"]', function() {
         var original = parseItemBoxAmount($('[name="original_cost_price"]').val());
@@ -147,7 +157,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         $('#box_cost_piece_cost_touched').val('1');
     });
     $('#use_scanned_box_barcode').on('click', function() {
-        $('#item_number').val('');
+        $('#item_number').val('').trigger('input');
         var rows = $('#item_box_rows [data-item-box-row]');
         var row = rows.length ? rows.first() : addItemBoxRow();
         row.find('[data-box-barcode]').val(this.getAttribute('data-scanned-barcode'));
@@ -156,5 +166,5 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
     });
     if (!$('#item_box_rows [data-item-box-row]').length) addItemBoxRow(null, false);
     syncItemBoxRows();
-    $('#item_number').on('input', function() { $('#item_barcode_help').prop('hidden', !!String(this.value || '').trim()); });
+    $('#item_number').on('input', function() { $('#item_barcode_help').toggle(!(!!String(this.value || '').trim())); });
 </script>

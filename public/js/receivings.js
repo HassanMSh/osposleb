@@ -29,6 +29,7 @@
         var missingDialogOpen = false;
         var missingDialogCode = '';
         var missingScan = null;
+        var missingNextStep = null;
         var launchMissingDialogAction = null;
         var missingDialogStage = '';
         var scanKeyState = null;
@@ -1863,6 +1864,32 @@
             });
         };
 
+        /** Ends the missing-barcode steps and returns the cursor to the scan field. */
+        var endMissingDialog = function() {
+            missingDialogOpen = false;
+            missingDialogStage = '';
+            missingScan = null;
+            $('#item').trigger('focus');
+        };
+
+        /** Closes one missing-barcode window and starts the next step once it is gone. */
+        var continueMissingDialog = function(dialogRef, nextStep) {
+            if (missingNextStep || !dialogRef.isOpened()) {
+                return;
+            }
+            missingDialogStage = 'transition';
+            missingScan = null;
+            missingNextStep = nextStep;
+            dialogRef.close();
+        };
+
+        /** Runs the waiting step after a missing-barcode window has closed, or ends the steps. */
+        var missingDialogClosed = function() {
+            var nextStep = missingNextStep;
+            missingNextStep = null;
+            window.setTimeout(nextStep || endMissingDialog, 0);
+        };
+
         /**
          * Opens the saved-item form while keeping the scanned receiving barcode attached to its result.
          */
@@ -1871,10 +1898,11 @@
             var query = '?receiving_scan=' + encodeURIComponent(barcode);
             var href = config.urls.itemForm + (itemId ? '/' + encodeURIComponent(itemId) : '') + query;
             launchMissingDialogAction = { type: isNew ? 'missingAdd' : 'missingUpdate', barcode: barcode, itemId: itemId || '' };
-            $('#new_item_button')
-                .attr('data-href', href)
-                .attr('title', message(isNew ? 'itemMissingAdd' : 'itemMissingUpdate'))
-                .trigger('click');
+            var $button = $('#new_item_button');
+            var usualHref = $button.data('href');
+            var usualTitle = $button.attr('title');
+            $button.data('href', href).attr('title', message(isNew ? 'itemMissingAdd' : 'itemMissingUpdate')).trigger('click');
+            $button.data('href', usualHref).attr('title', usualTitle);
         };
 
         /**
@@ -1891,11 +1919,7 @@
                         $status.text(message('itemMissingOldNotFound')).prop('hidden', false);
                         return;
                     }
-                    missingDialogStage = 'transition';
-                    dialogRef.close();
-                    window.setTimeout(function() {
-                        openMissingItemForm(result.item_id, missingDialogCode, false);
-                    }, 200);
+                    continueMissingDialog(dialogRef, function() { openMissingItemForm(result.item_id, missingDialogCode, false); });
                 },
                 error: function() {
                     $status.text(message('itemMissingOldNotFound')).prop('hidden', false);
@@ -1917,16 +1941,14 @@
             var $status = $('<p class="text-danger" role="alert" hidden></p>').appendTo($body);
             var dialogRef = BootstrapDialog.show({
                 title: message('itemMissingUpdate'),
+                onhidden: missingDialogClosed,
+                onshown: function() { $input.trigger('focus'); },
                 message: $body,
                 closable: false,
                 buttons: [{
                     label: message('itemMissingCancel'),
                     cssClass: 'btn-default',
-                    action: function(dialog) {
-                        missingDialogOpen = false;
-                        missingDialogStage = '';
-                        dialog.close();
-                    },
+                    action: function(dialog) { dialog.close(); },
                 }],
             });
             $input.autocomplete({
@@ -1936,31 +1958,27 @@
                 select: function(event, ui) {
                     event.preventDefault();
                     if (ui.item.kind === 'item') {
-                        missingDialogStage = 'transition';
-                        dialogRef.close();
-                        window.setTimeout(function() {
-                            openMissingItemForm(ui.item.value, code, false);
-                        }, 200);
+                        continueMissingDialog(dialogRef, function() { openMissingItemForm(ui.item.value, code, false); });
                     } else {
                         resolveMissingItemBarcode(String(ui.item.value), dialogRef, $status);
                     }
                 },
             });
             $input.on('keydown.receivingmissing', function(event) {
-                if (event.key !== 'Enter' || $('.ui-autocomplete:visible').length) {
+                if (event.key !== 'Enter' || $input.autocomplete('instance').menu.active) {
                     return;
                 }
                 event.preventDefault();
+                $input.autocomplete('close');
                 resolveMissingItemBarcode(String($input.val() || '').trim(), dialogRef, $status);
             });
-            window.setTimeout(function() { $input.trigger('focus'); }, 50);
         };
 
         /**
          * Shows one recovery dialog for an unknown barcode and leaves the refused scan in the list.
          */
         var openMissingBarcodeDialog = function(code) {
-            if (missingDialogOpen || $('.bootstrap-dialog.in').length) {
+            if ($('.bootstrap-dialog:visible').length || (missingDialogOpen && missingDialogStage !== 'item')) {
                 return;
             }
             missingDialogOpen = true;
@@ -1977,29 +1995,20 @@
             $('<p class="help-block"></p>').text(message('itemMissingAddHint')).appendTo($body);
             var dialogRef = BootstrapDialog.show({
                 title: message('itemMissingTitle'),
+                onhidden: missingDialogClosed,
                 message: $body,
                 closable: false,
                 buttons: [{
                     label: message('itemMissingCancel'),
                     cssClass: 'btn-default',
-                    action: function(dialog) {
-                        missingDialogOpen = false;
-                        missingDialogStage = '';
-                        dialog.close();
-                    },
+                    action: function(dialog) { dialog.close(); },
                 }],
             });
             $update.on('click', function() {
-                missingDialogStage = 'transition';
-                missingScan = null;
-                dialogRef.close();
-                window.setTimeout(function() { openMissingItemPicker(code); }, 200);
+                continueMissingDialog(dialogRef, function() { openMissingItemPicker(code); });
             });
             $add.on('click', function() {
-                missingDialogStage = 'transition';
-                missingScan = null;
-                dialogRef.close();
-                window.setTimeout(function() { openMissingItemForm('', code, true); }, 200);
+                continueMissingDialog(dialogRef, function() { openMissingItemForm('', code, true); });
             });
         };
 
@@ -2014,8 +2023,6 @@
             lineGoneReason = '';
             queue.push({ type: 'add', item: code, assignedItemId: String(itemId), assignedNew: !!isNew, op: null, before: null });
             delete failedScans[code];
-            missingDialogOpen = false;
-            missingDialogStage = '';
             runQueue();
         };
 
@@ -2224,7 +2231,7 @@
                                 : Number(savedBox.box_cost);
                             var rate = Number(config.lbpRate) || 1;
                             price.value = root.getAttribute('data-currency') === 'LBP'
-                                ? new Intl.NumberFormat(config.numberLocale || 'en-US', { maximumFractionDigits: 0 }).format(Math.round(boxPrice * rate / 1000) * 1000)
+                                ? new Intl.NumberFormat(config.numberLocale || 'en-US', { maximumFractionDigits: 0, useGrouping: !!config.groupThousands }).format(Math.round(boxPrice * rate / 1000) * 1000)
                                 : boxPrice.toFixed(2);
                         }
                     } else {
@@ -2330,7 +2337,12 @@
                     this.value = scanKeyState.before;
                     scanKeyState = null;
                     enqueueScan(code);
-                    $('#item').focus();
+                    if ($(this).closest('.bootstrap-dialog').length) {
+                        // The open window would save when this Enter is released.
+                        document.addEventListener('keyup', function(released) { released.stopPropagation(); }, { capture: true, once: true });
+                    } else {
+                        $('#item').focus();
+                    }
                     return false;
                 }
                 return;
@@ -2403,8 +2415,7 @@
 
         $(document).off('hidden.bs.modal.receivingmissing').on('hidden.bs.modal.receivingmissing', '.bootstrap-dialog', function() {
             if (missingDialogStage === 'item') {
-                missingDialogOpen = false;
-                missingDialogStage = '';
+                endMissingDialog();
             }
         });
 

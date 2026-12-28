@@ -435,14 +435,23 @@ function lbp_to_dollar_string(float|int|string $posted_lbp, float|int|string $ra
 }
 
 /**
- * Formats a whole-pound input value without grouping separators.
+ * Formats a whole-pound input value, with thousands separators only when asked for and the shop setting allows them.
  *
  * @param float|int|string|null $pound_amount Amount in Lebanese pounds.
+ * @param bool                  $grouped      Whether to show thousands separators.
  *
- * @return string Plain digits suitable for a numeric form field.
+ * @return string Digits that the form reads back as the same amount.
  */
-function format_lbp_input(float|int|string|null $pound_amount): string
+function format_lbp_input(float|int|string|null $pound_amount, bool $grouped = false): string
 {
+    $config = config(OSPOS::class)->settings;
+    if ($grouped && ! empty($config['thousands_separator'])) {
+        $formatter = new NumberFormatter($config['number_locale'], NumberFormatter::DECIMAL);
+        $formatter->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, 0);
+
+        return (string) $formatter->format(round_lbp_to_whole_pound($pound_amount));
+    }
+
     return (string) round_lbp_to_whole_pound($pound_amount);
 }
 

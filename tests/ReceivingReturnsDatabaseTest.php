@@ -393,6 +393,42 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Shows no pack size for single pieces on the receipt and keeps both amounts of a cell on the same side.
+     */
+    public function testPieceReceiptHidesThePackSizeAndAlignsAmounts(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Piece receipt item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 3, $this->location_id));
+        $library->set_reference($this->newReference('piece-receipt'));
+        $receiving_id = $this->complete($library);
+        $receipt      = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+
+        $this->assertDoesNotMatchRegularExpression('/&nbsp;[x×] /u', $receipt);
+        $this->assertStringNotContainsString('<div dir="ltr">', $receipt);
+        $this->assertStringContainsString('<div><bdi dir="ltr">' . to_currency('0.50') . '</bdi></div>', $receipt);
+    }
+
+    /**
+     * Shows a pound box cost that the form reads back as the same amount, with or without thousands separators.
+     */
+    public function testPoundCostFieldReadsBackTheSameAmount(): void
+    {
+        $settings = config(OSPOS::class)->settings;
+
+        try {
+            foreach (['1' => '1,500,000', '' => '1500000'] as $separator => $shown) {
+                config(OSPOS::class)->settings['thousands_separator'] = (string) $separator;
+                $this->assertSame($shown, format_lbp_input(1500000, true));
+                $this->assertSame(1500000.0, parse_decimals(format_lbp_input(1500000, true)));
+            }
+            $this->assertSame('1500000', format_lbp_input(1500000));
+        } finally {
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
      * Exposes unknown receiving scans for repair only to shop Receive users who can edit items.
      */
     public function testUnknownBarcodeRecoveryIsRestrictedToShopReceiveMode(): void

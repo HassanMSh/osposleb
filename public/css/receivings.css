@@ -257,7 +257,7 @@ html[data-ospos-theme="earthy"] .receivings-page {
 .receivings-page #register.receiving-pack-register .receiving-col-discount { width: 88px; }
 .receivings-page #register.receiving-pack-register .receiving-col-vat { width: 76px; }
 .receivings-page #register.receiving-pack-register .receiving-col-total { width: 98px; }
-.receivings-page #register.receiving-pack-register .receiving-col-actions { width: 72px; }
+.receivings-page #register.receiving-pack-register .receiving-col-actions { width: 78px; }
 
 html[lang="en"] .receivings-page #register.receiving-pack-register .receiving-col-unit {
     width: 86px !important;
@@ -1167,7 +1167,7 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page #register.receiving-pack-register .receiving-col-discount { width: 94px; }
     .receivings-page #register.receiving-pack-register .receiving-col-vat { width: 76px; }
     .receivings-page #register.receiving-pack-register .receiving-col-total { width: 92px; }
-    .receivings-page #register.receiving-pack-register .receiving-col-actions { width: 70px; }
+    .receivings-page #register.receiving-pack-register .receiving-col-actions { width: 76px; }
     .receivings-page #register.receiving-pack-register .receiving-pack-unit { font-size: 11px; }
     .receivings-page #register.receiving-pack-register th,
     .receivings-page #register.receiving-pack-register .receiving-line > td {

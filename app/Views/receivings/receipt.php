@@ -85,28 +85,28 @@ echo view('partial/print_receipt', ['print_after_sale' => $print_after_sale, 'se
                 <td><?= esc($item['name'] . ' ' . $item['attribute_values']) ?></td>
                 <td>
                     <?php if ($currency === null) { ?>
-                        <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></div><?php } ?>
+                        <?php if ($lbp_rate !== null) { ?><div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></bdi></div><?php } ?>
                         <small class="text-muted" dir="ltr"><?= to_currency((string) $receipt_price) ?></small>
                     <?php } elseif ($currency == 'LBP') { ?>
-                        <div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></div>
+                        <div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></bdi></div>
                         <small class="text-muted" dir="ltr"><?= to_currency((string) $receipt_price) ?></small>
                     <?php } else { ?>
-                        <div dir="ltr"><?= to_currency((string) $receipt_price) ?></div>
+                        <div><bdi dir="ltr"><?= to_currency((string) $receipt_price) ?></bdi></div>
                         <small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['price_lbp'] ?? 0)) ?></small>
                     <?php } ?>
                 </td>
-                <td><?= to_quantity_decimals($item['quantity']) . ' ' . ($show_stock_locations ? ' [' . esc($item['stock_name']) . ']' : '') ?><?php if (! empty($item['pack_unit'])) { ?> <?= esc(lang('Receivings.unit_' . $item['pack_unit'])) ?> &nbsp;&nbsp;&nbsp;× <?= to_quantity_decimals($item['receiving_quantity']) ?><?php } else { ?>&nbsp;&nbsp;&nbsp;x <?= $item['receiving_quantity'] != 0 ? to_quantity_decimals($item['receiving_quantity']) : 1 ?><?php } ?>
+                <td><?= to_quantity_decimals($item['quantity']) . ' ' . ($show_stock_locations ? ' [' . esc($item['stock_name']) . ']' : '') ?><?php if (! empty($item['pack_unit'])) { ?> <?= esc(lang('Receivings.unit_' . $item['pack_unit'])) ?> &nbsp;&nbsp;&nbsp;× <?= to_quantity_decimals($item['receiving_quantity']) ?><?php } elseif ((float) $item['receiving_quantity'] > 1) { ?>&nbsp;&nbsp;&nbsp;× <?= to_quantity_decimals($item['receiving_quantity']) ?><?php } ?>
                     <?php if ($currency !== null && (float) ($item['free_quantity'] ?? 0) != 0) { ?><br><small><?= lang('Receivings.free') ?>: <?= to_quantity_decimals((string) abs($item['free_quantity'])) ?></small><?php } ?>
                 </td>
                 <td>
                     <?php if ($currency === null) { ?>
-                        <?php if ($lbp_rate !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></div><?php } ?>
+                        <?php if ($lbp_rate !== null) { ?><div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></bdi></div><?php } ?>
                         <small class="text-muted" dir="ltr"><?= to_currency((string) $item['total']) ?></small>
                     <?php } elseif ($currency == 'LBP') { ?>
-                        <div dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></div>
+                        <div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></bdi></div>
                         <small class="text-muted" dir="ltr"><?= to_currency((string) $item['total']) ?></small>
                     <?php } else { ?>
-                        <div dir="ltr"><?= to_currency((string) $item['total']) ?></div>
+                        <div><bdi dir="ltr"><?= to_currency((string) $item['total']) ?></bdi></div>
                         <small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['lines'][$line]['total_lbp'] ?? 0)) ?></small>
                     <?php } ?>
                     <?php if ($currency !== null && (float) ($item['vat_rate'] ?? 0) != 0) { ?><br><small title="<?= esc(lang('Receivings.vat')) ?>"><span dir="ltr"><?= lang('Receivings.vat_short') ?> <?= (float) $item['vat_rate'] ?>%</span><br><span dir="ltr"><?= $currency == 'LBP' ? esc(format_lbp($lbp_totals['lines'][$line]['vat_lbp'] ?? 0)) : to_currency((string) ($item['vat'] ?? 0)) ?></span></small><?php } ?>
@@ -132,24 +132,24 @@ echo view('partial/print_receipt', ['print_after_sale' => $print_after_sale, 'se
         <?php if ($currency !== null) { ?>
             <tr>
                 <td colspan="3" style="text-align: right;"><?= lang('Receivings.subtotal') ?></td>
-                <td><?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $subtotal) ?></small><?php } else { ?><div dir="ltr"><?= to_currency((string) $subtotal) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></small><?php } ?></td>
+                <td><?php if ($currency == 'LBP') { ?><div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></bdi></div><small class="text-muted" dir="ltr"><?= to_currency((string) $subtotal) ?></small><?php } else { ?><div><bdi dir="ltr"><?= to_currency((string) $subtotal) ?></bdi></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['subtotal'])) ?></small><?php } ?></td>
             </tr>
             <tr>
                 <td colspan="3" style="text-align: right;"><?= lang('Receivings.vat') ?></td>
-                <td><?php if ($currency == 'LBP') { ?><div dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></div><small class="text-muted" dir="ltr"><?= to_currency((string) $vat_total) ?></small><?php } else { ?><div dir="ltr"><?= to_currency((string) $vat_total) ?></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></small><?php } ?></td>
+                <td><?php if ($currency == 'LBP') { ?><div><bdi dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></bdi></div><small class="text-muted" dir="ltr"><?= to_currency((string) $vat_total) ?></small><?php } else { ?><div><bdi dir="ltr"><?= to_currency((string) $vat_total) ?></bdi></div><small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_totals['vat'])) ?></small><?php } ?></td>
             </tr>
         <?php } ?>
         <tr>
             <td colspan="3" style="text-align: right; border-top: 2px solid #000000;"><?= lang($currency === null ? 'Sales.total' : 'Receivings.total_to_pay') ?></td>
             <td style="border-top: 2px solid #000000;">
                 <?php if ($currency === null) { ?>
-                    <?php if ($lbp_total !== null) { ?><div dir="ltr"><?= esc(format_lbp($lbp_total)) ?></div><?php } ?>
+                    <?php if ($lbp_total !== null) { ?><div><bdi dir="ltr"><?= esc(format_lbp($lbp_total)) ?></bdi></div><?php } ?>
                     <small class="text-muted" dir="ltr"><?= to_currency((string) $total) ?></small>
                 <?php } elseif ($currency == 'LBP') { ?>
-                    <div dir="ltr"><?= esc(format_lbp($lbp_total ?? $lbp_totals['total'])) ?></div>
+                    <div><bdi dir="ltr"><?= esc(format_lbp($lbp_total ?? $lbp_totals['total'])) ?></bdi></div>
                     <small class="text-muted" dir="ltr"><?= to_currency((string) $total) ?></small>
                 <?php } else { ?>
-                    <div dir="ltr"><?= to_currency((string) $total) ?></div>
+                    <div><bdi dir="ltr"><?= to_currency((string) $total) ?></bdi></div>
                     <small class="text-muted" dir="ltr"><?= esc(format_lbp($lbp_total ?? $lbp_totals['total'])) ?></small>
                 <?php } ?>
             </td>

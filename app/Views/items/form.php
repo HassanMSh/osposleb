@@ -75,7 +75,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                     ]) ?>
                 </div>
                 <?php if ($show_boxes) { ?>
-                    <div class="help-block" id="item_barcode_help"<?= empty($item_info->item_number) ? '' : ' hidden' ?>><?= esc(lang(($config['barcode_generate_if_empty'] ?? '0') == '1' ? 'Items.item_barcode_needed_auto' : 'Items.item_barcode_needed_manual')) ?></div>
+                    <div class="help-block" id="item_barcode_help"<?= empty($item_info->item_number) ? '' : ' style="display:none"' ?>><?= esc(lang(($config['barcode_generate_if_empty'] ?? '0') == '1' ? 'Items.item_barcode_needed_auto' : 'Items.item_barcode_needed_manual')) ?></div>
                 <?php } ?>
             </div>
         </div>

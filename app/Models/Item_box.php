@@ -13,7 +13,7 @@ class Item_box extends Model
     protected $allowedFields    = ['item_id', 'box_kind', 'quantity', 'price', 'box_cost', 'offer_number', 'deleted'];
 
     /**
-     * Returns the active saved boxes for an item.
+     * Returns the active saved boxes for an item, small box first.
      *
      * @return list<array<string, mixed>>
      */
@@ -23,7 +23,7 @@ class Item_box extends Model
             ->where('item_id', $item_id)
             ->where('box_kind IS NOT NULL', null, false)
             ->where('deleted', 0)
-            ->orderBy('offer_id')
+            ->orderBy('box_kind', 'DESC')
             ->get()->getResultArray();
     }
 

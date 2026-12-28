@@ -1456,7 +1456,7 @@ class Sales extends Secure_Controller
                     : parse_decimals($discount_input);
             }
 
-            if ((int) $discount_type === PERCENT && (float) $discount > 100) {
+            if (((int) $discount_type === PERCENT && (float) $discount > 100) || ($box_line && (float) $discount < 0)) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 

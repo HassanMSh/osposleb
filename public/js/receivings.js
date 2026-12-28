@@ -1882,7 +1882,6 @@
                 return;
             }
             missingDialogStage = 'transition';
-            missingScan = null;
             missingNextStep = nextStep;
             dialogRef.close();
         };

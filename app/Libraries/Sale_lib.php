@@ -2108,7 +2108,7 @@ class Sale_lib
     }
 
     /**
-     * Reopens saved sales and returns with their original pack terms, and refreshes each linked box return's remaining limit and discount share.
+     * Reopens saved sales and returns with their original pack terms, and refreshes the discount share of each box in a held return. A completed return keeps the share it was saved with.
      */
     public function copy_entire_sale(int $sale_id): void
     {
@@ -2125,7 +2125,7 @@ class Sale_lib
         $reopen_live          = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
         $returnable_box_lines = [];
 
-        if ($is_return && $shop_till) {
+        if ($is_return && $shop_till && $sale_status == SUSPENDED) {
             foreach ($rows as $row) {
                 if (($row->box_kind ?? null) === null || $row->return_sale_id === null || $row->return_line === null) {
                     continue;

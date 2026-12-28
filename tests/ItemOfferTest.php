@@ -1707,6 +1707,12 @@ final class ItemOfferTest extends CIUnitTestCase
         $expected_box_price = lbp_to_dollar_string((string) ($rounded_piece_lbp * 12), '90000', null, true, 2);
         $this->assertSame(0, bccomp($expected_box_price, (string) $cart[1]['offer_price'], 2));
 
+        $before_discount = $sale_lib->get_cart();
+        $reload_data     = null;
+        $this->invokeUntilRegisterReload($this->makeSalesController(['discount' => '-100', 'discount_type' => (string) PERCENT], $sale_lib, 'shop', ['sales_return_items' => true, 'sales_return_no_receipt' => true, 'sales_discounts' => true]), $reload_exception, 'postEditItem', [(string) array_key_first($before_discount)]);
+        $this->assertSame(lang('Sales.error_editing_item'), $reload_data['error']);
+        $this->assertSame($before_discount, $sale_lib->get_cart());
+
         foreach (['sale', 'sale_quote'] as $other_mode) {
             $reload_data = null;
             $this->invokeUntilRegisterReload($this->makeSalesController(['mode' => $other_mode], $sale_lib, 'shop', ['sales_return_items' => true]), $reload_exception, 'postChangeMode');
@@ -1990,6 +1996,14 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $item_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
         $this->assertSame('empty', (new Sale())->get_returnable_sale_data($sale_id, true)['reason']);
 
+        foreach ($return_ids as $completed_id) {
+            $reprint = new Sale_lib();
+            $reprint->set_mode('return');
+            $reprint->copy_entire_sale($completed_id);
+            $saved_share = (new Sale())->get_sale_items_ordered($completed_id)->getRow()->sale_discount_share;
+            $this->assertSame(0, bccomp((string) $saved_share, (string) array_values($reprint->get_cart())[0]['sale_discount_share'], 2), 'A completed return keeps its saved discount share.');
+        }
+
         $saved_return = (new Sale())->get_sale_items_ordered($return_ids[2])->getRow();
         $this->assertNotNull($saved_return);
         $report_line = add_report_display_quantities([get_object_vars($saved_return)])[0];
@@ -2121,6 +2135,10 @@ final class ItemOfferTest extends CIUnitTestCase
             $held_taxes,
         );
         $this->assertSame(Sale::RETURN_LINK_INVALID, $held_result);
+
+        $unlinked_lines[1]['quantity']                = '-6.000';
+        config(OSPOS::class)->settings['till_layout'] = 'restaurant';
+        $this->assertSame(Sale::RETURN_LINK_INVALID, (new Sale())->save_value(NEW_ENTRY, $held_status, $unlinked_lines, NEW_ENTRY, $employee_id, 'Restaurant box return test', null, null, null, SALE_TYPE_RETURN, [], null, $held_taxes));
     }
 
     /**

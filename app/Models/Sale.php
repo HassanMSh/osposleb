@@ -653,16 +653,21 @@ class Sale extends Model
     }
 
     /**
-     * Refuses shop box lines whose piece count is zero or not an exact whole number of saved boxes.
+     * Refuses shop box lines whose piece count is zero or not an exact whole number of saved boxes, and any box return in the restaurant version.
      */
     private function validate_whole_box_lines(array $items): bool
     {
-        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'shop') {
-            return true;
-        }
+        $shop_layout = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
 
         foreach ($items as $item) {
             if (($item['box_kind'] ?? null) === null) {
+                continue;
+            }
+            if (! $shop_layout) {
+                if (bccomp((string) ($item['quantity'] ?? '0'), '0', 8) < 0) {
+                    return false;
+                }
+
                 continue;
             }
 

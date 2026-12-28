@@ -155,17 +155,34 @@ foreach ($all_subpermissions as $permission) {
             ignore: []
         });
 
+        var permissionRequiredMessage = <?= json_encode(lang('Employees.permission_required'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+        var subpermissionRequiredMessage = <?= json_encode(lang('Employees.subpermission_required'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+
         $.validator.addMethod('module', function(value, element) {
-            var result = $('#permission_list input').is(':checked');
-            $('.module').each(function(index, element) {
-                var parent = $(element).parent();
-                var checked = $(element).is(':checked');
-                if ($('ul', parent).length > 0 && result) {
-                    result &= !checked || (checked && $('ul > li > input:checked', parent).length > 0);
-                }
-            });
-            return result;
-        }, "<?= lang('Employees.subpermission_required') ?>");
+            var $modules = $('#permission_list input.module');
+            var anyPermissionChecked = $('#permission_list input:checked').length > 0;
+
+            if (!anyPermissionChecked) {
+                return element !== $modules.first().get(0);
+            }
+
+            var $module = $(element);
+            var $section = $module.parent();
+            var hasSubpermissions = $('ul > li > input', $section).length > 0;
+
+            return !hasSubpermissions || !$module.is(':checked') || $('ul > li > input:checked', $section).length > 0;
+        }, function(value, element) {
+            var anyPermissionChecked = $('#permission_list input:checked').length > 0;
+
+            if (!anyPermissionChecked) {
+                return permissionRequiredMessage;
+            }
+
+            // The label already ends with a colon.
+            var sectionLabel = $('<span>').text($(element).siblings('.medium').first().text()).html();
+
+            return sectionLabel + ' ' + subpermissionRequiredMessage;
+        });
 
         $('ul#permission_list > li > input.module').each(function() {
             var $this = $(this);
@@ -181,6 +198,24 @@ foreach ($all_subpermissions as $permission) {
                 updateInputs($this.is(':checked'));
             });
         });
+
+        var $settings = $('#permission_list input[name="grant_config"]');
+        var $employees = $('#permission_list input[name="grant_employees"]');
+        var $taxes = $('#permission_list input[name="grant_taxes"]');
+        var $attributes = $('#permission_list input[name="grant_attributes"]');
+        var $office = $('#permission_list input[name="grant_office"]');
+        var updateAdministrativeGrants = function() {
+            if ($settings.is(':checked')) {
+                $taxes.add($attributes).add($office).prop('disabled', false);
+                return;
+            }
+
+            $taxes.add($attributes).prop('checked', false).prop('disabled', true);
+            $office.prop('checked', $employees.is(':checked')).prop('disabled', true);
+        };
+
+        $settings.add($employees).change(updateAdministrativeGrants);
+        updateAdministrativeGrants();
 
         $('#employee_form').validate($.extend({
             submitHandler: function(form) {

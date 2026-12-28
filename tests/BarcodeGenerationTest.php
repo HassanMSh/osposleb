@@ -326,7 +326,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $message = json_decode((string) ob_get_clean(), true);
 
         $this->assertSame(lang('Items.item_number_duplicate_deleted', ['Deleted barcode owner', $owner_data['item_id']]), $message);
-        $this->assertStringContainsString('اختار فلتر «حذفت»', lang('Items.item_number_duplicate_deleted', ['Owner', 1], 'ar-LB'));
+        $this->assertStringContainsString('اختر فلتر «حذفت»', lang('Items.item_number_duplicate_deleted', ['Owner', 1], 'ar-LB'));
         $this->assertStringContainsString('"Deleted" filter', lang('Items.item_number_duplicate_deleted', ['Owner', 1], 'en'));
     }
 
@@ -445,7 +445,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             $this->assertStringContainsString('1424', lang('Items.csv_import_barcode_duplicate_deleted', [2, '000 123', 'Coffee', '1424'], $locale), $locale);
         }
         $this->assertStringContainsString('empty its barcode box and save', lang('Items.item_number_duplicate', ['Coffee', '1424'], 'en'));
-        $this->assertStringContainsString('فضّي خانة الباركود', lang('Items.item_number_duplicate', ['Coffee', '1424'], 'ar-LB'));
+        $this->assertStringContainsString('أفرغ خانة الباركود', lang('Items.item_number_duplicate', ['Coffee', '1424'], 'ar-LB'));
     }
 
     /**

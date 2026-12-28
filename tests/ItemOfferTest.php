@@ -1856,6 +1856,43 @@ final class ItemOfferTest extends CIUnitTestCase
         }
     }
 
+    /**
+     * Refuses a shop kit with a negative part, because it would put sold and returned lines in one cart.
+     */
+    public function testShopPostAddRefusesAKitWithANegativePart(): void
+    {
+        [$item_id, $location_id] = $this->createStockItem();
+        $kit                     = $this->createMock(Item_kit::class);
+        $kit->method('is_valid_item_kit')->willReturn(true);
+        $kit->method('get_info')->willReturn((object) [
+            'kit_item_id'       => '',
+            'price_option'      => PRICE_OPTION_ALL,
+            'print_option'      => PRINT_ALL,
+            'kit_discount_type' => PERCENT,
+            'kit_discount'      => '0',
+        ]);
+        $this->database->table('item_kits')->insert(['name' => 'Negative part kit', 'description' => '', 'item_kit_number' => null]);
+        $kit_id = (int) $this->database->insertID();
+
+        try {
+            $this->database->table('item_kit_items')->insert(['item_kit_id' => $kit_id, 'item_id' => $item_id, 'quantity' => '-1', 'kit_sequence' => 1]);
+            $reload_data         = null;
+            [$sale_lib, $reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+            $sale_lib->set_sale_location($location_id);
+            $sale_lib->set_mode('sale');
+            $controller = $this->makeSalesController(['item' => 'KIT ' . $kit_id], $sale_lib, 'shop', ['sales_return_items' => true, 'sales_return_no_receipt' => true]);
+            $this->setControllerProperty($controller, 'item_kit', $kit);
+
+            $this->invokeUntilRegisterReload($controller, $reload, 'postAdd');
+
+            $this->assertSame(lang('Sales.sold_returned_items_mixed'), $reload_data['error']);
+            $this->assertSame([], $sale_lib->get_cart());
+        } finally {
+            $this->database->table('item_kit_items')->where('item_kit_id', $kit_id)->delete();
+            $this->database->table('item_kits')->where('item_kit_id', $kit_id)->delete();
+        }
+    }
+
     public function testShopPostAddRefusesReceiptScanWhenCartHasSoldLines(): void
     {
         $reload_data         = null;

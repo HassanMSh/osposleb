@@ -1508,6 +1508,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'quantity returned to sold' => ['-1', '1', null],
             'amount sold to returned'   => ['1', '1', '-900000'],
             'amount returned to sold'   => ['-1', '-1', '900000'],
+            'zero weight to returned'   => ['0', '-1', null],
         ];
 
         foreach ($cases as $label => [$old_quantity, $posted_quantity, $posted_total]) {
@@ -1530,8 +1531,8 @@ final class TillEditItemTest extends CIUnitTestCase
                 cartLineOverrides: [
                     'quantity'         => $old_quantity,
                     'price'            => '10',
-                    'total'            => $old_quantity === '1' ? '10' : '-10',
-                    'discounted_total' => $old_quantity === '1' ? '10' : '-10',
+                    'total'            => bcmul($old_quantity, '10', 0),
+                    'discounted_total' => bcmul($old_quantity, '10', 0),
                 ],
                 reloadData: $reload_data,
             );

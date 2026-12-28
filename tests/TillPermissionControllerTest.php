@@ -859,6 +859,8 @@ final class TillPermissionControllerTest extends CIUnitTestCase
             'percent global default when customer cannot discount' => ['2', PERCENT, '25', PERCENT, false, '2'],
             'fixed global default is ignored'                      => ['25', FIXED, '', PERCENT, true, '0'],
             'fixed customer default is ignored'                    => ['2', PERCENT, '25', FIXED, true, '0'],
+            'negative global default gives no discount'            => ['-10', PERCENT, '', PERCENT, true, '0'],
+            'negative customer default gives no discount'          => ['2', PERCENT, '-10', PERCENT, true, '0'],
         ];
     }
 

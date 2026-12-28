@@ -626,6 +626,9 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertIsString($source);
         $this->assertStringContainsString('data-change-helper-pounds-total="<?= esc((string) $lbp_total, \'attr\') ?>"', $source);
         $this->assertStringContainsString("\$sale.attr('data-change-helper-pounds-total')", $source);
+        $this->assertStringContainsString('data-change-helper-rate="<?= esc((string) (float) $lbp_rate, \'attr\') ?>"', $source);
+        $this->assertStringContainsString("changeHelperRate = Number(\$sale.attr('data-change-helper-rate'));", $source);
+        $this->assertStringContainsString('const rate = changeHelperRate;', $source);
         $this->assertStringContainsString('!Number.isFinite(responsePoundsTotal)', $source);
         $this->assertStringContainsString("const changeHelperAmount = \$('#change_helper_amount').val();", $source);
         $this->assertStringContainsString("\$('#change_helper_amount').val(changeHelperAmount);", $source);

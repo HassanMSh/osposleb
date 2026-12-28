@@ -20,6 +20,7 @@ use App\Models\Giftcard;
 use App\Models\Item;
 use App\Models\Item_box;
 use App\Models\Item_kit;
+use App\Models\Item_kit_items;
 use App\Models\Item_offer;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
@@ -1131,6 +1132,8 @@ class Sales extends Secure_Controller
                 }
             }
         }
+        // A saved negative discount would raise the price, so the line gets none.
+        $discount = (float) $discount < 0 ? '0' : $discount;
 
         $item_id_or_number_or_item_kit_or_receipt = $this->request->getPost('item', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $scanned_text                             = mb_substr(trim((string) $this->request->getPost('item')), 0, 60);
@@ -1293,19 +1296,22 @@ class Sales extends Secure_Controller
             $kit_price_option = $item_kit_info->price_option;
             $kit_print_option = $item_kit_info->print_option; // 0-all, 1-priced, 2-kit-only
 
-            // Kit components are added with their saved positive quantities, so Return mode cannot add a no-receipt kit safely.
-            $kit_line_quantity = $mode === 'return' ? '1' : (string) $quantity;
+            // Kit parts are added with their saved quantities in every mode, so each part has to fit the cart too.
+            $kit_quantities = array_merge([$quantity], array_column(model(Item_kit_items::class)->get_info((int) $item_kit_id), 'quantity'));
             if ($this->shopCartAddWouldMixReturnSources($cart_before, $mode)) {
                 $data['error'] = lang('Sales.receipt_and_loose_returns_mixed');
                 $this->_reload($data);
 
                 return;
             }
-            if ($this->shopCartAddWouldBeRefused($cart_before, $kit_line_quantity, $mode)) {
-                $data['error'] = lang('Sales.sold_returned_items_mixed');
-                $this->_reload($data);
 
-                return;
+            foreach ($kit_quantities as $kit_quantity) {
+                if ($this->shopCartAddWouldBeRefused($cart_before, (string) $kit_quantity, $mode)) {
+                    $data['error'] = lang('Sales.sold_returned_items_mixed');
+                    $this->_reload($data);
+
+                    return;
+                }
             }
 
             if ((int) $item_kit_info->kit_discount_type === FIXED) {
@@ -1319,6 +1325,7 @@ class Sales extends Secure_Controller
                 $discount      = $item_kit_info->kit_discount;
                 $discount_type = $item_kit_info->kit_discount_type;
             }
+            $discount = (float) $discount < 0 ? '0' : $discount;
 
             $print_option = PRINT_ALL; // Always include in list of items on invoice // TODO: This variable is never used in the code
 
@@ -1668,6 +1675,7 @@ class Sales extends Secure_Controller
             if (Till_layout::get_layout($this->config) === 'shop' && (
                 ($old_quantity_sign > 0 && $result_quantity_sign < 0)
                 || ($old_quantity_sign < 0 && $result_quantity_sign > 0)
+                || ($old_quantity_sign === 0 && $this->shopCartAddWouldBeRefused(array_diff_key($cart, [$line => true]), (string) $result_quantity, $this->sale_lib->get_mode()))
             )) {
                 $this->_reload(['error' => lang('Sales.sold_returned_items_mixed')]);
 

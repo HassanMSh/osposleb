@@ -1438,6 +1438,11 @@ class Sale_lib
             $updatekey = null;
         }
 
+        // An old shop sale can hold the same item sold and returned. Both lines stay when it is opened or printed again.
+        if ($updatekey !== null && $sale_id !== null && ! $restaurant_layout && bccomp($quantity, '0', 8) !== bccomp((string) $items[$updatekey]['quantity'], '0', 8)) {
+            $updatekey = null;
+        }
+
         if ($updatekey !== null) {
             $itemalreadyinsale = true;
             $quantity          = bcadd($quantity, $items[$updatekey]['quantity']);
@@ -2430,7 +2435,7 @@ class Sale_lib
 
     public function apply_customer_discount(string $discount, int $discount_type): void
     {
-        if ($discount_type === FIXED) {
+        if ($discount_type === FIXED || (float) $discount < 0) {
             return;
         }
 

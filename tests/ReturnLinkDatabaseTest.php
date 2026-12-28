@@ -711,6 +711,57 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         ];
     }
 
+    /**
+     * Completing a shop return by receipt at the till saves the pounds and the rate of the sale, with the same dollars.
+     */
+    public function testCompletingAReceiptReturnSavesThePoundsAndRateOfTheSale(): void
+    {
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+        $item_id                                            = $this->createItem('20.000');
+        $sale_id                                            = $this->createSale([['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00']], null, null, COMPLETED, SALE_TYPE_POS, 895_000, 89_500.0);
+        $library                                            = new Sale_lib();
+        $library->set_mode('return');
+        $library->set_sale_type(SALE_TYPE_RETURN);
+        $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+        $library->add_payment(lang('Sales.cash'), '-10.00');
+
+        $controller = new SalesController();
+        $controller->initController(service('request'), service('response'), service('logger'));
+        $receipt = $this->capture(static fn () => $controller->postComplete());
+
+        $line = $this->database->table('sales_items')->where('return_sale_id', $sale_id)->get()->getRow();
+        $this->assertNotNull($line);
+        $this->sale_ids[] = (int) $line->sale_id;
+        $saved            = $this->database->table('sales')->where('sale_id', $line->sale_id)->get()->getRow();
+        $payment          = $this->database->table('sales_payments')->where('sale_id', $line->sale_id)->get()->getRow();
+        $this->assertSame('-895000', (string) $saved->lbp_total);
+        $this->assertSame('89500.0000', (string) $saved->lbp_exchange_rate);
+        $this->assertSame('-10.00', (string) $payment->payment_amount);
+        $this->assertStringContainsString(format_lbp(-895_000), $receipt);
+        $this->assertStringContainsString(format_lbp(89_500), $receipt);
+        $this->assertStringNotContainsString(format_lbp(-1_000_000), $receipt);
+    }
+
+    /**
+     * An old shop sale with the same item sold and returned keeps both lines when it is opened or printed again.
+     */
+    public function testOldSaleWithTheSameItemSoldAndReturnedKeepsBothLines(): void
+    {
+        $item_id = $this->createItem('20.000');
+
+        foreach ([SUSPENDED, COMPLETED] as $status) {
+            $sale_id = $this->createSale([
+                ['item_id' => $item_id, 'line' => 1, 'quantity' => '1.000', 'price' => '10.00'],
+                ['item_id' => $item_id, 'line' => 2, 'quantity' => '-1.000', 'price' => '10.00'],
+            ], null, null, $status);
+            $library = new Sale_lib();
+            $library->copy_entire_sale($sale_id);
+
+            $this->assertSame([1.0, -1.0], array_map('floatval', array_column(array_values($library->get_cart()), 'quantity')));
+            $library->clear_all();
+        }
+    }
+
     public function testConcurrentReturnsHaveOneWinner(): void
     {
         $item_id = $this->createItem('10.000');

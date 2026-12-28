@@ -291,9 +291,9 @@ if ($restaurant_till) {
                                 <?= view('sales/restaurant_discount_cell', ['config' => $config, 'item' => $item, 'line' => $line, 'tabindex' => ++$tabindex, 'give_discount' => $give_discount, 'locked' => ! empty($item['return_sale_id']), 'discount_limit' => $discount_limit, 'discount_limit_exempt' => $discount_limit_exempt]) ?>
                             <?php } else { ?>
                                 <?php
-                                // The restaurant till leaves out the per-unit hint to keep its small bill lines readable.
-                                // The shop shows only the amount (#384); the label stays as a tooltip and for screen readers.
-                                $unit_hint = $customer_paid_unit_differs
+                                // Show the customer-paid unit only when a line discount changes it from the base price.
+                                // The label stays as a tooltip and for screen readers.
+                                $unit_hint = (float) ($item['discount'] ?? 0) > 0 && $customer_paid_unit_differs
                                     ? '<div class="small text-muted cart-unit-hint" title="' . esc(lang('Sales.customer_paid_unit'), 'attr') . '"><span class="sr-only">' . esc(lang('Sales.customer_paid_unit')) . ': </span><span dir="ltr">' . esc(format_lbp($lbp_line['customer_unit_lbp'])) . ' · ' . to_currency($lbp_line['customer_unit_usd']) . '</span></div>'
                                     : '';
                                 ?>
@@ -418,18 +418,35 @@ if ($restaurant_till) {
                 </tr>
             </table>
 
+            <?php if (! $restaurant_till) { ?>
+                <div class="shop-change-box">
+                    <table class="sales_table_100" id="change_helper">
+                        <tr><th colspan="2"><?= lang('Sales.change_helper') ?></th></tr>
+                        <tr>
+                            <td><?= lang('Sales.change_helper_currency') ?></td>
+                            <td><select id="change_helper_currency" class="form-control input-sm"><option value="usd"><?= lang('Sales.dollars') ?></option><option value="lbp"><?= lang('Sales.pounds') ?></option></select></td>
+                        </tr>
+                        <tr><td><?= lang('Sales.change_helper_tendered') ?></td><td><input type="number" id="change_helper_amount" class="form-control input-sm" min="0" step="any" inputmode="decimal" value=""></td></tr>
+                        <tr><td><?= lang('Sales.change_helper_dollars') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_dollars"><?= to_currency('0') ?></span></td></tr>
+                        <tr><td><?= lang('Sales.change_helper_pounds') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_pounds"><?= esc(format_lbp('0')) ?></span></td></tr>
+                    </table>
+                </div>
+            <?php } ?>
+
             <div id="payment_details">
                 <?php if ($payments_cover_total) { // Show Complete sale button instead of Add Payment if there is no amount due left?>
-                    <?= form_open("{$controller_name}/addPayment", ['id' => 'add_payment_form', 'class' => 'form-horizontal']) ?>
-                        <table class="sales_table_100">
-                            <tr>
-                                <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
-                                <td>
-                                    <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm disabled', 'disabled' => 'disabled', 'value' => '0', 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
-                                </td>
-                            </tr>
-                        </table>
-                    <?= form_close() ?>
+                    <?php if ($restaurant_till) { ?>
+                        <?= form_open("{$controller_name}/addPayment", ['id' => 'add_payment_form', 'class' => 'form-horizontal']) ?>
+                            <table class="sales_table_100">
+                                <tr>
+                                    <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
+                                    <td>
+                                        <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm disabled', 'disabled' => 'disabled', 'value' => '0', 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
+                                    </td>
+                                </tr>
+                            </table>
+                        <?= form_close() ?>
+                    <?php } ?>
 
                     <?php
                     // Only show this part if in sale or return mode
@@ -444,28 +461,36 @@ if ($restaurant_till) {
                 <?php } else { ?>
                     <?php if ($pos_mode) { ?>
                         <?= form_open("{$controller_name}/addPaymentAndComplete", ['id' => 'complete_sale_form', 'class' => 'form-horizontal']) ?>
-                            <table class="sales_table_100">
-                                <tr>
-                                    <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
-                                    <td>
-                                        <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm', 'value' => to_currency_no_money($amount_due), 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
-                                    </td>
-                                </tr>
-                            </table>
+                            <?php if ($restaurant_till) { ?>
+                                <table class="sales_table_100">
+                                    <tr>
+                                        <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
+                                        <td>
+                                            <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm', 'value' => to_currency_no_money($amount_due), 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
+                                        </td>
+                                    </tr>
+                                </table>
+                            <?php } else { ?>
+                                <?= form_input(['type' => 'hidden', 'name' => 'amount_tendered', 'id' => 'amount_tendered', 'value' => to_currency_no_money($amount_due)]) ?>
+                            <?php } ?>
                             <button type="submit" class="btn btn-sm btn-success pull-right" id="complete_sale_button" tabindex="<?= ++$tabindex ?>">
                                 <span class="glyphicon glyphicon-ok">&nbsp;</span><?= lang(ucfirst($controller_name) . '.complete_sale') ?> <span dir="ltr">(F12)</span>
                             </button>
                         <?= form_close() ?>
                     <?php } else { ?>
                         <?= form_open("{$controller_name}/addPayment", ['id' => 'add_payment_form', 'class' => 'form-horizontal']) ?>
-                            <table class="sales_table_100">
-                                <tr>
-                                    <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
-                                    <td>
-                                        <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm', 'value' => to_currency_no_money($amount_due), 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
-                                    </td>
-                                </tr>
-                            </table>
+                            <?php if ($restaurant_till) { ?>
+                                <table class="sales_table_100">
+                                    <tr>
+                                        <td><span id="amount_tendered_label"><?= lang(ucfirst($controller_name) . '.amount_tendered') ?></span></td>
+                                        <td>
+                                            <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'class' => 'form-control input-sm', 'value' => to_currency_no_money($amount_due), 'size' => '5', 'tabindex' => ++$tabindex, 'onClick' => 'this.select();']) ?>
+                                        </td>
+                                    </tr>
+                                </table>
+                            <?php } else { ?>
+                                <?= form_input(['type' => 'hidden', 'name' => 'amount_tendered', 'id' => 'amount_tendered', 'value' => to_currency_no_money($amount_due)]) ?>
+                            <?php } ?>
                             <button type="submit" class="btn btn-sm btn-success pull-right" id="add_payment_button" tabindex="<?= ++$tabindex ?>">
                                 <span class="glyphicon glyphicon-credit-card">&nbsp;</span><?= lang(ucfirst($controller_name) . '.add_payment') ?>
                             </button>
@@ -506,21 +531,6 @@ if ($restaurant_till) {
             </div>
             <?= form_close() ?>
             </section>
-
-            <?php if (! $restaurant_till) { ?>
-                <section class="shop-sale-box shop-change-box">
-                    <table class="sales_table_100" id="change_helper">
-                        <tr><th colspan="2"><?= lang('Sales.change_helper') ?></th></tr>
-                        <tr>
-                            <td><?= lang('Sales.change_helper_currency') ?></td>
-                            <td><select id="change_helper_currency" class="form-control input-sm"><option value="usd"><?= lang('Sales.dollars') ?></option><option value="lbp"><?= lang('Sales.pounds') ?></option></select></td>
-                        </tr>
-                        <tr><td><?= lang('Sales.change_helper_tendered') ?></td><td><input type="number" id="change_helper_amount" class="form-control input-sm" min="0" step="any" inputmode="decimal" value=""></td></tr>
-                        <tr><td><?= lang('Sales.change_helper_dollars') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_dollars"><?= to_currency('0') ?></span></td></tr>
-                        <tr><td><?= lang('Sales.change_helper_pounds') ?></td><td style="text-align: right;"><span dir="ltr" id="change_helper_pounds"><?= esc(format_lbp('0')) ?></span></td></tr>
-                    </table>
-                </section>
-            <?php } ?>
 
             <?php if (count($cart) > 0) { // Show comments and print settings whenever the cart has items.?>
                 <section class="shop-sale-box shop-extra-box container-fluid">
@@ -1129,9 +1139,9 @@ if ($restaurant_till) {
             case 52: // Alt + 4 Check Suspended
                 document.getElementById('show_suspended_sales_button')?.click();
                 break;
-            case 53: // Alt + 5 Edit Amount Tendered Value
-                $("#amount_tendered").focus();
-                $("#amount_tendered").select();
+            case 53: // Alt + 5 Focus the till's cash entry
+                $("#<?= $restaurant_till ? 'amount_tendered' : 'change_helper_amount' ?>").focus();
+                $("#<?= $restaurant_till ? 'amount_tendered' : 'change_helper_amount' ?>").select();
                 break;
             case 54: // Alt + 6 Complete payment or sale
                 (document.getElementById('complete_sale_button') || document.getElementById('finish_sale_button'))?.click();

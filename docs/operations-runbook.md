@@ -42,7 +42,7 @@ Saving an item without changing its displayed prices keeps its stored dollar pri
 
 On the till, each customer-paid unit is rounded to the nearest 1,000 LL after discount and VAT, then multiplied by its quantity; the LBP sale total is the sum of those rounded lines.
 
-The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars. The change helper takes both the dollar change and the pound change from it, so the two are worth the same apart from rounding; the change on the receipt and the saved payment use the dollar total, so they can differ from the helper, and the difference grows with the quantity: 100 pieces at $1.00 and a rate of 89,500 paid with $110 give $10.00 on the receipt and $9.44 in the helper. The change helper rounds the pound change to the nearest 1,000 LL, with 500 LL rounded up, because the shop gives no smaller notes; the saved payment and totals do not change.
+The change helper and receipt pound total use that same LBP sale total, while receipt lines and payment entry stay in dollars. The shop change helper only estimates change from the customer's cash; completing a sale saves the exact amount due, so overpayment is not stored or shown as receipt change. The helper calculates dollar and pound change from the LBP sale total, so the two figures are worth the same apart from rounding; 100 pieces at $1.00 and a rate of 89,500 with $110 in the helper show $9.44 change there. The helper rounds pound change to the nearest 1,000 LL, with 500 LL rounded up, because the shop gives no smaller notes; helper values do not change saved payments or totals.
 
 The amount-due line below the dollar amount due is rounded to a whole pound and shows zero when the sale is fully paid.
 

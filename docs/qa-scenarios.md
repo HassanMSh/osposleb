@@ -101,8 +101,8 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-12 | Changes a line quantity to 3. | Total $33.30. |
 | SALE-13 | Changes a line quantity to 0.5. | Record what happens. If allowed, the total is $5.55. |
 | SALE-14 | Changes a line quantity to 0, then -1. | Record what happens. |
-| SALE-15 | A normal cashier looks at the taxable line price. | The base price shows 895000 LL with muted $10.00; the customer-paid unit shows 993000 LL with muted $11.10, and the price cannot be edited. |
-| SALE-16 | A cashier with the price-change permission sets the price to 1790000 LL. | The stored base price is $20.00, the total is $22.20, and the customer-paid unit shows 1987000 LL. |
+| SALE-15 | A normal cashier looks at the taxable line price without a line discount. | The base price shows 895000 LL with muted $10.00; no customer-paid unit hint appears, and the price cannot be edited. |
+| SALE-16 | A cashier with the price-change permission sets the price to 1790000 LL without a line discount. | The stored base price is $20.00 and the total is $22.20; no customer-paid unit hint appears. |
 | SALE-17 | A cashier with Give Discount enters 10% on a line. | The line and sale total update; the input has no LL option. |
 | SALE-18 | Looks for a fixed LL discount on a line. | The input has no LL option. A fixed request is refused without changing the cart. |
 | SALE-19 | A cashier with Give Discount enters 10% on the whole sale in the shop till. | The sale discount is applied; the input has no LL option. |
@@ -116,11 +116,11 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-27 | Creates a new item from the register. | The item is added to the cart. |
 | SALE-28 | Looks for a customer picker. | There is none. Sales are walk-in only. |
 | SALE-29 | Finishes a sale with no customer. | The sale saves. |
-| SALE-30 | Enters $11.10 cash and presses Complete. | The sale saves in one action with no change; the receipt shows $11.10 and 993000 LL. |
-| SALE-31 | Enters $20.00 cash and presses Complete. | The sale saves in one action and the receipt shows $8.90 change; the change helper shows 797000 LL. |
-| SALE-32 | Enters $5.00 cash and presses Complete. | $6.10 and 545500 LL remain due, Complete remains available, and no receipt appears. |
-| SALE-33 | With $6.10 still due, enters $6.10 and presses Complete again. | The sale saves and the receipt appears. |
-| SALE-34 | Enters $5.00 cash and presses Complete, then deletes that payment. | The payment is removed and the full amount due returns. |
+| SALE-30 | Enters $21.10 in the change helper and presses Complete. | The sale saves in one action with an exact $21.10 payment; the receipt shows $21.10 and 1,888,000 LL with no change. |
+| SALE-31 | Enters $20.00 in the change helper and presses Complete. | The helper shows $8.91 and 797000 LL change; the sale saves the exact $11.10 due and the receipt shows no change. |
+| SALE-32 | Enters $5.00 in the change helper and presses Enter there. | The helper shows 5 less the total; no payment is recorded, the full $11.10 remains due, and Complete stays available. |
+| SALE-33 | Enters $5.00 in the change helper and presses Complete. | The sale saves the exact $11.10 due in one action, and the receipt shows no change. |
+| SALE-34 | Switches to Quote mode, presses Add Payment, then deletes that payment. | The payment is the exact amount due and nothing stays due; after the delete the full amount due returns. |
 | SALE-35 | Looks for card or cheque payment. | Cash only in this shop. |
 | SALE-36 | Looks for a pay-later option. | There is none. |
 | SALE-37 | Looks for gift card or rewards. | There is none. |
@@ -134,7 +134,7 @@ The cashier opens the register. "Scan" means typing the barcode and pressing Ent
 | SALE-45 | Turns "print after sale" off and on. | The setting controls whether printing starts. |
 | SALE-46 | Looks for invoice mode. | Only sale, quote, and return are offered. |
 | SALE-47 | Makes a quote. | A quote is saved without payment. |
-| SALE-48 | In return mode, scans an item and presses Complete with the prefilled negative cash amount. | The return saves with a negative line and a negative cash payment. |
+| SALE-48 | In return mode, scans an item and presses Complete with the hidden prefilled negative amount. | The return saves with a negative line and a negative cash payment. |
 | SALE-49 | In return mode, enters `POS <number>` of an earlier sale. | The earlier lines come back as negative lines. |
 | SALE-50 | A cashier tries to delete a finished sale, then the admin does. | The cashier is refused. The admin succeeds and the stock goes back. |
 | SALE-51 | Clicks the trash button on a cart line. | A question names the item and asks whether to remove it; the line stays in the cart. A click while a scan is still being saved does nothing. |
@@ -230,7 +230,7 @@ These checks cover the Reports overview in both till layouts and in English and 
 | ID | What is measured | Result on 2026-09-23 |
 |---|---|---|
 | PERF-01 | Search and scan speed with 5,000 items. | About 30 to 40 ms per request on the server. |
-| PERF-02 | A 10-item sale: scan 10 barcodes and press Complete with exact cash. | About 1.5 seconds and 2 clicks with the old Add Payment step. Not re-measured with one-step Complete. |
+| PERF-02 | A 10-item sale: scan 10 barcodes, type the cash in the change helper and press Complete. | About 1.5 seconds and 2 clicks with the old Add Payment step. Not re-measured with one-step Complete. |
 | PERF-03 | A 10-item sale where 3 lines need a quantity change. | Blocked by the line edit error. |
 | PERF-04 | Creating 5 items one after another. | About 6.6 seconds, 2 clicks per item. |
 | PERF-05 | The held sales list with 1, 10, and 50 held sales. | Opens without delay. |

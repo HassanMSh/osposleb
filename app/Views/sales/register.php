@@ -759,7 +759,7 @@ if ($restaurant_till) {
                     continueAfterRegisterRequest();
                 }
             });
-        };<?= $restaurant_till ? '' : view('sales/quick_categories_script') . view('sales/remove_line_question_script') ?>
+        };<?= $restaurant_till ? '' : view('sales/quick_categories_script') . view('sales/change_helper_keep_script') . view('sales/remove_line_question_script') ?>
 
         const f12ShortcutEnabled = <?= $pos_mode ? 'true' : 'false' ?>;
         <?= view('sales/cart_line_save_script', ['restaurant_till' => $restaurant_till]) ?>

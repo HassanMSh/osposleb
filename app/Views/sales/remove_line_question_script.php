@@ -14,7 +14,7 @@
             }
         };
 
-        /** Opens the same address as before, which records the removed line in the audit log. The question stays until the new page loads. */
+        /** Opens the same address as before, which records the removed line in the audit log, and keeps the change helper's values. The question stays until the new page loads. */
         const removeAskedLine = function() {
             if (removalStarted) {
                 return;
@@ -22,6 +22,7 @@
 
             removalStarted = true;
             $removeQuestion.find('button').prop('disabled', true);
+            keepChangeHelperValues();
             window.location.href = removeUrl;
         };
 

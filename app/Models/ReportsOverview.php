@@ -190,17 +190,22 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Returns sales with saved pound totals, payments, all-payment period costs, and drawer amounts when access allows.
+     * Returns sales with saved pound totals and payments, plus item profit and drawer costs when access allows.
      *
-     * @param bool $includeDrawer Whether Receiving Reports access allows period costs and drawer amounts.
+     * @param bool $includeDrawer Whether Receiving Reports access allows item profit, period costs, and drawer amounts.
      *
-     * @return array<string, mixed> Receipt figures, counts, payments, optional costs, and drawer amounts.
+     * @return array<string, mixed> Receipt figures, counts, payments, and permission-gated item profit and drawer amounts.
      */
     public function getReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer): array
     {
         return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer): array {
-            $salesSummary = $this->getSalesSummary($start, $end);
-            $payments     = $this->getPaymentTotals($start, $end);
+            $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
+            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end));
+            $salesSummary = [
+                'total'     => (float) ($summary['total'] ?? 0),
+                'lbp_total' => $summary['lbp_total'] ?? null,
+            ];
+            $payments = $this->getPaymentTotals($start, $end);
 
             $data = [
                 'sales_total'   => $salesSummary,
@@ -210,9 +215,17 @@ class ReportsOverview extends Model
             ];
 
             if ($includeDrawer) {
-                $bought                  = $this->getReceivingTotal($start, $end);
-                $expenses                = $this->getExpenseTotal($start, $end);
-                $drawer                  = $this->getDrawerFigures($start, $end);
+                $cost                = (float) ($summary['cost'] ?? 0);
+                $bought              = $this->getReceivingTotal($start, $end);
+                $expenses            = $this->getExpenseTotal($start, $end);
+                $drawer              = $this->getDrawerFigures($start, $end);
+                $data['item_profit'] = [
+                    'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
+                    'sales_with_tax'    => (float) ($summary['total'] ?? 0),
+                    'cost'              => $cost,
+                    'profit_before_tax' => (float) ($summary['profit'] ?? 0),
+                    'profit_with_tax'   => round((float) ($summary['total'] ?? 0) - $cost, 8),
+                ];
                 $data['bought_total']    = $bought;
                 $data['expenses_total']  = $expenses;
                 $data['net_total']       = round($salesSummary['total'] - $bought - $expenses, totals_decimals(), PHP_ROUND_HALF_UP);

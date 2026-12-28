@@ -81,10 +81,18 @@
             $('#sales-period-drawer-total').text(drawer.total);
         }
 
+        /**
+         * Updates the period tiles and drawer from the permission-filtered report response.
+         */
         function renderPeriodFigures(data) {
             $('#sales-period-sold').text(data.sold.store);
             $('#sales-period-sold-lbp').text(data.sold.lbp);
             <?php if ($can_view_receivings) { ?>
+                $('#sales-period-sales-before-vat').text(data.item_profit.sales_before_tax);
+                $('#sales-period-sales-with-vat').text(data.item_profit.sales_with_tax);
+                $('#sales-period-item-cost').text(data.item_profit.cost);
+                $('#sales-period-profit-before-vat').text(data.item_profit.profit_before_tax);
+                $('#sales-period-profit-with-vat').text(data.item_profit.profit_with_tax);
                 $('#sales-period-bought').text(data.bought);
                 $('#sales-period-expenses').text(data.expenses);
                 $('#sales-period-net').text(data.net);
@@ -353,7 +361,34 @@
 
 <div id="sales-period-error" class="text-danger" role="status" aria-live="polite"></div>
 
-<section class="sales-period-totals" aria-label="<?= esc(lang('Reports.sales_period_totals')) ?>">
+<?php if ($can_view_receivings) { ?>
+    <h4 id="sales-period-item-profit-title"><?= esc(lang('Reports.item_profit')) ?></h4>
+    <section class="sales-period-totals" aria-labelledby="sales-period-item-profit-title">
+        <div class="sales-period-tile">
+            <span><?= esc(lang('Reports.sales_before_vat')) ?></span>
+            <strong><bdi dir="ltr" id="sales-period-sales-before-vat">—</bdi></strong>
+        </div>
+        <div class="sales-period-tile">
+            <span><?= esc(lang('Reports.sales_with_vat')) ?></span>
+            <strong><bdi dir="ltr" id="sales-period-sales-with-vat">—</bdi></strong>
+        </div>
+        <div class="sales-period-tile">
+            <span><?= esc(lang('Reports.cost_of_items_sold')) ?></span>
+            <strong><bdi dir="ltr" id="sales-period-item-cost">—</bdi></strong>
+        </div>
+        <div class="sales-period-tile">
+            <span><?= esc(lang('Reports.profit_before_vat')) ?></span>
+            <strong><bdi dir="ltr" id="sales-period-profit-before-vat">—</bdi></strong>
+        </div>
+        <div class="sales-period-tile">
+            <span><?= esc(lang('Reports.profit_with_vat')) ?></span>
+            <strong><bdi dir="ltr" id="sales-period-profit-with-vat">—</bdi></strong>
+        </div>
+    </section>
+    <h4 id="sales-period-totals-title"><?= esc(lang('Reports.sales_period_totals')) ?></h4>
+<?php } ?>
+
+<section class="sales-period-totals" <?php if ($can_view_receivings) { ?>aria-labelledby="sales-period-totals-title"<?php } else { ?>aria-label="<?= esc(lang('Reports.sales_period_totals')) ?>"<?php } ?>>
     <div class="sales-period-tile">
         <span><?= esc(lang('Reports.sold')) ?></span>
         <strong><bdi dir="ltr" id="sales-period-sold">—</bdi></strong>

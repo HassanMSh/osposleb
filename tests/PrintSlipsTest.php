@@ -88,7 +88,7 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
-     * Returns a period summary and slip from one report calculation with the same totals and date bounds.
+     * Uses one period report for sales, item-profit figures, costs, and drawer data in JSON and on the slip.
      */
     public function testPeriodFiguresAndSlipUseTheSameReportData(): void
     {
@@ -123,6 +123,13 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertSame('$9.50', $json['bought']);
         $this->assertSame('$2.50', $json['expenses']);
         $this->assertSame('-$5.00', $json['net']);
+        $this->assertSame([
+            'sales_before_tax'  => '$6.00',
+            'sales_with_tax'    => '$7.00',
+            'cost'              => '$2.00',
+            'profit_before_tax' => '$4.00',
+            'profit_with_tax'   => '$5.00',
+        ], $json['item_profit']);
         $this->assertSame(200, $slipResponse->getStatusCode());
         $this->assertStringContainsString(to_currency(7.0), $slipResponse->getBody());
         $this->assertStringContainsString(to_currency(-5.0), $slipResponse->getBody());
@@ -130,10 +137,16 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertStringContainsString('2026-12-01', $slipResponse->getBody());
         $this->assertStringContainsString('2026-12-13', $slipResponse->getBody());
         $this->assertStringContainsString(lang('Reports.sales_period_slip_title'), $slipResponse->getBody());
+
+        $this->assertStringContainsString(lang('Reports.item_profit'), $slipResponse->getBody());
+
+        foreach (['sales_before_vat' => '$6.00', 'sales_with_vat' => '$7.00', 'cost_of_items_sold' => '$2.00', 'profit_before_vat' => '$4.00', 'profit_with_vat' => '$5.00'] as $label => $amount) {
+            $this->assertMatchesRegularExpression('~>' . preg_quote(lang('Reports.' . $label), '~') . '</bdi></td>\s*<td class="total-value"><span dir="ltr">' . preg_quote($amount, '~') . '<~', $slipResponse->getBody());
+        }
     }
 
     /**
-     * Hides bought, expense, net, and drawer figures from an employee without Receiving Reports access.
+     * Hides bought, expense, net, item profit, and drawer figures without Receiving Reports access.
      */
     public function testPeriodFiguresOmitProtectedAmountsWithoutReceivingGrant(): void
     {
@@ -155,18 +168,29 @@ final class PrintSlipsTest extends CIUnitTestCase
         ]);
         $this->setProperty($controller, 'periodReports', $overview);
 
-        $data = json_decode($controller->getPeriodFigures()->getBody(), true);
+        $jsonBody = $controller->getPeriodFigures()->getBody();
+        $data     = json_decode($jsonBody, true);
 
         $this->assertArrayHasKey('sold', $data);
+        $this->assertArrayNotHasKey('item_profit', $data);
         $this->assertArrayNotHasKey('bought', $data);
         $this->assertArrayNotHasKey('expenses', $data);
         $this->assertArrayNotHasKey('net', $data);
         $this->assertArrayNotHasKey('drawer', $data);
+
+        foreach (['item_profit', 'sales_before_vat', 'sales_with_vat', 'cost_of_items_sold', 'profit_before_vat', 'profit_with_vat', 'sales_period_totals'] as $label) {
+            $this->assertStringNotContainsString(lang('Reports.' . $label), $jsonBody);
+        }
         $body = $controller->getPrintSummary()->getBody();
         $this->assertStringContainsString(lang('Reports.sold'), $body);
         $this->assertStringNotContainsString(lang('Reports.bought'), $body);
         $this->assertStringNotContainsString(lang('Reports.expenses'), $body);
         $this->assertStringNotContainsString(lang('Reports.net'), $body);
+        $this->assertStringNotContainsString('item_profit', $body);
+
+        foreach (['item_profit', 'sales_before_vat', 'sales_with_vat', 'cost_of_items_sold', 'profit_before_vat', 'profit_with_vat', 'sales_period_totals'] as $label) {
+            $this->assertStringNotContainsString(lang('Reports.' . $label), $body);
+        }
         $this->assertStringNotContainsString(lang('Reports.overview_drawer_cash'), $body);
     }
 
@@ -537,17 +561,24 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
-     * Supplies representative period figures shared by JSON and slip endpoint tests.
+     * Supplies representative item-profit, summary, payment, and drawer figures to JSON and slip endpoint tests.
      *
-     * @return array<string, mixed> Summary, payment, and drawer figures from ReportsOverview.
+     * @return array<string, mixed> Summary, item-profit, payment, and drawer figures from ReportsOverview.
      */
     private function periodReceiptData(): array
     {
         return [
-            'sales_total'     => ['total' => 7.0, 'lbp_total' => 630000],
-            'sales_count'     => 1,
-            'returns_count'   => 1,
-            'payments'        => ['Cash' => ['total' => 8.0], 'Credit Card' => ['total' => -1.0]],
+            'sales_total'   => ['total' => 7.0, 'lbp_total' => 630000],
+            'sales_count'   => 1,
+            'returns_count' => 1,
+            'payments'      => ['Cash' => ['total' => 8.0], 'Credit Card' => ['total' => -1.0]],
+            'item_profit'   => [
+                'sales_before_tax'  => 6.0,
+                'sales_with_tax'    => 7.0,
+                'cost'              => 2.0,
+                'profit_before_tax' => 4.0,
+                'profit_with_tax'   => 5.0,
+            ],
             'bought_total'    => 9.5,
             'expenses_total'  => 2.5,
             'net_total'       => -5.0,

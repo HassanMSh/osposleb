@@ -629,14 +629,12 @@ input#amount_tendered:disabled {
 }
 
 .shop-till-layout #sale_totals,
-.shop-till-layout #payment_totals,
-.shop-till-layout #change_helper {
+.shop-till-layout #payment_totals {
     margin: 0;
 }
 
 .shop-till-layout #sale_totals th,
-.shop-till-layout #payment_totals th,
-.shop-till-layout #change_helper td {
+.shop-till-layout #payment_totals th {
     padding-block: 3px;
     color: var(--shop-till-text);
 }
@@ -673,10 +671,6 @@ input#amount_tendered:disabled {
 
 .shop-till-layout #payment_details table {
     margin: 0 0 6px;
-}
-
-.shop-till-layout #payment_details #amount_tendered {
-    height: 38px;
 }
 
 .shop-till-layout #payment_details button,
@@ -723,17 +717,29 @@ input#amount_tendered:disabled {
     grid-column: 1 / -1;
 }
 
+.shop-till-layout .shop-change-box {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--shop-till-border);
+}
+
+.shop-till-layout #change_helper {
+    margin: 0;
+}
+
 .shop-till-layout #change_helper th {
     padding-block: 0 6px;
     border-bottom: 1px solid var(--shop-till-border);
+    color: var(--shop-till-text);
 }
 
 .shop-till-layout #change_helper td {
-    padding: 4px 0;
+    padding: 2px 0;
+    color: var(--shop-till-text);
 }
 
 .shop-till-layout #change_helper .form-control {
-    height: 36px;
+    height: 32px;
 }
 
 .shop-till-layout .shop-extra-box {

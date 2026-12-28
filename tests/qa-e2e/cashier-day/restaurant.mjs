@@ -36,6 +36,32 @@ export async function restaurant(ctx) {
         restaurantTill ? "restaurant layout" : "shop layout",
     );
 
+    const milkMenuItem = en.locator(".restaurant-menu-item").filter({ hasText: ctx.expected.ITEMS.milk.name }).first();
+    if (await milkMenuItem.count()) {
+        const categoryId = await milkMenuItem.evaluate((item) => item.closest(".restaurant-menu-category")?.id || "");
+        const categoryIndex = categoryId.replace("restaurant-menu-category-", "");
+        if (categoryIndex) await en.locator(`#restaurant-menu-tab-${categoryIndex}`).click();
+        await milkMenuItem.click();
+        await settle(en, 700);
+    }
+    const tender = en.locator("#complete_sale_form #amount_tendered");
+    const tenderType = await tender.getAttribute("type").catch(() => null);
+    const tenderVisible = await tender.isVisible().catch(() => false);
+    const tenderLabel = await en.locator("#amount_tendered_label").count();
+    const changeHelper = await en.locator("#change_helper").count();
+    const restaurantTenderReady =
+        (await milkMenuItem.count()) > 0 && tenderVisible && tenderType !== "hidden" && tenderLabel === 1 && changeHelper === 0;
+    await run.screenshot(en, "restaurant-tender-box");
+    run.check(
+        "Restaurant version: Amount Tendered remains a visible box",
+        "visible tender box, no shop change helper",
+        restaurantTenderReady ? "visible tender box, no shop change helper" : "restaurant tender box did not render",
+    );
+    if (await en.locator("#cart_contents input[name=quantity]").count()) {
+        await en.locator("#cancel_sale_button").click();
+        await settle(en, 600);
+    }
+
     await en.goto(`${ctx.base}/suppliers`, { waitUntil: "domcontentloaded" });
     await settle(en, 1000);
     const rows = await en.locator("#table tbody tr").count();

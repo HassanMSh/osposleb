@@ -15,6 +15,8 @@ use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
 use Config\OSPOS;
+use DOMDocument;
+use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use RuntimeException;
@@ -306,6 +308,164 @@ final class TillEditItemTest extends CIUnitTestCase
         }
     }
 
+    /**
+     * Renders both till layouts and checks the shop helper, hidden amounts, and covered payment state.
+     */
+    public function testChangeHelperAndTenderFieldsFollowTillLayout(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $shopHtml   = $this->renderRegisterWithPriceLine(false, true);
+            $helperAt   = strpos($shopHtml, '<div class="shop-change-box">');
+            $detailsAt  = strpos($shopHtml, '<div id="payment_details">');
+            $completeAt = strpos($shopHtml, 'id="complete_sale_button"');
+
+            $this->assertNotFalse($helperAt);
+            $this->assertNotFalse($detailsAt);
+            $this->assertNotFalse($completeAt);
+            $this->assertLessThan($detailsAt, $helperAt);
+            $this->assertLessThan($completeAt, $helperAt);
+
+            $shopDocument = new DOMDocument();
+            $shopDocument->loadHTML($shopHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $shopXPath = new DOMXPath($shopDocument);
+            $this->assertSame(0, $shopXPath->query('//*[@id="change_helper"]/ancestor::form')->length);
+
+            $shopTender = $shopXPath->query('//form[@id="complete_sale_form"]//input[@id="amount_tendered"]')->item(0);
+            $this->assertNotNull($shopTender);
+            $this->assertSame('hidden', $shopTender->getAttribute('type'));
+            $this->assertSame('2.46', $shopTender->getAttribute('value'));
+            $this->assertSame(0, $shopXPath->query('//*[@id="amount_tendered_label"]')->length);
+
+            $restaurantHtml = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant');
+            $this->assertStringNotContainsString('id="change_helper"', $restaurantHtml);
+            $this->assertStringContainsString('id="amount_tendered_label"', $restaurantHtml);
+            $this->assertDoesNotMatchRegularExpression('/id="amount_tendered"[^>]*type="hidden"/', $restaurantHtml);
+            $restaurantDocument = new DOMDocument();
+            $restaurantDocument->loadHTML($restaurantHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $restaurantTender = (new DOMXPath($restaurantDocument))
+                ->query('//form[@id="complete_sale_form"]//input[@id="amount_tendered"]')
+                ->item(0);
+            $this->assertNotNull($restaurantTender);
+            $this->assertNotSame('hidden', $restaurantTender->getAttribute('type'));
+            $this->assertSame('2.46', $restaurantTender->getAttribute('value'));
+
+            $returnHtml     = $this->renderRegisterWithPriceLine(true, true);
+            $returnDocument = new DOMDocument();
+            $returnDocument->loadHTML($returnHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $returnTender = (new DOMXPath($returnDocument))
+                ->query('//form[@id="complete_sale_form"]//input[@id="amount_tendered"]')
+                ->item(0);
+            $this->assertNotNull($returnTender);
+            $this->assertSame('-2.46', $returnTender->getAttribute('value'));
+
+            $quoteHtml     = $this->renderRegisterWithPriceLine(false, true, posMode: false);
+            $quoteDocument = new DOMDocument();
+            $quoteDocument->loadHTML($quoteHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $quoteXPath  = new DOMXPath($quoteDocument);
+            $quoteTender = $quoteXPath->query('//form[@id="add_payment_form"]//input[@id="amount_tendered"]')->item(0);
+            $this->assertNotNull($quoteTender);
+            $this->assertSame('hidden', $quoteTender->getAttribute('type'));
+            $this->assertSame('2.46', $quoteTender->getAttribute('value'));
+            $this->assertSame(1, $quoteXPath->query('//*[@id="add_payment_button"]')->length);
+
+            $restaurantQuoteHtml     = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant', posMode: false);
+            $restaurantQuoteDocument = new DOMDocument();
+            $restaurantQuoteDocument->loadHTML($restaurantQuoteHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $restaurantQuoteXPath  = new DOMXPath($restaurantQuoteDocument);
+            $restaurantQuoteTender = $restaurantQuoteXPath
+                ->query('//form[@id="add_payment_form"]//input[@id="amount_tendered"]')
+                ->item(0);
+            $this->assertNotNull($restaurantQuoteTender);
+            $this->assertNotSame('hidden', $restaurantQuoteTender->getAttribute('type'));
+            $this->assertSame('2.46', $restaurantQuoteTender->getAttribute('value'));
+            $this->assertSame(1, $restaurantQuoteXPath->query('//*[@id="add_payment_button"]')->length);
+
+            $paidShopHtml     = $this->renderRegisterWithPriceLine(false, true, paymentsCoverTotal: true);
+            $paidShopDocument = new DOMDocument();
+            $paidShopDocument->loadHTML($paidShopHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $paidShopXPath = new DOMXPath($paidShopDocument);
+            $this->assertSame(0, $paidShopXPath->query('//*[@id="add_payment_form"]')->length);
+            $this->assertSame(0, $paidShopXPath->query('//*[@id="amount_tendered"]')->length);
+
+            $paidRestaurantHtml     = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant', paymentsCoverTotal: true);
+            $paidRestaurantDocument = new DOMDocument();
+            $paidRestaurantDocument->loadHTML($paidRestaurantHtml, LIBXML_NOERROR | LIBXML_NOWARNING);
+            $paidRestaurantXPath = new DOMXPath($paidRestaurantDocument);
+            $disabledTender      = $paidRestaurantXPath->query('//form[@id="add_payment_form"]//input[@id="amount_tendered"]')->item(0);
+            $this->assertNotNull($disabledTender);
+            $this->assertTrue($disabledTender->hasAttribute('disabled'));
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
+    /**
+     * Keeps Alt + 5 and its help text pointed at the cash entry for each till layout.
+     */
+    public function testAltFiveHelpAndTargetFollowTillLayout(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $shopHtml = $this->renderRegisterWithPriceLine(false, true);
+            $this->assertStringContainsString('$("#change_helper_amount").focus();', $shopHtml);
+            $this->assertStringContainsString('$("#change_helper_amount").select();', $shopHtml);
+
+            $restaurantHtml = $this->renderRegisterWithPriceLine(false, true, layout: 'restaurant');
+            $this->assertStringContainsString('$("#amount_tendered").focus();', $restaurantHtml);
+            $this->assertStringContainsString('$("#amount_tendered").select();', $restaurantHtml);
+
+            $shopHelp       = view('sales/help', ['config' => ['till_layout' => 'shop']]);
+            $restaurantHelp = view('sales/help', ['config' => ['till_layout' => 'restaurant']]);
+            $this->assertStringContainsString(lang('Sales.key_change_helper'), $shopHelp);
+            $this->assertStringNotContainsString(lang('Sales.key_tendered'), $shopHelp);
+            $this->assertStringContainsString(lang('Sales.key_tendered'), $restaurantHelp);
+            $this->assertStringNotContainsString(lang('Sales.key_change_helper'), $restaurantHelp);
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
+    /**
+     * Shows the customer-paid unit only when a line discount changes it from the base price.
+     */
+    public function testCustomerUnitHintRequiresALineDiscount(): void
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(false);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        try {
+            $itemTaxes = [[
+                'line'            => 1,
+                'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+                'item_tax_amount' => 0.1353,
+            ]];
+            $taxedHtml = $this->renderRegisterWithPriceLine(
+                false,
+                true,
+                lineOverrides: ['sale_discount_share' => '0.50'],
+                itemTaxes: $itemTaxes,
+            );
+            $this->assertStringNotContainsString('cart-unit-hint', $taxedHtml);
+
+            $discountedHtml = $this->renderRegisterWithPriceLine(
+                false,
+                true,
+                lineOverrides: ['discount' => '10', 'discounted_total' => '2.21'],
+            );
+            $this->assertStringContainsString('cart-unit-hint', $discountedHtml);
+        } finally {
+            Factories::reset('models');
+        }
+    }
+
     public function testMaximumDiscountNoteShowsForNonExemptCashiersOnly(): void
     {
         $note         = lang('Sales.max_discount_short', ['10']);
@@ -344,6 +504,9 @@ final class TillEditItemTest extends CIUnitTestCase
         bool $discountLimitExempt = false,
         string $layout = 'shop',
         array $lineOverrides = [],
+        array $itemTaxes = [],
+        bool $paymentsCoverTotal = false,
+        bool $posMode = true,
     ): string {
         $cart = [1 => array_merge([
             'line'                  => 1,
@@ -373,7 +536,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'offer_quantity'        => null,
             'return_sale_id'        => $linkedReturn ? 12 : null,
         ], $lineOverrides)];
-        $lbpTotals = get_lbp_cart_totals($cart, [], '90000');
+        $lbpTotals = get_lbp_cart_totals($cart, $itemTaxes, '90000');
         $settings  = [
             'company'                    => 'Test Shop',
             'currency_decimals'          => 2,
@@ -397,7 +560,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'allowed_modules'                => [],
             'controller_name'                => 'sales',
             'modes'                          => ['sale' => 'Sale'],
-            'mode'                           => 'sale',
+            'mode'                           => $linkedReturn ? 'return' : 'sale',
             'empty_tables'                   => [],
             'selected_table'                 => '',
             'stock_locations'                => [],
@@ -419,8 +582,8 @@ final class TillEditItemTest extends CIUnitTestCase
             'total'                          => $linkedReturn ? -2.46 : 2.46,
             'payments_total'                 => 0,
             'amount_due'                     => $linkedReturn ? -2.46 : 2.46,
-            'payments_cover_total'           => false,
-            'pos_mode'                       => true,
+            'payments_cover_total'           => $paymentsCoverTotal,
+            'pos_mode'                       => $posMode,
             'payments'                       => [],
             'mode_label'                     => 'Sale',
             'sale_discount_value'            => null,

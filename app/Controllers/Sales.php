@@ -3407,7 +3407,7 @@ class Sales extends Secure_Controller
      */
     public function getSalesKeyboardHelp(): void
     {
-        echo view('sales/help');
+        echo view('sales/help', ['config' => $this->config]);
     }
 
     /**

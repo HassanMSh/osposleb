@@ -139,6 +139,7 @@ return [
     'item_out_of_stock'                => 'Item is out of stock.',
     'key_browser'                      => 'Helpful Shortcuts',
     'key_cancel'                       => 'Cancels Current Quote/Invoice/Sale',
+    'key_change_helper'                => 'Cash from customer (change helper)',
     'key_customer_search'              => 'Customer Search',
     'key_finish_quote'                 => 'Finish Quote/Invoice without payment',
     'key_finish_sale'                  => 'Complete Sale (adds the cash payment first if needed)',

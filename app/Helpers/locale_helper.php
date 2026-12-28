@@ -14,14 +14,16 @@ const FIXED_SALE_PAYMENT_TYPES = [
     'Sales.credit'          => 'Credit Card',
     'Sales.check'           => 'Check',
     'Sales.rewards'         => 'Reward Points',
+    'Sales.external'        => 'External',
 ];
 
 const FIXED_EXPENSE_PAYMENT_TYPES = [
-    'Expenses.cash'   => 'Cash',
-    'Expenses.due'    => 'Due',
-    'Expenses.check'  => 'Check',
-    'Expenses.credit' => 'Credit Card',
-    'Expenses.debit'  => 'Debit Card',
+    'Expenses.cash'     => 'Cash',
+    'Expenses.due'      => 'Due',
+    'Expenses.check'    => 'Check',
+    'Expenses.credit'   => 'Credit Card',
+    'Expenses.debit'    => 'Debit Card',
+    'Expenses.external' => 'External',
 ];
 
 /**
@@ -361,9 +363,10 @@ function get_translated_payment_labels(string $line, array $additional_lines = [
 }
 
 /**
- * Returns the language lines of the fixed payment types that a sale can save.
+ * Returns language lines used to localize fixed payment types saved by sales, receivings, and expenses.
  *
- * Gift card payments are not listed because they are saved with the card number after the label.
+ * External is saved by receivings and expenses only. Gift card payments are not listed because they are saved with
+ * the card number after the label.
  *
  * @return list<string>
  */
@@ -379,13 +382,15 @@ function get_payment_type_lines(): array
         'Sales.credit',
         'Sales.check',
         'Sales.rewards',
+        'Sales.external',
     ];
 }
 
 /**
- * Returns a fixed English storage value for every standard sale payment type.
+ * Returns a fixed English storage value for every standard payment type.
  *
- * Gift card payments include a card number and remain unchanged; the gift card module is disabled in the shop.
+ * External is saved by receivings and expenses only. Gift card payments include a card number and remain unchanged;
+ * the gift card module is disabled in the shop.
  */
 function stored_payment_type(string $payment_type, array $additional_payment_types = []): string
 {
@@ -415,7 +420,7 @@ function stored_payment_type(string $payment_type, array $additional_payment_typ
  * Existing rows may use any installed language's label; new rows use fixed English values. Any
  * matching label becomes the current language's word, while other values such as gift cards stay as-is.
  *
- * @param string $payment_type The payment type saved with the sale.
+ * @param string $payment_type The payment type saved with the record.
  */
 function localize_payment_type(string $payment_type, array $additional_payment_types = []): string
 {
@@ -463,7 +468,7 @@ function localize_payment_type_summary(string $payment_summary): string
  *
  * This keeps the upstream "contains" match of the payment filters, which compared only the viewer's label.
  *
- * @param string $payment_type The payment type saved with the sale.
+ * @param string $payment_type The payment type saved with the record.
  * @param string $line         Language line of the payment type, such as 'Sales.cash'.
  */
 function payment_type_contains(string $payment_type, string $line): bool

@@ -256,6 +256,82 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps External receiving and expense amounts in period costs while excluding them from drawer cash.
+     */
+    public function testExternalCostsStayInPeriodTotalsButOutOfDrawerCash(): void
+    {
+        $this->saveSale('2031-03-03 10:00:00', 500.0, lang('Sales.cash'), 45000000);
+        $receivingId = $this->addReceiving('2031-03-03 10:10:00', 200.0, 'External', 18000000);
+        $expenseId   = $this->addExpense('2031-03-03 10:20:00', 50.0, 'External');
+        $start       = new DateTimeImmutable('2031-03-03 00:00:00', new DateTimeZone(date_default_timezone_get()));
+        $end         = new DateTimeImmutable('2031-03-03 23:59:59', new DateTimeZone(date_default_timezone_get()));
+        $model       = new ReportsOverview();
+        $external    = $model->getReceiptData($start, $end, true);
+
+        $this->assertSame(500.0, $external['sales_total']['total']);
+        $this->assertSame(200.0, $external['bought_total']);
+        $this->assertSame(50.0, $external['expenses_total']);
+        $this->assertSame(250.0, $external['net_total']);
+        $this->assertSame(500.0, $external['drawer_cash']['total']);
+        $this->assertSame(0.0, $external['cash_receivings']['total']);
+        $this->assertSame(0.0, $external['cash_expenses']['total']);
+
+        $this->database->table('receivings')->where('receiving_id', $receivingId)->update(['payment_type' => 'Cash']);
+        $this->database->table('expenses')->where('expense_id', $expenseId)->update(['payment_type' => 'Cash']);
+        $cash = $model->getReceiptData($start, $end, true);
+
+        $this->assertSame(200.0, $cash['bought_total']);
+        $this->assertSame(50.0, $cash['expenses_total']);
+        $this->assertSame(250.0, $cash['net_total']);
+        $this->assertSame(500.0, $cash['cash_in']['total']);
+        $this->assertSame(200.0, $cash['cash_receivings']['total']);
+        $this->assertSame(50.0, $cash['cash_expenses']['total']);
+        $this->assertSame(250.0, $cash['drawer_cash']['total']);
+    }
+
+    /**
+     * Keeps an External merchant return out of drawer cash and counts a Cash return as drawer inflow.
+     */
+    public function testExternalMerchantReturnLowersPurchasesWithoutDrawerCash(): void
+    {
+        $this->addReceiving('2031-03-03 10:00:00', 20.0, 'External', 1800000);
+        $this->addReceiving('2031-03-03 10:10:00', 5.0, 'External', -450000, quantity: -1.0);
+        $start  = new DateTimeImmutable('2031-03-03 00:00:00', new DateTimeZone(date_default_timezone_get()));
+        $end    = new DateTimeImmutable('2031-03-03 23:59:59', new DateTimeZone(date_default_timezone_get()));
+        $model  = new ReportsOverview();
+        $before = $model->getReceiptData($start, $end, true);
+
+        $this->assertSame(15.0, $before['bought_total']);
+        $this->assertSame(0.0, $before['drawer_cash']['total']);
+
+        $this->addReceiving('2031-03-03 10:20:00', 7.0, 'Cash', -630000, quantity: -1.0);
+        $after = $model->getReceiptData($start, $end, true);
+
+        $this->assertSame(8.0, $after['bought_total']);
+        $this->assertSame(7.0, $after['drawer_cash']['total']);
+    }
+
+    /**
+     * Ignores External amounts in each drawer account while preserving that employee's Cash activity.
+     */
+    public function testPerAccountDrawerIgnoresExternalAndCountsCash(): void
+    {
+        $this->saveSale('2031-03-03 10:00:00', 10.0, lang('Sales.cash'), null);
+        $this->addReceiving('2031-03-03 10:10:00', 20.0, 'External', 1800000);
+        $this->addExpense('2031-03-03 10:20:00', 30.0, 'External');
+        $this->addExpense('2031-03-03 10:30:00', 4.0, 'Cash');
+
+        $overview = (new ReportsOverview())->getOverview($this->reportNow(), true);
+        $accounts = $this->accountsById($overview['drawer_cash']['accounts']);
+        $account  = $accounts[$this->employeeId];
+
+        $this->assertSame(10.0, $account['cash_in']);
+        $this->assertSame(0.0, $account['receivings']);
+        $this->assertSame(4.0, $account['expenses']);
+        $this->assertSame(6.0, $account['total']);
+    }
+
+    /**
      * Calculates saved item profit from one period summary across VAT, discounts, boxes, offers, returns, and saved costs.
      */
     public function testReceiptIncludesSavedItemProfitForTheSelectedPeriod(): void
@@ -1092,7 +1168,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Adds a saved receiving total for the report's cash payment filter.
+     * Adds a saved receiving total for report cost and drawer calculations.
      */
     private function addReceiving(
         string $receivingTime,
@@ -1102,7 +1178,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         ?int $employeeId = null,
         float $vatAmount = 0.0,
         float $quantity = 1.0,
-    ): void {
+    ): int {
         $fixture = $this->getFixture();
         $this->database->table('receivings')->insert([
             'receiving_time'    => $receivingTime,
@@ -1131,12 +1207,14 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'receiving_quantity' => 1,
             'vat_amount'         => $vatAmount,
         ]);
+
+        return $receivingId;
     }
 
     /**
      * Adds a saved expense for a payment type and date.
      */
-    private function addExpense(string $date, float $amount, string $paymentType, ?int $employeeId = null, bool $deleted = false): void
+    private function addExpense(string $date, float $amount, string $paymentType, ?int $employeeId = null, bool $deleted = false): int
     {
         $this->database->table('expenses')->insert([
             'date'                => $date,
@@ -1147,7 +1225,10 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'employee_id'         => $employeeId ?? $this->employeeId,
             'deleted'             => $deleted ? 1 : 0,
         ]);
-        $this->expenseIds[] = (int) $this->database->insertID();
+        $expenseId          = (int) $this->database->insertID();
+        $this->expenseIds[] = $expenseId;
+
+        return $expenseId;
     }
 
     /**

@@ -599,14 +599,18 @@ class Receiving extends Model
         return $builder->get();
     }
 
+    /**
+     * Gets receiving form options with Cash first as the default and External last.
+     */
     public function get_payment_options(): array
     {
         return get_fixed_payment_options([
-            'Sales.cash'   => FIXED_SALE_PAYMENT_TYPES['Sales.cash'],
-            'Sales.check'  => FIXED_SALE_PAYMENT_TYPES['Sales.check'],
-            'Sales.debit'  => FIXED_SALE_PAYMENT_TYPES['Sales.debit'],
-            'Sales.credit' => FIXED_SALE_PAYMENT_TYPES['Sales.credit'],
-            'Sales.due'    => FIXED_SALE_PAYMENT_TYPES['Sales.due'],
+            'Sales.cash'     => FIXED_SALE_PAYMENT_TYPES['Sales.cash'],
+            'Sales.check'    => FIXED_SALE_PAYMENT_TYPES['Sales.check'],
+            'Sales.debit'    => FIXED_SALE_PAYMENT_TYPES['Sales.debit'],
+            'Sales.credit'   => FIXED_SALE_PAYMENT_TYPES['Sales.credit'],
+            'Sales.due'      => FIXED_SALE_PAYMENT_TYPES['Sales.due'],
+            'Sales.external' => FIXED_SALE_PAYMENT_TYPES['Sales.external'],
         ]);
     }
 

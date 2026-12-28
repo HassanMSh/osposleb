@@ -202,6 +202,7 @@ Run each scenario once as the Arabic cashier and once as the English admin.
 | RECV-17 | Admin | In both till layouts, scan an item twice in Return mode, scan a kit, and try to return a saved return, a mixed receiving, and a stock move by number while another cart is open; then return a plain delivery. | Scanned items and kit lines are negative. Returns, mixed receivings, and moves are refused with the open cart unchanged; a plain delivery loads at its saved prices, including a zero price. Stock moves between two locations still move the same quantity as before. |
 | RECV-18 | Admin | In both till layouts, scan a good item, two mistyped barcodes, and another good item, then press Finish. Remove one refused scan, then the other. Repeat with the connection cut during a scan. | Each refused scan is listed with Remove, and removing one keeps the other. The cursor returns to the scan box, and Finish works after the last one is removed with the right lines, total, and stock. A scan with no answer has no Remove and blocks Finish until Try again saves it once. |
 | RECV-19 | Admin | In both till layouts, drop the server's answer to a mistyped scan and to a good scan, then press Try again. Open the receiving in a second tab, delete a line there, then change and delete that line in the first tab. | The mistyped scan is refused again with its reason, and the good scan counts once. The missing line shows its reason once and Finish works. A change with no answer still blocks Finish. |
+| RECV-20 | Admin using Arabic in both till layouts | Save a receiving as External, view it in English and Arabic, then return part of it as External and part as Cash. | The saved value is `External`, the screen shows External in English and خارجي in Arabic, External is last after Cash in the payment choices, and the external return lowers purchases without changing drawer cash while the cash return raises drawer cash. |
 
 ## Expenses
 
@@ -211,6 +212,7 @@ Run each scenario once as the Arabic cashier and once as the English admin.
 | EXP-02 | Cashier without Expenses permission | Open the menu and visit `/expenses`. | Expenses is not in the menu and the page shows the normal no permission result. |
 | EXP-03 | Admin using Arabic | Open Expenses and Expense categories. | Both pages show Arabic text and read from right to left. |
 | EXP-04 | Admin using Arabic | On a new expense, open the date picker, pick a day, an hour and a minute. | The picker opens under the field at calendar size, shows Arabic month and day names, and fills in the chosen date and time. Same check in English. |
+| EXP-05 | Admin using Arabic in both till layouts | Save an External expense, switch to English and back, then filter the expense list by External. | The saved value is `External`, the screen shows External in English and خارجي in Arabic, Cash remains the default, and the filtered list and summary contain only external expenses. |
 
 ## Reports overview (manual)
 
@@ -224,6 +226,7 @@ These checks cover the Reports overview in both till layouts and in English and 
 | REPORT-04 | Admin | Compare today, this week, and this month with earlier sales in both date-only and date-time modes, including an earlier sale after the current clock time and a 31st against February. | Each tile shows one Better, Worse, or Same line with an absolute currency amount when needed; comparisons use the same time, weeks start Monday, shorter months clamp to their last day, and zero or negative earlier totals use the same difference rule. |
 | REPORT-05 | Admin | Add completed sales and returns on tied days, weeks, and months, then open Reports in both till layouts and both languages. | Best day, week, and month subtract returns, use Monday weeks, include the current incomplete period, choose the earliest tie, show store and saved LBP amounts, and localize dates. |
 | REPORT-06 | Admin | Open Reports at 1440, 1100, 800, 500, and 390 pixels in English LTR and Arabic RTL, with and without reports_receivings access. | The new rows (top row and best sales) do not overflow. The older panels' overflow is tracked in #222. |
+| REPORT-07 | Admin | In both till layouts, record $500 in cash sales, a $200 External receiving, and a $50 External expense. Then change the expense to Cash and back. | Drawer cash is $500, purchases are $200, expenses are $50, and net is $250. With the expense set to Cash, only drawer cash changes, to $450; the per-account table also ignores external amounts and keeps that account's cash amounts. |
 
 ## Speed and repetitive work
 

@@ -29,6 +29,8 @@ return [
     'error_adding_updating'      => 'Error adding/updating Expense',
     'expense_id'                 => 'Id',
     'expenses_employee'          => 'Employee',
+    'external'                   => 'External',
+    'external_filter'            => 'External',
     'info'                       => 'Expense Info',
     'ip_address'                 => '',
     'is_deleted'                 => 'Deleted',

@@ -426,14 +426,15 @@ final class PrintSlipsTest extends CIUnitTestCase
         $expense->expects($this->once())
             ->method('search')
             ->with('market', [
-                'start_date'  => '2026-12-01',
-                'end_date'    => '2026-12-13',
-                'only_cash'   => true,
-                'only_due'    => false,
-                'only_check'  => false,
-                'only_credit' => false,
-                'only_debit'  => false,
-                'is_deleted'  => false,
+                'start_date'    => '2026-12-01',
+                'end_date'      => '2026-12-13',
+                'only_cash'     => true,
+                'only_due'      => false,
+                'only_check'    => false,
+                'only_credit'   => false,
+                'only_debit'    => false,
+                'only_external' => false,
+                'is_deleted'    => false,
             ], 0, 0, 'expense_id', 'asc')
             ->willReturn($result);
 

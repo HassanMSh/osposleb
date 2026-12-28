@@ -26,12 +26,13 @@ class Expenses extends Secure_Controller
 
         // filters that will be loaded in the multiselect dropdown
         $data['filters'] = [
-            'only_cash'   => lang('Expenses.cash_filter'),
-            'only_due'    => lang('Expenses.due_filter'),
-            'only_check'  => lang('Expenses.check_filter'),
-            'only_credit' => lang('Expenses.credit_filter'),
-            'only_debit'  => lang('Expenses.debit_filter'),
-            'is_deleted'  => lang('Expenses.is_deleted'),
+            'only_cash'     => lang('Expenses.cash_filter'),
+            'only_due'      => lang('Expenses.due_filter'),
+            'only_check'    => lang('Expenses.check_filter'),
+            'only_credit'   => lang('Expenses.credit_filter'),
+            'only_debit'    => lang('Expenses.debit_filter'),
+            'only_external' => lang('Expenses.external_filter'),
+            'is_deleted'    => lang('Expenses.is_deleted'),
         ];
 
         echo view('expenses/manage', $data);
@@ -104,14 +105,15 @@ class Expenses extends Secure_Controller
     private function getExpenseSearchParameters(): array
     {
         $filters = [
-            'start_date'  => $this->request->getGet('start_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'end_date'    => $this->request->getGet('end_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'only_cash'   => false,
-            'only_due'    => false,
-            'only_check'  => false,
-            'only_credit' => false,
-            'only_debit'  => false,
-            'is_deleted'  => false,
+            'start_date'    => $this->request->getGet('start_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+            'end_date'      => $this->request->getGet('end_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
+            'only_cash'     => false,
+            'only_due'      => false,
+            'only_check'    => false,
+            'only_credit'   => false,
+            'only_debit'    => false,
+            'only_external' => false,
+            'is_deleted'    => false,
         ];
         $requestFilters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
 

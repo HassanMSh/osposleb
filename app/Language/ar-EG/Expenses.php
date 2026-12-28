@@ -29,6 +29,8 @@ return [
     'error_adding_updating'      => 'خطأ في الإضافة',
     'expense_id'                 => 'كود المصاريف',
     'expenses_employee'          => 'موظف',
+    'external'                   => 'خارجي',
+    'external_filter'            => 'خارجي',
     'info'                       => 'معلومات عن المصاريف',
     'ip_address'                 => '',
     'is_deleted'                 => 'ممسوحة',

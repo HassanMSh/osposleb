@@ -101,6 +101,7 @@ return [
     'employee'                         => 'الموظف',
     'entry'                            => 'إدخال',
     'error_editing_item'               => 'خطأ في تعديل السلعة',
+    'external'                         => 'خارجي',
     'find_or_scan_item'                => 'بحث/مسح باركود السلعة',
     'find_or_scan_item_or_receipt'     => 'بحث/مسح باركود السلعة أو الإيصال',
     'giftcard'                         => 'بطاقة هدية',

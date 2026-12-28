@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Controllers\Reports as ReportsController;
 use App\Libraries\Audit_log_format;
 use App\Models\Expense;
 use App\Models\Receiving;
@@ -74,7 +75,7 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
             foreach (get_payment_type_lines() as $line) {
                 $saved = lang($line, [], $savedIn);
 
-                foreach (['en', 'ar-LB'] as $viewer) {
+                foreach (['en', 'ar-LB', 'ar-EG'] as $viewer) {
                     $this->useLocale($viewer);
                     $this->assertSame(lang($line), localize_payment_type($saved), "{$line} saved in {$savedIn}, viewed in {$viewer}");
                 }
@@ -97,6 +98,7 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
             'Sales.credit'          => 'Credit Card',
             'Sales.check'           => 'Check',
             'Sales.rewards'         => 'Reward Points',
+            'Sales.external'        => 'External',
         ];
 
         foreach ($fixed_values as $line => $fixed_value) {
@@ -112,18 +114,24 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
     }
 
     /**
-     * Offers only cash for expenses, as before, and shows every expense cash word as the till's cash word.
+     * Offers Cash first and External second for expenses, with fixed English submitted values.
      */
-    public function testExpensePaymentOptionsUseFixedCashAndSalesLabel(): void
+    public function testExpensePaymentOptionsIncludeExternalAfterCash(): void
     {
-        foreach (['en', 'ar-LB'] as $locale) {
+        foreach (['en', 'ar-LB', 'ar-EG'] as $locale) {
             $this->useLocale($locale);
             $options = (new Expense())->get_payment_options();
 
-            $this->assertSame(['Cash' => lang('Sales.cash')], $options);
+            $this->assertSame([
+                'Cash'     => lang('Sales.cash'),
+                'External' => lang('Expenses.external'),
+            ], $options);
             $this->assertSame('Cash', stored_payment_type(lang('Sales.cash'), FIXED_EXPENSE_PAYMENT_TYPES));
             $this->assertSame('Cash', stored_payment_type(lang('Expenses.cash'), FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame('External', stored_payment_type(lang('Sales.external'), FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame('External', stored_payment_type(lang('Expenses.external'), FIXED_EXPENSE_PAYMENT_TYPES));
             $this->assertSame(lang('Sales.cash'), localize_payment_type('Cash', FIXED_EXPENSE_PAYMENT_TYPES));
+            $this->assertSame(lang('Expenses.external'), localize_payment_type('External', FIXED_EXPENSE_PAYMENT_TYPES));
             $this->assertSame(lang('Sales.due'), localize_payment_type('Due', FIXED_EXPENSE_PAYMENT_TYPES));
         }
 
@@ -139,11 +147,11 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
     /**
      * Preselects cash for every legacy/current row value in the expense edit dropdown, including NULL.
      */
-    public function testExpenseEditDropdownPreselectsCashForBothLanguages(): void
+    public function testExpenseEditDropdownPreselectsCashAndExternalForEachLanguage(): void
     {
         helper('form');
 
-        foreach (['en', 'ar-LB'] as $locale) {
+        foreach (['en', 'ar-LB', 'ar-EG'] as $locale) {
             $this->useLocale($locale);
             $options = (new Expense())->get_payment_options();
 
@@ -154,6 +162,9 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
                 $this->assertArrayHasKey($selected, $options, 'Expense edit selection for ' . var_export($storedType, true) . " in {$locale}");
                 $this->assertStringContainsString('<option value="Cash" selected="selected">', $html, 'Expense dropdown for ' . var_export($storedType, true) . " in {$locale}");
             }
+
+            $externalHtml = form_dropdown('payment_type', $options, 'External');
+            $this->assertStringContainsString('<option value="External" selected="selected">' . lang('Expenses.external') . '</option>', $externalHtml, "External expense option in {$locale}");
         }
     }
 
@@ -162,12 +173,13 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
      */
     public function testReceivingOptionsAndAuditPaymentDisplayUseCurrentLanguage(): void
     {
-        foreach (['en', 'ar-LB'] as $locale) {
+        foreach (['en', 'ar-LB', 'ar-EG'] as $locale) {
             $this->useLocale($locale);
             $options = (new Receiving())->get_payment_options();
 
-            $this->assertSame(['Cash', 'Check', 'Debit Card', 'Credit Card', 'Due'], array_keys($options));
+            $this->assertSame(['Cash', 'Check', 'Debit Card', 'Credit Card', 'Due', 'External'], array_keys($options));
             $this->assertSame(lang('Sales.cash'), $options['Cash']);
+            $this->assertSame(lang('Sales.external'), $options['External']);
             $this->assertSame(
                 ['payment_type: ' . lang('Sales.cash')],
                 Audit_log_format::describe(null, ['payment_type' => 'Cash']),
@@ -184,6 +196,57 @@ final class PaymentTypeLanguageTest extends CIUnitTestCase
         $this->assertSame('نقدي 10.00, مستحق 2.00, Gift Card:12 1.00', localize_payment_type_summary('Cash 10.00, Due 2.00, Gift Card:12 1.00'));
         $this->assertSame('نقدي', localize_payment_type_summary('Cash'));
         $this->assertSame('نقدي, Gift Card:12', localize_payment_type_summary('نقدى, Gift Card:12'));
+    }
+
+    /**
+     * Keeps External distinct from every other payment label in installed languages.
+     */
+    public function testExternalLabelsDoNotMatchOtherPaymentTypes(): void
+    {
+        $this->assertSame('External', lang('Sales.external', [], 'en'));
+        $this->assertSame('خارجي', lang('Sales.external', [], 'ar-LB'));
+        $this->assertSame('خارجي', lang('Sales.external', [], 'ar-EG'));
+
+        foreach (glob(APPPATH . 'Language/*/Sales.php') ?: [] as $languagePath) {
+            $locale = basename(dirname($languagePath));
+
+            foreach (FIXED_SALE_PAYMENT_TYPES as $line => $fixedValue) {
+                if ($fixedValue === 'External') {
+                    continue;
+                }
+
+                $label = lang($line, [], $locale);
+                $this->assertNotSame('External', $label, "{$line} has the External label in {$locale}");
+                $this->assertNotSame('خارجي', $label, "{$line} has the خارجي label in {$locale}");
+            }
+        }
+
+        foreach (glob(APPPATH . 'Language/*/Expenses.php') ?: [] as $languagePath) {
+            $locale = basename(dirname($languagePath));
+
+            foreach (FIXED_EXPENSE_PAYMENT_TYPES as $line => $fixedValue) {
+                if ($fixedValue === 'External') {
+                    continue;
+                }
+
+                $label = lang($line, [], $locale);
+                $this->assertNotSame('External', $label, "{$line} has the External label in {$locale}");
+                $this->assertNotSame('خارجي', $label, "{$line} has the خارجي label in {$locale}");
+            }
+        }
+    }
+
+    /**
+     * Keeps External out of sale and customer-report payment choices.
+     */
+    public function testExternalIsNotACustomerReportPaymentOption(): void
+    {
+        $reports = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
+        $options = $reports->get_payment_type();
+
+        $this->assertArrayNotHasKey('external', $options);
+        $this->assertNotContains('External', $options);
+        $this->assertNotContains('خارجي', $options);
     }
 
     /**

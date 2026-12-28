@@ -142,7 +142,7 @@ final class ShopLockdownTest extends CIUnitTestCase
     {
         $sale = new Sale();
 
-        foreach (['Credit', lang('Sales.rewards'), lang('Sales.cash_adjustment')] as $payment_type) {
+        foreach (['Credit', lang('Sales.rewards'), lang('Sales.cash_adjustment'), 'External', 'خارجي'] as $payment_type) {
             $this->assertFalse($sale->update(1, [
                 'payments' => [
                     ['payment_type' => $payment_type],
@@ -170,6 +170,25 @@ final class ShopLockdownTest extends CIUnitTestCase
             null,
             $sales_taxes,
         ));
+    }
+
+    /**
+     * Refuses External when it is posted to a sale payment action.
+     */
+    public function testSaleControllerRejectsPostedExternalPaymentType(): void
+    {
+        $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
+        $method     = (new ReflectionClass(SalesController::class))->getMethod('assertCashPaymentType');
+        $method->setAccessible(true);
+
+        foreach (['External', lang('Sales.external', [], 'ar-LB'), lang('Sales.external', [], 'ar-EG')] as $paymentType) {
+            try {
+                $method->invoke($controller, $paymentType);
+                $this->fail('The sale controller accepted External.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+                $this->assertTrue(true);
+            }
+        }
     }
 
     /**
@@ -203,6 +222,8 @@ final class ShopLockdownTest extends CIUnitTestCase
         $this->assertTrue($method->invoke($sale, [['payment_type' => 'Cash']]));
         $this->assertTrue($method->invoke($sale, [['payment_type' => $arabic]]));
         $this->assertFalse($method->invoke($sale, [['payment_type' => lang('Sales.credit')]]));
+        $this->assertFalse($method->invoke($sale, [['payment_type' => 'External']]));
+        $this->assertFalse($method->invoke($sale, [['payment_type' => lang('Sales.external', [], 'ar-LB')]]));
     }
 
     /**

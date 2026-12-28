@@ -217,7 +217,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Saves new Arabic expenses as Cash and leaves historical Arabic cash words untouched on an unchanged edit.
+     * Saves Arabic Cash and External expenses with fixed values and leaves old Arabic cash words unchanged.
      */
     #[DataProvider('tillLayouts')]
     public function testArabicExpenseSaveUsesFixedValueAndUnchangedLegacyCashKeepsItsWord(string $layout): void
@@ -226,6 +226,15 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         $this->useLocale('ar-LB');
         $newExpenseId = $this->saveExpenseThroughController(NEW_ENTRY, lang('Expenses.cash'));
         $this->assertSame('Cash', $this->database->table('expenses')->select('payment_type')->where('expense_id', $newExpenseId)->get()->getRow()->payment_type);
+
+        $externalExpenseId = $this->saveExpenseThroughController(NEW_ENTRY, lang('Expenses.external'));
+        $storedExternal    = $this->database->table('expenses')->select('payment_type')->where('expense_id', $externalExpenseId)->get()->getRow()->payment_type;
+        $this->assertSame('External', $storedExternal);
+
+        foreach (['en', 'ar-LB', 'ar-EG'] as $locale) {
+            $this->useLocale($locale);
+            $this->assertSame(lang('Expenses.external'), localize_payment_type($storedExternal, FIXED_EXPENSE_PAYMENT_TYPES), "Expense label in {$locale}");
+        }
 
         foreach (['نقدي', 'نقدا'] as $legacyType) {
             $expenseId = $this->insertExpense($legacyType, '10.00');
@@ -244,6 +253,8 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
         $this->insertExpense('نقدي', '10.00');
         $this->insertExpense('نقدا', '20.00');
         $this->insertExpense('Cash', '30.00');
+        $this->insertExpense('External', '40.00');
+        $this->insertExpense('خارجي', '50.00');
 
         foreach (['due' => 'Due', 'check' => 'Check', 'credit' => 'Credit Card', 'debit' => 'Debit Card'] as $filter => $fixed) {
             $salesLine = 'Sales.' . $filter;
@@ -264,6 +275,24 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             $this->assertSame(['Cash' => '60.00'], $printTotals, "Print cash total for {$locale}");
             $this->assertSame(1, substr_count($htmlSummary, $cashLabel . ':'));
             $this->assertStringContainsString(to_currency(60), $htmlSummary);
+
+            $externalFilters = $this->expenseFilters(['only_external' => true]);
+            $externalRows    = (new Expense())->search('', $externalFilters, 0, 0)->getResult();
+            $externalSummary = (new Expense())->get_payments_summary('', $externalFilters);
+            $externalHtml    = get_expenses_manage_payments_summary($externalSummary, (new Expense())->search('', $externalFilters, 0, 0));
+
+            $this->assertCount(2, $externalRows, "External rows for {$locale}");
+            $this->assertCount(2, $externalSummary, "External groups for {$locale}");
+            $this->assertEqualsWithDelta(90.0, (float) array_sum(array_column($externalSummary, 'amount')), 0.001, "External total for {$locale}");
+            $this->assertSame(1, substr_count($externalHtml, lang('Expenses.external') . ':'));
+            $this->assertStringContainsString(to_currency(90), $externalHtml);
+
+            $cashUpsFilters = $cashFilters;
+            unset($cashUpsFilters['only_external']);
+            $cashUpsSummary = (new Expense())->get_payments_summary('', $cashUpsFilters);
+            $cashUpsRows    = (new Expense())->search('', $cashUpsFilters, 0, 0)->getResult();
+            $this->assertEqualsWithDelta(60.0, (float) array_sum(array_column($cashUpsSummary, 'amount')), 0.001, "Cashups filter without only_external for {$locale}");
+            $this->assertCount(3, $cashUpsRows, "Expense list filter without only_external for {$locale}");
 
             foreach (['due', 'check', 'credit', 'debit'] as $filter) {
                 $rows = (new Expense())->search('', $this->expenseFilters(['only_' . $filter => true]), 0, 0)->getResult();
@@ -343,6 +372,85 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
             $this->assertSame(5.0, $overview['drawer_cash']['receivings']['total'], "Old receiving drawer cash for {$locale}");
             $this->assertSame(10.0, $overview['drawer_cash']['expenses']['total'], "Old and new expense drawer cash for {$locale}");
         }
+    }
+
+    /**
+     * Stores an Arabic External receiving as External and localizes its detailed report and audit values.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testArabicExternalReceivingStoresFixedAndLocalizes(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $locationId  = (int) $this->database->table('stock_locations')->where('deleted', 0)->get()->getRow()->location_id;
+        $receivingId = (new Receiving())->save_value([[
+            'item_id'            => $this->getItemId(),
+            'line'               => 1,
+            'description'        => '',
+            'serialnumber'       => '',
+            'quantity'           => 1,
+            'receiving_quantity' => 1,
+            'discount'           => '0.00',
+            'discount_type'      => PERCENT,
+            'price'              => '5.00',
+            'item_location'      => $locationId,
+            'free_quantity'      => 0,
+            'vat_rate'           => 0,
+        ]], null, 1, 'External receiving fixture', 'external-receiving', lang('Sales.external'), NEW_ENTRY, null, null, 'USD');
+
+        $this->assertGreaterThan(0, $receivingId);
+        $this->receivingIds[] = $receivingId;
+        $this->database->table('receivings')->where('receiving_id', $receivingId)->update(['receiving_time' => self::DAY . ' 10:00:00']);
+        $this->assertSame('External', $this->database->table('receivings')->select('payment_type')->where('receiving_id', $receivingId)->get()->getRow()->payment_type);
+
+        $audit = $this->database->table('audit_log')->where('record_type', 'receiving')->where('record_id', $receivingId)->get()->getRowArray();
+        $this->assertNotNull($audit);
+        $snapshot = json_decode((string) $audit['new_values'], true);
+        $this->assertSame('External', $snapshot['receiving']['payment_type']);
+
+        $report = new Detailed_receivings();
+        $report->create(['receiving_id' => $receivingId]);
+
+        foreach (['en' => 'External', 'ar-LB' => 'خارجي', 'ar-EG' => 'خارجي'] as $locale => $externalLabel) {
+            $this->useLocale($locale);
+            $this->assertSame($externalLabel, $report->getDataByReceivingId((string) $receivingId)['payment_type'], "Detailed receiving for {$locale}");
+
+            $auditLines    = Audit_log_format::describe(null, $snapshot);
+            $receivingLine = current(array_filter(
+                $auditLines,
+                static fn (string $line): bool => str_starts_with($line, 'receiving: '),
+            ));
+            $this->assertIsString($receivingLine);
+            $this->assertStringContainsString('"payment_type":"' . $externalLabel . '"', $receivingLine, "Receiving audit for {$locale}");
+
+            $receipt = (new ReportsOverview())->getReceiptData(new DateTimeImmutable(self::DAY . ' 00:00:00'), new DateTimeImmutable(self::DAY . ' 23:59:59'), true);
+            $this->assertSame(5.0, $receipt['bought_total'], "Purchase total for {$locale}");
+            $this->assertSame(0.0, $receipt['drawer_cash']['total'], "External receiving drawer cash for {$locale}");
+        }
+    }
+
+    /**
+     * Moves an edited expense from Cash to External and back in both till layouts.
+     */
+    #[DataProvider('tillLayouts')]
+    public function testChangingExpenseCashToExternalAndBackUpdatesDrawer(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+        $this->useLocale('ar-LB');
+        $settings  = config(OSPOS::class)->settings;
+        $date      = date($settings['dateformat'] . ' ' . $settings['timeformat'], strtotime(self::DAY . ' 10:00:00'));
+        $expenseId = $this->saveExpenseThroughController(NEW_ENTRY, lang('Expenses.cash'), $date);
+        $start     = new DateTimeImmutable(self::DAY . ' 00:00:00');
+        $end       = new DateTimeImmutable(self::DAY . ' 23:59:59');
+        $reports   = new ReportsOverview();
+
+        $this->assertSame(-10.0, $reports->getReceiptData($start, $end, true)['drawer_cash']['total']);
+
+        $this->saveExpenseThroughController($expenseId, lang('Expenses.external'), $date);
+        $this->assertSame(0.0, $reports->getReceiptData($start, $end, true)['drawer_cash']['total']);
+
+        $this->saveExpenseThroughController($expenseId, lang('Expenses.cash'), $date);
+        $this->assertSame(-10.0, $reports->getReceiptData($start, $end, true)['drawer_cash']['total']);
     }
 
     /**
@@ -471,12 +579,12 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     /**
      * Saves one expense through the same controller path used by the form and returns its id.
      */
-    private function saveExpenseThroughController(int $expenseId, string $paymentType): int
+    private function saveExpenseThroughController(int $expenseId, string $paymentType, ?string $date = null): int
     {
         helper('locale');
         $settings = config(OSPOS::class)->settings;
         $post     = [
-            'date'                => date($settings['dateformat'] . ' ' . $settings['timeformat']),
+            'date'                => $date ?? date($settings['dateformat'] . ' ' . $settings['timeformat']),
             'supplier_id'         => '',
             'supplier_tax_code'   => '',
             'amount'              => '10.00',
@@ -557,14 +665,15 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
     private function expenseFilters(array $selected = []): array
     {
         return array_merge([
-            'start_date'  => self::DAY,
-            'end_date'    => self::DAY,
-            'is_deleted'  => 0,
-            'only_cash'   => false,
-            'only_due'    => false,
-            'only_check'  => false,
-            'only_credit' => false,
-            'only_debit'  => false,
+            'start_date'    => self::DAY,
+            'end_date'      => self::DAY,
+            'is_deleted'    => 0,
+            'only_cash'     => false,
+            'only_external' => false,
+            'only_due'      => false,
+            'only_check'    => false,
+            'only_credit'   => false,
+            'only_debit'    => false,
         ], $selected);
     }
 

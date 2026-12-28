@@ -28,21 +28,26 @@ class Item_box extends Model
     }
 
     /**
-     * Returns an active box and its item for a scanned box barcode.
+     * Returns a saved box and its item for a scanned box barcode.
+     *
+     * @param bool $include_deleted Whether removed box rows can be returned for till refusal messages.
      */
-    public function get_by_number(string $barcode): ?array
+    public function get_by_number(string $barcode, bool $include_deleted = false): ?array
     {
-        return $this->db->table('item_offers AS boxes')
-            ->select('boxes.offer_id, boxes.item_id, boxes.box_kind, boxes.quantity, boxes.box_cost, boxes.price, boxes.offer_number, items.name, items.item_type, items.is_serialized, items.deleted AS item_deleted')
+        $builder = $this->db->table('item_offers AS boxes')
+            ->select('boxes.offer_id, boxes.item_id, boxes.box_kind, boxes.quantity, boxes.box_cost, boxes.price, boxes.offer_number, boxes.deleted, items.name, items.unit_price, items.item_type, items.is_serialized, items.stock_type, items.deleted AS item_deleted')
             ->join('items', 'items.item_id = boxes.item_id', 'inner')
             ->where('boxes.offer_number', $barcode)
-            ->where('boxes.box_kind IS NOT NULL', null, false)
-            ->where('boxes.deleted', 0)
-            ->get()->getRowArray();
+            ->where('boxes.box_kind IS NOT NULL', null, false);
+        if (! $include_deleted) {
+            $builder->where('boxes.deleted', 0);
+        }
+
+        return $builder->get()->getRowArray();
     }
 
     /**
-     * Returns saved box barcodes whose item name, piece barcode, or box barcode matches receiving search text.
+     * Returns saved box barcodes whose item name, piece barcode, or box barcode matches receiving or till search text.
      *
      * @return list<array{value: string, label: string}>
      */

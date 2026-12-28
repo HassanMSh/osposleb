@@ -431,9 +431,9 @@ class Sale extends Model
     }
 
     /**
-     * Returns only the positive original lines and quantities that are still available for a receipt return.
+     * Returns positive receipt lines still available for return and identifies offer or box lines that stay refused.
      *
-     * @return array{reason: ?string, sale: ?object, items: array<int, object>}
+     * @return array{reason: ?string, sale: ?object, items: array<int, object>, has_offer_line?: bool, has_box_line?: bool}
      */
     public function get_returnable_sale_data(int $sale_id): array
     {
@@ -467,6 +467,7 @@ class Sale extends Model
 
         $items                   = [];
         $has_offer_line          = false;
+        $has_box_line            = false;
         $has_other_positive_line = false;
 
         foreach ($this->get_sale_items_ordered($sale_id)->getResult() as $row) {
@@ -475,7 +476,11 @@ class Sale extends Model
             }
 
             if (($row->offer_id ?? null) !== null) {
-                $has_offer_line = true;
+                if (($row->box_kind ?? null) !== null) {
+                    $has_box_line = true;
+                } else {
+                    $has_offer_line = true;
+                }
 
                 continue;
             }
@@ -490,9 +495,14 @@ class Sale extends Model
             $items[]                 = $row;
         }
 
-        $reason = $items !== [] ? null : ($has_offer_line && ! $has_other_positive_line ? 'offer_only' : 'empty');
+        $reason = $items !== [] ? null : match (true) {
+            $has_box_line && $has_offer_line && ! $has_other_positive_line => 'box_offer_only',
+            $has_box_line && ! $has_other_positive_line                    => 'box_only',
+            $has_offer_line && ! $has_other_positive_line                  => 'offer_only',
+            default                                                        => 'empty',
+        };
 
-        return ['reason' => $reason, 'sale' => $sale, 'items' => $items, 'has_offer_line' => $has_offer_line];
+        return ['reason' => $reason, 'sale' => $sale, 'items' => $items, 'has_offer_line' => $has_offer_line, 'has_box_line' => $has_box_line];
     }
 
     /**
@@ -1008,6 +1018,7 @@ class Sale extends Model
                     'offer_id'            => $item_data['offer_id'] ?? null,
                     'offer_quantity'      => $item_data['offer_quantity'] ?? null,
                     'offer_discount'      => $item_data['offer_discount'] ?? '0.00',
+                    'box_kind'            => $item_data['box_kind'] ?? null,
                 ];
 
                 $builder = $this->db->table('sales_items');
@@ -1141,9 +1152,9 @@ class Sale extends Model
         $items_table    = $this->db->prefixTable('sales_items');
         $payments_table = $this->db->prefixTable('sales_payments');
         $rows           = $this->db->query(
-            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9`, NULL AS `value10`, NULL AS `value11`, NULL AS `value12` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
-            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR), CAST(`offer_id` AS CHAR), CAST(`offer_quantity` AS CHAR), CAST(`offer_discount` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
-            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
+            'SELECT 0 AS `record_type`, 0 AS `record_order`, `sale_status`, CAST(`customer_id` AS CHAR) AS `value1`, CAST(`comment` AS CHAR) AS `value2`, CAST(`dinner_table_id` AS CHAR) AS `value3`, CAST(`sale_type` AS CHAR) AS `value4`, CAST(`sale_discount` AS CHAR) AS `value5`, CAST(`sale_discount_type` AS CHAR) AS `value6`, CAST(`invoice_number` AS CHAR) AS `value7`, CAST(`quote_number` AS CHAR) AS `value8`, CAST(`work_order_number` AS CHAR) AS `value9`, NULL AS `value10`, NULL AS `value11`, NULL AS `value12`, NULL AS `value13` FROM `' . $sales_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 1, `line`, NULL, CAST(`item_id` AS CHAR), CAST(`line` AS CHAR), CAST(`description` AS CHAR), CAST(`serialnumber` AS CHAR), CAST(`quantity_purchased` AS CHAR), CAST(`discount` AS CHAR), CAST(`discount_type` AS CHAR), CAST(`item_unit_price` AS CHAR), CAST(`item_location` AS CHAR), CAST(`offer_id` AS CHAR), CAST(`offer_quantity` AS CHAR), CAST(`offer_discount` AS CHAR), CAST(`box_kind` AS CHAR) FROM `' . $items_table . '` WHERE `sale_id` = ?'
+            . ' UNION ALL SELECT 2, `payment_id`, NULL, CAST(`payment_type` AS CHAR), CAST(`payment_amount` AS CHAR), CAST(`cash_refund` AS CHAR), CAST(`cash_adjustment` AS CHAR), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM `' . $payments_table . '` WHERE `sale_id` = ?'
             . ' ORDER BY `record_type` ASC, `record_order` ASC',
             [$sale_id, $sale_id, $sale_id],
         )->getResultArray();
@@ -1166,7 +1177,7 @@ class Sale extends Model
                     $line[] = (string) $row[$field];
                 }
                 if ($row['value10'] !== null) {
-                    foreach (['value10', 'value11', 'value12'] as $field) {
+                    foreach (['value10', 'value11', 'value12', 'value13'] as $field) {
                         $line[] = (string) $row[$field];
                     }
                 }
@@ -1511,7 +1522,7 @@ class Sale extends Model
     }
 
     /**
-     * Used by the invoice and receipt programs
+     * Returns ordered sale lines, including their saved offer and box terms, for receipts and invoices.
      */
     public function get_sale_items_ordered(int $sale_id): ResultInterface
     {
@@ -1534,6 +1545,7 @@ class Sale extends Model
             offer_id,
             offer_quantity,
             offer_discount,
+            box_kind,
             item_location,
             print_option,
             return_sale_id,
@@ -1717,8 +1729,7 @@ class Sale extends Model
     }
 
     /**
-     * Creates sales temporary dimensional table
-     * We create a temp table that allows us to do easy report/sales queries
+     * Creates the sales report table with saved box pack terms alongside item, offer, tax, and total values.
      */
     public function create_temp_table(array $inputs): void
     {
@@ -1823,6 +1834,8 @@ class Sale extends Model
                     MAX(sales_items.item_cost_price) AS item_cost_price,
                     MAX(sales_items.item_unit_price) AS item_unit_price,
                     MAX(sales_items.discount) AS discount,
+                    MAX(sales_items.offer_quantity) AS offer_quantity,
+                    MAX(sales_items.box_kind) AS box_kind,
                     sales_items.discount_type AS discount_type,
                     sales_items.line AS line,
                     MAX(sales_items.serialnumber) AS serialnumber,

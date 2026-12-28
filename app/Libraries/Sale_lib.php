@@ -1277,7 +1277,7 @@ class Sale_lib
     }
 
     /**
-     * Adds an item to the cart while keeping its category and restaurant tap order.
+     * Adds an item, offer, or saved box to the cart while keeping its category and restaurant tap order.
      * Restaurant add-ons go after the selected main line's group, and main item taps select their resulting line.
      *
      * @noinspection PhpUnused
@@ -1312,6 +1312,7 @@ class Sale_lib
             $offer_data['offer_discount'] = isset($offer_data['offer_discount'])
                 ? (string) $offer_data['offer_discount']
                 : $this->calculate_offer_discount($quantity, (string) $price, $offer_data['offer_quantity'], $offer_data['offer_price']);
+            $offer_data['box_kind'] = $offer_data['box_kind'] ?? null;
         }
 
         if ($price_mode == PRICE_MODE_KIT) {
@@ -1444,6 +1445,7 @@ class Sale_lib
             'offer_quantity' => $offer_data['offer_quantity'] ?? null,
             'offer_price'    => $offer_data['offer_price'] ?? null,
             'offer_discount' => $offer_data['offer_discount'] ?? '0.00',
+            'box_kind'       => $offer_data['box_kind'] ?? null,
         ];
         $total            = $this->get_cart_item_total($line_data);
         $discounted_total = $this->get_cart_item_total($line_data, true);
@@ -1495,6 +1497,7 @@ class Sale_lib
                     'offer_quantity'                  => $offer_data['offer_quantity'] ?? null,
                     'offer_price'                     => $offer_data['offer_price'] ?? null,
                     'offer_discount'                  => $offer_data['offer_discount'] ?? '0.00',
+                    'box_kind'                        => $offer_data['box_kind'] ?? null,
                 ],
             ];
 
@@ -1617,7 +1620,7 @@ class Sale_lib
     }
 
     /**
-     * Checks whether a cart line has the same item, location, price and discount terms as a new scan or tap.
+     * Checks whether a cart line has the same item, location, pack identity, price, and discount terms as a new scan or tap.
      * Both tills use this check, so they agree on which lines may be merged.
      */
     private static function line_matches_item(array $line, int $item_id, int $item_location, string $price, string $discount, int $discount_type, ?int $return_sale_id = null, ?int $return_line = null, ?array $offer = null): bool
@@ -1631,6 +1634,7 @@ class Sale_lib
             (int) $line_offer_id !== (int) ($offer['offer_id'] ?? 0)
             || bccomp((string) ($line['offer_quantity'] ?? '0'), (string) ($offer['offer_quantity'] ?? '0'), 8) !== 0
             || bccomp((string) ($line['offer_price'] ?? '0'), (string) ($offer['offer_price'] ?? '0'), 8) !== 0
+            || ($line['box_kind'] ?? null) !== ($offer['box_kind'] ?? null)
         ))) {
             return false;
         }
@@ -1963,6 +1967,9 @@ class Sale_lib
         $this->set_cart($items);
     }
 
+    /**
+     * Builds a receipt return from eligible lines and reports any skipped offers or boxes.
+     */
     public function return_entire_sale(string $receipt_sale_id, ?string &$error = null): bool
     {
         // POS #
@@ -1971,10 +1978,12 @@ class Sale_lib
         $return_data = $this->sale->get_returnable_sale_data($sale_id);
         if ($return_data['reason'] !== null) {
             $error = match ($return_data['reason']) {
-                'old'        => 'receipt_return_old',
-                'offer_only' => 'offer_return_only',
-                'empty'      => 'receipt_return_empty',
-                default      => 'receipt_return_unavailable',
+                'old'            => 'receipt_return_old',
+                'offer_only'     => 'offer_return_only',
+                'box_only'       => 'box_return_only',
+                'box_offer_only' => 'box_offer_return_only',
+                'empty'          => 'receipt_return_empty',
+                default          => 'receipt_return_unavailable',
             };
 
             return false;
@@ -2012,7 +2021,11 @@ class Sale_lib
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
 
-        if (! empty($return_data['has_offer_line'])) {
+        if (! empty($return_data['has_box_line']) && ! empty($return_data['has_offer_line'])) {
+            $error = 'box_offer_return_skipped';
+        } elseif (! empty($return_data['has_box_line'])) {
+            $error = 'box_return_skipped';
+        } elseif (! empty($return_data['has_offer_line'])) {
             $error = 'offer_return_skipped';
         }
 
@@ -2200,7 +2213,7 @@ class Sale_lib
     }
 
     /**
-     * Rebuilds offer terms from the immutable saved sales_items row.
+     * Rebuilds offer or box terms from the immutable saved sales_items row.
      */
     private function get_saved_offer_data(object $row): ?array
     {
@@ -2223,6 +2236,7 @@ class Sale_lib
             'offer_quantity' => (string) $row->offer_quantity,
             'offer_price'    => bcdiv($gross, $number_of_offers, 8),
             'offer_discount' => (string) ($row->offer_discount ?? '0.00'),
+            'box_kind'       => $row->box_kind ?? null,
         ];
     }
 
@@ -2398,7 +2412,7 @@ class Sale_lib
     }
 
     /**
-     * Returns the offer saving from this line's saved unit price and offer terms.
+     * Returns the reduction from the piece-price total to a saved offer or box price.
      */
     public function calculate_offer_discount(string $quantity, string $price, string $offer_quantity, string $offer_price): string
     {

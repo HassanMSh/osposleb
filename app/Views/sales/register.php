@@ -272,11 +272,19 @@ if ($restaurant_till) {
                         $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
                         echo '<div class="shop-offer-packs input-group input-group-sm" dir="ltr">';
                         echo form_input(['name' => 'quantity', 'type' => 'number', 'min' => '1', 'step' => '1', 'inputmode' => 'numeric', 'class' => 'form-control', 'value' => (string) (int) $offer_count, 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
-                        echo '<span class="input-group-addon">× ' . esc(to_quantity_decimals((string) $item['offer_quantity'])) . '</span></div>';
-                        echo '<small class="text-muted shop-offer-pieces" dir="auto">' . lang('Sales.quick_offer_pieces', [(int) $item['quantity']]) . '</small>';
+                        echo '<span class="input-group-addon">';
+                        if (($item['box_kind'] ?? null) !== null) {
+                            echo '<bdi dir="auto">' . esc(lang('Receivings.unit_' . $item['box_kind'])) . '</bdi> ';
+                        }
+                        $offer_pieces = ($item['box_kind'] ?? null) !== null
+                            ? (string) (int) $item['offer_quantity']
+                            : to_quantity_decimals((string) $item['offer_quantity']);
+                        echo '× ' . esc($offer_pieces) . '</span></div>';
+                        echo '<small class="text-muted shop-offer-pieces" dir="auto">' . esc(lang('Sales.quick_offer_pieces', [(int) $item['quantity']])) . '</small>';
                     } elseif ($offer_line) {
-                        $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
-                        echo '<span dir="ltr">' . esc(to_quantity_decimals((string) $offer_count) . ' × ' . to_quantity_decimals((string) $item['offer_quantity'])) . '</span>';
+                        echo ($item['box_kind'] ?? null) !== null
+                            ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>'
+                            : '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>';
                     } elseif ($restaurant_till && ! $item['is_serialized']) {
                         echo view('sales/restaurant_quantity_cell', ['item' => $item, 'line' => $line, 'tabindex' => ++$tabindex]);
                     } elseif ($item['is_serialized']) {

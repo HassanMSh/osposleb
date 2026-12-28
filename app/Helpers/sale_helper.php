@@ -31,13 +31,29 @@ function decode_payment_id(string $encoded_payment_id): false|string
     return base64_decode($base64, true);
 }
 
-/** Returns the displayed quantity, using offer count times pieces for an offer line. */
+/** Returns an offer or box count and pieces, with the saved box name included when applicable. */
 function sale_line_display_quantity(array $item): string
 {
     if (($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0) {
         $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
+        $count       = to_quantity_decimals($offer_count);
+        $pieces      = to_quantity_decimals($item['offer_quantity']);
+        if (in_array($item['box_kind'] ?? null, ['olba', 'box'], true)) {
+            $settings  = config(\Config\OSPOS::class)->settings;
+            $formatter = new NumberFormatter($settings['number_locale'], NumberFormatter::DECIMAL);
+            $formatter->setAttribute(NumberFormatter::MIN_FRACTION_DIGITS, 0);
+            $formatter->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, 0);
+            if (empty($settings['thousands_separator'])) {
+                $formatter->setTextAttribute(NumberFormatter::GROUPING_SEPARATOR_SYMBOL, '');
+            }
+            $count    = (string) $formatter->format((int) round($offer_count));
+            $pieces   = (string) $formatter->format((int) round((float) $item['offer_quantity']));
+            $box_name = lang('Receivings.unit_' . $item['box_kind']);
 
-        return to_quantity_decimals($offer_count) . ' × ' . to_quantity_decimals($item['offer_quantity']);
+            return "\u{2066}{$count}\u{2069} {$box_name} \u{2066}× {$pieces}\u{2069}";
+        }
+
+        return $count . ' × ' . $pieces;
     }
 
     return to_quantity_decimals($item['quantity']);

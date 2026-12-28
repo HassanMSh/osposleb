@@ -758,6 +758,12 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             $library->copy_entire_sale($sale_id);
 
             $this->assertSame([1.0, -1.0], array_map('floatval', array_column(array_values($library->get_cart()), 'quantity')));
+
+            $scanned_id = (string) $item_id;
+            $discount   = '0.00';
+            $this->assertTrue($library->add_item($scanned_id, $this->location_id, '1', $discount, PERCENT, PRICE_MODE_STANDARD, null, null, '10.00'));
+            $quantities = array_map('floatval', array_column($library->get_cart(), 'quantity'));
+            $this->assertSame([2.0, -1.0], [array_sum(array_filter($quantities, static fn (float $quantity): bool => $quantity > 0)), array_sum(array_filter($quantities, static fn (float $quantity): bool => $quantity < 0))]);
             $library->clear_all();
         }
     }

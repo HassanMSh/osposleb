@@ -1438,8 +1438,8 @@ class Sale_lib
             $updatekey = null;
         }
 
-        // An old shop sale can hold the same item sold and returned. Both lines stay when it is opened or printed again.
-        if ($updatekey !== null && $sale_id !== null && ! $restaurant_layout && bccomp($quantity, '0', 8) !== bccomp((string) $items[$updatekey]['quantity'], '0', 8)) {
+        // An old shop sale can hold the same item sold and returned, so a sold line never merges into a returned one.
+        if ($updatekey !== null && ! $restaurant_layout && bccomp($quantity, '0', 8) * bccomp((string) $items[$updatekey]['quantity'], '0', 8) < 0) {
             $updatekey = null;
         }
 

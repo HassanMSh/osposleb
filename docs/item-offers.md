@@ -32,7 +32,8 @@
 - Deleting an item stops its offers and boxes from scanning, and restoring the item makes its saved offers and boxes work again.
 - Old receipts and reports keep the sold offer or box price and saved box name after an offer or box changes or is removed, and saved box lines remain returnable after the box is changed or removed.
 - The Discounts report lists cashier discounts and does not list the saving built into an offer.
-- Use **Print label** beside a saved offer to print its barcode, item name, pieces, and LL price.
+- Use **Print label** beside a saved offer to choose the number of copies (a whole number from 1 to 500) and print its barcode, item name, pieces, and LL price.
+- With the 40 × 25 mm settings in [Windows client install](windows-client-install.md), names of one or two lines fit one sticker; a longer name can run onto a second sticker.
 - Test an offer label on the shop's actual scanner before relying on it.
 - Rolling back the offers migration removes offers and their saved sale fields, so old offer sales display and report at their normal item price.
 - Restore a database backup from before rolling back the offers migration to keep offer history, and do not roll it back on a live shop without that backup.

@@ -24,7 +24,7 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
         . '<div class="btn-toolbar">';
 
     if ($saved && $offer_id > 0) {
-        $fields .= '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printOfferLabel/' . $offer_id)) . '">' . esc(lang('Items.offer_label')) . '</a>';
+        $fields .= '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printOfferLabel/' . $offer_id)) . '" data-print-offer-label>' . esc(lang('Items.offer_label')) . '</a>';
     }
 
     return $fields . '<button type="button" class="btn btn-default btn-sm" data-remove-offer>' . esc(lang('Items.offer_remove')) . '</button></div></div></div>';
@@ -59,6 +59,78 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
     $('#add_offer_row').on('click', addItemOfferRow);
     $('#offer_rows').on('click', '[data-remove-offer]', function() {
         $(this).closest('[data-offer-row]').remove();
+    });
+
+    $('#offer_rows').on('click', '[data-print-offer-label]', function(event) {
+        event.preventDefault();
+        var $label_button = $(this);
+        var label_url = $label_button.attr('href');
+        var $content = $('<div>');
+        var $form_group = $('<div>').addClass('form-group');
+        var $copies = $('<input>').attr({type: 'number', min: 1, max: 500, step: 1, value: 1, id: 'offer_label_copies', dir: 'ltr'})
+            .addClass('form-control input-sm');
+        $('<label>').attr('for', 'offer_label_copies')
+            .text(<?= json_encode(lang('Items.offer_copies'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)
+            .appendTo($form_group);
+        $copies.appendTo($form_group);
+        $form_group.appendTo($content);
+        var $error = $('<div>').addClass('alert alert-danger').attr('role', 'alert').hide().appendTo($content);
+
+        var printOfferLabel = function(dialog) {
+            var value = String($copies.val());
+            var count = Number(value);
+            var valid = /^\d+$/.test(value) && Number.isInteger(count) && count >= 1 && count <= 500;
+            $form_group.toggleClass('has-error', !valid);
+            $error.empty().hide();
+            if (!valid) {
+                $error.text(<?= json_encode(lang('Items.offer_copies_invalid'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>).show();
+
+                return false;
+            }
+
+            window.open(label_url + '?copies=' + value, '_blank');
+            dialog.close();
+        };
+
+        $copies.on('keydown', function(event) {
+            if (event.which === 13) {
+                event.preventDefault();
+                event.stopPropagation();
+                printOfferLabel(offer_label_dialog);
+            }
+        });
+
+        var offer_label_dialog = BootstrapDialog.show({
+            title: <?= json_encode(lang('Items.barcode_copies_title'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+            message: $content,
+            buttons: [{
+                label: <?= json_encode(lang('Common.print'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+                cssClass: 'btn-primary',
+                action: printOfferLabel
+            }, {
+                label: <?= json_encode(lang('Items.barcode_cancel'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
+                action: function(dialog) { dialog.close(); }
+            }],
+            onshown: function() {
+                $copies.focus();
+                $copies.select();
+            },
+            onhidden: function() {
+                // The item form stays open, so it keeps its scrolling and keyboard focus.
+                var $item_dialog = $label_button.closest('.bootstrap-dialog');
+                if ($item_dialog.is(':visible')) {
+                    $('body').addClass('modal-open');
+                    $item_dialog.data('bs.modal').enforceFocus();
+                }
+            }
+        });
+    });
+
+    // Enter on the label button opens the copies dialog and does not save the item.
+    $('#offer_rows').on('keyup', '[data-print-offer-label]', function(event) {
+        if (event.which === 13) {
+            event.stopPropagation();
+        }
     });
 
     // Scanner Enter must not submit the incomplete form.

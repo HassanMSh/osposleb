@@ -262,6 +262,7 @@ return [
     'show_due'                         => '',
     'show_invoice'                     => 'Show Invoice',
     'show_receipt'                     => 'Show Receipt',
+    'sold_returned_items_mixed'        => 'Sold and returned items cannot be in the same cart. Finish or empty the cart first.',
     'start_typing_customer_name'       => 'Start typing customer details...',
     'start_typing_item_name'           => 'Start typing Item Name or scan Barcode...',
     'stock'                            => 'Stock',

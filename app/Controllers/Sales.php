@@ -596,7 +596,7 @@ class Sales extends Secure_Controller
 
     /**
      * Changes the register mode for sales receipts, quotes, or returns and resets the restaurant add-on target.
-     * Refuses Return while a sold box is in the cart, and refuses Sale or Quote while a returned box is in the shop cart.
+     * In the shop till, refuses a mode change that would leave sold and returned lines together.
      *
      * @noinspection PhpUnused
      */
@@ -614,23 +614,25 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $cart             = $this->sale_lib->get_cart();
-        $shop_layout      = Till_layout::get_layout($this->config) === 'shop';
-        $sold_box_in_cart = $mode === 'return' && array_filter(
-            $cart,
-            static fn (array $item): bool => ($item['box_kind'] ?? null) !== null && (! $shop_layout || bccomp((string) ($item['quantity'] ?? '0'), '0', 8) > 0),
-        ) !== [];
-        $returned_box_in_sale_cart = $shop_layout && $mode !== 'return' && array_filter(
-            $cart,
-            static fn (array $item): bool => ($item['box_kind'] ?? null) !== null && bccomp((string) ($item['quantity'] ?? '0'), '0', 8) < 0,
-        ) !== [];
-        if ($sold_box_in_cart) {
-            $this->_reload(['error' => lang('Items.box_remove_before_return')]);
+        $cart         = $this->sale_lib->get_cart();
+        $shop_layout  = Till_layout::get_layout($this->config) === 'shop';
+        $current_mode = $this->sale_lib->get_mode();
+
+        if ($shop_layout && $mode !== $current_mode && (
+            ($mode === 'return' && $this->cartHasQuantitySign($cart, 1))
+            || ($current_mode === 'return' && $mode !== 'return' && $this->cartHasQuantitySign($cart, -1))
+        )) {
+            $this->_reload(['error' => lang('Sales.sold_returned_items_mixed')]);
 
             return;
         }
-        if ($returned_box_in_sale_cart) {
-            $this->_reload(['error' => lang('Items.box_return_remove_before_sale')]);
+
+        $sold_box_in_cart = ! $shop_layout && $mode === 'return' && array_filter(
+            $cart,
+            static fn (array $item): bool => ($item['box_kind'] ?? null) !== null,
+        ) !== [];
+        if ($sold_box_in_cart) {
+            $this->_reload(['error' => lang('Items.box_remove_before_return')]);
 
             return;
         }
@@ -1091,7 +1093,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Adds an item, shop offer, or box to the sale and requires no-receipt permission for a whole shop box return.
+     * Adds an item, kit, shop offer, or box and refuses shop lines with a wrong sign or a mixed cart.
      *
      * @noinspection PhpUnused
      */
@@ -1191,7 +1193,9 @@ class Sales extends Secure_Controller
                     $box_quantity = $mode === 'return'
                         ? bcsub('0', (string) $box_info['quantity'], 8)
                         : (string) $box_info['quantity'];
-                    if (! $this->sale_lib->add_item(
+                    if ($this->shopCartAddWouldBeRefused($cart_before, $box_quantity, $mode)) {
+                        $data['error'] = lang('Sales.sold_returned_items_mixed');
+                    } elseif (! $this->sale_lib->add_item(
                         item_id: $box_item_id,
                         item_location: $item_location,
                         quantity: $box_quantity,
@@ -1218,7 +1222,9 @@ class Sales extends Secure_Controller
             } else {
                 $offer_item_id  = (string) $offer_info->item_id;
                 $offer_discount = '0.00';
-                if (! $this->sale_lib->add_item(
+                if ($this->shopCartAddWouldBeRefused($cart_before, (string) $offer_info->quantity, $mode)) {
+                    $data['error'] = lang('Sales.sold_returned_items_mixed');
+                } elseif (! $this->sale_lib->add_item(
                     $offer_item_id,
                     $item_location,
                     (string) $offer_info->quantity,
@@ -1256,7 +1262,9 @@ class Sales extends Secure_Controller
             $data['error'] = lang('Sales.unable_to_add_item');
         } elseif ($mode == 'return' && $this->sale->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
             $return_error = null;
-            if (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
+            if ($shop_layout && $this->cartHasQuantitySign($cart_before, 1)) {
+                $data['error'] = lang('Sales.sold_returned_items_mixed');
+            } elseif (! $this->sale_lib->return_entire_sale($item_id_or_number_or_item_kit_or_receipt, $return_error)) {
                 $data['error'] = $return_error === 'offer_return_only'
                     ? lang('Items.offer_return_only')
                     : (in_array($return_error, ['box_return_only', 'box_offer_return_only'], true)
@@ -1280,6 +1288,15 @@ class Sales extends Secure_Controller
             $kit_item_id      = $item_kit_info->kit_item_id;
             $kit_price_option = $item_kit_info->price_option;
             $kit_print_option = $item_kit_info->print_option; // 0-all, 1-priced, 2-kit-only
+
+            // Kit components are added with their saved positive quantities, so Return mode cannot add a no-receipt kit safely.
+            $kit_line_quantity = $mode === 'return' ? '1' : (string) $quantity;
+            if ($this->shopCartAddWouldBeRefused($cart_before, $kit_line_quantity, $mode)) {
+                $data['error'] = lang('Sales.sold_returned_items_mixed');
+                $this->_reload($data);
+
+                return;
+            }
 
             if ((int) $item_kit_info->kit_discount_type === FIXED) {
                 $discount      = '0';
@@ -1311,7 +1328,9 @@ class Sales extends Secure_Controller
                 $data['warning'] = $stock_warning;
             }
         } else {
-            if ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
+            if (is_object($item_info) && $this->shopCartAddWouldBeRefused($cart_before, (string) $quantity, $mode)) {
+                $data['error'] = lang('Sales.sold_returned_items_mixed');
+            } elseif ($item_id_or_number_or_item_kit_or_receipt == '' || ! $this->sale_lib->add_item($item_id_or_number_or_item_kit_or_receipt, $item_location, $quantity, $discount, $discount_type, PRICE_MODE_STANDARD, null, null, $price)) {
                 if ($any_offer !== null && (int) $any_offer->offer_deleted !== 0) {
                     $data['error'] = lang('Items.offer_removed');
                 } elseif ($any_box !== null && (int) $any_box['deleted'] !== 0) {
@@ -1630,6 +1649,17 @@ class Sales extends Secure_Controller
 
                     return;
                 }
+            }
+
+            $old_quantity_sign    = bccomp((string) ($line_item['quantity'] ?? '0'), '0', 8);
+            $result_quantity_sign = bccomp((string) $result_quantity, '0', 8);
+            if (Till_layout::get_layout($this->config) === 'shop' && (
+                ($old_quantity_sign > 0 && $result_quantity_sign < 0)
+                || ($old_quantity_sign < 0 && $result_quantity_sign > 0)
+            )) {
+                $this->_reload(['error' => lang('Sales.sold_returned_items_mixed')]);
+
+                return;
             }
 
             // Taking pieces off a sale line is logged as a void of those pieces (#391).
@@ -2743,6 +2773,47 @@ class Sales extends Secure_Controller
         }
 
         return false;
+    }
+
+    /**
+     * Returns whether the cart contains at least one sold line (positive) or returned line (negative).
+     */
+    private function cartHasQuantitySign(array $cart, int $sign): bool
+    {
+        foreach ($cart as $line) {
+            $line_sign = bccomp((string) ($line['quantity'] ?? '0'), '0', 8);
+            if (($sign > 0 && $line_sign > 0) || ($sign < 0 && $line_sign < 0)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns whether a shop add has the wrong sign for the current mode or would introduce the opposite sign into an unmixed cart.
+     */
+    private function shopCartAddWouldBeRefused(array $cart, string $quantity, string $mode): bool
+    {
+        if (Till_layout::get_layout($this->config) !== 'shop') {
+            return false;
+        }
+
+        $quantity_sign = bccomp($quantity, '0', 8);
+        if ($quantity_sign === 0) {
+            return false;
+        }
+
+        $expected_sign = $mode === 'return' ? -1 : 1;
+        if ($quantity_sign !== $expected_sign) {
+            return true;
+        }
+
+        if ($this->cartHasQuantitySign($cart, 1) && $this->cartHasQuantitySign($cart, -1)) {
+            return false;
+        }
+
+        return $this->cartHasQuantitySign($cart, -$expected_sign);
     }
 
     /**

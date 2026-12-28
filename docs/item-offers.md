@@ -19,7 +19,7 @@
 - In shop Return mode, scanning a saved box barcode without a receipt returns one box at its current saved box price or its current rounded piece-price calculation, and another scan adds another box.
 - Returning a shop receipt that contains offers returns its eligible boxes and other eligible lines and leaves the offers out with the existing offer warning.
 - The restaurant till continues to leave box lines out when it returns a shop receipt.
-- A box already in the till cannot be changed from a sale line to a return or from a returned line back to a sale line.
+- On the shop till, positive sold lines and negative returned lines cannot share a cart. This applies to pieces, offers, and boxes; the restaurant till keeps its existing mode behavior.
 - Box names and negative whole-box counts appear on return receipts, reprints, and sales reports.
 - Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, another live offer, or a saved box.
 - Numeric offer and box barcodes need at least eight digits.

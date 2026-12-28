@@ -2,6 +2,8 @@
 
 The till remembers which sale a return came from, so the same receipt cannot be refunded twice.
 
+On the shop till, sold lines (positive quantities) and returned lines (negative quantities) cannot be mixed in a new cart. Finish or empty the cart before changing between Sale or Quote and Return. In Return mode, do not scan a receipt while sold lines remain: the till refuses instead of replacing the current cart. This applies to pieces, kits, offers, and boxes. Previously saved mixed carts keep their stored lines when reopened, reprinted, reported, or completed.
+
 ## Return with the receipt (shop till)
 
 1. Set Register Mode to **Return**.

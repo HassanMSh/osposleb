@@ -1420,6 +1420,82 @@ final class TillEditItemTest extends CIUnitTestCase
         $this->assertSame($cartBefore, $saleLibrary->get_cart());
     }
 
+    public function testShopEditCannotChangeALineFromSoldToReturnedOrBack(): void
+    {
+        $cases = [
+            'quantity sold to returned' => ['1', '-1', null],
+            'quantity returned to sold' => ['-1', '1', null],
+            'amount sold to returned'   => ['1', '1', '-900000'],
+            'amount returned to sold'   => ['-1', '-1', '900000'],
+        ];
+
+        foreach ($cases as $label => [$old_quantity, $posted_quantity, $posted_total]) {
+            $post = [
+                'location'     => '1',
+                'item_id'      => '7',
+                'price'        => '900000',
+                'quantity'     => $posted_quantity,
+                'description'  => '',
+                'serialnumber' => '',
+            ];
+            if ($posted_total !== null) {
+                $post['discounted_total'] = $posted_total;
+            }
+
+            $reload_data                                  = null;
+            [$controller, $saleLibrary, $reloadException] = $this->makeController(
+                $post,
+                expectOutOfStock: false,
+                cartLineOverrides: [
+                    'quantity'         => $old_quantity,
+                    'price'            => '10',
+                    'total'            => $old_quantity === '1' ? '10' : '-10',
+                    'discounted_total' => $old_quantity === '1' ? '10' : '-10',
+                ],
+                reloadData: $reload_data,
+            );
+            $saleLibrary->add_payment(lang('Sales.cash'), '2.00');
+            $cart_before     = $saleLibrary->get_cart();
+            $payments_before = $saleLibrary->get_payments();
+
+            $this->invokeEditItem($controller, $reloadException);
+
+            $this->assertSame(lang('Sales.sold_returned_items_mixed'), $reload_data['error'], $label);
+            $this->assertSame($cart_before, $saleLibrary->get_cart(), $label);
+            $this->assertSame($payments_before, $saleLibrary->get_payments(), $label);
+        }
+    }
+
+    public function testShopMixedCartLineCanBeEditedWithoutChangingItsSign(): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController([
+            'location'     => '1',
+            'item_id'      => '7',
+            'price'        => '900000',
+            'quantity'     => '-2',
+            'description'  => '',
+            'serialnumber' => '',
+        ], cartLineOverrides: [
+            'quantity'         => '-1',
+            'price'            => '10',
+            'total'            => '-10',
+            'discounted_total' => '-10',
+        ]);
+        $cart    = $saleLibrary->get_cart();
+        $cart[2] = array_merge($cart[1], [
+            'item_id'          => 8,
+            'quantity'         => '1',
+            'total'            => '10',
+            'discounted_total' => '10',
+        ]);
+        $saleLibrary->set_cart($cart);
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame('-2', $saleLibrary->get_cart()[1]['quantity']);
+        $this->assertSame('1', $saleLibrary->get_cart()[2]['quantity']);
+    }
+
     /**
      * Refuses a negative price, entered negative total, or overlarge discount without return permission.
      */
@@ -1775,10 +1851,9 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
-     * Still stores a negative quantity, because returns use negative lines.
+     * Keeps the restaurant till's existing ability to change a sold line to a return line.
      */
-    #[DataProvider('tillLayoutProvider')]
-    public function testEditingCartLineToNegativeQuantityStillWorks(string $layout): void
+    public function testRestaurantEditingCartLineToNegativeQuantityStillWorks(): void
     {
         [$controller, $saleLibrary, $reloadException] = $this->makeController([
             'location'     => '1',
@@ -1787,7 +1862,7 @@ final class TillEditItemTest extends CIUnitTestCase
             'quantity'     => '-1',
             'description'  => '',
             'serialnumber' => '',
-        ], layout: $layout);
+        ], layout: 'restaurant');
 
         $this->invokeEditItem($controller, $reloadException);
 
@@ -1847,6 +1922,7 @@ final class TillEditItemTest extends CIUnitTestCase
      * @param array       $employeeGrants    Permission results for the logged-in employee.
      * @param string      $layout            Till layout used for discount conversion.
      * @param array       $cartLineOverrides Values replacing the default cart line.
+     * @param array|null  $reloadData        Captured data passed to the register reload.
      *
      * @return array{0: SalesController, 1: Sale_lib, 2: RuntimeException}
      */
@@ -1863,6 +1939,7 @@ final class TillEditItemTest extends CIUnitTestCase
         array $cartLineOverrides = [],
         ?string $discountLimit = null,
         string $username = 'cashier',
+        ?array &$reloadData = null,
     ): array {
         $reloadException = new RuntimeException('register reload reached');
         $mocked_methods  = ['out_of_stock', 'reset_cash_rounding'];
@@ -1885,7 +1962,16 @@ final class TillEditItemTest extends CIUnitTestCase
             $saleLibrary->expects($this->never())
                 ->method('out_of_stock');
         }
-        $saleLibrary->method('reset_cash_rounding')->willThrowException($reloadException);
+        $saleLibrary->method('reset_cash_rounding')->willReturnCallback(static function () use ($reloadException, &$reloadData): never {
+            foreach (debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT) as $frame) {
+                if (($frame['function'] ?? null) === '_reload' && is_array($frame['args'][0] ?? null)) {
+                    $reloadData = $frame['args'][0];
+                    break;
+                }
+            }
+
+            throw $reloadException;
+        });
         $saleLibrary->set_sale_location($saleLocation);
 
         $cartLine = [

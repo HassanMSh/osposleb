@@ -262,6 +262,7 @@ return [
     'show_due'                         => '',
     'show_invoice'                     => 'عرض الفاتورة',
     'show_receipt'                     => 'عرض الإيصال',
+    'sold_returned_items_mixed'        => 'لا يمكن جمع أصناف مباعة وأصناف مرتجعة في السلة نفسها. أكمل العملية أو أفرغ السلة أولاً.',
     'start_typing_customer_name'       => 'ابدأ بكتابة اسم العميل...',
     'start_typing_item_name'           => 'ابدأ بكتابة اسم أو مسح باركود الصنف...',
     'stock'                            => 'المخزن',

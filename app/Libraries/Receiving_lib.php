@@ -5,6 +5,7 @@ namespace app\Libraries;
 use App\Libraries\Till_layout;
 use App\Models\Attribute;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_kit_items;
 use App\Models\Item_quantity;
 use App\Models\Item_taxes;
@@ -327,12 +328,12 @@ class Receiving_lib
     }
 
     /**
-     * Adds a receiving line with optional free quantity and a saved or resolved VAT rate.
+     * Adds or merges a receiving line with its piece or saved-box unit and cost.
      *
      * @param float|null $freeQuantity Units given free in the same unit as quantity.
      * @param float|null $vatRate      Saved line VAT rate, or null to resolve it from the item and settings.
      */
-    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null): bool
+    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null): bool
     {
         $config   = config(OSPOS::class)->settings;
         $itemInfo = $this->item->get_info_by_id_or_number($itemId, $includeDeleted);
@@ -341,8 +342,26 @@ class Receiving_lib
             return false;
         }
 
-        $itemId = $itemInfo->item_id;
-        $items  = $this->get_cart();
+        $itemId         = $itemInfo->item_id;
+        $items          = $this->get_cart();
+        $shop_pack_mode = Till_layout::get_layout($config) === 'shop' && in_array($this->get_mode(), ['receive', 'return'], true);
+        if ((! $shop_pack_mode && $receivingId === null) || ! in_array($packUnit, ['olba', 'box'], true)) {
+            $packUnit    = null;
+            $packPrice   = null;
+            $unitBarcode = null;
+        }
+
+        $itemInfo = $this->item->get_info((int) $itemId);
+        $price ??= $itemInfo->cost_price;
+        $receivingBoxes = model(Item_box::class)->get_for_item((int) $itemId);
+        if ($unitBarcode === null && $packUnit !== null) {
+            foreach ($receivingBoxes as $box) {
+                if ($box['box_kind'] === $packUnit) {
+                    $unitBarcode = (string) $box['offer_number'];
+                    break;
+                }
+            }
+        }
 
         $maxKey            = 0;
         $itemAlreadyInSale = false;
@@ -353,25 +372,15 @@ class Receiving_lib
                 $maxKey = $item['line'];
             }
 
-            // A new scan counts pieces, so it only joins a line that also counts pieces, never an old receipt's pack line.
-            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation
-                && (float) ($item['receiving_quantity'] ?? 1) == 1.0
-                && empty($item['pack_unit'])) {
+            $same_unit = ($item['pack_unit'] ?? null) === $packUnit
+                && (float) ($item['receiving_quantity'] ?? 1) === (float) ($receivingQuantity ?? 1);
+            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }
         }
 
         $insertKey = $maxKey + 1;
-        $itemInfo  = $this->item->get_info((int) $itemId);
-
-        $price ??= $itemInfo->cost_price;
-
-        $shop_receive = Till_layout::get_layout($config) === 'shop' && $this->get_mode() === 'receive';
-        if (! $shop_receive && $receivingId === null) {
-            $packUnit  = null;
-            $packPrice = null;
-        }
 
         if ($config['multi_pack_enabled']) {
             $itemInfo->name .= NAME_SEPARATOR . $itemInfo->pack_name;
@@ -379,7 +388,7 @@ class Receiving_lib
 
         $receivingQuantityChoices = [1 => 'x1'];
 
-        if ($receivingId === null) {
+        if ($receivingId === null && $packUnit === null) {
             $receivingQuantity = 1.0;
         } elseif (null === $receivingQuantity) {
             $receivingQuantity = $itemInfo->receiving_quantity;
@@ -410,7 +419,7 @@ class Receiving_lib
             $insertKey => [
                 'item_id'                    => $itemId,
                 'item_location'              => $itemLocation,
-                'item_number'                => $itemInfo->item_number,
+                'item_number'                => $unitBarcode ?? $itemInfo->item_number,
                 'stock_name'                 => $this->stock_location->get_location_name($itemLocation),
                 'line'                       => $insertKey,
                 'name'                       => $itemInfo->name,
@@ -427,10 +436,13 @@ class Receiving_lib
                 'price'                      => $price,
                 'receiving_quantity'         => $receivingQuantity,
                 'item_receiving_quantity'    => (float) ($itemInfo->receiving_quantity ?? 1),
-                'pack_unit'                  => in_array($packUnit, ['box', 'carton'], true) ? $packUnit : null,
+                'pack_unit'                  => $packUnit,
                 'pack_price'                 => $packPrice,
+                'unit_barcode'               => $unitBarcode ?? $itemInfo->item_number,
+                'piece_barcode'              => $itemInfo->item_number,
+                'receiving_boxes'            => $receivingBoxes,
                 'piece_price_before_pack'    => (float) $price,
-                'pack_price_manually_edited' => false,
+                'pack_price_manually_edited' => $receivingId === null && $packPrice !== null,
                 'receiving_quantity_choices' => $receivingQuantityChoices,
                 'free_quantity'              => $freeQuantity,
                 'vat_rate'                   => $vatRate,
@@ -444,6 +456,8 @@ class Receiving_lib
         $item[$insertKey] = array_merge($item[$insertKey], $this->get_item_amounts($quantity, $price, $discount, $discountType, $receivingQuantity, $freeQuantity, $vatRate, $packPrice));
 
         if ($itemAlreadyInSale) {
+            $items[$updateKey]['unit_barcode'] = $unitBarcode ?? $itemInfo->item_number;
+            $items[$updateKey]['item_number']  = $unitBarcode ?? $itemInfo->item_number;
             $items[$updateKey]['quantity'] += $quantity;
             $items[$updateKey]['free_quantity'] = ($items[$updateKey]['free_quantity'] ?? 0) + $freeQuantity;
             $items[$updateKey]['total']         = $this->get_item_total($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null);
@@ -460,11 +474,11 @@ class Receiving_lib
     }
 
     /**
-     * Updates a receiving line and recalculates its free units, discount, and VAT amounts.
+     * Updates a receiving line's unit, barcode, cost, free units, discount, and VAT amounts.
      *
      * @param int|string $line Cart line key.
      */
-    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0, ?string $packUnit = null, ?float $packPrice = null, bool $packPriceWasChanged = false): bool
+    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0, ?string $packUnit = null, ?float $packPrice = null, bool $packPriceWasChanged = false, ?string $unitBarcode = null): bool
     {
         if ($receiving_quantity < 0) {
             return false;
@@ -480,6 +494,13 @@ class Receiving_lib
             $old_pack_price_manually_edited = (bool) ($line['pack_price_manually_edited'] ?? false);
             if (! $shop || $mode === 'requisition') {
                 $packUnit = null;
+            }
+            if ($packUnit === null) {
+                $line['unit_barcode'] = $line['piece_barcode'] ?? $line['item_number'] ?? '';
+                $line['item_number']  = $line['unit_barcode'];
+            } elseif ($unitBarcode !== null) {
+                $line['unit_barcode'] = $unitBarcode;
+                $line['item_number']  = $unitBarcode;
             }
             // Saved boxes keep their unit and price in a return, and in the restaurant version, which has no unit choice.
             if ($old_pack_unit !== null && $mode !== 'requisition' && ($mode === 'return' || ! $shop)) {
@@ -505,6 +526,8 @@ class Receiving_lib
             } elseif ($packUnit !== null) {
                 if ($old_pack_unit === null) {
                     $line['piece_price_before_pack']    = (float) ($line['price'] ?? 0);
+                    $line['pack_price_manually_edited'] = false;
+                } elseif ($old_pack_unit !== $packUnit) {
                     $line['pack_price_manually_edited'] = false;
                 }
                 if ($packPriceWasChanged) {
@@ -545,6 +568,7 @@ class Receiving_lib
             $line['description']        = $description;
             $line['serialnumber']       = $serialnumber;
             $line['quantity']           = $quantity;
+            $line['receiving_boxes']    = model(Item_box::class)->get_for_item((int) $line['item_id']);
             $line['receiving_quantity'] = $receiving_quantity;
             $line['discount']           = $discount;
             $line['free_quantity']      = $this->with_sign($freeQuantity, $quantity < 0);
@@ -683,6 +707,16 @@ class Receiving_lib
             }
 
             $line['item_receiving_quantity'] = (float) ($item_info->receiving_quantity ?? 1);
+            $line['piece_barcode']           = $item_info->item_number;
+            $line['receiving_boxes']         = model(Item_box::class)->get_for_item((int) $item_id);
+            $line['unit_barcode']            = $item_info->item_number;
+
+            foreach ($line['receiving_boxes'] as $box) {
+                if ($box['box_kind'] === ($line['pack_unit'] ?? null)) {
+                    $line['unit_barcode'] = (string) $box['offer_number'];
+                }
+            }
+            $line['item_number'] = $line['unit_barcode'];
 
             // The line keeps the pack size it was received in, even when the item no longer offers it.
             // It comes first because the screen preselects the first choice.

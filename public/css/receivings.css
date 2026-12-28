@@ -161,6 +161,10 @@ html[data-ospos-theme="earthy"] .receivings-page {
     color: var(--receiving-error);
 }
 
+.receivings-page .receiving-scan-notice .btn {
+    margin-inline-start: 6px;
+}
+
 .receivings-page .receiving-return-banner {
     margin-bottom: 10px;
     padding: 9px 12px;
@@ -247,13 +251,17 @@ html[data-ospos-theme="earthy"] .receivings-page {
 
 .receivings-page #register.receiving-pack-register .receiving-col-qty { width: 60px; }
 .receivings-page #register.receiving-pack-register .receiving-col-unit { width: 78px; }
-.receivings-page #register.receiving-pack-register .receiving-col-pieces { width: 56px; }
-.receivings-page #register.receiving-pack-register .receiving-col-cost { width: 120px; }
-.receivings-page #register.receiving-pack-register .receiving-col-free { width: 52px; }
-.receivings-page #register.receiving-pack-register .receiving-col-discount { width: 98px; }
-.receivings-page #register.receiving-pack-register .receiving-col-vat { width: 80px; }
+.receivings-page #register.receiving-pack-register .receiving-col-pieces { width: 52px; }
+.receivings-page #register.receiving-pack-register .receiving-col-cost { width: 146px; }
+.receivings-page #register.receiving-pack-register .receiving-col-free { width: 48px; }
+.receivings-page #register.receiving-pack-register .receiving-col-discount { width: 88px; }
+.receivings-page #register.receiving-pack-register .receiving-col-vat { width: 76px; }
 .receivings-page #register.receiving-pack-register .receiving-col-total { width: 98px; }
 .receivings-page #register.receiving-pack-register .receiving-col-actions { width: 72px; }
+
+html[lang="en"] .receivings-page #register.receiving-pack-register .receiving-col-unit {
+    width: 86px !important;
+}
 
 .receivings-page #register.receiving-pack-register .receiving-unit-cell,
 .receivings-page #register.receiving-pack-register .receiving-pieces-cell,
@@ -636,6 +644,10 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
 .receivings-page .receiving-secondary {
     font-size: 11px;
     font-weight: 600;
+}
+
+.receivings-page .receiving-cost-line {
+    white-space: nowrap;
 }
 
 @media (min-width: 768px) and (max-width: 1199px) {
@@ -1150,7 +1162,7 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     .receivings-page #register.receiving-pack-register .receiving-col-qty { width: 52px; }
     .receivings-page #register.receiving-pack-register .receiving-col-unit { width: 72px; }
     .receivings-page #register.receiving-pack-register .receiving-col-pieces { width: 48px; }
-    .receivings-page #register.receiving-pack-register .receiving-col-cost { width: 92px; }
+    .receivings-page #register.receiving-pack-register .receiving-col-cost { width: 146px; }
     .receivings-page #register.receiving-pack-register .receiving-col-free { width: 46px; }
     .receivings-page #register.receiving-pack-register .receiving-col-discount { width: 94px; }
     .receivings-page #register.receiving-pack-register .receiving-col-vat { width: 76px; }

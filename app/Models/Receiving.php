@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Libraries\Receiving_lib;
+use App\Libraries\Till_layout;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
@@ -111,7 +112,7 @@ class Receiving extends Model
     }
 
     /**
-     * Saves receiving lines, free units, VAT, currency, stock changes, and the paid unit cost.
+     * Saves receiving lines, shop box costs, free units, VAT, currency, stock changes, and the paid unit cost.
      * The pound total and exchange rate are stored as shown when the receiving was entered.
      *
      * @throws ReflectionException
@@ -123,6 +124,7 @@ class Receiving extends Model
         $item          = model(Item::class);
         $item_quantity = model(Item_quantity::class);
         $receiving_lib = new Receiving_lib();
+        $shop_layout   = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
 
         if (count($items) == 0) {
             return -1;    // TODO: Replace -1 with a constant
@@ -211,10 +213,17 @@ class Receiving extends Model
 
                 $builder->insert($receivings_items_data);
 
-                if (! $is_requisition && ! $is_return && ($item_data['pack_unit'] ?? null) === 'carton'
+                if ($shop_layout && ! $is_requisition && ! $is_return && in_array(($item_data['pack_unit'] ?? null), ['olba', 'box'], true)
                     && (float) ($item_data['receiving_quantity'] ?? 0) > 1
                 ) {
-                    if (! $item->set_receiving_quantity_for_receiving((int) $item_data['item_id'], (float) $item_data['receiving_quantity'], $employee_id)) {
+                    $pack_cost = array_key_exists('pack_price', $item_data) && $item_data['pack_price'] !== null
+                        ? (float) $item_data['pack_price']
+                        : round((float) $item_data['price'] * (float) $item_data['receiving_quantity'], 2, PHP_ROUND_HALF_UP);
+                    $old_box_values = $item->get_item_audit_snapshot((int) $item_data['item_id']);
+                    $box_cost_saved = model(Item_box::class)->save_received_cost((int) $item_data['item_id'], (string) $item_data['pack_unit'], (float) $item_data['receiving_quantity'], $pack_cost);
+                    if ($old_box_values === null || ! $box_cost_saved
+                                                 || ! $item->audit_item_change($old_box_values, (int) $item_data['item_id'], 'edit', $employee_id)
+                    ) {
                         $this->db->transRollback();
 
                         return -1;

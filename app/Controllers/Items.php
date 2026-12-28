@@ -8,6 +8,7 @@ use App\Libraries\Till_layout;
 use App\Models\Attribute;
 use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_offer;
 use App\Models\Item_quantity;
@@ -254,7 +255,7 @@ class Items extends Secure_Controller
     }
 
     /**
-     * Loads the item form, including the global TVA details used by its inherit option.
+     * Loads the item form with saved boxes and any barcode supplied by the receiving workflow.
      */
     public function getView(int $item_id = NEW_ENTRY): void    // TODO: Long function. Perhaps we need to refactor out some methods.
     {
@@ -279,7 +280,12 @@ class Items extends Secure_Controller
             unset($data['definition_names'][$definition_id]);
         }
 
-        $item_info = $this->item->get_info($item_id);
+        $item_info                 = $this->item->get_info($item_id);
+        $receiving_scanned_barcode = $this->request === null ? null : $this->request->getGet('receiving_scan');
+        $receiving_scanned_barcode = is_string($receiving_scanned_barcode) ? trim($receiving_scanned_barcode) : '';
+        if (strlen($receiving_scanned_barcode) > 255) {
+            $receiving_scanned_barcode = '';
+        }
 
         $data['allow_temp_item'] = ($data['allow_temp_item'] === 1 && $item_id !== NEW_ENTRY && (int) $item_info->item_type !== ITEM_TEMP) ? 0 : 1;
 
@@ -309,6 +315,9 @@ class Items extends Secure_Controller
             $item_info->tax_exemption_reason = 'exempt';
             $item_info->qty_per_pack         = 1;
             $item_info->pack_name            = lang('Items.default_pack_name');
+            if ($receiving_scanned_barcode !== '') {
+                $item_info->item_number = $receiving_scanned_barcode;
+            }
 
             if ($use_destination_based_tax) {
                 $item_info->tax_category_id = $this->config['default_tax_category'];
@@ -341,9 +350,29 @@ class Items extends Secure_Controller
         $new_item_query_string = http_build_query($new_item_query);
         $data['new_item_url']  = site_url('items/view') . ($new_item_query_string === '' ? '' : '?' . $new_item_query_string);
         $data['show_offers']   = Till_layout::get_layout($this->config) !== 'restaurant';
+        $data['show_boxes']    = $data['show_offers'];
         $data['offer_rows']    = $data['show_offers'] && $item_id !== NEW_ENTRY
             ? model(Item_offer::class)->get_for_item($item_id)
             : [];
+        $data['box_rows'] = $data['show_boxes'] && $item_id !== NEW_ENTRY
+            ? model(Item_box::class)->get_for_item($item_id)
+            : [];
+        $data['receiving_scanned_barcode'] = $data['show_boxes'] ? $receiving_scanned_barcode : '';
+        $data['receiving_box_full_code']   = '';
+        if ($data['show_boxes'] && $item_id !== NEW_ENTRY && $receiving_scanned_barcode !== '') {
+            if (empty($item_info->item_number) || $this->is_generated_item_barcode((string) $item_info->item_number)) {
+                $item_info->item_number = $receiving_scanned_barcode;
+            } elseif (count($data['box_rows']) >= 2) {
+                $data['receiving_box_full_code'] = $receiving_scanned_barcode;
+            } else {
+                $used_kinds         = array_column($data['box_rows'], 'box_kind');
+                $data['box_rows'][] = [
+                    'offer_id'     => 0,
+                    'box_kind'     => in_array('olba', $used_kinds, true) ? 'box' : 'olba',
+                    'offer_number' => $receiving_scanned_barcode,
+                ];
+            }
+        }
         $data['lbp_rate'] = (float) ($this->config['lbp_exchange_rate'] ?? 0);
 
         $suppliers = ['' => lang('Items.none')];
@@ -694,7 +723,7 @@ class Items extends Secure_Controller
     }
 
     /**
-     * Validates item names and prices, converts LBP prices to stored dollars, and saves item data and TVA mode.
+     * Validates item, offer, and box rows, converts LBP prices, and saves item data and TVA mode.
      *
      * @throws ReflectionException
      */
@@ -702,6 +731,7 @@ class Items extends Secure_Controller
     {
         $posted_item_number     = $this->request->getPost('item_number');
         $raw_receiving_quantity = $this->request->getPost('receiving_quantity');
+        $posted_boxes           = $this->request->getPost('boxes') ?? [];
 
         $receiving_quantity = parse_quantity($raw_receiving_quantity);
         if ($receiving_quantity < 0) {
@@ -719,10 +749,37 @@ class Items extends Secure_Controller
         $default_pack_name = lang('Items.default_pack_name');
 
         $raw_cost_price = $this->request->getPost('cost_price') ?? '';
+        $shop_layout    = Till_layout::get_layout($this->config) !== 'restaurant';
+
+        if (! is_array($posted_boxes)) {
+            if ($shop_layout) {
+                echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [1, lang('Items.box_barcode_error')]), 'id' => $item_id]);
+
+                return;
+            }
+            $posted_boxes = [];
+        }
+
         $raw_unit_price = $this->request->getPost('unit_price') ?? '';
         $cost_lbp       = parse_decimals((string) $raw_cost_price);
         $unit_lbp       = parse_decimals((string) $raw_unit_price);
-        $name           = $this->request->getPost('name');
+
+        $box_cost_piece_cost_touched = $this->request->getPost('box_cost_piece_cost_touched') === '1';
+        if ($shop_layout && $item_id === NEW_ENTRY && ! $box_cost_piece_cost_touched) {
+            foreach ($posted_boxes as $posted_box) {
+                if (! is_array($posted_box)) {
+                    continue;
+                }
+                $box_cost_text = trim((string) ($posted_box['cost_lbp'] ?? ''));
+                $box_pieces    = parse_quantity((string) ($posted_box['quantity'] ?? ''));
+                $box_cost_lbp  = $box_cost_text === '' ? 0 : parse_decimals($box_cost_text);
+                if ($box_cost_text !== '' && is_numeric($box_cost_lbp) && $box_pieces >= 2) {
+                    $cost_lbp = round((float) $box_cost_lbp / $box_pieces, 0, PHP_ROUND_HALF_UP);
+                    break;
+                }
+            }
+        }
+        $name = $this->request->getPost('name');
 
         if (! is_string($name)) {
             $name = '';
@@ -866,8 +923,78 @@ class Items extends Secure_Controller
 
         $item_data = array_merge($item_data, $shop_item_fields);
 
-        $shop_layout = Till_layout::get_layout($this->config) !== 'restaurant';
-        $offer_model = model(Item_offer::class);
+        $offer_model    = model(Item_offer::class);
+        $box_model      = model(Item_box::class);
+        $existing_boxes = $item_id === NEW_ENTRY ? [] : $box_model->get_for_item((int) $item_id);
+        $box_values     = [];
+        $box_row_number = 0;
+
+        if ($shop_layout) {
+            foreach ($posted_boxes as $posted_box) {
+                $row_number = ++$box_row_number;
+                if (! is_array($posted_box)) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_barcode_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+
+                foreach (['box_kind', 'offer_number', 'quantity', 'cost_lbp', 'price_lbp', 'offer_id'] as $field) {
+                    if (isset($posted_box[$field]) && ! is_string($posted_box[$field])) {
+                        echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_barcode_error')]), 'id' => $item_id]);
+
+                        return;
+                    }
+                }
+                $kind        = trim((string) ($posted_box['box_kind'] ?? ''));
+                $code        = trim((string) ($posted_box['offer_number'] ?? ''));
+                $pieces_text = trim((string) ($posted_box['quantity'] ?? ''));
+                $cost_text   = trim((string) ($posted_box['cost_lbp'] ?? ''));
+                $price_text  = trim((string) ($posted_box['price_lbp'] ?? ''));
+                if ($kind === '' && $code === '' && $pieces_text === '' && $cost_text === '' && $price_text === '') {
+                    continue;
+                }
+                if ($cost_text === '') {
+                    echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_price_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+                $box_cost_lbp = parse_decimals($cost_text);
+                $price_lbp    = $price_text === '' ? null : parse_decimals($price_text);
+                if (! is_numeric($box_cost_lbp) || $box_cost_lbp < 0
+                                                || ($price_lbp !== null && (! is_numeric($price_lbp) || $price_lbp <= 0))
+                ) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_price_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+                $posted_box_id = trim((string) ($posted_box['offer_id'] ?? ''));
+                if ($posted_box_id !== '' && preg_match('/^\d+$/', $posted_box_id) !== 1) {
+                    echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_kind_error')]), 'id' => $item_id]);
+
+                    return;
+                }
+                $box_values[] = [
+                    'offer_id'     => $posted_box_id === '' ? null : (int) $posted_box_id,
+                    'box_kind'     => $kind,
+                    'quantity'     => parse_quantity($pieces_text),
+                    'box_cost'     => $box_cost_lbp,
+                    'price'        => $price_lbp,
+                    'offer_number' => $code,
+                    '_row_number'  => $row_number,
+                ];
+            }
+        }
+
+        if (($item_type !== ITEM || $item_data['is_serialized']) && $existing_boxes !== []) {
+            echo json_encode(['success' => false, 'message' => lang('Items.box_item_type_error'), 'id' => $item_id]);
+
+            return;
+        }
+        if (($item_type !== ITEM || $item_data['is_serialized']) && $box_values !== []) {
+            echo json_encode(['success' => false, 'message' => lang('Items.box_item_type_error'), 'id' => $item_id]);
+
+            return;
+        }
         if (($item_type !== ITEM || $item_data['is_serialized']) && $offer_model->get_for_item((int) $item_id) !== []) {
             echo json_encode(['success' => false, 'message' => lang('Items.offer_item_type_error'), 'id' => $item_id]);
 
@@ -972,7 +1099,7 @@ class Items extends Secure_Controller
                 return;
             }
 
-            $existing_offer = $offer_model->get_live_offer((string) $item_data['item_number']);
+            $existing_offer = $offer_model->get_live_extra_barcode((string) $item_data['item_number']);
             if ($existing_offer !== null) {
                 echo json_encode(['success' => false, 'message' => lang('Items.offer_barcode_taken', [$existing_offer->name]), 'id' => $item_id]);
 
@@ -1105,7 +1232,7 @@ class Items extends Secure_Controller
                 $existing_item    = null;
                 $duplicate_number = $item_data['item_number'] ?? null;
 
-                $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : $offer_model->get_live_offer((string) $duplicate_number);
+                $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : $offer_model->get_live_extra_barcode((string) $duplicate_number);
 
                 if ($duplicate_number !== null && $duplicate_number !== '') {
                     $existing_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
@@ -1127,6 +1254,14 @@ class Items extends Secure_Controller
                 if ($offer_error !== null) {
                     $db->transRollback();
                     echo json_encode(['success' => false, 'message' => $offer_error, 'id' => $item_id]);
+
+                    return;
+                }
+
+                $box_error = $box_model->save_for_item((int) $item_data['item_id'], $box_values, (float) $lbp_rate);
+                if ($box_error !== null) {
+                    $db->transRollback();
+                    echo json_encode(['success' => false, 'message' => $box_error, 'id' => $item_id]);
 
                     return;
                 }
@@ -1549,7 +1684,7 @@ class Items extends Secure_Controller
             return;
         }
 
-        $existing_offer = model(Item_offer::class)->get_live_offer((string) $item_number);
+        $existing_offer = model(Item_offer::class)->get_live_extra_barcode((string) $item_number);
         if ($existing_offer !== null) {
             echo json_encode(lang('Items.offer_barcode_taken', [$existing_offer->name]));
 
@@ -1891,7 +2026,7 @@ class Items extends Secure_Controller
                             $item_data['item_number'] = $row['Barcode'];
                             $duplicate_item           = $this->item->get_item_number_owner($item_data['item_number']);
                             $is_failed_row            = $is_failed_row || $duplicate_item !== null;
-                            $duplicate_offer          = model(Item_offer::class)->get_live_offer((string) $item_data['item_number']);
+                            $duplicate_offer          = model(Item_offer::class)->get_live_extra_barcode((string) $item_data['item_number']);
                             if ($duplicate_offer !== null) {
                                 $row_error     = lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                                 $is_failed_row = true;
@@ -1932,7 +2067,7 @@ class Items extends Secure_Controller
                                 $duplicate_item = $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
                             }
 
-                            $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_offer((string) $duplicate_number);
+                            $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_extra_barcode((string) $duplicate_number);
                             if ($duplicate_offer !== null) {
                                 $row_error = lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                             }
@@ -2262,6 +2397,24 @@ class Items extends Secure_Controller
                 }
             }
         }
+    }
+
+    /**
+     * Identifies a valid shop-generated EAN-13 item barcode.
+     */
+    private function is_generated_item_barcode(string $barcode): bool
+    {
+        if (preg_match('/^20\d{11}$/', $barcode) !== 1) {
+            return false;
+        }
+
+        $sum = 0;
+
+        for ($position = 0; $position < 12; $position++) {
+            $sum += (int) $barcode[$position] * ($position % 2 === 0 ? 1 : 3);
+        }
+
+        return (10 - ($sum % 10)) % 10 === (int) $barcode[12];
     }
 
     /**

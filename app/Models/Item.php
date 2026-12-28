@@ -522,7 +522,9 @@ class Item extends Model
     }
 
     /**
-     * Inserts named items or updates items by ID, with checked barcode uniqueness and atomic empty-barcode generation.
+     * Saves item fields with shared item, offer, and box barcode checks and atomic empty-barcode generation.
+     *
+     * @param array<string, mixed> $item_data
      *
      * A partial save cannot insert a new row without a non-empty name.
      */
@@ -541,7 +543,7 @@ class Item extends Model
             if (array_key_exists('item_number', $item_data)
                 && $item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && ($this->item_number_exists((string) $item_data['item_number']) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
+                && ($this->item_number_exists((string) $item_data['item_number']) || $offer_model->get_live_extra_barcode((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
@@ -579,7 +581,7 @@ class Item extends Model
 
                     if ($item_number === null
                         || $this->item_number_exists($item_number, (string) $item_data['item_id'])
-                        || $offer_model->get_live_offer($item_number) !== null) {
+                        || $offer_model->get_live_extra_barcode($item_number) !== null) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
@@ -628,7 +630,7 @@ class Item extends Model
         if (array_key_exists('item_number', $item_data)) {
             if ($item_data['item_number'] !== null
                 && $item_data['item_number'] !== ''
-                && ($this->item_number_exists((string) $item_data['item_number'], (string) $item_id) || $offer_model->get_live_offer((string) $item_data['item_number']) !== null)) {
+                && ($this->item_number_exists((string) $item_data['item_number'], (string) $item_id) || $offer_model->get_live_extra_barcode((string) $item_data['item_number']) !== null)) {
                 return false;
             }
 
@@ -637,7 +639,7 @@ class Item extends Model
 
                 if ($item_number === null
                     || $this->item_number_exists($item_number, (string) $item_id)
-                    || $offer_model->get_live_offer($item_number) !== null) {
+                    || $offer_model->get_live_extra_barcode($item_number) !== null) {
                     return false;
                 }
 
@@ -677,7 +679,7 @@ class Item extends Model
     }
 
     /**
-     * Returns the item fields shown in an audit line, including active offer barcodes, quantities and prices.
+     * Returns item audit fields with the active offer and box barcodes, quantities and prices.
      *
      * @return array<string, mixed>|null
      */
@@ -696,8 +698,18 @@ class Item extends Model
         $offers = $this->db->table('item_offers')
             ->select('offer_number, quantity, price')
             ->where('item_id', $item_id)
+            ->where('box_kind', null)
             ->where('deleted', 0)
             ->orderBy('offer_number', 'asc')
+            ->get()
+            ->getResultArray();
+
+        $boxes = $this->db->table('item_offers')
+            ->select('box_kind, offer_number, quantity, box_cost, price')
+            ->where('item_id', $item_id)
+            ->where('box_kind IS NOT NULL', null, false)
+            ->where('deleted', 0)
+            ->orderBy('box_kind', 'asc')
             ->get()
             ->getResultArray();
 
@@ -711,18 +723,25 @@ class Item extends Model
                 'id'   => (int) $item['supplier_id'],
                 'name' => html_entity_decode((string) ($item['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             ],
-            'extra_barcodes' => array_values(array_column($offers, 'offer_number')),
+            'extra_barcodes' => array_values(array_merge(array_column($offers, 'offer_number'), array_column($boxes, 'offer_number'))),
             'offers'         => array_map(static fn (array $offer): array => [
                 'offer_number' => (string) $offer['offer_number'],
                 'quantity'     => (string) $offer['quantity'],
                 'price'        => (string) $offer['price'],
             ], $offers),
+            'boxes' => array_map(static fn (array $box): array => [
+                'box_kind'     => (string) $box['box_kind'],
+                'offer_number' => (string) $box['offer_number'],
+                'quantity'     => (string) $box['quantity'],
+                'box_cost'     => $box['box_cost'] === null ? null : (string) $box['box_cost'],
+                'price'        => $box['price'] === null ? null : (string) $box['price'],
+            ], $boxes),
             '_deleted' => (int) $item['deleted'],
         ];
     }
 
     /**
-     * Writes a single item audit line after all item and offer changes have been applied.
+     * Writes a single item audit line after all item, offer, and box changes have been applied.
      */
     public function audit_item_change(?array $old_values, int $item_id, string $action = 'edit', ?int $employee_id = null): bool
     {
@@ -751,67 +770,18 @@ class Item extends Model
     }
 
     /**
-     * Sets a carton size only when the item has no meaningful receiving size yet.
-     * The receiving model calls this while holding its item lock and transaction.
-     */
-    public function set_receiving_quantity_for_receiving(int $item_id, float $receiving_quantity, int $employee_id): bool
-    {
-        $old_item = $this->db->table('items')
-            ->select('receiving_quantity')
-            ->where('item_id', $item_id)
-            ->get()
-            ->getRowArray();
-        if ($old_item === null) {
-            return false;
-        }
-        if ((float) ($old_item['receiving_quantity'] ?? 0) > 1) {
-            return true;
-        }
-
-        if (! $this->db->table('items')
-            ->where('item_id', $item_id)
-            ->where('receiving_quantity <=', 1)
-            ->update(['receiving_quantity' => $receiving_quantity])
-        ) {
-            return false;
-        }
-
-        $new_item = $this->db->table('items')
-            ->select('receiving_quantity')
-            ->where('item_id', $item_id)
-            ->get()
-            ->getRowArray();
-        if ($new_item === null || (float) $new_item['receiving_quantity'] === (float) $old_item['receiving_quantity']) {
-            return true;
-        }
-
-        $old_values = $this->get_item_audit_snapshot($item_id);
-        $new_values = $this->get_item_audit_snapshot($item_id);
-        if ($old_values === null || $new_values === null) {
-            return false;
-        }
-        $old_values['receiving_quantity'] = (string) $old_item['receiving_quantity'];
-        $new_values['receiving_quantity'] = (string) $new_item['receiving_quantity'];
-
-        return $this->write_item_audit($old_values, $new_values, 'edit', $employee_id, true);
-    }
-
-    /**
      * Writes an item create/edit/delete line containing only the tracked fields that changed.
      */
-    private function write_item_audit(?array $old_values, ?array $new_values, string $action, ?int $employee_id = null, bool $includeReceivingQuantity = false): bool
+    private function write_item_audit(?array $old_values, ?array $new_values, string $action, ?int $employee_id = null): bool
     {
         $employee_id ??= session()->get('person_id');
         if (! is_numeric($employee_id) || (int) $employee_id < 1) {
             return true;
         }
 
-        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'supplier', 'extra_barcodes', 'offers'];
-        if ($includeReceivingQuantity) {
-            $fields[] = 'receiving_quantity';
-        }
-        $old = [];
-        $new = [];
+        $fields = ['name', 'item_number', 'cost_price', 'unit_price', 'supplier', 'extra_barcodes', 'offers', 'boxes'];
+        $old    = [];
+        $new    = [];
 
         foreach ($fields as $field) {
             if ($old_values === null) {
@@ -1214,6 +1184,62 @@ class Item extends Model
         }
 
         return array_unique($suggestions, SORT_REGULAR);
+    }
+
+    /**
+     * Returns active standard items that can receive saved box barcodes.
+     *
+     * @return list<array{value: int, label: string, kind: string}>
+     */
+    public function get_receiving_box_item_suggestions(string $search): array
+    {
+        $rows = $this->db->table('items')
+            ->select($this->get_search_suggestion_format('item_id, name, pack_name'))
+            ->where('deleted', 0)
+            ->where('item_type', ITEM)
+            ->where('is_serialized', 0)
+            ->groupStart()
+            ->like('name', $search)
+            ->orLike('item_number', $search)
+            ->groupEnd()
+            ->orderBy('name', 'ASC')
+            ->limit(25)
+            ->get()->getResult();
+
+        return array_map(fn (object $row): array => [
+            'value' => (int) $row->item_id,
+            'label' => $this->get_search_suggestion_label($row),
+            'kind'  => 'item',
+        ], $rows);
+    }
+
+    /**
+     * Returns one active standard item when its name exactly matches receiving input.
+     */
+    public function get_receiving_box_item_by_name(string $name): ?object
+    {
+        $rows = $this->db->table('items')
+            ->select('item_id')
+            ->where('name', $name)
+            ->where('deleted', 0)
+            ->where('item_type', ITEM)
+            ->where('is_serialized', 0)
+            ->get()->getResult();
+
+        return count($rows) === 1 ? $rows[0] : null;
+    }
+
+    /**
+     * Confirms that an item can receive saved box barcodes.
+     */
+    public function is_receiving_box_item(int $item_id): bool
+    {
+        return $this->db->table('items')
+            ->where('item_id', $item_id)
+            ->where('deleted', 0)
+            ->where('item_type', ITEM)
+            ->where('is_serialized', 0)
+            ->countAllResults() === 1;
     }
 
     public function get_stock_search_suggestions(string $search, array $filters = ['is_deleted' => false, 'search_custom' => false], bool $unique = false, int $limit = 25): array

@@ -70,17 +70,17 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     {
         $library = $this->makeReceivingLibrary();
 
-        $forty_four   = $library->get_item_amounts(1, 0.37, 0, FIXED, 120, 0, 0, 44);
-        $three_boxes  = $library->get_item_amounts(3, 0.55, 0, FIXED, 10, 0, 0, 5.50);
-        $free_cartons = $library->get_item_amounts(3, 0.50, 0, FIXED, 120, 1, 11, 60);
-        $percent      = $library->get_item_amounts(2, 0.50, 10, PERCENT, 120, 0, 0, 60);
-        $fixed        = $library->get_item_amounts(2, 0.50, 5, FIXED, 120, 0, 0, 60);
+        $forty_four  = $library->get_item_amounts(1, 0.37, 0, FIXED, 120, 0, 0, 44);
+        $three_boxes = $library->get_item_amounts(3, 0.55, 0, FIXED, 10, 0, 0, 5.50);
+        $free_olbas  = $library->get_item_amounts(3, 0.50, 0, FIXED, 120, 1, 11, 60);
+        $percent     = $library->get_item_amounts(2, 0.50, 10, PERCENT, 120, 0, 0, 60);
+        $fixed       = $library->get_item_amounts(2, 0.50, 5, FIXED, 120, 0, 0, 60);
 
         $this->assertSame('44.0000000000000000', $forty_four['net']);
         $this->assertSame('16.5000000000000000', $three_boxes['net']);
-        $this->assertSame('120.0000000000000000', $free_cartons['net']);
-        $this->assertSame('13.20', $free_cartons['vat']);
-        $this->assertSame('133.2000000000000000', $free_cartons['total']);
+        $this->assertSame('120.0000000000000000', $free_olbas['net']);
+        $this->assertSame('13.20', $free_olbas['vat']);
+        $this->assertSame('133.2000000000000000', $free_olbas['total']);
         $this->assertSame('108.0000000000000000', $percent['net']);
         $this->assertSame('115.0000000000000000', $fixed['net']);
     }
@@ -93,7 +93,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         helper('currency');
         $cart = [
             1 => [
-                'quantity'           => 1, 'free_quantity' => 0, 'price' => 0.37, 'pack_price' => 100, 'pack_unit' => 'carton',
+                'quantity'           => 1, 'free_quantity' => 0, 'price' => 0.37, 'pack_price' => 100, 'pack_unit' => 'olba',
                 'receiving_quantity' => 120, 'discount_type' => PERCENT, 'discount' => 12.345, 'vat_rate' => 0,
             ],
             2 => [
@@ -269,7 +269,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $totals = get_receiving_lbp_totals([
             1 => [
                 'quantity'  => 3, 'receiving_quantity' => 120, 'price' => 0.05, 'pack_price' => 5.56,
-                'pack_unit' => 'carton', 'free_quantity' => 1, 'discount' => 0, 'discount_type' => FIXED,
+                'pack_unit' => 'olba', 'free_quantity' => 1, 'discount' => 0, 'discount_type' => FIXED,
                 'vat_rate'  => 0, 'net' => '11.12', 'total' => '11.12',
             ],
         ], 90_000, 'LBP');
@@ -279,7 +279,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
-     * Drops an incomplete pack to a piece line on Return and expands a known carton for requisition.
+     * Drops an incomplete box to a piece line on Return and expands a known box for requisition.
      */
     public function testModeChangesConvertPackLinesAsRequired(): void
     {
@@ -358,7 +358,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
             $library->set_cart([1 => [
                 'line'                    => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 120, 'price' => 0.37,
                 'discount'                => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
-                'pack_unit'               => 'carton', 'pack_price' => 44, 'pack_price_manually_edited' => true,
+                'pack_unit'               => 'olba', 'pack_price' => 44, 'pack_price_manually_edited' => true,
                 'piece_price_before_pack' => 0.40, 'saved_receiving' => false, 'price_manually_edited' => false,
             ]]);
             $library->edit_item(1, '', '', 1, 0, FIXED, 44, 1, 0, null, 44, false);
@@ -374,7 +374,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
                 'discount'  => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
                 'pack_unit' => null, 'pack_price' => null, 'saved_receiving' => false,
             ]]);
-            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 1, 0, 'carton', 6, true);
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 1, 0, 'olba', 6, true);
             $restaurant = $library->get_cart()[1];
             $this->assertNull($restaurant['pack_unit']);
             $this->assertSame(0.60, (float) $restaurant['price']);
@@ -392,7 +392,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
-     * Tracks the piece cost while a pack price is automatic and keeps an explicitly typed pack price.
+     * Tracks the piece cost while a pack price is automatic and keeps a typed pack price until another box is chosen.
      */
     public function testAutomaticPackPriceTracksPiecesAndTypedPriceStays(): void
     {
@@ -417,20 +417,20 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
                 'pack_price_manually_edited' => false, 'saved_receiving' => false, 'price_manually_edited' => false,
             ]]);
 
-            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 10, 0, 'carton');
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 10, 0, 'olba');
             $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
             $this->assertSame(0.60, (float) $library->get_cart()[1]['price']);
 
-            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 20, 0, 'carton', 6, false);
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.60, 20, 0, 'olba', 6, false);
             $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
 
-            $library->edit_item(1, '', '', 1, 0, FIXED, 7.50, 20, 0, 'carton', 7.50, true);
+            $library->edit_item(1, '', '', 1, 0, FIXED, 7.50, 20, 0, 'olba', 7.50, true);
             $this->assertSame(7.50, (float) $library->get_cart()[1]['pack_price']);
             $this->assertTrue($library->get_cart()[1]['pack_price_manually_edited']);
 
             $library->edit_item(1, '', '', 1, 0, FIXED, 7.50, 25, 0, 'box', 7.50, false);
-            $this->assertSame(7.50, (float) $library->get_cart()[1]['pack_price']);
-            $this->assertSame(0.30, (float) $library->get_cart()[1]['price']);
+            $this->assertSame(15.0, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertSame(0.60, (float) $library->get_cart()[1]['price']);
         } finally {
             foreach ($saved as $key => $state) {
                 if ($state['present']) {
@@ -488,7 +488,7 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $saved_cart = $session->get('recv_cart');
         $this->setLibraryProperty($library, 'session', $session);
         $library->set_cart([1 => [
-            'line'                  => 1, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => '1.00',
+            'line'                  => 1, 'item_id' => 9, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => '1.00',
             'discount'              => '0.00', 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 0,
             'price_manually_edited' => false,
         ]]);

@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Item_kits as ItemKitsController;
 use App\Controllers\Items as ItemsController;
 use App\Controllers\Sales as SalesController;
+use App\Database\Migrations\Migration_item_boxes;
 use App\Database\Migrations\Migration_item_offers;
 use App\Database\Migrations\Migration_item_offers_show_in_quick;
 use App\Libraries\Sale_lib;
@@ -16,6 +17,7 @@ use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
 use App\Models\Item_offer;
@@ -59,6 +61,7 @@ use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
 require_once APPPATH . 'Database/Migrations/20261220100000_item_offers_show_in_quick.php';
+require_once APPPATH . 'Database/Migrations/20261228000000_item_boxes.php';
 
 /** @internal */
 final class ItemOfferTest extends CIUnitTestCase
@@ -93,6 +96,7 @@ final class ItemOfferTest extends CIUnitTestCase
 
         $this->migration()->up();
         $this->quickOffersMigration()->up();
+        $this->boxesMigration()->up();
         $this->offer_model          = model(Item_offer::class);
         $this->offer_barcode_prefix = 'OfferTest_' . bin2hex(random_bytes(5)) . '_';
         $this->saved_bcscale        = bcscale();
@@ -117,6 +121,7 @@ final class ItemOfferTest extends CIUnitTestCase
                 $this->migration()->up();
             }
             $this->quickOffersMigration()->up();
+            $this->boxesMigration()->up();
         }
         if ($this->database !== null && $this->test_barcodes !== [] && $this->database->tableExists('item_offers')) {
             $this->database->table('item_offers')->whereIn('offer_number', $this->test_barcodes)->delete();
@@ -1292,6 +1297,32 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertNull($cart[1]['offer_id']);
     }
 
+    /**
+     * Refuses a saved box barcode on the shop sales till with its ordinary unknown-item error.
+     */
+    public function testShopSalesTillDoesNotTreatSavedBoxBarcodeAsAnOffer(): void
+    {
+        [$item_id, $location_id] = $this->createStockItem('0.45');
+        $barcode                 = $this->trackBarcode('sales-box-refused');
+        $this->assertNull((new Item_box())->save_for_item($item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '12',
+            'box_cost'     => '1.34',
+            'price'        => null,
+            'offer_number' => $barcode,
+        ]], 89500));
+        $reload_data                   = null;
+        [$sale_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+        $sale_lib->empty_cart();
+        $sale_lib->set_sale_location($location_id);
+        $controller = $this->makeSalesController(['item' => $barcode], $sale_lib, 'shop', []);
+
+        $this->invokeUntilRegisterReload($controller, $reload_exception, 'postAdd');
+
+        $this->assertSame(lang('Sales.item_not_found', [isolate_direction($barcode)]), $reload_data['error']);
+        $this->assertSame([], $sale_lib->get_cart());
+    }
+
     public function testRestaurantPostAddTreatsAnOfferBarcodeAsUnknown(): void
     {
         [$item_id] = $this->createStockItem('0.45');
@@ -1501,11 +1532,22 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame($item_count, $this->database->table('items')->countAllResults());
     }
 
+    /**
+     * Leaves restaurant item saves unchanged when callers include shop-only offer or box fields.
+     */
     public function testRestaurantItemsPostSaveIgnoresPostedOffers(): void
     {
         $barcode  = $this->trackBarcode('restaurant-form');
         $response = $this->saveItemThroughController($this->itemSavePost([
-            'name'   => 'Restaurant item ignores offer data',
+            'name'       => 'Restaurant item ignores offer data',
+            'cost_price' => '90000',
+            'boxes'      => [[
+                'box_kind'     => 'olba',
+                'quantity'     => '12',
+                'cost_lbp'     => '120000',
+                'price_lbp'    => '',
+                'offer_number' => $this->trackBarcode('restaurant-box-form'),
+            ]],
             'offers' => [[
                 'quantity'     => '3',
                 'price_lbp'    => '100000',
@@ -1516,6 +1558,278 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertTrue($response['success'], $response['message'] ?? 'Restaurant item should save without shop offer data.');
         $this->test_item_ids[] = (int) $response['id'];
         $this->assertSame([], $this->offer_model->get_for_item((int) $response['id']));
+        $this->assertSame([], (new Item_box())->get_for_item((int) $response['id']));
+        $this->assertSame('1.01', (string) $this->database->table('items')->select('cost_price')->where('item_id', (int) $response['id'])->get()->getRow()->cost_price);
+    }
+
+    /**
+     * Saves a shop box without changing offer reads, derives an untouched piece cost, and ignores boxes in restaurant saves.
+     */
+    public function testShopItemFormSavesBoxesSeparatelyAndRestaurantIgnoresPostedBoxes(): void
+    {
+        session()->set('person_id', 1);
+        $box_barcode   = $this->trackBarcode('box-form');
+        $offer_barcode = $this->trackBarcode('offer-next-to-box');
+        $piece_barcode = $this->trackBarcode('piece-next-to-box');
+        $post          = $this->itemSavePost([
+            'name'                        => 'Item form with saved box',
+            'item_number'                 => $piece_barcode,
+            'stock_type'                  => (string) HAS_STOCK,
+            'cost_price'                  => '0',
+            'box_cost_piece_cost_touched' => '0',
+            'boxes'                       => [[
+                'box_kind'     => 'olba',
+                'quantity'     => '12',
+                'cost_lbp'     => '120000',
+                'price_lbp'    => '',
+                'offer_number' => $box_barcode,
+            ]],
+        ]);
+        $response = $this->saveItemThroughController($post);
+        $this->assertTrue($response['success'], $response['message'] ?? 'A valid shop item box should save.');
+        $item_id               = (int) $response['id'];
+        $this->test_item_ids[] = $item_id;
+
+        $boxes = (new Item_box())->get_for_item($item_id);
+        $this->assertCount(1, $boxes);
+        $this->assertSame('olba', $boxes[0]['box_kind']);
+        $this->assertSame('12.000', number_format((float) $boxes[0]['quantity'], 3, '.', ''));
+        $this->assertSame('1.34', $boxes[0]['box_cost']);
+        $this->assertNull($boxes[0]['price']);
+        $this->assertSame('0.11', (string) $this->database->table('items')->select('cost_price')->where('item_id', $item_id)->get()->getRow()->cost_price);
+        $item_audit     = $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $item_id])->orderBy('audit_id', 'DESC')->get()->getRowArray();
+        $audited_values = json_decode((string) ($item_audit['new_values'] ?? ''), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('olba', $audited_values['boxes'][0]['box_kind']);
+        $this->assertSame($box_barcode, $audited_values['boxes'][0]['offer_number']);
+
+        $post['boxes'][0]['offer_id'] = (string) $boxes[0]['offer_id'];
+        $unchanged                    = $this->saveItemThroughController($post, $item_id);
+        $this->assertTrue($unchanged['success'], $unchanged['message'] ?? 'The unchanged box should save again.');
+        $this->assertSame('1.34', (new Item_box())->get_for_item($item_id)[0]['box_cost']);
+
+        $this->assertNull($this->offer_model->save_for_item($item_id, [[
+            'quantity'     => '3',
+            'price'        => '2.24',
+            'offer_number' => $offer_barcode,
+        ]]));
+        $this->assertCount(1, $this->offer_model->get_for_item($item_id));
+        $this->assertNull($this->offer_model->get_live_offer($box_barcode));
+        $this->assertNull($this->offer_model->get_label_info((int) $boxes[0]['offer_id']));
+        $this->assertSame([], $this->offer_model->get_receiving_search_suggestions($box_barcode));
+        $this->assertNotContains($box_barcode, array_column($this->offer_model->get_quick_offers(), 'offer_number'));
+        $box_suggestions = (new Item_box())->get_search_suggestions($piece_barcode);
+        $this->assertCount(1, $box_suggestions);
+        $this->assertSame($box_barcode, $box_suggestions[0]['value']);
+
+        $html = view('items/boxes_fields', [
+            'box_rows'                  => $boxes,
+            'lbp_rate'                  => 89500.0,
+            'show_boxes'                => true,
+            'is_new_item'               => false,
+            'receiving_scanned_barcode' => '',
+            'receiving_box_full_code'   => '',
+        ]);
+        $this->assertStringContainsString(lang('Items.box_add'), $html);
+        $this->assertStringContainsString(lang('Items.box_kind_olba'), $html);
+        $this->assertStringContainsString(lang('Items.box_kind_box'), $html);
+
+        $restaurant_barcode = $this->trackBarcode('restaurant-box-ignored');
+        $restaurant         = $this->saveItemThroughController($this->itemSavePost([
+            'name'  => 'Restaurant ignores saved boxes',
+            'boxes' => [[
+                'box_kind'     => 'box',
+                'quantity'     => '24',
+                'cost_lbp'     => '240000',
+                'price_lbp'    => '',
+                'offer_number' => $restaurant_barcode,
+            ]],
+        ]), NEW_ENTRY, 'restaurant');
+        $this->assertTrue($restaurant['success'], $restaurant['message'] ?? 'Restaurant item save should ignore posted boxes.');
+        $this->test_item_ids[] = (int) $restaurant['id'];
+        $this->assertSame([], (new Item_box())->get_for_item((int) $restaurant['id']));
+    }
+
+    /**
+     * Refuses invalid box counts, duplicate names, fractional pieces, missing barcodes, negative cost, and zero selling price.
+     */
+    public function testBoxFormValidationRejectsInvalidRowsOnTheServer(): void
+    {
+        $row = fn (string $suffix, string $kind = 'olba', string $pieces = '12', string $cost = '120000', string $price = ''): array => [
+            'box_kind'     => $kind,
+            'quantity'     => $pieces,
+            'cost_lbp'     => $cost,
+            'price_lbp'    => $price,
+            'offer_number' => $suffix === '' ? '' : $this->trackBarcode($suffix),
+        ];
+        $cases = [
+            'three rows'        => [$row('three-a'), $row('three-b', 'box'), $row('three-c', 'olba')],
+            'duplicate name'    => [$row('duplicate-a'), $row('duplicate-b')],
+            'invalid name'      => [$row('invalid-name', 'crate')],
+            'fractional pieces' => [$row('fractional', 'olba', '12.5')],
+            'missing barcode'   => [$row('', 'olba')],
+            'missing cost'      => [$row('missing-cost', 'olba', '12', '')],
+            'negative cost'     => [$row('negative-cost', 'olba', '12', '-1')],
+            'negative price'    => [$row('negative-price', 'olba', '12', '120000', '-1')],
+            'zero price'        => [$row('zero-price', 'olba', '12', '120000', '0')],
+        ];
+        $duplicate_barcode_rows                    = [$row('duplicate-barcode-a'), $row('duplicate-barcode-b', 'box')];
+        $duplicate_barcode_rows[1]['offer_number'] = $duplicate_barcode_rows[0]['offer_number'];
+        $cases['duplicate barcode']                = $duplicate_barcode_rows;
+
+        foreach ($cases as $case => $boxes) {
+            $response = $this->saveItemThroughController($this->itemSavePost([
+                'name'       => 'Rejected box ' . $case,
+                'stock_type' => (string) HAS_STOCK,
+                'boxes'      => $boxes,
+            ]));
+            $this->assertFalse($response['success'], $case);
+        }
+    }
+
+    /**
+     * Refuses boxes on unsupported item types and refuses changing an item with boxes to one of those types.
+     */
+    public function testBoxesRefuseUnsupportedTypesAndTypeChanges(): void
+    {
+        foreach ([
+            'amount entry' => (string) ITEM_AMOUNT_ENTRY,
+            'temporary'    => (string) ITEM_TEMP,
+            'kit'          => (string) ITEM_KIT,
+        ] as $label => $item_type) {
+            $response = $this->saveItemThroughController($this->itemSavePost([
+                'name'      => 'Box rejected ' . $label,
+                'item_type' => $item_type,
+                'boxes'     => [[
+                    'box_kind'     => 'olba',
+                    'quantity'     => '12',
+                    'cost_lbp'     => '120000',
+                    'price_lbp'    => '',
+                    'offer_number' => $this->trackBarcode('box-type-' . str_replace(' ', '-', $label)),
+                ]],
+            ]));
+            $this->assertFalse($response['success'], $label);
+            $this->assertSame(lang('Items.box_item_type_error'), $response['message'], $label);
+        }
+
+        $barcode    = $this->trackBarcode('box-type-serialized');
+        $serialized = $this->itemSavePost([
+            'name'          => 'Box rejected serialized item',
+            'is_serialized' => '1',
+            'boxes'         => [[
+                'box_kind'     => 'olba',
+                'quantity'     => '12',
+                'cost_lbp'     => '120000',
+                'price_lbp'    => '',
+                'offer_number' => $barcode,
+            ]],
+        ]);
+        $serialized_response = $this->saveItemThroughController($serialized);
+        $this->assertFalse($serialized_response['success']);
+        $this->assertSame(lang('Items.box_item_type_error'), $serialized_response['message']);
+
+        $existing_barcode  = $this->trackBarcode('box-type-change');
+        $existing_response = $this->saveItemThroughController($this->itemSavePost([
+            'name'  => 'Box item cannot change type',
+            'boxes' => [[
+                'box_kind'     => 'box',
+                'quantity'     => '24',
+                'cost_lbp'     => '240000',
+                'price_lbp'    => '',
+                'offer_number' => $existing_barcode,
+            ]],
+        ]));
+        $this->assertTrue($existing_response['success']);
+        $existing_item_id      = (int) $existing_response['id'];
+        $this->test_item_ids[] = $existing_item_id;
+        $type_change           = $this->saveItemThroughController($this->itemSavePost([
+            'name'      => 'Box item cannot change type',
+            'item_type' => (string) ITEM_TEMP,
+            'boxes'     => [],
+        ]), $existing_item_id);
+        $this->assertFalse($type_change['success']);
+        $this->assertSame(lang('Items.box_item_type_error'), $type_change['message']);
+    }
+
+    /**
+     * Enforces the shared barcode namespace when a box conflicts with an item, offer, kit, or CSV import.
+     */
+    public function testSavedBoxBarcodeClashesWithItemsOffersKitsAndImportInBothDirections(): void
+    {
+        [$box_item_id, $location_id, $employee_id] = $this->createStockItem();
+        $box_barcode                               = $this->trackBarcode('box-shared');
+        $this->assertNull((new Item_box())->save_for_item($box_item_id, [[
+            'box_kind'     => 'box',
+            'quantity'     => '24',
+            'box_cost'     => '2.00',
+            'price'        => null,
+            'offer_number' => $box_barcode,
+        ]], 89500));
+
+        $offer_item_id         = $this->createPlainItem('Offer cannot reuse box barcode');
+        $this->test_item_ids[] = $offer_item_id;
+        $offer_error           = $this->offer_model->save_for_item($offer_item_id, [[
+            'quantity'     => '3',
+            'price'        => '1.12',
+            'offer_number' => $box_barcode,
+        ]]);
+        $this->assertNotNull($offer_error);
+
+        $offer_barcode = $this->trackBarcode('offer-shared');
+        $this->assertNull($this->offer_model->save_for_item($offer_item_id, [[
+            'quantity'     => '3',
+            'price'        => '1.12',
+            'offer_number' => $offer_barcode,
+        ]]));
+        $other_item_id         = $this->createPlainItem('Box cannot reuse offer barcode');
+        $this->test_item_ids[] = $other_item_id;
+        $box_error             = (new Item_box())->save_for_item($other_item_id, [[
+            'box_kind'     => 'olba',
+            'quantity'     => '6',
+            'box_cost'     => '1.00',
+            'price'        => null,
+            'offer_number' => $offer_barcode,
+        ]], 89500);
+        $this->assertNotNull($box_error);
+
+        $item_error = $this->saveItemThroughController($this->itemSavePost([
+            'name'        => 'Item cannot reuse box barcode',
+            'item_number' => $box_barcode,
+        ]));
+        $this->assertFalse($item_error['success']);
+        $this->assertSame($location_id, (int) $this->database->table('item_quantities')->where('item_id', $box_item_id)->get()->getRow('location_id'));
+        $this->assertOfferBarcodeRejectedByCsvImport($box_barcode, $employee_id);
+        $this->assertOfferBarcodeRejectedByItemKitEndpoints($box_barcode);
+        $this->assertSame('box', $this->offer_model->get_live_extra_barcode($box_barcode)->box_kind);
+    }
+
+    /**
+     * Lets one item swap its two box barcodes, move a removed box's barcode to the other box, and reuse it for an offer.
+     */
+    public function testBoxBarcodesCanBeSwappedAndReused(): void
+    {
+        $item_id               = $this->createPlainItem('Box barcode swap');
+        $this->test_item_ids[] = $item_id;
+        $boxes                 = new Item_box();
+        $first                 = $this->trackBarcode('box-one');
+        $second                = $this->trackBarcode('box-two');
+        $row                   = static fn (string $kind, string $barcode, ?string $id = null): array => [
+            'offer_id' => $id, 'box_kind' => $kind, 'quantity' => $kind === 'olba' ? '6' : '36', 'box_cost' => '100000', 'price' => null, 'offer_number' => $barcode,
+        ];
+        $barcodes = static fn (): array => array_column($boxes->get_for_item($item_id), 'offer_number', 'box_kind');
+
+        $this->assertNull($boxes->save_for_item($item_id, [$row('olba', $first), $row('box', $second)], 89500));
+        $ids = array_column($boxes->get_for_item($item_id), 'offer_id', 'box_kind');
+        $this->assertNull($boxes->save_for_item($item_id, [$row('olba', $second, $ids['olba']), $row('box', $first, $ids['box'])], 89500));
+        $this->assertSame(['olba' => $second, 'box' => $first], $barcodes());
+
+        $ids = array_column($boxes->get_for_item($item_id), 'offer_id', 'box_kind');
+        $this->assertNull($boxes->save_for_item($item_id, [$row('box', $first, $ids['box'])], 89500));
+        $this->assertNull($boxes->save_for_item($item_id, [$row('box', $second, $ids['box'])], 89500));
+        $this->assertSame(['box' => $second], $barcodes());
+
+        $this->assertNull($this->offer_model->save_for_item($item_id, [['quantity' => '3', 'price' => '1.12', 'offer_number' => $first]]));
+        $this->assertSame([$first], array_column($this->offer_model->get_for_item($item_id), 'offer_number'));
+        $this->assertSame(['box' => $second], $barcodes());
     }
 
     #[DataProvider('duplicateOfferBarcodeSettingProvider')]
@@ -1802,6 +2116,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $migration = new Migration_item_offers(Database::forge('tests'));
         $migration->up();
         $migration->up();
+        $this->boxesMigration()->up();
         $database = Database::connect('tests');
         $database->resetDataCache();
 
@@ -1827,12 +2142,54 @@ final class ItemOfferTest extends CIUnitTestCase
         $migration->down();
         $migration->up();
         $migration->up();
+        $this->boxesMigration()->up();
         $database->resetDataCache();
         $this->assertTrue($database->tableExists('item_offers'));
 
         foreach (['offer_id', 'offer_quantity', 'offer_discount'] as $column) {
             $this->assertTrue($database->fieldExists($column, 'sales_items'));
         }
+    }
+
+    /**
+     * Preserves ordinary offers through an idempotent box migration rollback and never revives a deleted box.
+     */
+    public function testBoxMigrationRunsUpDownAndUpWithoutTurningBoxesIntoOffers(): void
+    {
+        $database = Database::connect('tests');
+        $this->boxesMigration()->up();
+        $database->resetDataCache();
+        if ($database->table('item_offers')->countAllResults() > 0
+            || $database->table('sales_items')->where('offer_id IS NOT NULL')->countAllResults() > 0
+        ) {
+            $this->markTestSkipped('Rolling back would change unrelated offer data in the test database.');
+        }
+
+        $item_id       = $this->createPlainItem('Box migration rollback fixture');
+        $box_barcode   = $this->trackBarcode('migration-box');
+        $offer_barcode = $this->trackBarcode('migration-offer');
+        $database->table('item_offers')->insertBatch([
+            ['item_id' => $item_id, 'box_kind' => 'olba', 'quantity' => 12, 'price' => null, 'box_cost' => '1.34', 'offer_number' => $box_barcode, 'deleted' => 0],
+            ['item_id' => $item_id, 'box_kind' => null, 'quantity' => 3, 'price' => null, 'box_cost' => null, 'offer_number' => $offer_barcode, 'deleted' => 0],
+        ]);
+
+        $migration = $this->boxesMigration();
+        $migration->up();
+        $migration->up();
+        $migration->down();
+        $migration->down();
+        $database->resetDataCache();
+        $this->assertFalse($database->fieldExists('box_kind', 'item_offers'));
+        $this->assertFalse($database->fieldExists('box_cost', 'item_offers'));
+        $this->assertSame(1, (int) $database->table('item_offers')->where('offer_number', $box_barcode)->get()->getRow('deleted'));
+        $this->assertSame('0.00', (string) $database->table('item_offers')->where('offer_number', $offer_barcode)->get()->getRow('price'));
+
+        $migration->up();
+        $migration->up();
+        $database->resetDataCache();
+        $this->assertTrue($database->fieldExists('box_kind', 'item_offers'));
+        $this->assertSame([], (new Item_box())->get_for_item($item_id));
+        $this->assertCount(1, $this->offer_model->get_for_item($item_id));
     }
 
     private function makeSaleLibraryStoppingAtReload(?array &$reload_data = null): array
@@ -2213,6 +2570,14 @@ final class ItemOfferTest extends CIUnitTestCase
     private function quickOffersMigration(): Migration_item_offers_show_in_quick
     {
         return new Migration_item_offers_show_in_quick(Database::forge('tests'));
+    }
+
+    /**
+     * Returns the idempotent migration for saved box fields.
+     */
+    private function boxesMigration(): Migration_item_boxes
+    {
+        return new Migration_item_boxes(Database::forge('tests'));
     }
 
     private function trackBarcode(string $suffix): string

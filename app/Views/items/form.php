@@ -58,6 +58,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
 ?>
 <?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => $item_form_class]) ?>
     <?= form_hidden('original_cost_price', (string) ($is_new_item ? 0 : $cost_price_lbp)) ?>
+    <?= form_input(['type' => 'hidden', 'name' => 'box_cost_piece_cost_touched', 'id' => 'box_cost_piece_cost_touched', 'value' => '0']) ?>
     <fieldset id="item_basic_info">
 
         <div class="form-group form-group-sm">
@@ -73,6 +74,9 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                         'value' => $item_info->item_number,
                     ]) ?>
                 </div>
+                <?php if ($show_boxes) { ?>
+                    <div class="help-block" id="item_barcode_help"<?= empty($item_info->item_number) ? '' : ' hidden' ?>><?= esc(lang(($config['barcode_generate_if_empty'] ?? '0') == '1' ? 'Items.item_barcode_needed_auto' : 'Items.item_barcode_needed_manual')) ?></div>
+                <?php } ?>
             </div>
         </div>
 
@@ -260,6 +264,10 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                 </div>
             </div>
         <?php endif; ?>
+
+        <?php if ($show_boxes) { ?>
+            <?= view('items/boxes_fields', ['box_rows' => $box_rows, 'lbp_rate' => $lbp_rate, 'show_boxes' => $show_boxes, 'is_new_item' => $is_new_item, 'receiving_scanned_barcode' => $receiving_scanned_barcode, 'receiving_box_full_code' => $receiving_box_full_code]) ?>
+        <?php } ?>
 
         <?php if ($show_offers) { ?>
             <?= view('items/offers_fields', ['offer_rows' => $offer_rows, 'lbp_rate' => $lbp_rate]) ?>

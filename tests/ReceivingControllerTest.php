@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Receivings;
 use App\Libraries\Receiving_lib;
 use App\Models\Employee;
+use App\Models\Item_box;
 use App\Models\Receiving;
 use App\Models\Stock_location;
 use CodeIgniter\Config\Factories;
@@ -144,6 +145,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
                 $this->assertStringNotContainsString('name="price_unit"', $html, $layout . ' ' . $mode);
                 $this->assertStringNotContainsString('data-live="cost-label"', $html, $layout . ' ' . $mode);
                 $this->assertStringNotContainsString('receiving-pack-piece-price', $html, $layout . ' ' . $mode);
+                $this->assertStringNotContainsString('receiving-item-barcode', $html, $layout . ' ' . $mode);
                 $this->assertStringContainsString('class="receiving-mobile-label">' . lang('Receivings.cost_per_piece') . '</span>', $html, $layout . ' ' . $mode);
                 if ($layout === 'restaurant' && $mode === 'receive') {
                     $this->assertStringContainsString('aria-label="' . lang('Receivings.cost_per_piece') . ' - Register test item"', $html);
@@ -151,15 +153,26 @@ final class ReceivingControllerTest extends CIUnitTestCase
             }
         }
 
-        $carton_prefill_data                          = $data;
-        $carton_prefill_data['mode']                  = 'receive';
-        $carton_prefill_data['config']['till_layout'] = 'shop';
+        $box_prefill_data                          = $data;
+        $box_prefill_data['mode']                  = 'receive';
+        $box_prefill_data['config']['till_layout'] = 'shop';
 
-        foreach ([[12.5, ''], [12.0, '12']] as [$carton_size, $expected_pieces]) {
-            $carton_prefill_data['cart'] = [1 => array_replace($line, ['item_receiving_quantity' => (float) $carton_size])];
-            $html                        = view('receivings/register_content', $carton_prefill_data, ['saveData' => false]);
-            $this->assertStringContainsString('data-carton-pieces="' . $expected_pieces . '"', $html);
+        foreach ([[12.5, ''], [12.0, '12']] as [$box_size, $expected_pieces]) {
+            $box_prefill_data['cart'] = [1 => array_replace($line, ['receiving_quantity' => (float) $box_size, 'pack_unit' => 'olba'])];
+            $html                     = view('receivings/register_content', $box_prefill_data, ['saveData' => false]);
+            $this->assertStringContainsString('data-box-pieces="' . $expected_pieces . '"', $html);
         }
+
+        $box_prefill_data['cart'] = [1 => array_replace($line, [
+            'receiving_quantity' => 12.0,
+            'pack_unit'          => 'olba',
+            'pack_price'         => 12,
+            'unit_barcode'       => 'FULL-BOX-CODE-001',
+        ])];
+        $html = view('receivings/register_content', $box_prefill_data, ['saveData' => false]);
+        $this->assertStringContainsString('data-live="unit-barcode"><bdi dir="ltr">FULL-BOX-CODE-001</bdi>', $html);
+        $this->assertStringContainsString(lang('Receivings.piece'), $html);
+        $this->assertSame(1, substr_count($html, 'data-live="cost-secondary"'));
     }
 
     /**
@@ -176,6 +189,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
                     'price_unit'         => 'piece',
                     'receiving_quantity' => $pieces,
                 ]),
+                line_item: ['pack_unit' => 'box', 'receiving_quantity' => 12],
             );
             $receiving_lib->expects($this->never())->method('edit_item');
 
@@ -184,9 +198,9 @@ final class ReceivingControllerTest extends CIUnitTestCase
     }
 
     /**
-     * Treats an explicitly entered carton price as a changed carton price even when its amount matches the piece cost.
+     * Treats an explicitly entered small-box price as changed even when it matches the piece cost.
      */
-    public function testCartonPriceEqualToPieceCostIsStillStoredAsCartonPrice(): void
+    public function testBoxPriceEqualToPieceCostIsStillStoredAsBoxPrice(): void
     {
         [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
             $this->validEditPost([
@@ -198,8 +212,13 @@ final class ReceivingControllerTest extends CIUnitTestCase
             ]),
             readsBeforeReload: 2,
             currency: 'USD',
-            line_item: ['price' => '0.60'],
+            line_item: ['price' => '0.60', 'pack_unit' => 'box', 'receiving_quantity' => 10, 'pack_price' => '0.60'],
         );
+        $box_model = $this->createMock(Item_box::class);
+        $box_model->method('get_for_item')->willReturn([[
+            'box_kind' => 'box', 'quantity' => 10, 'box_cost' => '0.60', 'offer_number' => 'BOX-10',
+        ]]);
+        Factories::injectMock('models', Item_box::class, $box_model);
         $edit_arguments = [];
         $receiving_lib->expects($this->once())
             ->method('edit_item')
@@ -215,6 +234,117 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $this->assertSame('box', $edit_arguments[9]);
         $this->assertSame(0.60, (float) $edit_arguments[10]);
         $this->assertTrue($edit_arguments[11]);
+    }
+
+    /**
+     * Loads a saved box's barcode, piece count, and saved cost when a receiving line changes from Piece.
+     */
+    public function testChoosingSavedBoxByHandFillsItsPiecesBarcodeAndCost(): void
+    {
+        config(OSPOS::class)->settings['till_layout']    = 'shop';
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'           => 'USD',
+                'price'              => '0.50',
+                'price_unit'         => 'piece',
+                'pack_unit'          => 'olba',
+                'receiving_quantity' => '12',
+            ]),
+            readsBeforeReload: 2,
+            currency: 'USD',
+            line_item: ['item_id' => 7, 'price' => '0.50', 'pack_unit' => null, 'receiving_quantity' => 1],
+        );
+        $box_model = $this->createMock(Item_box::class);
+        $box_model->method('get_for_item')->willReturn([[
+            'box_kind' => 'olba', 'quantity' => 12, 'box_cost' => '1.34', 'offer_number' => 'BOX-12',
+        ]]);
+        Factories::injectMock('models', Item_box::class, $box_model);
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame('olba', $edit_arguments[9]);
+        $this->assertSame(12.0, (float) $edit_arguments[7]);
+        $this->assertSame(1.34, (float) $edit_arguments[10]);
+        $this->assertSame('BOX-12', $edit_arguments[12]);
+    }
+
+    /**
+     * Refuses a manually selected box name that the item has not saved.
+     */
+    public function testChoosingAnUnsavedBoxIsRefused(): void
+    {
+        config(OSPOS::class)->settings['till_layout']    = 'shop';
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost(['currency' => 'USD', 'pack_unit' => 'olba', 'receiving_quantity' => '12']),
+            currency: 'USD',
+            line_item: ['item_id' => 7, 'pack_unit' => null],
+        );
+        $box_model = $this->createMock(Item_box::class);
+        $box_model->method('get_for_item')->willReturn([]);
+        Factories::injectMock('models', Item_box::class, $box_model);
+        $receiving_lib->expects($this->never())->method('edit_item');
+
+        $this->runEditUntilReload($controller, $reload_exception);
+    }
+
+    /**
+     * Accepts grouped LL digits when a receiving box price is typed.
+     */
+    public function testTypedBoxPriceAcceptsThousandsSeparators(): void
+    {
+        config(OSPOS::class)->settings['till_layout']    = 'shop';
+        [$controller, $receiving_lib, $reload_exception] = $this->makeEditController(
+            $this->validEditPost([
+                'currency'           => 'LBP',
+                'price'              => '1,200,000',
+                'price_unit'         => 'box',
+                'pack_unit'          => 'box',
+                'receiving_quantity' => '10',
+            ]),
+            readsBeforeReload: 2,
+            line_item: ['item_id' => 7, 'pack_unit' => 'box', 'receiving_quantity' => 10, 'pack_price' => '500000'],
+        );
+        $box_model = $this->createMock(Item_box::class);
+        $box_model->method('get_for_item')->willReturn([[
+            'box_kind' => 'box', 'quantity' => 10, 'box_cost' => '5.00', 'offer_number' => 'BOX-10',
+        ]]);
+        Factories::injectMock('models', Item_box::class, $box_model);
+        $edit_arguments = [];
+        $receiving_lib->expects($this->once())
+            ->method('edit_item')
+            ->willReturnCallback(static function (...$arguments) use (&$edit_arguments): bool {
+                $edit_arguments = $arguments;
+
+                return true;
+            });
+
+        $this->runEditUntilReload($controller, $reload_exception);
+
+        $this->assertSame(13.41, (float) $edit_arguments[6]);
+        $this->assertSame('box', $edit_arguments[9]);
+        $this->assertSame(13.41, (float) $edit_arguments[10]);
+        $this->assertTrue($edit_arguments[11]);
+    }
+
+    /**
+     * Keeps the saved box labels in English and both supported Arabic locales.
+     */
+    public function testSavedBoxUnitNamesMatchTheThreeLanguageFiles(): void
+    {
+        $this->assertSame('Small box', lang('Receivings.unit_olba', [], 'en'));
+        $this->assertSame('Big box', lang('Receivings.unit_box', [], 'en'));
+        $this->assertSame('علبة', lang('Receivings.unit_olba', [], 'ar-LB'));
+        $this->assertSame('صندوق', lang('Receivings.unit_box', [], 'ar-LB'));
+        $this->assertSame('علبة', lang('Receivings.unit_olba', [], 'ar-EG'));
+        $this->assertSame('صندوق', lang('Receivings.unit_box', [], 'ar-EG'));
     }
 
     /**
@@ -234,7 +364,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
             currency: 'USD',
             line_item: [
                 'price'                      => '0.37',
-                'pack_unit'                  => 'carton',
+                'pack_unit'                  => 'olba',
                 'pack_price'                 => '44.00',
                 'pack_price_manually_edited' => true,
                 'piece_price_before_pack'    => '0.37',
@@ -517,6 +647,9 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $controller = (new ReflectionClass(Receivings::class))->newInstanceWithoutConstructor();
         $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'receiving_lib', $receiving_lib);
+        $box_model = $this->createMock(Item_box::class);
+        $box_model->method('get_for_item')->willReturn([]);
+        Factories::injectMock('models', Item_box::class, $box_model);
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
         $this->setControllerProperty($controller, 'config', config(OSPOS::class)->settings);
 

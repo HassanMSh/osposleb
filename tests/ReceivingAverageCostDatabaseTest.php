@@ -2,6 +2,8 @@
 
 namespace Tests;
 
+use App\Database\Migrations\Migration_item_boxes;
+use App\Database\Migrations\Migration_item_offers;
 use App\Libraries\Receiving_lib;
 use App\Models\Item;
 use App\Models\Item_quantity;
@@ -16,6 +18,9 @@ use DateTimeImmutable;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
+
+require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
+require_once APPPATH . 'Database/Migrations/20261228000000_item_boxes.php';
 
 /**
  * Covers receiving cost averages, first deliveries, returns, and invalid rates.
@@ -51,6 +56,9 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             $this->database = null;
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
+
+        (new Migration_item_offers(Database::forge('tests')))->up();
+        (new Migration_item_boxes(Database::forge('tests')))->up();
 
         $settings                                                           = config(OSPOS::class)->settings;
         $this->had_average_setting                                          = array_key_exists('receiving_calculate_average_price', $settings);
@@ -102,6 +110,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('item_offers')->where('item_id', $item_id)->delete();
                 $this->database->table('audit_log')->where('record_type', 'item')->where('record_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
@@ -289,14 +298,19 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Saves a carton at its whole-pack price, updates stock and the item carton size, and returns its exact totals.
+     * Saves a box's paid cost without changing the item's default receiving quantity.
      */
-    public function testCartonPriceStockReportAndReturnUseSavedPackPrice(): void
+    public function testBoxPriceStockReportAndReturnUseSavedPackPrice(): void
     {
         helper('currency');
         $session_before = $_SESSION ?? [];
         $item_id        = $this->createStockItem('0.00', 0);
-        $cart           = [1 => [
+        $this->database->table('item_offers')->insert([
+            'item_id'  => $item_id, 'box_kind' => 'olba', 'quantity' => 120, 'price' => null,
+            'box_cost' => null, 'offer_number' => 'receiving-box-' . bin2hex(random_bytes(4)), 'deleted' => 0,
+        ]);
+        $item_receiving_quantity = $this->database->table('items')->select('receiving_quantity')->where('item_id', $item_id)->get()->getRow()->receiving_quantity;
+        $cart                    = [1 => [
             'item_id'            => $item_id,
             'line'               => 1,
             'description'        => '',
@@ -304,7 +318,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             'quantity'           => 3,
             'receiving_quantity' => 120,
             'pack_price'         => 60,
-            'pack_unit'          => 'carton',
+            'pack_unit'          => 'olba',
             'discount'           => 0,
             'discount_type'      => FIXED,
             'price'              => 0.50,
@@ -320,8 +334,8 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             $cart,
             null,
             $this->administrator_id,
-            'Carton pack test',
-            'carton-pack-test',
+            'Box pack test',
+            'olba-pack-test',
             'Cash',
             NEW_ENTRY,
             $lbp_total,
@@ -333,18 +347,15 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
 
         $line = $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->get()->getRowArray();
         $this->assertSame('60.00', $line['pack_price']);
-        $this->assertSame('carton', $line['pack_unit']);
+        $this->assertSame('olba', $line['pack_unit']);
         $this->assertSame('0.50', $line['item_unit_price']);
         $this->assertSame('13.20', $line['vat_amount']);
         $receiving_audit = $this->database->table('audit_log')->where('record_type', 'receiving')->where('record_id', $receiving_id)->where('action', 'finish')->get()->getRowArray();
         $audit_line      = json_decode((string) $receiving_audit['new_values'], true, 512, JSON_THROW_ON_ERROR)['lines'][0];
         $this->assertSame('60.00', $audit_line['pack_price']);
-        $this->assertSame('carton', $audit_line['pack_unit']);
-        $this->assertSame('120.000', $this->database->table('items')->select('receiving_quantity')->where('item_id', $item_id)->get()->getRow()->receiving_quantity);
-        $item_audit = $this->database->table('audit_log')->where('record_type', 'item')->where('record_id', $item_id)->where('action', 'edit')->get()->getRowArray();
-        $this->assertNotNull($item_audit);
-        $this->assertStringContainsString('receiving_quantity', (string) $item_audit['old_values']);
-        $this->assertStringContainsString('receiving_quantity', (string) $item_audit['new_values']);
+        $this->assertSame('olba', $audit_line['pack_unit']);
+        $this->assertSame($item_receiving_quantity, $this->database->table('items')->select('receiving_quantity')->where('item_id', $item_id)->get()->getRow()->receiving_quantity);
+        $this->assertSame('60.00', $this->database->table('item_offers')->select('box_cost')->where('item_id', $item_id)->where('box_kind', 'olba')->get()->getRow()->box_cost);
         $this->assertSame('360.000', $this->savedQuantity($item_id));
         $this->assertSame('360.000', $this->database->table('inventory')->where('trans_comment', 'RECV ' . $receiving_id)->get()->getRow()->trans_inventory);
 
@@ -370,7 +381,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         $other_pack_cart = [
             1 => [
                 'item_id'       => $already_sized_item, 'line' => 1, 'description' => '', 'serialnumber' => '',
-                'quantity'      => 1, 'receiving_quantity' => 120, 'pack_price' => 60, 'pack_unit' => 'carton',
+                'quantity'      => 1, 'receiving_quantity' => 120, 'pack_price' => 60, 'pack_unit' => 'olba',
                 'discount'      => 0, 'discount_type' => FIXED, 'price' => 0.50, 'total' => '60', 'net' => '60', 'vat' => '0',
                 'item_location' => $this->location_id, 'free_quantity' => 0, 'vat_rate' => 0,
             ],
@@ -480,7 +491,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             'free_quantity' => 0, 'vat_rate' => 0,
         ];
         $cart = [
-            1 => $line(1, 1, 120, 0.37, 44, 'carton'),
+            1 => $line(1, 1, 120, 0.37, 44, 'olba'),
             2 => $line(2, 1, 1, 0.60, null, null),
             3 => $line(3, 1, 1, 0.60, null, null),
         ];
@@ -523,6 +534,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         }
         $this->assertNotNull($pack_detail);
         $this->assertNotNull($piece_detail);
+        $this->assertStringContainsString(lang('Receivings.unit_olba'), (string) $pack_detail['name']);
         $this->assertSame(1.0, (float) $pack_detail['quantity_purchased']);
         $this->assertSame(44.0, (float) $pack_detail['total']);
         $this->assertSame(1.0, (float) $piece_detail['quantity_purchased']);
@@ -592,14 +604,14 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
                 3 => $make_line(3, $edited_id, ['saved_receiving' => true]),
                 4 => $make_line(4, $other_id),
                 5 => $make_line(5, $edited_id, [
-                    'pack_unit'                  => 'carton',
+                    'pack_unit'                  => 'olba',
                     'pack_price'                 => 12.00,
                     'pack_price_manually_edited' => false,
                     'piece_price_before_pack'    => 1.00,
                     'price'                      => 1.00,
                 ]),
                 6 => $make_line(6, $edited_id, [
-                    'pack_unit'                  => 'carton',
+                    'pack_unit'                  => 'olba',
                     'pack_price'                 => 18.00,
                     'pack_price_manually_edited' => true,
                     'piece_price_before_pack'    => 1.00,
@@ -621,11 +633,11 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             $this->assertSame(1.0, (float) $cart[3]['price']);
             $this->assertSame(11.0, (float) $cart[3]['vat_rate']);
             $this->assertSame('Old name', $cart[4]['name']);
-            $this->assertSame('carton', $cart[5]['pack_unit']);
+            $this->assertSame('olba', $cart[5]['pack_unit']);
             $this->assertSame(12.0, (float) $cart[5]['receiving_quantity']);
             $this->assertSame(36.0, (float) $cart[5]['pack_price']);
             $this->assertSame(3.0, (float) $cart[5]['price']);
-            $this->assertSame('carton', $cart[6]['pack_unit']);
+            $this->assertSame('olba', $cart[6]['pack_unit']);
             $this->assertSame(12.0, (float) $cart[6]['receiving_quantity']);
             $this->assertSame(18.0, (float) $cart[6]['pack_price']);
             $this->assertSame(1.5, (float) $cart[6]['price']);

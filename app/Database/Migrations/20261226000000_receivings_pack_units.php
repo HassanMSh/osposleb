@@ -7,7 +7,7 @@ use CodeIgniter\Database\Migration;
 class Migration_receivings_pack_units extends Migration
 {
     /**
-     * Adds the price and unit saved for receiving a whole box or carton.
+     * Adds the price and unit saved for receiving a whole small or big box.
      */
     public function up(): void
     {

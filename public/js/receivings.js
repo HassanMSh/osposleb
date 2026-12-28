@@ -26,6 +26,12 @@
         var lineGoneReason = '';
         var debounceTimers = {};
         var pendingDialogAction = { type: 'add' };
+        var missingDialogOpen = false;
+        var missingDialogCode = '';
+        var missingScan = null;
+        var missingNextStep = null;
+        var launchMissingDialogAction = null;
+        var missingDialogStage = '';
         var scanKeyState = null;
         var smallServerValues = {};
         var lastModeValues = {};
@@ -449,7 +455,7 @@
             if (!form || !form.elements) {
                 return fields;
             }
-            var names = ['price', 'quantity', 'receiving_quantity', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber'];
+            var names = ['price', 'price_unit', 'quantity', 'receiving_quantity', 'pack_unit', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber'];
             for (var i = 0; i < names.length; i++) {
                 var control = getControl(form, names[i]);
                 if (control) {
@@ -507,6 +513,7 @@
             }
         };
 
+        /** Renders refused lines and scans with their retry, remove, and barcode-recovery controls. */
         var renderLineFailures = function() {
             if (stopped && queue.length && queue[0].type === 'add') {
                 failedScans[queue[0].item] = { job: queue[0], noAnswer: true };
@@ -551,6 +558,12 @@
             $.each(failedScans, function(code, failure) {
                 var text = failure.noAnswer ? message('noAnswer') : message('notSaved') + ': ' + (failure.reason || message('notFound'));
                 var $failure = $('<div class="receiving-error"></div>').text(text + ' ' + code);
+                if (failure.unknown) {
+                    $('<button type="button" class="btn btn-link btn-xs receiving-missing-open"></button>')
+                        .text(message('itemMissingOpen'))
+                        .attr({ 'data-scan': code, 'aria-label': message('itemMissingOpen') + ' ' + code })
+                        .appendTo($failure);
+                }
                 addRetryButton($failure, { kind: 'scan', key: code });
                 // A scan without an answer may have been saved, so only a refused one can be removed.
                 if (!failure.noAnswer) {
@@ -683,6 +696,7 @@
             });
         };
 
+        /** Reconciles one receiving row with its saved unit, barcode, and price state. */
         var syncLine = function(serverRow, job, $partial) {
             var line = serverRow.getAttribute('data-line');
             var itemId = serverRow.getAttribute('data-item-id');
@@ -691,6 +705,23 @@
             var currentRow = $current[0];
             var serverForm = document.getElementById('cart_' + line);
             var otherForm = $partial.find('#cart_' + line)[0];
+
+            if (currentRow && serverForm && otherForm) {
+                var shapeChanged = currentRow.cells.length !== serverRow.cells.length || ['price', 'pack_unit', 'receiving_quantity'].some(function(name) {
+                    var currentControl = getControl(serverForm, name);
+                    var serverControl = getControl(otherForm, name);
+                    return !!currentControl !== !!serverControl
+                        || (currentControl && serverControl && (currentControl.tagName !== serverControl.tagName || currentControl.type !== serverControl.type));
+                });
+                if (shapeChanged) {
+                    var replacement = serverRow.cloneNode(true);
+                    currentRow.parentNode.replaceChild(replacement, currentRow);
+                    currentRow = replacement;
+                    var replacementForm = otherForm.cloneNode(true);
+                    serverForm.parentNode.replaceChild(replacementForm, serverForm);
+                    serverForm = replacementForm;
+                }
+            }
 
             if (!currentRow) {
                 currentRow = serverRow.cloneNode(true);
@@ -704,7 +735,7 @@
             }
 
             if (otherForm && serverForm) {
-                var names = ['price', 'quantity', 'receiving_quantity', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber', 'currency', 'location'];
+                var names = ['price', 'price_unit', 'quantity', 'receiving_quantity', 'pack_unit', 'discount', 'discount_type', 'free_quantity', 'description', 'serialnumber', 'currency', 'location'];
                 for (var i = 0; i < names.length; i++) {
                     var name = names[i];
                     var currentControl = getControl(serverForm, name);
@@ -739,6 +770,15 @@
 
             currentRow.setAttribute('data-line', line);
             currentRow.setAttribute('data-item-id', itemId);
+            if (serverRow.hasAttribute('data-pack-unit')) {
+                var currentPackUnit = getControl(serverForm, 'pack_unit');
+                currentRow.setAttribute('data-pack-unit', hasPendingLineField(key, 'pack_unit', null) && currentPackUnit
+                    ? currentPackUnit.value
+                    : serverRow.getAttribute('data-pack-unit'));
+                ['data-box-pieces', 'data-box-choices', 'data-unit-barcode', 'data-piece-price'].forEach(function(attribute) {
+                    currentRow.setAttribute(attribute, serverRow.getAttribute(attribute) || '');
+                });
+            }
             ['.receiving-item-name', '.receiving-stock-line'].forEach(function(selector) {
                 var current = currentRow.querySelector(selector);
                 var updated = serverRow.querySelector(selector);
@@ -900,8 +940,12 @@
             var nextPlace = $tbody.children('.receiving-line')[0] || null;
             $serverRows.each(function() {
                 var line = this.getAttribute('data-line');
+                var previousRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
                 syncLine(this, job, $partial);
                 var currentRow = getLineRow(line, this.getAttribute('data-item-id'))[0];
+                if (previousRow && previousRow === nextPlace && currentRow !== previousRow) {
+                    nextPlace = currentRow;
+                }
                 if (currentRow) {
                     if (currentRow === nextPlace) {
                         nextPlace = currentRow.nextElementSibling;
@@ -923,6 +967,18 @@
             var serverRegister = $partial.find('#register_wrapper')[0];
             var currentRegister = document.getElementById('register_wrapper');
             if (serverRegister && currentRegister) {
+                var serverTable = serverRegister.querySelector('#register');
+                var currentTable = currentRegister.querySelector('#register');
+                if (serverTable && currentTable) {
+                    currentTable.className = serverTable.className;
+                    ['colgroup', 'thead'].forEach(function(selector) {
+                        var serverPart = serverTable.querySelector(selector);
+                        var currentPart = currentTable.querySelector(selector);
+                        if (serverPart && currentPart) {
+                            currentPart.parentNode.replaceChild(serverPart.cloneNode(true), currentPart);
+                        }
+                    });
+                }
                 var serverBanner = $partial.find('.receiving-return-banner')[0];
                 var currentBanner = document.querySelector('.receivings-page > .receiving-return-banner');
                 if (serverBanner && currentBanner) {
@@ -1146,6 +1202,7 @@
             }
         };
 
+        /** Applies the server result for one queued operation and starts its next action. */
         var handleSuccess = function(job, response) {
             var $partial = getPartial(response);
             if (!$partial) {
@@ -1197,11 +1254,23 @@
                         queue.shift();
                     }
                     editFailure(job, reason);
+                    var invalidPieces = $partial.find('.receiving-pieces-input[aria-invalid="true"]')[0];
+                    if (invalidPieces) {
+                        var invalidRow = invalidPieces.closest('.receiving-line');
+                        var invalidKey = invalidRow ? lineKey(invalidRow.getAttribute('data-line'), invalidRow.getAttribute('data-item-id')) : '';
+                        var currentPieces = invalidKey ? lineFields(invalidKey).receiving_quantity : null;
+                        if (currentPieces) {
+                            $(currentPieces).attr('aria-invalid', 'true');
+                            currentPieces.focus();
+                        }
+                    }
                 } else if (job.type === 'add') {
                     if (queue[0] === job) {
                         queue.shift();
                     }
-                    failedScans[job.item] = { job: job, reason: reason, noAnswer: false };
+                    var unknownBarcode = $partial.attr('data-unknown-barcode') || '';
+                    var retryJob = { type: 'add', item: job.item, op: null, before: null };
+                    failedScans[job.item] = { job: retryJob, reason: reason, noAnswer: false, unknown: unknownBarcode === job.item };
                     finishRequested = false;
                     $('.receiving-finish-error').text(message('finishFailed'));
                 } else if (job.type === 'small') {
@@ -1228,6 +1297,9 @@
                 currentJob = null;
                 stopped = false;
                 renderLineFailures();
+                if (job.type === 'add' && !job.assignedItemId && failedScans[job.item] && failedScans[job.item].unknown) {
+                    openMissingBarcodeDialog(job.item);
+                }
                 if (queue.length) {
                     runQueue();
                 } else {
@@ -1294,6 +1366,7 @@
             renderLineFailures();
         };
 
+        /** Builds the endpoint request for a queued receiving operation. */
         var requestForJob = function(job) {
             var method = 'POST';
             var url = '';
@@ -1303,8 +1376,12 @@
                 if (!job.before) {
                     job.before = snapshotCart();
                 }
-                url = config.urls.add;
+                url = job.assignedItemId ? config.urls.assignedAdd : config.urls.add;
                 data = { item: job.item, supplier_id: $('#receiving_supplier_id').val() || '', op: job.op };
+                if (job.assignedItemId) {
+                    data.item_id = job.assignedItemId;
+                    data.new_item = job.assignedNew ? '1' : '0';
+                }
             } else if (job.type === 'edit') {
                 assignOp(job);
                 url = config.urls.edit + encodeURIComponent(job.line);
@@ -1417,7 +1494,8 @@
             });
         };
 
-        var enqueueEdit = function(line, itemId, fieldName, value) {
+        /** Queues a receiving line edit and associates typed prices with their selected unit. A box cost typed again is sent even when the amount is the same. */
+        var enqueueEdit = function(line, itemId, fieldName, value, typedAgain) {
             var key = lineKey(line, itemId);
             var fieldValues = lineFields(key);
             var control = fieldValues[fieldName];
@@ -1425,31 +1503,73 @@
                 return;
             }
             var stringValue = String(value);
+            // Says which unit a typed price is for. The server ignores every price without it on box lines.
+            var priceUnit = fieldName === 'price' && fieldValues.price_unit
+                ? (fieldValues.pack_unit && fieldValues.pack_unit.value) || 'piece'
+                : '';
             var pendingValue;
             for (var i = queue.length - 1; i >= 0; i--) {
                 var job = queue[i];
+                // A price from before a waiting unit change does not count, even when the amount is the same.
+                if (priceUnit && job.type === 'edit' && lineKey(job.line, job.itemId) === key
+                    && Object.prototype.hasOwnProperty.call(job.changes, 'pack_unit')
+                    && !Object.prototype.hasOwnProperty.call(job.changes, 'price')) {
+                    break;
+                }
                 if (job.type === 'edit' && lineKey(job.line, job.itemId) === key
                     && Object.prototype.hasOwnProperty.call(job.changes, fieldName)) {
-                    pendingValue = String(job.changes[fieldName]);
+                    // The same amount typed for another unit is a different price.
+                    if (!priceUnit || job.changes.price_unit === priceUnit) {
+                        pendingValue = String(job.changes[fieldName]);
+                    }
                     break;
                 }
             }
             if (pendingValue === stringValue) {
                 return;
             }
-            if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)) {
+            if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)
+                && !(priceUnit && hasPendingLineField(key, 'pack_unit', null))
+                && !(typedAgain && priceUnit && priceUnit !== 'piece')) {
                 return;
             }
             lineGoneReason = '';
             var last = queue.length ? queue[queue.length - 1] : null;
-            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key) {
+            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key
+                && !(fieldName === 'receiving_quantity' && last.changes.pack_unit)) {
                 last.changes[fieldName] = stringValue;
+                if (priceUnit) {
+                    last.changes.price_unit = priceUnit;
+                }
                 last.op = null;
             } else {
                 var changes = {};
                 changes[fieldName] = stringValue;
+                if (priceUnit) {
+                    changes.price_unit = priceUnit;
+                }
                 queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: changes, staleRetries: 0 });
             }
+            runQueue();
+        };
+
+        // The unit and its pieces travel together, so an earlier answer cannot put the old pieces back.
+        var enqueueUnit = function(line, itemId, unit, pieces) {
+            var key = lineKey(line, itemId);
+            if (!lineFields(key).pack_unit) {
+                return;
+            }
+            var values = { pack_unit: String(unit), receiving_quantity: String(pieces) };
+            var last = queue.length ? queue[queue.length - 1] : null;
+            // A waiting price belongs to the old unit, so it is saved first, on its own.
+            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key
+                && !Object.prototype.hasOwnProperty.call(last.changes, 'price')) {
+                $.extend(last.changes, values);
+                last.op = null;
+            } else {
+                queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: values, staleRetries: 0 });
+            }
+            lineGoneReason = '';
             runQueue();
         };
 
@@ -1748,6 +1868,168 @@
             });
         };
 
+        /** Ends the missing-barcode steps and returns the cursor to the scan field. */
+        var endMissingDialog = function() {
+            missingDialogOpen = false;
+            missingDialogStage = '';
+            missingScan = null;
+            $('#item').trigger('focus');
+        };
+
+        /** Closes one missing-barcode window and starts the next step once it is gone. */
+        var continueMissingDialog = function(dialogRef, nextStep) {
+            if (missingNextStep || !dialogRef.isOpened()) {
+                return;
+            }
+            missingDialogStage = 'transition';
+            missingNextStep = nextStep;
+            dialogRef.close();
+        };
+
+        /** Runs the waiting step after a missing-barcode window has closed, or ends the steps. */
+        var missingDialogClosed = function() {
+            var nextStep = missingNextStep;
+            missingNextStep = null;
+            window.setTimeout(nextStep || endMissingDialog, 0);
+        };
+
+        /**
+         * Opens the saved-item form while keeping the scanned receiving barcode attached to its result.
+         */
+        var openMissingItemForm = function(itemId, barcode, isNew) {
+            missingDialogStage = 'item';
+            var query = '?receiving_scan=' + encodeURIComponent(barcode);
+            var href = config.urls.itemForm + (itemId ? '/' + encodeURIComponent(itemId) : '') + query;
+            launchMissingDialogAction = { type: isNew ? 'missingAdd' : 'missingUpdate', barcode: barcode, itemId: itemId || '' };
+            var $button = $('#new_item_button');
+            var usualHref = $button.data('href');
+            var usualTitle = $button.attr('title');
+            $button.data('href', href).attr('title', message(isNew ? 'itemMissingAdd' : 'itemMissingUpdate')).trigger('click');
+            $button.data('href', usualHref).attr('title', usualTitle);
+        };
+
+        /**
+         * Loads an item form after a piece, box, or offer barcode is resolved to its item.
+         */
+        var resolveMissingItemBarcode = function(barcode, dialogRef, $status) {
+            $.ajax({
+                url: config.urls.missingResolve,
+                type: 'POST',
+                dataType: 'json',
+                data: { lookup: barcode },
+                success: function(result) {
+                    if (!result || !result.item_id) {
+                        $status.text(message('itemMissingOldNotFound')).prop('hidden', false);
+                        return;
+                    }
+                    continueMissingDialog(dialogRef, function() { openMissingItemForm(result.item_id, missingDialogCode, false); });
+                },
+                error: function() {
+                    $status.text(message('itemMissingOldNotFound')).prop('hidden', false);
+                },
+            });
+        };
+
+        /**
+         * Opens the name or old-barcode picker for a refused receiving scan.
+         */
+        var openMissingItemPicker = function(code) {
+            missingDialogCode = code;
+            missingDialogStage = 'picker';
+            var $body = $('<div></div>');
+            $('<p></p>').text(message('itemMissingOld')).appendTo($body);
+            var $input = $('<input type="text" class="form-control" id="receiving_missing_item_lookup" autocomplete="off">')
+                .attr('aria-label', message('itemSearch'))
+                .appendTo($body);
+            var $status = $('<p class="text-danger" role="alert" hidden></p>').appendTo($body);
+            var dialogRef = BootstrapDialog.show({
+                title: message('itemMissingUpdate'),
+                onhidden: missingDialogClosed,
+                onshown: function() { $input.trigger('focus'); },
+                message: $body,
+                closable: false,
+                buttons: [{
+                    label: message('itemMissingCancel'),
+                    cssClass: 'btn-default',
+                    action: function(dialog) { dialog.close(); },
+                }],
+            });
+            $input.autocomplete({
+                source: config.urls.missingSearch,
+                minLength: 1,
+                delay: 100,
+                select: function(event, ui) {
+                    event.preventDefault();
+                    if (ui.item.kind === 'item') {
+                        continueMissingDialog(dialogRef, function() { openMissingItemForm(ui.item.value, code, false); });
+                    } else {
+                        resolveMissingItemBarcode(String(ui.item.value), dialogRef, $status);
+                    }
+                },
+            });
+            $input.on('keydown.receivingmissing', function(event) {
+                if (event.key !== 'Enter' || $input.autocomplete('instance').menu.active) {
+                    return;
+                }
+                event.preventDefault();
+                $input.autocomplete('close');
+                resolveMissingItemBarcode(String($input.val() || '').trim(), dialogRef, $status);
+            });
+        };
+
+        /**
+         * Shows one recovery dialog for an unknown barcode and leaves the refused scan in the list.
+         */
+        var openMissingBarcodeDialog = function(code) {
+            if ($('.bootstrap-dialog:visible').length || (missingDialogOpen && missingDialogStage !== 'item')) {
+                return;
+            }
+            missingDialogOpen = true;
+            missingDialogCode = code;
+            missingDialogStage = 'choice';
+            var $body = $('<div></div>');
+            $('<p></p>').append($('<strong dir="ltr"></strong>').text(code)).appendTo($body);
+            $('<p></p>').text(message('itemMissingQuestion')).appendTo($body);
+            var $update = $('<button type="button" class="btn btn-info btn-block btn-lg"></button>')
+                .text(message('itemMissingUpdate')).appendTo($body);
+            $('<p class="help-block"></p>').text(message('itemMissingUpdateHint')).appendTo($body);
+            var $add = $('<button type="button" class="btn btn-success btn-block btn-lg"></button>')
+                .text(message('itemMissingAdd')).appendTo($body);
+            $('<p class="help-block"></p>').text(message('itemMissingAddHint')).appendTo($body);
+            var dialogRef = BootstrapDialog.show({
+                title: message('itemMissingTitle'),
+                onhidden: missingDialogClosed,
+                message: $body,
+                closable: false,
+                buttons: [{
+                    label: message('itemMissingCancel'),
+                    cssClass: 'btn-default',
+                    action: function(dialog) { dialog.close(); },
+                }],
+            });
+            $update.on('click', function() {
+                continueMissingDialog(dialogRef, function() { openMissingItemPicker(code); });
+            });
+            $add.on('click', function() {
+                continueMissingDialog(dialogRef, function() { openMissingItemForm('', code, true); });
+            });
+        };
+
+        /**
+         * Adds a saved-item barcode after the item form confirms it still belongs to that item.
+         */
+        var enqueueAssignedBarcode = function(barcode, itemId, isNew) {
+            var code = String(barcode || '').trim();
+            if (!code || !itemId) {
+                return;
+            }
+            lineGoneReason = '';
+            queue.push({ type: 'add', item: code, assignedItemId: String(itemId), assignedNew: !!isNew, op: null, before: null });
+            delete failedScans[code];
+            runQueue();
+        };
+
+        /** Binds receiving input, item dialogs, unit selection, and finish controls. */
         var bindReceivingHandlers = function() {
             bindSelectPickers();
             syncMerchantInput($('#receiving_supplier_id').val() || '');
@@ -1767,7 +2049,14 @@
 
             dialog_support.init('a.modal-dlg, button.modal-dlg');
             $('#new_item_button').off('click.receivingdialog').on('click.receivingdialog', function() {
-                pendingDialogAction = { type: 'add' };
+                if (launchMissingDialogAction) {
+                    pendingDialogAction = launchMissingDialogAction;
+                    launchMissingDialogAction = null;
+                } else {
+                    pendingDialogAction = { type: 'add' };
+                    missingDialogOpen = false;
+                    missingDialogStage = '';
+                }
             });
             $('.receiving-item-edit').off('click.receivingdialog').on('click.receivingdialog', function() {
                 pendingDialogAction = { type: 'refresh', itemId: this.getAttribute('data-item-id') || '' };
@@ -1922,6 +2211,41 @@
                 this.textContent = nextType === percentType ? '%' : (root.getAttribute('data-currency') === 'LBP' ? 'LL' : '$');
             });
 
+            $('#register').off('change.receivingpack', '.receiving-pack-unit').on('change.receivingpack', '.receiving-pack-unit', function() {
+                var form = this.form;
+                var row = this.closest('.receiving-line');
+                if (!form || !row) {
+                    return;
+                }
+                var unit = String(this.value || '');
+                var pieces = row.querySelector('.receiving-pieces-input');
+                var price = getControl(form, 'price');
+                row.setAttribute('data-pack-unit', unit);
+                if (pieces) {
+                    if (unit === 'olba' || unit === 'box') {
+                        var choices = [];
+                        try { choices = JSON.parse(row.getAttribute('data-box-choices') || '[]'); } catch (error) { choices = []; }
+                        var savedBox = choices.find(function(box) { return box.box_kind === unit; });
+                        pieces.value = savedBox ? String(Math.round(Number(savedBox.quantity) || 0)) : '';
+                        if (savedBox && price) {
+                            var piecePrice = Number(row.getAttribute('data-piece-price')) || 0;
+                            var boxPrice = savedBox.box_cost === null || savedBox.box_cost === undefined
+                                ? piecePrice * Number(savedBox.quantity)
+                                : Number(savedBox.box_cost);
+                            var rate = Number(config.lbpRate) || 1;
+                            price.value = root.getAttribute('data-currency') === 'LBP'
+                                ? new Intl.NumberFormat(config.numberLocale || 'en-US', { maximumFractionDigits: 0, useGrouping: !!config.groupThousands }).format(Math.round(boxPrice * rate / 1000) * 1000)
+                                : boxPrice.toFixed(2);
+                        }
+                    } else {
+                        pieces.value = '1';
+                    }
+                    pieces.defaultValue = pieces.value;
+                    pieces.removeAttribute('aria-invalid');
+                }
+                enqueueUnit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), unit, pieces ? pieces.value : '1');
+            });
+
             $('.receiving-delete').off('click.receiving').on('click.receiving', function(event) {
                 event.preventDefault();
                 enqueueDelete(this.getAttribute('data-line'), this.getAttribute('data-item-id'));
@@ -1933,7 +2257,20 @@
                 if (!form || !form.id || form.id.indexOf('cart_') !== 0 || !this.name) {
                     return;
                 }
+                if (this.name === 'pack_unit') {
+                    return;
+                }
                 enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val());
+                $(this).removeData('receivingTyped');
+            });
+            $('#register').off('.receivingtyped', '[name="price"]').on('input.receivingtyped', '[name="price"]', function() {
+                $(this).data('receivingTyped', true);
+            }).on('focusout.receivingtyped', '[name="price"]', function() {
+                var form = this.form;
+                if (form && $(this).data('receivingTyped')) {
+                    $(this).removeData('receivingTyped');
+                    enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), 'price', $(this).val(), true);
+                }
             });
             $('#register').off('keydown.receivingline', 'input,select,textarea').on('keydown.receivingline', 'input,select,textarea', function(event) {
                 if (event.which === 13 || event.key === 'Enter') {
@@ -1941,6 +2278,7 @@
                     if (scanKeyState && scanKeyState.target === this && scanKeyState.count >= 6 && scanKeyState.valid) {
                         var code = scanKeyState.text;
                         this.value = scanKeyState.before;
+                        $(this).removeData('receivingTyped');
                         scanKeyState = null;
                         enqueueScan(code);
                         $('#item').focus();
@@ -1948,7 +2286,8 @@
                     }
                     var form = this.form;
                     if (form && form.id.indexOf('cart_') === 0) {
-                        enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val());
+                        enqueueEdit(form.getAttribute('data-line'), form.getAttribute('data-item-id'), this.name, $(this).val(), !!$(this).data('receivingTyped'));
+                        $(this).removeData('receivingTyped');
                         $('#item').focus();
                     }
                 }
@@ -1998,22 +2337,28 @@
             $('#cancel_receiving_button').off('click.receiving').on('click.receiving', requestCancel);
         };
 
-        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference', function(event) {
+        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"]), #item_form textarea', function(event) {
             if (!scanKeyState || scanKeyState.target !== this) {
                 return;
             }
             var elapsed = new Date().getTime() - scanKeyState.lastTime;
             scanKeyState.valid = scanKeyState.valid && elapsed < 50;
             scanKeyState.lastTime = new Date().getTime();
-        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference', function(event) {
+        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"]), #item_form textarea', function(event) {
             if (event.which === 13 || event.key === 'Enter') {
                 if (scanKeyState && scanKeyState.target === this && scanKeyState.count >= 6 && scanKeyState.valid) {
                     event.preventDefault();
                     var code = scanKeyState.text;
                     this.value = scanKeyState.before;
+                    $(this).removeData('receivingTyped');
                     scanKeyState = null;
                     enqueueScan(code);
-                    $('#item').focus();
+                    if ($(this).closest('.bootstrap-dialog').length) {
+                        // The open window would save when this Enter is released.
+                        document.addEventListener('keyup', function(released) { released.stopPropagation(); }, { capture: true, once: true });
+                    } else {
+                        $('#item').focus();
+                    }
                     return false;
                 }
                 return;
@@ -2047,6 +2392,56 @@
             if ((event.which === 13 || event.key === 'Enter') && !event.isDefaultPrevented()) {
                 event.preventDefault();
                 requestFinish();
+            }
+        });
+
+        $(document).off('click.receivingmissingopen').on('click.receivingmissingopen', '.receiving-missing-open', function() {
+            var code = this.getAttribute('data-scan') || '';
+            if (code && failedScans[code] && failedScans[code].unknown) {
+                openMissingBarcodeDialog(code);
+            }
+        });
+
+        $(document).off('keydown.receivingmissingcapture').on('keydown.receivingmissingcapture', function(event) {
+            // The time of the key press itself, so a busy page cannot split one scan in two.
+            var now = event.timeStamp || Date.now();
+            // A scan that began before the form appeared ends here, not in a form field.
+            var scanRunning = missingScan && now - missingScan.last < 100;
+            if (!scanRunning && missingDialogStage !== 'choice' && missingDialogStage !== 'transition'
+                && !(missingDialogStage === 'item' && missingDialogOpen && !$('#item_form').length)) {
+                return;
+            }
+            if (event.key && event.key.length === 1 && /^[A-Za-z0-9._-]$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                if (missingScan && now - missingScan.last < 100) {
+                    missingScan.value += event.key;
+                    missingScan.last = now;
+                } else {
+                    missingScan = { value: event.key, last: now };
+                }
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && missingScan) {
+                var code = missingScan.value;
+                missingScan = null;
+                // The item form saves when Enter is released, so that part of this scan is stopped too.
+                document.addEventListener('keyup', function(upEvent) {
+                    if (upEvent.key === event.key) {
+                        upEvent.stopImmediatePropagation();
+                    }
+                }, { capture: true, once: true });
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (code.length >= 3) {
+                    enqueueScan(code);
+                }
+            }
+        });
+
+        $(document).off('hidden.bs.modal.receivingmissing').on('hidden.bs.modal.receivingmissing', '.bootstrap-dialog', function() {
+            if (missingDialogStage === 'item') {
+                endMissingDialog();
             }
         });
 
@@ -2137,14 +2532,21 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response, stay_open) {
             if (!response || !response.success) {
-                return;
+                $.notify($('<div>').text((response && response.message) || message('notSaved')).html(), { type: 'danger', z_index: 2000 });
+                $('#submit').prop('disabled', false).css('opacity', '');
+                return 'keep_open';
             }
             var action = pendingDialogAction;
             pendingDialogAction = { type: 'add' };
             if (action.type === 'refresh') {
                 enqueueRefresh(action.itemId);
+            } else if (action.type === 'missingUpdate') {
+                enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
+            } else if (action.type === 'missingAdd') {
+                enqueueAssignedBarcode(action.barcode, response.id, true);
             } else {
                 enqueueScan(response.id);
             }

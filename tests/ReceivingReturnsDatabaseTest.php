@@ -3,6 +3,8 @@
 namespace Tests;
 
 use App\Controllers\Receivings as ReceivingsController;
+use App\Database\Migrations\Migration_item_boxes;
+use App\Database\Migrations\Migration_item_offers;
 use App\Libraries\Barcode_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Token_lib;
@@ -28,7 +30,9 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
+require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
 require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
+require_once APPPATH . 'Database/Migrations/20261228000000_item_boxes.php';
 
 /**
  * Checks receiving returns through the controller and database.
@@ -67,6 +71,8 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
         }
         (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
+        (new Migration_item_offers(Database::forge('tests')))->up();
+        (new Migration_item_boxes(Database::forge('tests')))->up();
 
         helper(['currency', 'locale']);
         $this->saved_settings                                               = config(OSPOS::class)->settings;
@@ -123,6 +129,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('item_offers')->where('item_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
                 $this->database->table('items')->where('item_id', $item_id)->delete();
@@ -183,6 +190,536 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->assertSame($loaded_quantity, (float) $cart[1]['quantity']);
         $this->assertSame(12.0, (float) $cart[1]['receiving_quantity']);
         $this->assertSame(1.0, (float) $cart[2]['receiving_quantity']);
+    }
+
+    /**
+     * Scanning the same item never joins a box line, including a line with unknown pieces.
+     */
+    public function testScanningAgainKeepsPackLinesSeparateFromPieceLines(): void
+    {
+        $item_id = $this->createItem('1.00', 12, 0, 10, 'Scan pack separation item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+
+        foreach ([120.0, 0.0] as $pack_size) {
+            $library->set_cart([1 => array_merge($this->directLine($item_id, $this->location_id, 1, 1), [
+                'receiving_quantity' => $pack_size,
+                'pack_unit'          => 'box',
+                'pack_price'         => null,
+                'saved_receiving'    => true,
+            ])]);
+            $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+            $cart = $library->get_cart();
+
+            $this->assertCount(2, $cart);
+            $this->assertSame('box', $cart[1]['pack_unit']);
+            $this->assertSame(1.0, (float) $cart[2]['quantity']);
+            $this->assertSame(1.0, (float) $cart[2]['receiving_quantity']);
+        }
+
+        $library->set_cart([1 => $this->directLine($item_id, $this->location_id, 1, 1)]);
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->assertCount(1, $library->get_cart());
+        $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+    }
+
+    /**
+     * Scans saved box barcodes into receive and return lines and keeps a typed cost on its line.
+     */
+    public function testSavedBoxBarcodeAddsMatchingLinesAndCanBeReturnedByBarcodeOrReceivingNumber(): void
+    {
+        $item_id = $this->createItem('1.00', 1, 0, 10, 'Saved box barcode receiving item');
+        $barcode = 'receiving-saved-box-' . bin2hex(random_bytes(5));
+        $this->database->table('item_offers')->insert([
+            'item_id'  => $item_id, 'box_kind' => 'olba', 'quantity' => 12, 'price' => null,
+            'box_cost' => null, 'offer_number' => $barcode, 'deleted' => 0,
+        ]);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $cart = $library->get_cart();
+        $this->assertCount(1, $cart);
+        $this->assertSame('olba', $cart[1]['pack_unit']);
+        $this->assertSame(12.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame($barcode, $cart[1]['unit_barcode']);
+        $this->assertNull($cart[1]['pack_price']);
+
+        $this->edit($library, 1, $item_id, [
+            'currency'           => 'USD',
+            'pack_unit'          => 'olba',
+            'price_unit'         => 'olba',
+            'price'              => '15.00',
+            'receiving_quantity' => '12',
+        ]);
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $cart = $library->get_cart();
+        $this->assertCount(1, $cart);
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame(15.0, (float) $cart[1]['pack_price']);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $library->set_reference($this->newReference('saved-box-delivery'));
+        $delivery_id = $this->complete($library);
+        $this->assertSame('olba', $this->receivingRows($delivery_id)[0]['pack_unit']);
+        $this->assertNull($this->receivingRows($delivery_id)[0]['pack_price']);
+        $this->assertSame('12.00', (string) $this->database->table('item_offers')->select('box_cost')->where('offer_number', $barcode)->get()->getRow()->box_cost);
+        $item_audit = $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $item_id])->orderBy('audit_id', 'DESC')->get()->getRowArray();
+        $audit_old  = json_decode((string) ($item_audit['old_values'] ?? ''), true, 512, JSON_THROW_ON_ERROR);
+        $audit_new  = json_decode((string) ($item_audit['new_values'] ?? ''), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertNull($audit_old['boxes'][0]['box_cost']);
+        $this->assertSame('12.00', $audit_new['boxes'][0]['box_cost']);
+
+        $return_by_barcode = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($return_by_barcode, ['item' => $barcode]), 'postAdd');
+        $return_line = $return_by_barcode->get_cart()[1];
+        $this->assertSame('olba', $return_line['pack_unit']);
+        $this->assertSame(-1.0, (float) $return_line['quantity']);
+        $this->assertSame(12.0, (float) $return_line['receiving_quantity']);
+        $this->assertSame($barcode, $return_line['unit_barcode']);
+        $return_by_barcode->set_reference($this->newReference('saved-box-barcode-return'));
+        $barcode_return_id = $this->complete($return_by_barcode);
+        $this->assertSame('olba', $this->receivingRows($barcode_return_id)[0]['pack_unit']);
+
+        $return_by_number = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($return_by_number, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+        $number_return_line = $return_by_number->get_cart()[1];
+        $this->assertSame('olba', $number_return_line['pack_unit']);
+        $this->assertSame(-1.0, (float) $number_return_line['quantity']);
+        $this->assertSame(12.0, (float) $number_return_line['receiving_quantity']);
+    }
+
+    /**
+     * Keeps a box's exact saved cost when only the count changes, and a typed cost when the same box is scanned again.
+     */
+    public function testBoxCostSurvivesCountChangesAndRescans(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Box cost item');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '2.91');
+        $big     = $this->saveBox($item_id, 'box', 36, null);
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $post = ['currency' => 'USD', 'pack_unit' => 'olba', 'price_unit' => '', 'price' => '2.91', 'receiving_quantity' => '6'];
+
+        $this->edit($library, 1, $item_id, ['quantity' => '3'] + $post);
+        $this->assertSame(2.91, (float) $library->get_cart()[1]['pack_price']);
+        $this->assertSame(8.73, round((float) $library->get_cart()[1]['total'], 2));
+
+        $this->edit($library, 1, $item_id, ['quantity' => '3', 'price' => '3.10', 'price_unit' => 'olba'] + $post);
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->assertCount(1, $library->get_cart());
+        $this->assertSame(4.0, (float) $library->get_cart()[1]['quantity']);
+        $this->assertSame(3.10, (float) $library->get_cart()[1]['pack_price']);
+
+        // The big box has no saved cost, so it costs 36 pieces, never the small box's typed cost.
+        $this->edit($library, 1, $item_id, ['quantity' => '1', 'pack_unit' => 'box', 'receiving_quantity' => '36'] + $post);
+        $this->assertSame($big, $library->get_cart()[1]['unit_barcode']);
+        $this->assertSame(36.0, (float) $library->get_cart()[1]['receiving_quantity']);
+        $this->assertSame(17.64, (float) $library->get_cart()[1]['pack_price']);
+
+        // A cost typed together with the box choice wins over the saved cost.
+        $this->edit($library, 1, $item_id, ['quantity' => '1', 'price' => '4.00', 'price_unit' => 'olba'] + $post);
+        $this->assertSame(4.0, (float) $library->get_cart()[1]['pack_price']);
+        $this->assertSame(6.0, (float) $library->get_cart()[1]['receiving_quantity']);
+    }
+
+    /**
+     * Raises the same piece line when a piece is scanned again after its cost was changed, in both versions.
+     */
+    public function testRescannedPieceJoinsItsLineAfterACostChange(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $item_id = $this->createItem('0.50', 1, 0, 0, 'Rescanned piece ' . $layout);
+            $library = $this->prepareReceiving('receive', 'USD', $layout);
+            $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+            $library->edit_item(1, '', '', 1, 0, FIXED, 0.75, 1, 0, null, null, true);
+            $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+            $this->assertCount(1, $library->get_cart(), $layout);
+            $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+            $this->assertSame(0.75, (float) $library->get_cart()[1]['price']);
+        }
+    }
+
+    /**
+     * Adds the unit that owns the scanned barcode after its item is saved, and falls back to a piece only for a new item.
+     */
+    public function testAssignedBarcodeAddsItsOwnUnitOnce(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Assigned barcode item');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '2.91');
+        $unused  = 'not-saved-' . bin2hex(random_bytes(5));
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba, 'item_id' => (string) $item_id, 'op' => '9801']), 'postAddAssignedBarcode');
+        $this->captureAction($this->makeController($library, ['item' => $olba, 'item_id' => (string) $item_id, 'op' => '9801']), 'postAddAssignedBarcode');
+        $this->assertCount(1, $library->get_cart());
+        $this->assertSame('olba', $library->get_cart()[1]['pack_unit']);
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $unused, 'item_id' => (string) $item_id, 'new_item' => '0']), 'postAddAssignedBarcode');
+        $this->assertSame([], $library->get_cart());
+        $this->captureAction($this->makeController($library, ['item' => $unused, 'item_id' => (string) $item_id, 'new_item' => '1']), 'postAddAssignedBarcode');
+        $this->assertCount(1, $library->get_cart());
+        $this->assertNull($library->get_cart()[1]['pack_unit']);
+    }
+
+    /**
+     * Offers the missing-item window for barcodes only, never for a typed name.
+     */
+    public function testTypedNameIsNotOfferedAsAMissingBarcode(): void
+    {
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+
+        foreach (['Casitania nuts', 'nuts', 'مكسرات'] as $typed) {
+            $output = $this->captureAction($this->makeController($library, ['item' => $typed]), 'postAdd');
+            $this->assertStringContainsString('data-unknown-barcode=""', $output, $typed);
+        }
+    }
+
+    /**
+     * Saves one box for a test item and returns its barcode.
+     */
+    private function saveBox(int $item_id, string $kind, int $pieces, ?string $cost): string
+    {
+        $barcode = 'test-' . $kind . '-' . bin2hex(random_bytes(5));
+        $this->database->table('item_offers')->insert([
+            'item_id'  => $item_id, 'box_kind' => $kind, 'quantity' => $pieces, 'price' => null,
+            'box_cost' => $cost, 'offer_number' => $barcode, 'deleted' => 0,
+        ]);
+
+        return $barcode;
+    }
+
+    /**
+     * Shows no pack size for single pieces on the receipt and keeps both amounts of a cell on the same side.
+     */
+    public function testPieceReceiptHidesThePackSizeAndAlignsAmounts(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Piece receipt item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 3, $this->location_id));
+        $library->set_reference($this->newReference('piece-receipt'));
+        $receiving_id = $this->complete($library);
+        $receipt      = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+
+        $this->assertDoesNotMatchRegularExpression('/&nbsp;[x×] /u', $receipt);
+        $this->assertStringNotContainsString('<div dir="ltr">', $receipt);
+        $this->assertStringContainsString('<div><bdi dir="ltr">' . to_currency('0.50') . '</bdi></div>', $receipt);
+    }
+
+    /**
+     * Shows a pound box cost that the form reads back as the same amount, with or without thousands separators.
+     */
+    public function testPoundCostFieldReadsBackTheSameAmount(): void
+    {
+        $settings = config(OSPOS::class)->settings;
+
+        try {
+            foreach (['1' => '1,500,000', '' => '1500000'] as $separator => $shown) {
+                config(OSPOS::class)->settings['thousands_separator'] = (string) $separator;
+                $this->assertSame($shown, format_lbp_input(1500000, true));
+                $this->assertSame(1500000.0, parse_decimals(format_lbp_input(1500000, true)));
+            }
+            $this->assertSame('1500000', format_lbp_input(1500000));
+        } finally {
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
+     * Receives a box into the item that owns it, even when another item's barcode is that item's number.
+     */
+    public function testBoxNeverLandsOnAnItemWhoseBarcodeIsTheOwnersNumber(): void
+    {
+        $owner = $this->createItem('0.50', 1, 0, 0, 'Box owner');
+        $olba  = $this->saveBox($owner, 'olba', 6, '2.91');
+        $other = $this->createItem('0.50', 1, 0, 0, 'Barcode twin');
+        $this->database->table('items')->where('item_id', $other)->update(['item_number' => (string) $owner]);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->assertSame($owner, (int) $library->get_cart()[1]['item_id']);
+        $this->captureAction($this->makeController($library, ['item' => 'any-1', 'item_id' => (string) $owner, 'new_item' => '1']), 'postAddAssignedBarcode');
+        $this->assertSame($owner, (int) $library->get_cart()[2]['item_id']);
+    }
+
+    /**
+     * Returns the scanned box, not a delivery whose reference is the same number, and lets its cost be changed.
+     */
+    public function testReturnedBoxBeatsAReferenceAndItsCostCanBeChanged(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 100, 'Returned box');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '12.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 40, $this->location_id));
+        $library->set_reference($olba);
+        $delivery = $this->complete($library);
+
+        try {
+            $library = $this->prepareReceiving('return', 'USD', 'shop');
+            $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+            $this->assertCount(1, $library->get_cart());
+            $this->assertSame('olba', $library->get_cart()[1]['pack_unit']);
+            $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '-1', 'price' => '10.00', 'price_unit' => 'olba', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+            $this->assertSame(10.0, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertSame(-10.0, (float) $library->get_cart()[1]['total']);
+        } finally {
+            $this->database->table('receivings')->where('receiving_id', $delivery)->update(['reference' => $this->newReference('returned-box')]);
+        }
+    }
+
+    /**
+     * Loads a box's current pieces and cost together when the browser still shows an older size.
+     */
+    public function testChoosingABoxUsesItsCurrentPiecesAndCost(): void
+    {
+        $item_id = $this->createItem('1.00', 1, 0, 0, 'Resized box');
+        $this->saveBox($item_id, 'olba', 12, '12.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '1', 'price' => '6.00', 'price_unit' => '', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['receiving_quantity']);
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
+    }
+
+    /**
+     * Ignores a cost sent by an employee without the Items permission.
+     */
+    public function testCostNeedsTheItemsPermission(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Protected cost');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '2.91');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $employee = $this->getMockBuilder(Employee::class)->onlyMethods(['has_grant', 'get_logged_in_employee_info'])->getMock();
+        $employee->method('has_grant')->willReturn(false);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => $this->administrator_id]);
+        $controller = $this->makeController($library, [
+            'item_id'            => (string) $item_id, 'currency' => 'USD', 'quantity' => '2', 'price' => '1.00', 'price_unit' => 'olba', 'pack_unit' => 'olba',
+            'receiving_quantity' => '6', 'discount' => '0', 'discount_type' => (string) FIXED, 'description' => '', 'serialnumber' => '', 'free_quantity' => '0',
+        ]);
+        $this->setControllerProperty($controller, 'employee', $employee);
+        $this->captureAction($controller, 'postEditItem', ['1']);
+        $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+        $this->assertSame(2.91, (float) $library->get_cart()[1]['pack_price']);
+    }
+
+    /**
+     * Keeps a box cost saved on another PC unless this receiving's cost was typed.
+     */
+    public function testFinishingSavesOnlyATypedBoxCost(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Cost from two PCs');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '6.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->database->table('item_offers')->where('offer_number', $olba)->update(['box_cost' => '9.00']);
+        $this->complete($library);
+        $this->assertSame('9.00', (new \App\Models\Item_box())->get_for_item($item_id)[0]['box_cost']);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '1', 'price' => '7.50', 'price_unit' => 'olba', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '2', 'price' => '7.50', 'price_unit' => '', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->complete($library);
+        $this->assertSame('7.50', (new \App\Models\Item_box())->get_for_item($item_id)[0]['box_cost']);
+    }
+
+    /**
+     * Exposes unknown receiving scans for repair only to shop Receive users who can edit items.
+     */
+    public function testUnknownBarcodeRecoveryIsRestrictedToShopReceiveMode(): void
+    {
+        $barcode = 'unknown-receiving-' . bin2hex(random_bytes(5));
+
+        foreach ([
+            ['shop', 'receive', true],
+            ['shop', 'return', false],
+            ['shop', 'requisition', false],
+            ['restaurant', 'receive', false],
+        ] as [$layout, $mode, $recoverable]) {
+            $library = $this->prepareReceiving($mode, 'USD', $layout);
+            $output  = $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+            $marker  = 'data-unknown-barcode="' . $barcode . '"';
+            $this->assertSame($recoverable, str_contains($output, $marker), $layout . ' ' . $mode);
+        }
+    }
+
+    /**
+     * Refuses to finish an incomplete pack line and marks its pieces field for correction.
+     */
+    public function testIncompletePackCannotFinish(): void
+    {
+        $item_id = $this->createItem('1.00', 0, 0, 10, 'Incomplete small box item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $cart                          = $library->get_cart();
+        $cart[1]['pack_unit']          = 'olba';
+        $cart[1]['pack_price']         = null;
+        $cart[1]['receiving_quantity'] = 0;
+        $library->set_cart($cart);
+        $receivings_before = $this->database->table('receivings')->countAllResults();
+
+        $response = $this->captureAction($this->makeController($library, ['payment_type' => lang('Sales.cash')]), 'postComplete');
+
+        $this->assertStringContainsString('data-op-status="error"', $response);
+        $this->assertStringContainsString('data-message="' . esc(lang('Receivings.pack_pieces_required')) . '"', $response);
+        $this->assertStringContainsString('receiving-pieces-input', $response);
+        $this->assertStringContainsString('aria-invalid="true"', $response);
+        $this->assertSame($receivings_before, $this->database->table('receivings')->countAllResults());
+    }
+
+    /**
+     * Keeps box counts unchanged when switching units and expands boxes only for requisitions.
+     */
+    public function testPackUnitSwitchKeepsQuantityAndRequisitionConvertsToPieces(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Pack unit switch item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, [
+            'currency' => 'USD', 'price' => '44.00', 'price_unit' => 'olba',
+            'quantity' => '2', 'free_quantity' => '1', 'receiving_quantity' => '120', 'pack_unit' => 'olba',
+        ]);
+        $cart = $library->get_cart();
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame(120.0, (float) $cart[1]['receiving_quantity']);
+
+        $this->edit($library, 1, $item_id, [
+            'currency' => 'USD', 'price' => '44.00', 'price_unit' => '',
+            'quantity' => '2', 'free_quantity' => '1', 'receiving_quantity' => '1', 'pack_unit' => '',
+        ]);
+        $cart = $library->get_cart();
+        $this->assertSame(2.0, (float) $cart[1]['quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['free_quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertEqualsWithDelta(0.37, (float) $cart[1]['price'], 0.000001);
+
+        $requisition = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($requisition->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($requisition, 1, $item_id, [
+            'currency'      => 'USD', 'price' => '44.00', 'price_unit' => 'olba', 'quantity' => '2',
+            'free_quantity' => '1', 'receiving_quantity' => '120', 'pack_unit' => 'olba',
+        ]);
+        $this->changeMode($requisition, 'requisition');
+        $cart = $requisition->get_cart();
+        $this->assertSame(240.0, (float) $cart[1]['quantity']);
+        $this->assertSame(1.0, (float) $cart[1]['receiving_quantity']);
+        $this->assertNull($cart[1]['pack_unit']);
+        $this->assertSame(0.0, (float) $cart[1]['free_quantity']);
+    }
+
+    /**
+     * Uses a posted price only when it was typed for the posted unit, so waiting or repeated saves cannot store a wrong price.
+     */
+    public function testUntypedPricesNeverReplaceTheBoxOrPiecePrice(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Untyped price item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $post = ['currency' => 'USD', 'quantity' => '1', 'free_quantity' => '0'];
+        $box  = fn (string $pieces, string $price, string $price_unit) => $this->edit($library, 1, $item_id, $post + [
+            'price' => $price, 'price_unit' => $price_unit, 'receiving_quantity' => $pieces, 'pack_unit' => 'box',
+        ]);
+        $piece = fn (string $price) => $this->edit($library, 1, $item_id, $post + [
+            'price' => $price, 'price_unit' => '', 'receiving_quantity' => '1', 'pack_unit' => '',
+        ]);
+
+        $box('10', '', '');
+        $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
+        $box('20', '6.00', '');
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
+        $box('30', '6.00', '');
+        $this->assertSame(18.0, (float) $library->get_cart()[1]['pack_price']);
+
+        // The second save repeats the first after a lost answer.
+        $piece('18.00');
+        $piece('18.00');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['price']);
+        $this->assertSame('0.60', number_format((float) $library->get_cart()[1]['total'], 2));
+
+        $box('', '', '');
+        $piece('');
+        $piece('');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['price']);
+        $this->assertNull($library->get_cart()[1]['pack_unit']);
+
+        // A refused piece price does not block a later change to a box.
+        $box('10', '-1', 'piece');
+        $this->assertSame('box', $library->get_cart()[1]['pack_unit']);
+        $this->assertSame(6.0, (float) $library->get_cart()[1]['pack_price']);
+        $piece('');
+
+        // A typed box price that equals the piece cost is still the price of the whole box.
+        $box('', '', '');
+        $box('', '0.60', 'box');
+        $box('10', '0.60', '');
+        $this->assertSame(0.6, (float) $library->get_cart()[1]['pack_price']);
+        $this->assertSame('0.60', number_format((float) $library->get_cart()[1]['total'], 2));
+    }
+
+    /**
+     * Keeps box counts at the precision the database stores, so stock and money reverse exactly.
+     */
+    public function testBoxCountsUseStoredPrecision(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Box precision item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $library->edit_item(1, '', '', 1.0004, 0, FIXED, 0, 120, 0.0004, 'olba', 100.0, true);
+        $line = $library->get_cart()[1];
+        $this->assertSame(1.0, (float) $line['quantity']);
+        $this->assertSame(0.0, (float) $line['free_quantity']);
+        $this->assertSame(100.0, (float) $line['total']);
+    }
+
+    /**
+     * Moves every piece of a saved box when it is turned into a stock move, also in the restaurant version.
+     */
+    public function testSavedBoxBecomesPiecesInRestaurantRequisition(): void
+    {
+        $item_id = $this->createItem('0.60', 120, 0, 0, 'Restaurant small box item');
+        $library = $this->prepareReceiving('return', 'USD', 'restaurant');
+        $this->assertTrue($library->add_item((string) $item_id, -1, $this->location_id));
+        $cart    = $library->get_cart();
+        $cart[1] = array_replace($cart[1], ['receiving_quantity' => 120, 'pack_unit' => 'olba', 'pack_price' => 44, 'price' => 0.37, 'saved_receiving' => true]);
+        $library->set_cart($cart);
+        $this->changeMode($library, 'requisition');
+        $line = $library->get_cart()[1];
+        $this->assertSame(120.0, (float) $line['quantity']);
+        $this->assertSame(1.0, (float) $line['receiving_quantity']);
+        $this->assertNull($line['pack_unit']);
+    }
+
+    /**
+     * Saves and reprints a whole-box price with its exact displayed quantity and total.
+     */
+    public function testPackReceiptShowsWholePackPriceAndQuantity(): void
+    {
+        $item_id = $this->createItem('0.00', 0, 0, 0, 'Box receipt item');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, [
+            'currency'           => 'USD',
+            'price'              => '44.00',
+            'quantity'           => '1',
+            'receiving_quantity' => '120',
+            'price_unit'         => 'olba',
+            'pack_unit'          => 'olba',
+        ]);
+        $library->set_reference($this->newReference('small-box-receipt'));
+        $receiving_id = $this->complete($library);
+        $line         = $this->receivingRows($receiving_id)[0];
+        $receipt      = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+
+        $this->assertSame('44.00', $line['pack_price']);
+        $this->assertSame('0.37', $line['item_unit_price']);
+        $this->assertSame('120.000', $line['receiving_quantity']);
+        $this->assertSame(120.0, $this->stockQuantity($item_id, $this->location_id));
+        $this->assertStringContainsString(to_currency('44.00'), $receipt);
+        $this->assertStringContainsString(lang('Receivings.unit_olba') . ' &nbsp;&nbsp;&nbsp;× ' . to_quantity_decimals(120), $receipt);
     }
 
     /**
@@ -686,6 +1223,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
      */
     private function edit(Receiving_lib $library, int $line, int $item_id, array $changes): string
     {
+        $this->ensureSavedBoxForEdit($item_id, $changes);
         $post = array_replace([
             'item_id'            => (string) $item_id,
             'currency'           => $library->get_currency(),
@@ -701,6 +1239,35 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         ], $changes);
 
         return $this->captureAction($this->makeController($library, $post, '/receivings/editItem/' . $line), 'postEditItem', [$line]);
+    }
+
+    /**
+     * Gives pack-unit edit fixtures a saved box unless the test already created one.
+     *
+     * @param array<string, mixed> $changes
+     */
+    private function ensureSavedBoxForEdit(int $item_id, array $changes): void
+    {
+        $kind = $changes['pack_unit'] ?? null;
+        if (! is_string($kind) || ! in_array($kind, ['olba', 'box'], true)
+                               || $this->database->table('item_offers')->where('item_id', $item_id)->where('box_kind', $kind)->where('deleted', 0)->countAllResults() > 0
+        ) {
+            return;
+        }
+
+        $pieces = $changes['receiving_quantity'] ?? '12';
+        if (! is_numeric($pieces) || (float) $pieces < 2 || floor((float) $pieces) !== (float) $pieces) {
+            $pieces = '12';
+        }
+        $this->database->table('item_offers')->insert([
+            'item_id'      => $item_id,
+            'box_kind'     => $kind,
+            'quantity'     => $pieces,
+            'price'        => null,
+            'box_cost'     => null,
+            'offer_number' => 'receiving-edit-box-' . $item_id . '-' . $kind . '-' . bin2hex(random_bytes(3)),
+            'deleted'      => 0,
+        ]);
     }
 
     /**
@@ -891,7 +1458,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     private function receivingRows(int $receiving_id): array
     {
         return $this->database->table('receivings_items')
-            ->select('item_id, line, quantity_purchased, receiving_quantity, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
+            ->select('item_id, line, quantity_purchased, receiving_quantity, pack_price, pack_unit, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
             ->where('receiving_id', $receiving_id)
             ->orderBy('line', 'asc')
             ->get()

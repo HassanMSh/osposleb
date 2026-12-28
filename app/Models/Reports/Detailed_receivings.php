@@ -152,7 +152,8 @@ class Detailed_receivings extends Report
                 MAX(discount) AS discount,
                 MAX(discount_type) AS discount_type,
                 MAX(item_location) AS item_location,
-                MAX(item_receiving_quantity) AS receiving_quantity');
+                MAX(item_receiving_quantity) AS receiving_quantity,
+                MAX(pack_unit) AS pack_unit');
             $builder->join('items', 'receivings_items_temp.item_id = items.item_id');
 
             if (count($inputs['definition_ids']) > 0) {
@@ -165,8 +166,18 @@ class Detailed_receivings extends Report
             }
 
             $builder->where('receivings_items_temp.receiving_id', $value['receiving_id']);
-            $builder->groupBy('receivings_items_temp.receiving_id, receivings_items_temp.item_id');
-            $data['details'][$key] = $builder->get()->getResultArray();
+            // Keep the old per-item rollup for legacy and piece lines, but retain every saved pack line.
+            $builder->groupBy(['receivings_items_temp.receiving_id', 'receivings_items_temp.item_id']);
+            $builder->groupBy('CASE WHEN pack_unit IS NOT NULL THEN line ELSE 0 END', false);
+            $details = $builder->get()->getResultArray();
+
+            foreach ($details as &$detail) {
+                if (! empty($detail['pack_unit'])) {
+                    $detail['name'] .= ' (' . lang('Receivings.unit_' . $detail['pack_unit']) . ')';
+                }
+            }
+            unset($detail);
+            $data['details'][$key] = $details;
         }
 
         return $data;

@@ -128,7 +128,7 @@ if (isset($error_message)) {
                 <tr class="item-row">
                     <td><?= esc($item['item_number']) ?></td>
                     <td class="item-name"><?= esc($item['name']) ?><?= $print_price_info && ($item['offer_id'] ?? null) !== null ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?></td>
-                    <td style="text-align: center;"><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item) ?></td>
+                    <td style="text-align: center;"><?= ($item['box_kind'] ?? null) !== null ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>' : (($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item)) ?></td>
                     <td><?php if ($print_price_info) {
                         echo sale_line_display_price($item);
                     } ?></td>

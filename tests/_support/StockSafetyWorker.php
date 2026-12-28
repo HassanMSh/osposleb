@@ -22,6 +22,7 @@ config(OSPOS::class)->settings['receiving_calculate_average_price'] = true;
 config(OSPOS::class)->settings['receiving_cost_includes_vat']       = false;
 config(OSPOS::class)->settings['lbp_exchange_rate']                 = (string) ($task['lbp_exchange_rate'] ?? '0');
 config(OSPOS::class)->settings['quantity_decimals']                 = (int) ($task['quantity_decimals'] ?? 3);
+config(OSPOS::class)->settings['till_layout']                       = (string) ($task['till_layout'] ?? 'shop');
 
 $db = Database::connect('tests');
 $db->initialize();
@@ -120,6 +121,10 @@ try {
             'print_option'       => 0,
             'return_sale_id'     => isset($line['return_sale_id']) ? (int) $line['return_sale_id'] : null,
             'return_line'        => isset($line['return_line']) ? (int) $line['return_line'] : null,
+            'offer_id'           => isset($line['offer_id']) ? (int) $line['offer_id'] : null,
+            'offer_quantity'     => $line['offer_quantity'] ?? null,
+            'offer_discount'     => (string) ($line['offer_discount'] ?? '0.00'),
+            'box_kind'           => $line['box_kind'] ?? null,
         ];
     }
 

@@ -72,7 +72,7 @@ use App\Libraries\Till_layout;
                 <tr<?= $is_addon ? ' class="restaurant-addon-line"' : '' ?>>
                     <td><?= $is_addon ? '<bdi dir="auto">+ ' . esc(ucfirst($item['name'] . ' ' . $item['attribute_values'])) . '</bdi>' : esc(ucfirst($item['name'] . ' ' . $item['attribute_values'])) ?><?= ($item['offer_id'] ?? null) !== null ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?></td>
                     <td><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . sale_line_display_price($item) . '</span>' : sale_line_display_price($item) ?></td>
-                    <td><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item) ?></td>
+                    <td><?= ($item['box_kind'] ?? null) !== null ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>' : (($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item)) ?></td>
                     <td class="total-value"><span dir="ltr"><?= to_currency($item[($config['receipt_show_total_discount'] ? 'total' : 'discounted_total')]) ?></span><?= $tax_marker ?></td>
                 </tr>
                 <?php if (($config['receipt_show_description'] && ! empty($item['description'])) || ($config['receipt_show_serialnumber'] && ! empty($item['serialnumber']))) { ?>

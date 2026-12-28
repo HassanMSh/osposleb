@@ -92,7 +92,7 @@ export const RECEIVINGS = {
     },
 };
 
-// Sales. subtotal is before TVA and after discounts. changeUsd and changeLL are the change helper figures: both come from the LL total (#449), and changeLL is rounded to the nearest 1,000 LL (#374).
+// Sales. subtotal is before TVA and after discounts. The tender fixture is entered in the change helper only; the shop saves the exact total due and the receipt has no change. changeUsd and changeLL are helper figures based on the LL total (#449), with changeLL rounded to the nearest 1,000 LL (#374).
 export const SALES = {
     S1: {
         who: "ar",

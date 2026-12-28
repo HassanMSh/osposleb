@@ -87,10 +87,9 @@ async function changeHelper(page, tender) {
     };
 }
 
-async function complete(ctx, page, label, tenderUsd) {
+async function complete(ctx, page, label) {
     const done = () => new Set(ctx.sql("SELECT sale_id FROM ospos_sales WHERE sale_status=0").map((r) => Number(r[0])));
     const before = done();
-    if (tenderUsd !== undefined) await page.locator("#amount_tendered").fill(String(tenderUsd));
     await page.locator("#complete_sale_button").click();
     await page.waitForURL(/sales\/(complete|receipt|addPaymentAndComplete)/, { timeout: 20000 }).catch(() => {});
     await settle(page, 700);
@@ -102,7 +101,13 @@ async function complete(ctx, page, label, tenderUsd) {
         return null;
     }
     ctx.ids[label] = added[0];
-    return { id: added[0], totals: await receiptTotals(page), shot };
+    const receiptLabels = await page.locator("#receipt_wrapper .receipt-label").allInnerTexts();
+    return {
+        id: added[0],
+        totals: await receiptTotals(page),
+        hasChange: receiptLabels.some((label) => /Change Due|الباقي/i.test(label)),
+        shot,
+    };
 }
 
 /** Checks the till totals before completion, the change helper, then the saved sale and its receipt. */
@@ -128,14 +133,19 @@ async function checkSale(ctx, page, label, till, change, result) {
     );
     const paid = Number(
         ctx.one(
-            `SELECT IFNULL(SUM(payment_amount - cash_refund),0) FROM ospos_sales_payments WHERE sale_id=${result.id}`,
+            `SELECT IFNULL(SUM(payment_amount),0) FROM ospos_sales_payments WHERE sale_id=${result.id}`,
         ),
     );
+    const cashRefund = Number(
+        ctx.one(`SELECT IFNULL(SUM(cash_refund),0) FROM ospos_sales_payments WHERE sale_id=${result.id}`),
+    );
     run.check(`${label}: saved TVA`, want.tax, tax.toFixed(2));
-    run.check(`${label}: cash kept in the drawer (payment less change)`, want.total, paid.toFixed(2));
+    run.check(`${label}: saved payment equals the exact total`, want.total, paid.toFixed(2));
+    run.check(`${label}: no change is saved`, "0.00", cashRefund.toFixed(2));
     run.check(`${label}: saved LL total`, want.ll, lbp, sameLL);
     run.check(`${label}: receipt total to pay`, want.total, result.totals.usd, sameMoney);
     run.check(`${label}: receipt LL total`, want.ll, result.totals.ll, sameLL);
+    run.check(`${label}: receipt shows no change`, false, result.hasChange);
 }
 
 export async function sales(ctx) {
@@ -158,7 +168,7 @@ export async function sales(ctx) {
     let text = await panelText(ar);
     let change = await changeHelper(ar, S.S1.tender);
     await run.screenshot(ar, "S1-before-complete");
-    let result = await complete(ctx, ar, "S1", S.S1.tender.amount);
+    let result = await complete(ctx, ar, "S1");
     await checkSale(ctx, ar, "S1", text, change, result);
     checkStock(ctx, "S1");
 
@@ -194,7 +204,7 @@ export async function sales(ctx) {
     text = await panelText(ar);
     change = await changeHelper(ar, S.S3.tender);
     await run.screenshot(ar, "S3-before-complete");
-    result = await complete(ctx, ar, "S3", S.S3.tender.amount);
+    result = await complete(ctx, ar, "S3");
     await checkSale(ctx, ar, "S3", text, change, result);
     checkStock(ctx, "S3");
 
@@ -230,7 +240,7 @@ export async function sales(ctx) {
     change = await changeHelper(en, S.S5.tender);
     text = await panelText(en);
     await run.screenshot(en, "S5-before-complete");
-    result = await complete(ctx, en, "S5", S.S5.tender.amount);
+    result = await complete(ctx, en, "S5");
     await checkSale(ctx, en, "S5", text, change, result);
     if (result) {
         const offerLines = ctx.sql(
@@ -258,7 +268,7 @@ export async function sales(ctx) {
         `${text.usd} / ${text.ll}`,
     );
     change = await changeHelper(ar, S.S4.tender);
-    result = await complete(ctx, ar, "S4", S.S4.tender.amount);
+    result = await complete(ctx, ar, "S4");
     await checkSale(ctx, ar, "S4", text, change, result);
     run.check("S4: no held sale is left", "0", ctx.one("SELECT COUNT(*) FROM ospos_sales WHERE sale_status=1"));
     checkStock(ctx, "S4");

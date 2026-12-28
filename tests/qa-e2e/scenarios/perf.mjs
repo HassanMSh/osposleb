@@ -182,8 +182,10 @@ export async function perfScenario(ctx, number) {
         }
     const elapsedMs = Date.now() - ctx.measure().started;
     const saleBefore = number === 2 ? Number(sql(ctx.mysqlContainer, "SELECT IFNULL(MAX(sale_id), 0) FROM ospos_sales").rows?.[0] ?? 0) : 0;
+    let amount = "0";
+    let helperChange = "";
     if (number === 2) {
-        const amount =
+        amount =
             (
                 await page
                     .locator("#sale_total")
@@ -192,7 +194,11 @@ export async function perfScenario(ctx, number) {
             )
                 .match(/\d[\d,]*\.\d{2}/)?.[0]
                 ?.replaceAll(",", "") || "0";
-        await page.locator("#amount_tendered").fill(amount);
+        const cashGiven = (Number(amount) + 5).toFixed(2);
+        await page.locator("#change_helper_currency").selectOption("usd");
+        await page.locator("#change_helper_amount").fill(cashGiven);
+        await page.waitForTimeout(150);
+        helperChange = await page.locator("#change_helper_dollars").innerText();
         await Promise.all([
             page
                 .waitForResponse((response) => response.url().includes("/sales/addPaymentAndComplete"), { timeout: 8000 })
@@ -204,8 +210,34 @@ export async function perfScenario(ctx, number) {
     const errors = ctx.measure().failures;
     const saleSaved = number === 2 ? sql(ctx.mysqlContainer, "SELECT MAX(sale_id) FROM ospos_sales") : null;
     const saleCreated = number !== 2 || !saleSaved?.ok || Number(saleSaved?.rows?.[0] ?? 0) > saleBefore;
+    const paymentSaved = number === 2 && ctx.mysqlContainer
+        ? sql(
+              ctx.mysqlContainer,
+              `SELECT IFNULL(SUM(payment_amount),0), IFNULL(SUM(cash_refund),0)
+                FROM ospos_sales_payments WHERE sale_id > ${saleBefore}`,
+          )
+        : null;
+    const paymentFields = paymentSaved?.rows?.[0]?.split("\t") || [];
+    const paymentExact = number !== 2 || !ctx.mysqlContainer || (Number(paymentFields[0]) === Number(amount) && Number(paymentFields[1]) === 0);
+    const helperChangeAmount = Number(
+        String(helperChange)
+            .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+            .replace(/٬/g, "")
+            .replace(/٫/g, ".")
+            .replace(/[^\d.-]/g, ""),
+    );
+    const helperChangeOk = number !== 2 || helperChangeAmount > 0;
+    const receiptText = number === 2 ? await page.locator("#receipt_wrapper").innerText().catch(() => "") : "";
+    const receiptChangeRows = number === 2
+        ? await page
+              .locator("#receipt_wrapper tr")
+              .filter({ hasText: /Change Due|الباقي/i })
+              .count()
+              .catch(() => 0)
+        : 0;
+    const receiptOk = number !== 2 || (receiptText !== "" && receiptChangeRows === 0);
     return {
-        status: errors.some((error) => error.status >= 500) || !saleCreated ? "fail" : "pass",
+        status: errors.some((error) => error.status >= 500) || !saleCreated || !paymentExact || !helperChangeOk || !receiptOk ? "fail" : "pass",
         expected:
             number === 2 ? "Ten-item scanner sale paid and completed" : "Ten items added and three quantities changed",
         actual: {
@@ -215,6 +247,10 @@ export async function perfScenario(ctx, number) {
             requests: ctx.measure().requests.length,
             cartLines: await page.locator('#register_wrapper form[id^="cart_"]').count(),
             saleSql: saleSaved?.rows,
+            paymentSql: paymentSaved?.rows,
+            helperChange: number === 2 ? helperChange : null,
+            helperChangeOk,
+            receiptChangeRows,
             errors,
         },
         note: errors.length

@@ -134,6 +134,8 @@ return [
     'offer_barcode'                           => 'الباركود',
     'offer_barcode_blank'                     => 'اتركه فارغاً لإنشاء باركود',
     'offer_label'                             => 'اطبع الملصق',
+    'offer_copies'                            => 'عدد النسخ',
+    'offer_copies_invalid'                    => 'أدخل عدداً صحيحاً من 1 إلى 500.',
     'offer_row_error'                         => 'سطر العرض {0}: {1}',
     'offer_quantity_error'                    => 'عدد القطع يجب أن يكون صحيحاً واثنين أو أكثر',
     'offer_price_error'                       => 'السعر يجب أن يكون أكبر من صفر',

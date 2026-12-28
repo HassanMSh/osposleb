@@ -609,7 +609,7 @@ class Items extends Secure_Controller
     }
 
     /**
-     * Prints one offer using the existing barcode sheet and desktop label printer flow.
+     * Prints one or more copies of an offer using the existing barcode sheet and desktop label printer flow.
      */
     public function getPrintOfferLabel(int $offer_id): void
     {
@@ -618,9 +618,17 @@ class Items extends Secure_Controller
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Offer not found');
         }
 
+        $copies_query = $this->request->getGet('copies');
+        $copies       = self::parseBarcodeCopies(is_string($copies_query) ? $copies_query : ($copies_query === null ? null : ''), 1);
+        if ($copies === false) {
+            echo view('barcodes/barcode_error', ['message' => lang('Items.offer_copies_invalid')]);
+
+            return;
+        }
+
         $offer['offer_price_lbp'] = round_lbp_to_thousand((float) $offer['price'] * (float) ($this->config['lbp_exchange_rate'] ?? 0));
         $offer['offer_number']    = (string) $offer['offer_number'];
-        $data['items']            = [$offer];
+        $data['items']            = array_fill(0, $copies[0], $offer);
         $data['barcode_config']   = $this->barcode_lib->get_barcode_config();
 
         echo view('barcodes/barcode_sheet', $data);

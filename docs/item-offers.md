@@ -12,6 +12,7 @@
 - Box sales lower stock by their pieces, use the saved box price for sales totals, and use the item's piece cost for profit.
 - Box lines use offer-style discount, tax, held-sale, and quantity rules while keeping their saved box name, piece count, and price in sale history.
 - Box lines cannot be returned, and returning a receipt skips box lines while returning its other eligible lines.
+- Remove box lines from the cart before switching the till to Return.
 - Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, another live offer, or a saved box.
 - Numeric offer and box barcodes need at least eight digits.
 - Scan an offer barcode to add the whole offer, scan it again to add another offer to the same line, and scan the regular item barcode to sell single pieces.
@@ -27,6 +28,7 @@
 - Test an offer label on the shop's actual scanner before relying on it.
 - Rolling back the offers migration removes offers and their saved sale fields, so old offer sales display and report at their normal item price.
 - Restore a database backup from before rolling back the offers migration to keep offer history, and do not roll it back on a live shop without that backup.
+- Going back to a version without boxes is done with `./shop rollback`, which also restores the database; an older program on the newer database would treat boxes as offers.
 - Rolling back the saved-box migration marks box rows deleted before removing their fields, so a box never becomes an offer.
 - Rolling back the saved-box migration also changes NULL offer prices to zero before making offer prices required again.
 - Restore a database backup from before rolling back the saved-box migration to keep saved boxes and prices.

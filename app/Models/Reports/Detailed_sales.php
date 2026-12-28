@@ -168,21 +168,8 @@ class Detailed_sales extends Report
             $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
             $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
             $builder->where('sales_items_temp.sale_id', $value['sale_id']);
-            $data['details'][$key] = $builder->get()->getResultArray();
             helper('sale');
-
-            foreach ($data['details'][$key] as &$detail) {
-                $detail['display_quantity'] = to_quantity_decimals($detail['quantity_purchased']);
-                if (in_array($detail['box_kind'], ['olba', 'box'], true) && (float) $detail['offer_quantity'] > 0) {
-                    $detail['display_quantity'] = sale_line_display_quantity([
-                        'offer_id'       => $detail['offer_id'],
-                        'offer_quantity' => $detail['offer_quantity'],
-                        'box_kind'       => $detail['box_kind'],
-                        'quantity'       => $detail['quantity_purchased'],
-                    ]);
-                }
-            }
-            unset($detail);
+            $data['details'][$key] = add_report_display_quantities($builder->get()->getResultArray());
 
             $builder->select('used, earned');
             $builder = $this->db->table('sales_reward_points');

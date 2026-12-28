@@ -1284,10 +1284,13 @@ class Sale_lib
      */
     public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null): bool
     {
-        $item_info = $this->item->get_info_by_id_or_number($item_id, $include_deleted);
+        // An offer or box names its item by ID, which may also be another item's barcode.
+        $item_info = $offer !== null
+            ? $this->item->get_info((int) $item_id)
+            : $this->item->get_info_by_id_or_number($item_id, $include_deleted);
 
         // Make sure item exists
-        if (empty($item_info)) {
+        if (empty($item_info) || ($offer !== null && (int) $item_info->item_id < 1)) {
             $item_id = NEW_ENTRY;
 
             return false;

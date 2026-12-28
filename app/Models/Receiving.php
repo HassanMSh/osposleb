@@ -220,7 +220,7 @@ class Receiving extends Model
                         ? (float) $item_data['pack_price']
                         : round((float) $item_data['price'] * (float) $item_data['receiving_quantity'], 2, PHP_ROUND_HALF_UP);
                     $old_box_values = $item->get_item_audit_snapshot((int) $item_data['item_id']);
-                    $box_cost_saved = model(Item_box::class)->save_received_cost((int) $item_data['item_id'], (string) $item_data['pack_unit'], (float) $item_data['receiving_quantity'], $pack_cost);
+                    $box_cost_saved = model(Item_box::class)->save_received_cost((int) $item_data['item_id'], (string) $item_data['pack_unit'], (float) $item_data['receiving_quantity'], $pack_cost, ! empty($item_data['box_cost_typed']));
                     if ($old_box_values === null || ! $box_cost_saved
                                                  || ! $item->audit_item_change($old_box_values, (int) $item_data['item_id'], 'edit', $employee_id)
                     ) {

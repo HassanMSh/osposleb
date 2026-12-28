@@ -1177,8 +1177,11 @@ class Sale extends Model
                     $line[] = (string) $row[$field];
                 }
                 if ($row['value10'] !== null) {
-                    foreach (['value10', 'value11', 'value12', 'value13'] as $field) {
+                    foreach (['value10', 'value11', 'value12'] as $field) {
                         $line[] = (string) $row[$field];
+                    }
+                    if ($row['value13'] !== null) {
+                        $line[] = (string) $row['value13'];
                     }
                 }
                 $content[1][] = $line;

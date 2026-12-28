@@ -142,9 +142,10 @@ class Specific_customer extends Report
 
         foreach ($data['summary'] as $key => $value) {
             $builder = $this->db->table('sales_items_temp');
-            $builder->select('name, category, item_number, description, quantity_purchased, subtotal, tax, total, cost, profit, discount, discount_type');
+            $builder->select('name, category, item_number, description, quantity_purchased, offer_id, offer_quantity, box_kind, subtotal, tax, total, cost, profit, discount, discount_type');
             $builder->where('sale_id', $value['sale_id']);
-            $data['details'][$key] = $builder->get()->getResultArray();
+            helper('sale');
+            $data['details'][$key] = add_report_display_quantities($builder->get()->getResultArray());
 
             $builder = $this->db->table('sales_reward_points');
             $builder->select('used, earned');

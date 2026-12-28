@@ -1614,6 +1614,32 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Sells a box from the item that owns it, even when another item's barcode is that item's number.
+     */
+    public function testBoxIsSoldFromItsOwnItemAndBlocksSwitchingToReturn(): void
+    {
+        [$owner, $location_id] = $this->createStockItem('0.50');
+        [$twin]                = $this->createStockItem('0.50');
+        $this->database->table('items')->where('item_id', $twin)->update(['item_number' => (string) $owner]);
+        $barcode = $this->trackBarcode('box-id-twin');
+        $this->assertNull((new Item_box())->save_for_item($owner, [[
+            'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '0', 'price' => null, 'offer_number' => $barcode,
+        ]], 90000));
+
+        $reload_data         = null;
+        [$sale_lib, $reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
+        $sale_lib->empty_cart();
+        $sale_lib->set_mode('sale');
+        $sale_lib->set_sale_location($location_id);
+        $this->invokeUntilRegisterReload($this->makeSalesController(['item' => $barcode], $sale_lib, 'shop', []), $reload, 'postAdd');
+        $this->assertSame($owner, (int) array_values($sale_lib->get_cart())[0]['item_id']);
+
+        $this->invokeUntilRegisterReload($this->makeSalesController(['mode' => 'return'], $sale_lib, 'shop', ['sales_return_items' => true]), $reload, 'postChangeMode');
+        $this->assertSame(lang('Items.box_remove_before_return'), $reload_data['error']);
+        $this->assertSame('sale', $sale_lib->get_mode());
+    }
+
+    /**
      * Refuses box scans in return mode, skips box receipt lines, and leaves box barcodes unknown in restaurant mode.
      */
     public function testBoxReturnsAreRefusedAndRestaurantTillDoesNotRecognizeBoxes(): void
@@ -1692,7 +1718,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $reload_data                          = null;
         [$restaurant_lib, $restaurant_reload] = $this->makeSaleLibraryStoppingAtReload($reload_data);
         $restaurant_lib->empty_cart();
-        $restaurant_controller                = $this->makeSalesController(['item' => $restaurant_barcode], $restaurant_lib, 'restaurant', []);
+        $restaurant_controller = $this->makeSalesController(['item' => $restaurant_barcode], $restaurant_lib, 'restaurant', []);
         $this->invokeUntilRegisterReload($restaurant_controller, $restaurant_reload, 'postAdd');
         $this->assertSame(lang('Sales.item_not_found', [isolate_direction($restaurant_barcode)]), $reload_data['error']);
         $this->assertSame([], $restaurant_lib->get_cart());
@@ -2009,13 +2035,13 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame('1.34', (new Item_box())->get_for_item($item_id)[0]['box_cost']);
 
         // A form opened before another PC changed the boxes must not undo that change.
-        $old_version = (new Item_box())->get_version($item_id);
+        $old_version = (new Item_box())->get_version((new Item_box())->get_for_item($item_id));
         $this->database->table('item_offers')->where('offer_number', $box_barcode)->update(['box_cost' => '2.00']);
         $stale = $this->saveItemThroughController(['boxes_version' => $old_version] + $post, $item_id);
         $this->assertFalse($stale['success']);
         $this->assertSame(lang('Items.boxes_changed_elsewhere'), $stale['message']);
         $this->assertSame('2.00', (new Item_box())->get_for_item($item_id)[0]['box_cost']);
-        $current = $this->saveItemThroughController(['boxes_version' => (new Item_box())->get_version($item_id)] + $post, $item_id);
+        $current = $this->saveItemThroughController(['boxes_version' => (new Item_box())->get_version((new Item_box())->get_for_item($item_id))] + $post, $item_id);
         $this->assertTrue($current['success'], $current['message'] ?? 'A current form should save.');
 
         $this->assertNull($this->offer_model->save_for_item($item_id, [[

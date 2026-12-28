@@ -357,7 +357,7 @@ class Items extends Secure_Controller
         $data['box_rows'] = $data['show_boxes'] && $item_id !== NEW_ENTRY
             ? model(Item_box::class)->get_for_item($item_id)
             : [];
-        $data['boxes_version']             = $data['show_boxes'] && $item_id !== NEW_ENTRY ? model(Item_box::class)->get_version($item_id) : '';
+        $data['boxes_version']             = $data['show_boxes'] && $item_id !== NEW_ENTRY ? model(Item_box::class)->get_version($data['box_rows']) : '';
         $data['receiving_scanned_barcode'] = $data['show_boxes'] ? $receiving_scanned_barcode : '';
         $data['receiving_box_full_code']   = '';
         if ($data['show_boxes'] && $item_id !== NEW_ENTRY && $receiving_scanned_barcode !== '') {
@@ -1260,7 +1260,7 @@ class Items extends Secure_Controller
                 }
 
                 $boxes_version = $this->request->getPost('boxes_version');
-                $box_error     = is_string($boxes_version) && $boxes_version !== '' && $boxes_version !== $box_model->get_version((int) $item_data['item_id'])
+                $box_error     = is_string($boxes_version) && $boxes_version !== '' && $boxes_version !== $box_model->get_version($box_model->get_for_item((int) $item_data['item_id']))
                     ? lang('Items.boxes_changed_elsewhere')
                     : $box_model->save_for_item((int) $item_data['item_id'], $box_values, (float) $lbp_rate);
                 if ($box_error !== null) {

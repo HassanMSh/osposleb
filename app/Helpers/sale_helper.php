@@ -31,6 +31,24 @@ function decode_payment_id(string $encoded_payment_id): false|string
     return base64_decode($base64, true);
 }
 
+/**
+ * Adds the quantity text of each sale report line, with the box name and size for box lines.
+ *
+ * @param list<array<string, mixed>> $lines Report rows with quantity_purchased, offer_id, offer_quantity and box_kind.
+ *
+ * @return list<array<string, mixed>>
+ */
+function add_report_display_quantities(array $lines): array
+{
+    foreach ($lines as &$line) {
+        $line['display_quantity'] = ($line['box_kind'] ?? null) === null
+            ? to_quantity_decimals($line['quantity_purchased'])
+            : sale_line_display_quantity(['quantity' => $line['quantity_purchased']] + $line);
+    }
+
+    return $lines;
+}
+
 /** Returns an offer or box count and pieces, with the saved box name included when applicable. */
 function sale_line_display_quantity(array $item): string
 {
@@ -50,7 +68,7 @@ function sale_line_display_quantity(array $item): string
             $pieces   = (string) $formatter->format((int) round((float) $item['offer_quantity']));
             $box_name = lang('Receivings.unit_' . $item['box_kind']);
 
-            return "\u{2066}{$count}\u{2069} {$box_name} \u{2066}× {$pieces}\u{2069}";
+            return "{$count} {$box_name} × {$pieces}";
         }
 
         return $count . ' × ' . $pieces;

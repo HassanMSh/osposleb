@@ -664,7 +664,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
                             }
                             // A page can keep the form open, so its entries are not lost after a refused save.
-                            if (table_support.handle_submit('<?= 'items' ?>', response, stay_open) === false) {
+                            if (table_support.handle_submit('<?= 'items' ?>', response, stay_open) === 'keep_open') {
                                 return;
                             }
                             if (stay_open) {

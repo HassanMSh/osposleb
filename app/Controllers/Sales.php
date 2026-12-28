@@ -595,6 +595,7 @@ class Sales extends Secure_Controller
 
     /**
      * Changes the register mode for sales receipts, quotes, or returns and resets the restaurant add-on target.
+     * Refuses Return while a box is in the cart.
      *
      * @noinspection PhpUnused
      */
@@ -608,6 +609,13 @@ class Sales extends Secure_Controller
 
         if ($mode === 'return' && ! $this->hasSalesPermission('sales_return_items')) {
             $this->reloadWithPermissionError('return_not_allowed');
+
+            return;
+        }
+
+        // A box cannot be returned, so it must not stay in a cart that becomes a return.
+        if ($mode === 'return' && array_filter(array_column($this->sale_lib->get_cart(), 'box_kind')) !== []) {
+            $this->_reload(['error' => lang('Items.box_remove_before_return')]);
 
             return;
         }
@@ -1141,7 +1149,7 @@ class Sales extends Secure_Controller
         if ($box_info !== null) {
             if ($box_info['item_deleted'] === null || (int) $box_info['item_deleted'] !== 0) {
                 $data['error'] = lang('Items.box_item_deleted');
-            } elseif ((int) $box_info['item_type'] !== ITEM || (int) $box_info['is_serialized'] !== 0 || (int) $box_info['stock_type'] !== HAS_STOCK) {
+            } elseif ((int) $box_info['item_type'] !== ITEM || (int) $box_info['is_serialized'] !== 0) {
                 $data['error'] = lang('Sales.unable_to_add_item');
             } else {
                 $box_price = $box_info['price'];

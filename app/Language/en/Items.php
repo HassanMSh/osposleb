@@ -119,6 +119,7 @@ return [
     'box_item_deleted'                        => 'This box item is deleted. Restore the item first',
     'box_removed'                             => 'This box was removed',
     'box_return_forbidden'                    => 'Box barcodes cannot be used for returns',
+    'box_remove_before_return'                => 'Remove the boxes from the cart before switching to Return',
     'box_return_skipped'                      => 'Box lines were left out of this return',
     'box_return_only'                         => 'This receipt has only boxes and cannot be returned',
     'box_offer_return_skipped'                => 'Box and offer lines were left out of this return',

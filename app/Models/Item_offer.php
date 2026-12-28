@@ -320,7 +320,8 @@ class Item_offer extends Model
                 'deleted'       => 0,
             ];
             if ($offer['_save_id'] !== null) {
-                if (! $this->db->table('item_offers')->where('offer_id', (int) $offer['_save_id'])->update($data)) {
+                // Another save may have taken this removed barcode a moment ago.
+                if (! $this->db->table('item_offers')->where('offer_id', (int) $offer['_save_id'])->where('deleted', 1)->update($data) || $this->db->affectedRows() !== 1) {
                     return lang('Items.offer_row_error', [$row_number, lang('Items.offer_barcode_duplicate')]);
                 }
             } else {

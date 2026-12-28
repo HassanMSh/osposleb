@@ -624,6 +624,7 @@ class Receivings extends Secure_Controller
         // The page names the unit only when a person typed the price. Any other price is kept from the saved line.
         $is_transition_to_piece = $shop_layout && $mode === 'receive' && $pack_unit === null && ! empty($line_item['pack_unit']);
         $price_was_typed        = $may_edit_cost && $unit_pricing && trim($price_input) !== '' && $posted_price_unit === ($pack_unit ?? 'piece');
+        $box_cost_typed         = $price_was_typed && $is_pack_line;
         $keep_saved_price       = ! $may_edit_cost || ($unit_pricing && ! $price_was_typed
             && ($is_pack_line || $is_transition_to_piece || ! in_array($posted_price_unit, [null, 'piece'], true)));
 
@@ -757,7 +758,7 @@ class Receivings extends Secure_Controller
                 $price_was_typed = true;
             }
         }
-        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity, $pack_unit, $pack_price, $price_was_typed, $unit_barcode);
+        $this->receiving_lib->edit_item($item_id, $description, $serialnumber, $quantity, (float) $discount, $discount_type, (float) $price, (float) $receiving_quantity, (float) $free_quantity, $pack_unit, $pack_price, $price_was_typed, $unit_barcode, $box_cost_typed);
 
         $this->_reload($data);    // TODO: Hungarian notation
     }

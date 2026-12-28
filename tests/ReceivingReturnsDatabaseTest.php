@@ -507,6 +507,27 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps a box cost saved on another PC unless this receiving's cost was typed.
+     */
+    public function testFinishingSavesOnlyATypedBoxCost(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Cost from two PCs');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '6.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->database->table('item_offers')->where('offer_number', $olba)->update(['box_cost' => '9.00']);
+        $this->complete($library);
+        $this->assertSame('9.00', (new \App\Models\Item_box())->get_for_item($item_id)[0]['box_cost']);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '1', 'price' => '7.50', 'price_unit' => 'olba', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '2', 'price' => '7.50', 'price_unit' => '', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->complete($library);
+        $this->assertSame('7.50', (new \App\Models\Item_box())->get_for_item($item_id)[0]['box_cost']);
+    }
+
+    /**
      * Exposes unknown receiving scans for repair only to shop Receive users who can edit items.
      */
     public function testUnknownBarcodeRecoveryIsRestrictedToShopReceiveMode(): void

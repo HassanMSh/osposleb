@@ -28,11 +28,13 @@ class Item_box extends Model
     }
 
     /**
-     * Returns a mark that changes whenever an item's saved boxes change.
+     * Returns a mark that changes whenever these saved boxes change.
+     *
+     * @param list<array<string, mixed>> $boxes Rows from get_for_item().
      */
-    public function get_version(int $item_id): string
+    public function get_version(array $boxes): string
     {
-        return md5((string) json_encode($this->get_for_item($item_id)));
+        return md5((string) json_encode($boxes));
     }
 
     /**
@@ -87,12 +89,13 @@ class Item_box extends Model
     }
 
     /**
-     * Saves a finished receiving's cost when the same named box and piece count remain active.
+     * Saves a finished receiving's box cost when it was typed or the box had none, and the named box still has these pieces.
      */
-    public function save_received_cost(int $item_id, string $kind, float $pieces, float $cost): bool
+    public function save_received_cost(int $item_id, string $kind, float $pieces, float $cost, bool $cost_typed): bool
     {
         foreach ($this->get_for_item($item_id) as $box) {
-            if ($box['box_kind'] !== $kind || round((float) $box['quantity'], 3) !== round($pieces, 3)) {
+            if ($box['box_kind'] !== $kind || round((float) $box['quantity'], 3) !== round($pieces, 3)
+                                           || (! $cost_typed && $box['box_cost'] !== null)) {
                 continue;
             }
 

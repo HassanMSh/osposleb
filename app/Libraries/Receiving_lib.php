@@ -477,9 +477,10 @@ class Receiving_lib
     /**
      * Updates a receiving line's unit, barcode, cost, free units, discount, and VAT amounts.
      *
-     * @param int|string $line Cart line key.
+     * @param int|string $line         Cart line key.
+     * @param bool       $boxCostTyped Whether a person typed this box cost, so finishing saves it to the box.
      */
-    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0, ?string $packUnit = null, ?float $packPrice = null, bool $packPriceWasChanged = false, ?string $unitBarcode = null): bool
+    public function edit_item($line, string $description, string $serialnumber, float $quantity, float $discount, ?int $discount_type, float $price, float $receiving_quantity, float $freeQuantity = 0, ?string $packUnit = null, ?float $packPrice = null, bool $packPriceWasChanged = false, ?string $unitBarcode = null, bool $boxCostTyped = false): bool
     {
         if ($receiving_quantity < 0) {
             return false;
@@ -541,7 +542,8 @@ class Receiving_lib
                 } else {
                     $line['pack_price'] = null;
                 }
-                $line['pack_unit'] = $packUnit;
+                $line['box_cost_typed'] = $boxCostTyped || ($old_pack_unit === $packUnit && ! empty($line['box_cost_typed']));
+                $line['pack_unit']      = $packUnit;
                 if (isset($line['pack_price']) && $receiving_quantity > 1) {
                     $price = round((float) $line['pack_price'] / $receiving_quantity, 2, PHP_ROUND_HALF_UP);
                 } else {

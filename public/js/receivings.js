@@ -2390,7 +2390,9 @@
         });
 
         $(document).off('keydown.receivingmissingcapture').on('keydown.receivingmissingcapture', function(event) {
-            if (missingDialogStage !== 'choice' && missingDialogStage !== 'transition'
+            // A scan that began before the form appeared ends here, not in a form field.
+            var scanRunning = missingScan && Date.now() - missingScan.last < 100;
+            if (!scanRunning && missingDialogStage !== 'choice' && missingDialogStage !== 'transition'
                 && !(missingDialogStage === 'item' && missingDialogOpen && !$('#item_form').length)) {
                 return;
             }
@@ -2515,7 +2517,7 @@
             if (!response || !response.success) {
                 $.notify($('<div>').text((response && response.message) || message('notSaved')).html(), { type: 'danger', z_index: 2000 });
                 $('#submit').prop('disabled', false).css('opacity', '');
-                return false;
+                return 'keep_open';
             }
             var action = pendingDialogAction;
             pendingDialogAction = { type: 'add' };

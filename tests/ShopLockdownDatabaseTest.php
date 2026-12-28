@@ -722,6 +722,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             foreach (['config', 'employees', 'taxes', 'attributes', 'office'] as $permission_id) {
                 $this->assertStringNotContainsString('<input type="checkbox" name="grant_' . $permission_id . '"', $manager_form);
             }
+            $this->assertStringContainsString('var keepsEmployees = false;', $manager_form);
+            $this->assertStringContainsString('var keepsEmployees = true;', $this->renderEmployeeForm((int) $manager_employee_data['person_id']));
 
             session()->set('person_id', $admin_id);
             $administrator_form = $this->renderEmployeeForm($admin_id);

@@ -5,6 +5,7 @@
  * @var array  $all_modules
  * @var array  $all_subpermissions
  * @var int    $employee_id
+ * @var bool   $keeps_employees
  */
 ?>
 
@@ -157,13 +158,14 @@ foreach ($all_subpermissions as $permission) {
 
         var permissionRequiredMessage = <?= json_encode(lang('Employees.permission_required'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
         var subpermissionRequiredMessage = <?= json_encode(lang('Employees.subpermission_required'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+        var keepsEmployees = <?= json_encode($keeps_employees) ?>;
 
         $.validator.addMethod('module', function(value, element) {
             var $modules = $('#permission_list input.module');
             var anyPermissionChecked = $('#permission_list input:checked').length > 0;
 
             if (!anyPermissionChecked) {
-                return element !== $modules.first().get(0);
+                return keepsEmployees || element !== $modules.first().get(0);
             }
 
             var $module = $(element);
@@ -204,14 +206,20 @@ foreach ($all_subpermissions as $permission) {
         var $taxes = $('#permission_list input[name="grant_taxes"]');
         var $attributes = $('#permission_list input[name="grant_attributes"]');
         var $office = $('#permission_list input[name="grant_office"]');
+        var $settingsOnly = $taxes.add($attributes).add($office);
         var updateAdministrativeGrants = function() {
             if ($settings.is(':checked')) {
-                $taxes.add($attributes).add($office).prop('disabled', false);
+                $settingsOnly.filter(':disabled').each(function() {
+                    $(this).prop('disabled', false).prop('checked', $(this).data('checkedWithSettings'));
+                });
                 return;
             }
 
-            $taxes.add($attributes).prop('checked', false).prop('disabled', true);
-            $office.prop('checked', $employees.is(':checked')).prop('disabled', true);
+            $settingsOnly.not(':disabled').each(function() {
+                $(this).data('checkedWithSettings', $(this).is(':checked')).prop('disabled', true);
+            });
+            $taxes.add($attributes).prop('checked', false);
+            $office.prop('checked', $employees.is(':checked'));
         };
 
         $settings.add($employees).change(updateAdministrativeGrants);

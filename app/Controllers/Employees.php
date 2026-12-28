@@ -86,6 +86,8 @@ class Employees extends Persons
             $modules[] = $module;
         }
         $data['all_modules'] = $modules;
+        // The form has no Employees box for someone who cannot give it, but the save keeps the permission.
+        $data['keeps_employees'] = $grantable_administrative_permissions === [] && $this->employee->has_grant('employees', $person_info->person_id);
 
         $permissions = [];
 

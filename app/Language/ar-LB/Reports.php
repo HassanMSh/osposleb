@@ -84,7 +84,7 @@ return [
     'overview_graph_title'                    => 'رسم المبيعات البياني',
     'overview_lbp_unavailable'                => 'غير محفوظ',
     'overview_no_access'                      => 'ليس لديك صلاحية عرض تقارير المبيعات.',
-    'overview_no_sales_yet'                   => 'ما في مبيعات بعد',
+    'overview_no_sales_yet'                   => 'لا توجد مبيعات بعد',
     'overview_period_day'                     => 'يوم',
     'overview_period_hour'                    => 'ساعة',
     'overview_period_month'                   => 'شهر',

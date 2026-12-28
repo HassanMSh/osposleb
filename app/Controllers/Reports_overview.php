@@ -4,12 +4,11 @@ namespace App\Controllers;
 
 use App\Models\ReportsOverview;
 use CodeIgniter\HTTP\ResponseInterface;
-use Config\OSPOS;
 use DateTimeImmutable;
 use DateTimeZone;
 
 /**
- * Serves the Reports overview data and today's receipt.
+ * Serves the Reports overview figures and chart.
  */
 class Reports_overview extends Secure_Controller
 {
@@ -58,7 +57,7 @@ class Reports_overview extends Secure_Controller
                 'cash_in'    => to_currency($drawer['cash_in']['total']),
                 'receivings' => to_currency($drawer['receivings']['total']),
                 'expenses'   => to_currency($drawer['expenses']['total']),
-                'accounts'   => $this->formatDrawerAccounts($drawer['accounts'] ?? [], (float) $drawer['total']),
+                'accounts'   => $this->getOverviewModel()->formatDrawerAccounts($drawer['accounts'] ?? [], (float) $drawer['total']),
                 'voids'      => array_map(static fn (array $void): array => [
                     'name'   => $void['name'],
                     'count'  => $void['count'],
@@ -84,34 +83,6 @@ class Reports_overview extends Secure_Controller
         $data   = $this->getOverviewModel()->getGraphData($period, $this->getLocalNow());
 
         return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($data);
-    }
-
-    /**
-     * Renders and auto-prints today's receipt-width sales summary.
-     */
-    public function getPrintToday(): ResponseInterface
-    {
-        if (! $this->hasPermission('reports_sales')) {
-            return $this->deniedResponse();
-        }
-
-        $now                   = $this->getLocalNow();
-        $includeReceivingLines = $this->hasPermission('reports_receivings');
-        $receiptData           = $this->getOverviewModel()->getTodayReceiptData($now, $includeReceivingLines);
-        if ($includeReceivingLines) {
-            $receiptData['cash_accounts'] = $this->formatDrawerAccounts(
-                $receiptData['cash_accounts'] ?? [],
-                (float) ($receiptData['drawer_cash']['total'] ?? 0),
-            );
-        }
-        $employeeInfo                    = $this->employee->get_info((int) session('person_id'));
-        $data                            = $this->global_view_data;
-        $data['receipt_data']            = $receiptData;
-        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']              = $now->format($this->global_view_data['config']['dateformat'] . ' ' . $this->global_view_data['config']['timeformat']);
-        $data['include_receiving_lines'] = $includeReceivingLines;
-
-        return $this->response->setBody(view('reports/today_sales_receipt', $data));
     }
 
     /**
@@ -161,60 +132,6 @@ class Reports_overview extends Secure_Controller
             'store' => to_currency($amount['total']),
             'lbp'   => $amount['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($amount['lbp_total']),
         ];
-    }
-
-    /**
-     * Formats account drawer lines and assigns display rounding pennies so their shown totals add to the whole drawer.
-     *
-     * @param list<array{id: int|null, name: string, username: string|null, total: float, cash_in: float, receivings: float, expenses: float}> $accounts Raw account drawer figures.
-     *
-     * @return list<array{id: int|null, name: string, username: string|null, total: string, cash_in: string, receivings: string, expenses: string}> Formatted account figures.
-     */
-    private function formatDrawerAccounts(array $accounts, float $drawerTotal): array
-    {
-        if ($accounts === []) {
-            return [];
-        }
-
-        $decimals   = max(0, (int) (config(OSPOS::class)->settings['currency_decimals'] ?? 0));
-        $scale      = 10 ** $decimals;
-        $minor      = [];
-        $remainders = [];
-
-        foreach ($accounts as $index => $account) {
-            $scaled             = (float) $account['total'] * $scale;
-            $minor[$index]      = (int) round($scaled, 0, PHP_ROUND_HALF_UP);
-            $remainders[$index] = $scaled - $minor[$index];
-        }
-
-        $difference = (int) round($drawerTotal * $scale, 0, PHP_ROUND_HALF_UP) - array_sum($minor);
-        if ($difference !== 0) {
-            $direction = $difference > 0 ? 1 : -1;
-            $indexes   = array_keys($accounts);
-            usort($indexes, static fn (int $left, int $right): int => $direction > 0
-                    ? $remainders[$right] <=> $remainders[$left]
-                    : $remainders[$left] <=> $remainders[$right]);
-
-            for ($step = 0; $step < abs($difference); $step++) {
-                $minor[$indexes[$step % count($indexes)]] += $direction;
-            }
-        }
-
-        $formatted = [];
-
-        foreach ($accounts as $index => $account) {
-            $formatted[] = [
-                'id'         => $account['id'],
-                'name'       => $account['name'],
-                'username'   => $account['username'] ?? null,
-                'total'      => to_currency(number_format($minor[$index] / $scale, $decimals, '.', '')),
-                'cash_in'    => to_currency((string) $account['cash_in']),
-                'receivings' => to_currency((string) $account['receivings']),
-                'expenses'   => to_currency((string) $account['expenses']),
-            ];
-        }
-
-        return $formatted;
     }
 
     /**

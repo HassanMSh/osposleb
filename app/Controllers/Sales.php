@@ -20,6 +20,7 @@ use App\Models\Giftcard;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Item_offer;
+use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Stock_location;
 use App\Models\Tokens\Token_customer;
@@ -29,6 +30,8 @@ use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\ResponseInterface;
 use Config\OSPOS;
 use Config\Services;
+use DateTimeImmutable;
+use DateTimeZone;
 use ReflectionException;
 use stdClass;
 use Throwable;
@@ -49,6 +52,7 @@ class Sales extends Secure_Controller
     private ?Item_offer $item_offer = null;
     private Item_kit $item_kit;
     private Sale $sale;
+    private ?ReportsOverview $periodReports = null;
     private Stock_location $stock_location;
     private array $config;
 
@@ -111,7 +115,11 @@ class Sales extends Secure_Controller
             $data['customer_selected'] = false;
             $selected_filters          = [];
         }
-        $data['selected_filters'] = $selected_filters;
+        $data['selected_filters']    = $selected_filters;
+        [$periodStart, $periodEnd]   = $this->getPeriodDateBounds('today', '', '');
+        $data['period_start']        = $this->formatPeriodBoundary($periodStart);
+        $data['period_end']          = $this->formatPeriodBoundary($periodEnd);
+        $data['can_view_receivings'] = $this->hasSalesPermission('reports_receivings');
 
         echo view('sales/manage', $data);
 
@@ -164,34 +172,101 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Prints every sale matching the Daily Sales table's current search and filters.
+     * Returns the selected period's sales figures and, when granted, its costs and drawer data as JSON.
      */
-    public function getPrintDaily(): ResponseInterface
+    public function getPeriodFigures(): ResponseInterface
     {
-        if (! $this->employee->has_grant('reports_sales', (int) $this->session->get('person_id'))) {
+        if (! $this->hasSalesPermission('reports_sales')) {
+            return $this->response->setStatusCode(403)->setJSON(['error' => lang('Sales.not_authorized')]);
+        }
+
+        $range = $this->getPeriodDateBounds(
+            $this->request->getGet('period') ?? 'range',
+            $this->request->getGet('start_date') ?? '',
+            $this->request->getGet('end_date') ?? '',
+        );
+        if ($range === null) {
+            return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_date_range')]);
+        }
+
+        [$start, $end] = $range;
+        $includeCosts  = $this->hasSalesPermission('reports_receivings');
+        $figures       = $this->getPeriodReportsModel()->getReceiptData($start, $end, $includeCosts);
+        $result        = [
+            'start_date' => $this->formatPeriodBoundary($start),
+            'end_date'   => $this->formatPeriodBoundary($end),
+            'sold'       => [
+                'store' => to_currency($figures['sales_total']['total']),
+                'lbp'   => $figures['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($figures['sales_total']['lbp_total']),
+            ],
+            'sales_count'   => $figures['sales_count'],
+            'returns_count' => $figures['returns_count'],
+            'payments'      => array_map(static fn (string $type, array $payment): array => [
+                'type'   => $type,
+                'amount' => to_currency($payment['total']),
+            ], array_keys($figures['payments']), array_values($figures['payments'])),
+        ];
+
+        if ($includeCosts) {
+            $drawer = $figures['drawer_cash']['total'];
+            $result += [
+                'bought'   => to_currency($figures['bought_total']),
+                'expenses' => to_currency($figures['expenses_total']),
+                'net'      => to_currency($figures['net_total']),
+                'drawer'   => [
+                    'cash_in'    => to_currency($figures['cash_in']['total']),
+                    'receivings' => to_currency($figures['cash_receivings']['total']),
+                    'expenses'   => to_currency($figures['cash_expenses']['total']),
+                    'total'      => to_currency($drawer),
+                    'accounts'   => $this->getPeriodReportsModel()->formatDrawerAccounts($figures['cash_accounts'], (float) $drawer),
+                ],
+            ];
+        }
+
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($result);
+    }
+
+    /**
+     * Renders the selected period's short sales receipt with costs only when Receiving Reports access allows them.
+     */
+    public function getPrintSummary(): ResponseInterface
+    {
+        if (! $this->hasSalesPermission('reports_sales')) {
             return redirect()->to(site_url('no_access/sales/reports_sales'));
         }
 
-        $query = $this->getSalesSearchParameters();
-        $sales = $this->sale->search($query['search'], $query['filters'], 0, 0, $query['sort'], $query['order'])->getResult();
-        $ids   = array_map(static fn (object $sale): int => (int) $sale->sale_id, $sales);
+        $range = $this->getPeriodDateBounds(
+            $this->request->getGet('period') ?? 'range',
+            $this->request->getGet('start_date') ?? '',
+            $this->request->getGet('end_date') ?? '',
+        );
+        if ($range === null) {
+            return $this->response->setStatusCode(400)->setBody(esc(lang('Sales.invalid_date_range')));
+        }
 
-        $employeeInfo = $this->employee->get_info((int) $this->session->get('person_id'));
-        $startDate    = strtotime(rawurldecode((string) $query['filters']['start_date']));
-        $endDate      = strtotime(rawurldecode((string) $query['filters']['end_date']));
-        $data         = $this->global_view_data;
+        [$start, $end] = $range;
+        $now           = $this->getSalesLocalNow();
+        $includeCosts  = $this->hasSalesPermission('reports_receivings');
+        $figures       = $this->getPeriodReportsModel()->getReceiptData($start, $end, $includeCosts);
+        if ($includeCosts) {
+            $figures['cash_accounts'] = $this->getPeriodReportsModel()->formatDrawerAccounts(
+                $figures['cash_accounts'],
+                (float) $figures['drawer_cash']['total'],
+            );
+        }
 
-        $data['rows']       = $sales;
-        $data['print_data'] = $this->getDailySalesPrintTotals($sales, $ids, $query['filters']);
-        $data['date_range'] = [
-            'start' => date($this->config['dateformat'], $startDate),
-            'end'   => date($this->config['dateformat'], $endDate),
+        $employeeInfo        = $this->employee->get_info((int) $this->session->get('person_id'));
+        $data                = $this->global_view_data;
+        $data['period_data'] = $figures;
+        $data['date_range']  = [
+            'start' => $this->formatDisplayDate($start),
+            'end'   => $this->formatDisplayDate($end),
         ];
-        $data['show_sale_date'] = date('Y-m-d', $startDate) !== date('Y-m-d', $endDate);
-        $data['printed_at']     = date($this->config['dateformat'] . ' ' . $this->config['timeformat']);
-        $data['printed_by']     = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_at']              = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['include_receiving_lines'] = $includeCosts;
 
-        return $this->response->setBody($this->renderDailySalesSlip($data));
+        return $this->response->setBody($this->renderPeriodSalesSlip($data));
     }
 
     /**
@@ -259,141 +334,119 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Totals all matching sales without deriving pound amounts from the current exchange rate.
+     * Resolves a named sales period or validates the date range sent by the page.
      *
-     * @param array<int, object>   $sales   Matching rows in the table's sort order.
-     * @param array<int, int>      $saleIds Identifiers in the same order as the matching rows.
-     * @param array<string, mixed> $filters Screen filters used for the matching rows.
+     * Named periods end at 23:59:59 today, date-only ranges include their entire end date, and timestamp ranges keep supplied times.
      *
-     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     * @return array{0: DateTimeImmutable, 1: DateTimeImmutable}|null Valid inclusive bounds, or null for malformed or reversed dates.
      */
-    protected function getDailySalesPrintTotals(array $sales, array $saleIds, array $filters): array
+    private function getPeriodDateBounds(mixed $period, mixed $startDate, mixed $endDate): ?array
     {
-        if ($saleIds === []) {
-            return $this->summarizeDailySalesPrintRows($sales, [], [], [], $filters);
+        if (! is_string($period) || ! is_string($startDate) || ! is_string($endDate)) {
+            return null;
+        }
+        if (str_contains($period, "\0") || str_contains($startDate, "\0") || str_contains($endDate, "\0")) {
+            return null;
         }
 
-        $metadataRows = db_connect()->table('sales')
-            ->select('sale_id, sale_type, lbp_total')
-            ->whereIn('sale_id', $saleIds)
-            ->get()
-            ->getResultArray();
-        $paymentRows = db_connect()->table('sales_payments')
-            ->select('sale_id, payment_type, SUM(payment_amount - cash_refund) AS payment_amount')
-            ->whereIn('sale_id', $saleIds)
-            ->groupBy(['sale_id', 'payment_type'])
-            ->orderBy('sale_id', 'asc')
-            ->get()
-            ->getResultArray();
+        $now      = $this->getSalesLocalNow();
+        $today    = $now->setTime(0, 0);
+        $timezone = $now->getTimezone();
+        $endOfDay = $today->setTime(23, 59, 59);
 
-        return $this->summarizeDailySalesPrintRows($sales, $saleIds, $metadataRows, $paymentRows, $filters);
+        if ($period === 'today') {
+            return [$today, $endOfDay];
+        }
+        if ($period === 'week') {
+            return [$today->modify('monday this week'), $endOfDay];
+        }
+        if ($period === 'month') {
+            return [$today->modify('first day of this month'), $endOfDay];
+        }
+        if ($period === 'year') {
+            return [$today->setDate((int) $today->format('Y'), 1, 1), $endOfDay];
+        }
+        if ($period !== 'range') {
+            return null;
+        }
+
+        $format  = empty($this->config['date_or_time_format']) ? 'Y-m-d' : 'Y-m-d H:i:s';
+        $pattern = empty($this->config['date_or_time_format'])
+            ? '/\A\d{4}-\d{2}-\d{2}\z/'
+            : '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/';
+        if (preg_match($pattern, $startDate) !== 1 || preg_match($pattern, $endDate) !== 1) {
+            return null;
+        }
+
+        try {
+            $start  = DateTimeImmutable::createFromFormat('!' . $format, $startDate, $timezone);
+            $errors = DateTimeImmutable::getLastErrors();
+            if ($start === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) || $start->format($format) !== $startDate) {
+                return null;
+            }
+
+            $end    = DateTimeImmutable::createFromFormat('!' . $format, $endDate, $timezone);
+            $errors = DateTimeImmutable::getLastErrors();
+            if ($end === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) || $end->format($format) !== $endDate) {
+                return null;
+            }
+            if (empty($this->config['date_or_time_format'])) {
+                $end = $end->setTime(23, 59, 59);
+            }
+            if ($start > $end) {
+                return null;
+            }
+        } catch (Throwable) {
+            return null;
+        }
+
+        return [$start, $end];
     }
 
     /**
-     * Summarizes the matched sales rows and their saved payment and pound values.
-     *
-     * @param array<int, object>               $sales        Matching table rows.
-     * @param array<int, int>                  $saleIds      Matched identifiers.
-     * @param array<int, array<string, mixed>> $metadataRows Saved type and pound values.
-     * @param array<int, array<string, mixed>> $paymentRows  Payment totals by sale and type.
-     * @param array<string, mixed>             $filters      Screen filters used for the matching rows.
-     *
-     * @return array{payments: array<int, array{payment_type: string, payment_amount: string}>, payments_by_sale: array<int, array<int, array{type: string, amount: string}>>, sales_total: string, lbp_total: int|null, sales_count: int, returns_count: int}
+     * Returns the report model used by both the Daily Sales page and its period slip.
      */
-    protected function summarizeDailySalesPrintRows(array $sales, array $saleIds, array $metadataRows, array $paymentRows, array $filters): array
+    private function getPeriodReportsModel(): ReportsOverview
     {
-        $total = '0';
+        $this->periodReports ??= model(ReportsOverview::class);
 
-        foreach ($sales as $sale) {
-            // Each sale is rounded first, so the total equals the sum of the printed lines.
-            $total = bcadd($total, number_format((float) $sale->total, totals_decimals(), '.', ''), totals_decimals());
-        }
-
-        $salesCount   = 0;
-        $returnsCount = 0;
-        $lbpTotal     = 0;
-        $lbpMissing   = count($metadataRows) !== count($saleIds);
-
-        foreach ($metadataRows as $row) {
-            if (in_array((int) $row['sale_type'], [SALE_TYPE_POS, SALE_TYPE_INVOICE], true)) {
-                $salesCount++;
-            } elseif ((int) $row['sale_type'] === SALE_TYPE_RETURN) {
-                $returnsCount++;
-            }
-
-            if ($row['lbp_total'] === null) {
-                $lbpMissing = true;
-            } else {
-                $lbpTotal += (int) $row['lbp_total'];
-            }
-        }
-
-        $paymentTotals  = [];
-        $paymentsBySale = [];
-        $giftCard       = '0';
-
-        foreach ($paymentRows as $row) {
-            $storedPaymentType = (string) ($row['payment_type'] ?? '');
-            $paymentType       = trim(localize_payment_type($storedPaymentType));
-            if ($paymentType === '') {
-                $paymentType = lang('Sales.cash');
-            }
-            $saleId = (int) $row['sale_id'];
-            $paymentsBySale[$saleId] ??= [];
-            $paymentsBySale[$saleId][] = [
-                'type'   => $paymentType,
-                'amount' => (string) $row['payment_amount'],
-            ];
-
-            if (($filters['only_cash'] ?? false) && ($storedPaymentType === '' || ! payment_type_contains($storedPaymentType, 'Sales.cash'))) {
-                continue;
-            }
-            if (($filters['only_due'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.due')) {
-                continue;
-            }
-            if (($filters['only_check'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.check')) {
-                continue;
-            }
-            if (($filters['only_creditcard'] ?? false) && ! payment_type_contains($storedPaymentType, 'Sales.credit')) {
-                continue;
-            }
-
-            if (strstr($paymentType, lang('Sales.giftcard'))) {
-                $giftCard = bcadd($giftCard, (string) $row['payment_amount'], totals_decimals());
-
-                continue;
-            }
-
-            $paymentTotals[$paymentType] = bcadd($paymentTotals[$paymentType] ?? '0', (string) $row['payment_amount'], totals_decimals());
-        }
-
-        ksort($paymentTotals, SORT_STRING);
-
-        $payments = [];
-
-        foreach ($paymentTotals as $paymentType => $paymentAmount) {
-            $payments[] = ['payment_type' => $paymentType, 'payment_amount' => $paymentAmount];
-        }
-        if ($giftCard !== '0') {
-            $payments[] = ['payment_type' => lang('Sales.giftcard'), 'payment_amount' => $giftCard];
-        }
-
-        return [
-            'payments'         => $payments,
-            'payments_by_sale' => $paymentsBySale,
-            'sales_total'      => $total,
-            'lbp_total'        => $saleIds === [] ? 0 : ($lbpMissing ? null : $lbpTotal),
-            'sales_count'      => $salesCount,
-            'returns_count'    => $returnsCount,
-        ];
+        return $this->periodReports;
     }
 
     /**
-     * Renders the 80 mm Daily Sales list slip.
+     * Returns the current time in the configured application timezone.
      */
-    protected function renderDailySalesSlip(array $data): string
+    private function getSalesLocalNow(): DateTimeImmutable
     {
-        return view('sales/print_daily', $data);
+        return new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get()));
+    }
+
+    /**
+     * Formats a report boundary for whichever date mode the shop has configured.
+     */
+    private function formatPeriodBoundary(DateTimeImmutable $dateTime): string
+    {
+        return empty($this->config['date_or_time_format']) ? $dateTime->format('Y-m-d') : $dateTime->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * Formats a displayed period endpoint with a time only when the shop filters reports by timestamp.
+     */
+    private function formatDisplayDate(DateTimeImmutable $dateTime): string
+    {
+        $format = empty($this->config['date_or_time_format'])
+            ? $this->config['dateformat']
+            : $this->config['dateformat'] . ' ' . $this->config['timeformat'];
+
+        return $dateTime->format($format);
+    }
+
+    /**
+     * Renders the shared Reports overview receipt view for a selected sales period.
+     */
+    protected function renderPeriodSalesSlip(array $data): string
+    {
+        return view('reports/today_sales_receipt', $data);
     }
 
     /**

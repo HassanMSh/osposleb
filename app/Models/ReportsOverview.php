@@ -190,29 +190,34 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Returns sales with saved pound totals, dollar-only payment amounts, and drawer amounts when access allows.
+     * Returns sales with saved pound totals, payments, all-payment period costs, and drawer amounts when access allows.
      *
-     * @param bool $includeDrawer Whether Receiving Reports access allows drawer amounts.
+     * @param bool $includeDrawer Whether Receiving Reports access allows period costs and drawer amounts.
      *
-     * @return array<string, mixed> Receipt figures, counts, payment totals, and optional dollar-only drawer amounts.
+     * @return array<string, mixed> Receipt figures, counts, payments, optional costs, and drawer amounts.
      */
-    public function getTodayReceiptData(DateTimeImmutable $now, bool $includeDrawer): array
+    public function getReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer): array
     {
-        return $this->withTimestampReportBoundaries(function () use ($now, $includeDrawer): array {
-            $today        = $now->setTime(0, 0);
-            $salesSummary = $this->getSalesSummary($today, $now);
-            $payments     = $this->getPaymentTotals($today, $now);
+        return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer): array {
+            $salesSummary = $this->getSalesSummary($start, $end);
+            $payments     = $this->getPaymentTotals($start, $end);
 
             $data = [
                 'sales_total'   => $salesSummary,
-                'sales_count'   => $this->getTodaySaleCount($today, $now, [SALE_TYPE_POS, SALE_TYPE_INVOICE]),
-                'returns_count' => $this->getTodaySaleCount($today, $now, [SALE_TYPE_RETURN]),
+                'sales_count'   => $this->getSaleCount($start, $end, [SALE_TYPE_POS, SALE_TYPE_INVOICE]),
+                'returns_count' => $this->getSaleCount($start, $end, [SALE_TYPE_RETURN]),
                 'payments'      => $payments,
             ];
 
             if ($includeDrawer) {
-                $drawer                  = $this->getDrawerFigures($today, $now);
+                $bought                  = $this->getReceivingTotal($start, $end);
+                $expenses                = $this->getExpenseTotal($start, $end);
+                $drawer                  = $this->getDrawerFigures($start, $end);
+                $data['bought_total']    = $bought;
+                $data['expenses_total']  = $expenses;
+                $data['net_total']       = round($salesSummary['total'] - $bought - $expenses, totals_decimals(), PHP_ROUND_HALF_UP);
                 $data['drawer_cash']     = ['total' => $drawer['total']];
+                $data['cash_in']         = $drawer['cash_in'];
                 $data['cash_receivings'] = $drawer['receivings'];
                 $data['cash_expenses']   = $drawer['expenses'];
                 $data['cash_accounts']   = $drawer['accounts'];
@@ -305,7 +310,7 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Returns the cash payment, cash receiving, and cash expense parts of today's drawer total.
+     * Returns the cash payment, cash receiving, and cash expense parts of the period's drawer total.
      * The whole is the sum of the accounts read here, so a sale saved during the report cannot make the two disagree.
      *
      * @return array{total: float, cash_in: array{total: float}, receivings: array{total: float}, expenses: array{total: float}, accounts: list<array<string, mixed>>} Dollar-only drawer total, its three checkable parts, and the same figures per account.
@@ -573,11 +578,11 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Counts today's completed sales or returns using the report date and sale type rules.
+     * Counts completed sales or returns in a period using the report date and sale type rules.
      *
      * @param list<int> $saleTypes Sale types to count.
      */
-    private function getTodaySaleCount(DateTimeImmutable $start, DateTimeImmutable $end, array $saleTypes): int
+    private function getSaleCount(DateTimeImmutable $start, DateTimeImmutable $end, array $saleTypes): int
     {
         $builder = $this->db->table('sales AS sales');
         $builder->select('COUNT(DISTINCT sales.sale_id) AS sale_count');
@@ -587,6 +592,98 @@ class ReportsOverview extends Model
         $builder->where($this->getDateCondition('sales.sale_time', $start, $end));
 
         return (int) $builder->get()->getRow()->sale_count;
+    }
+
+    /**
+     * Returns the VAT-inclusive total for every receiving and merchant return in the date range.
+     * Reading the temporary report rows directly keeps records whose employee or supplier details are missing.
+     */
+    private function getReceivingTotal(DateTimeImmutable $start, DateTimeImmutable $end): float
+    {
+        $this->dropTemporaryTables(['receivings_items_temp']);
+        $this->detailedReceivings->create([
+            'start_date'     => $this->formatReportBoundary($start),
+            'end_date'       => $this->formatReportBoundary($end),
+            'location_id'    => 'all',
+            'receiving_type' => 'all',
+            'definition_ids' => [],
+        ]);
+
+        $row = $this->db->table('receivings_items_temp')
+            ->select('SUM(total) AS total')
+            ->get()
+            ->getRow();
+
+        return (float) ($row->total ?? 0);
+    }
+
+    /**
+     * Returns all non-deleted expenses in the date range, regardless of payment type.
+     */
+    private function getExpenseTotal(DateTimeImmutable $start, DateTimeImmutable $end): float
+    {
+        $row = $this->db->table('expenses')
+            ->select('SUM(amount) AS total')
+            ->where('deleted', 0)
+            ->where($this->getDateCondition('date', $start, $end), null, false)
+            ->get()
+            ->getRow();
+
+        return (float) ($row->total ?? 0);
+    }
+
+    /**
+     * Formats drawer account values and assigns rounding pennies so their displayed cash totals match the drawer.
+     *
+     * @param list<array{id: int|null, name: string, username: string|null, total: float, cash_in: float, receivings: float, expenses: float}> $accounts Raw account drawer figures.
+     *
+     * @return list<array{id: int|null, name: string, username: string|null, total: string, cash_in: string, receivings: string, expenses: string}> Formatted account figures.
+     */
+    public function formatDrawerAccounts(array $accounts, float $drawerTotal): array
+    {
+        if ($accounts === []) {
+            return [];
+        }
+
+        $decimals   = max(0, (int) (config(OSPOS::class)->settings['currency_decimals'] ?? 0));
+        $scale      = 10 ** $decimals;
+        $minor      = [];
+        $remainders = [];
+
+        foreach ($accounts as $index => $account) {
+            $scaled             = (float) $account['total'] * $scale;
+            $minor[$index]      = (int) round($scaled, 0, PHP_ROUND_HALF_UP);
+            $remainders[$index] = $scaled - $minor[$index];
+        }
+
+        $difference = (int) round($drawerTotal * $scale, 0, PHP_ROUND_HALF_UP) - array_sum($minor);
+        if ($difference !== 0) {
+            $direction = $difference > 0 ? 1 : -1;
+            $indexes   = array_keys($accounts);
+            usort($indexes, static fn (int $left, int $right): int => $direction > 0
+                    ? $remainders[$right] <=> $remainders[$left]
+                    : $remainders[$left] <=> $remainders[$right]);
+
+            for ($step = 0; $step < abs($difference); $step++) {
+                $minor[$indexes[$step % count($indexes)]] += $direction;
+            }
+        }
+
+        $formatted = [];
+
+        foreach ($accounts as $index => $account) {
+            $formatted[] = [
+                'id'         => $account['id'],
+                'name'       => $account['name'],
+                'username'   => $account['username'] ?? null,
+                'total'      => to_currency(number_format($minor[$index] / $scale, $decimals, '.', '')),
+                'cash_in'    => to_currency((string) $account['cash_in']),
+                'receivings' => to_currency((string) $account['receivings']),
+                'expenses'   => to_currency((string) $account['expenses']),
+            ];
+        }
+
+        return $formatted;
     }
 
     /**

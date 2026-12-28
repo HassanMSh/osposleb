@@ -256,7 +256,9 @@
 <div class="row reports-overview-row">
     <div class="col-md-5 reports-overview-left">
         <div class="reports-overview-action">
-            <?= anchor('reports/overview/print-today', '<span class="glyphicon glyphicon-print">&nbsp;</span>' . lang('Reports.overview_print_today_sales'), ['class' => 'btn btn-primary btn-block', 'id' => 'reports-overview-print']) ?>
+            <?php if ($can_open_sales) { ?>
+                <?= anchor('sales/manage', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . esc(lang('Reports.period_show_sales')), ['class' => 'btn btn-primary btn-block', 'id' => 'reports-overview-show-sales']) ?>
+            <?php } ?>
         </div>
 
         <div class="reports-overview-tiles" id="reports-overview-tiles">

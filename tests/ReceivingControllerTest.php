@@ -651,6 +651,10 @@ final class ReceivingControllerTest extends CIUnitTestCase
         $box_model->method('get_for_item')->willReturn([]);
         Factories::injectMock('models', Item_box::class, $box_model);
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 1]);
+        $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'config', config(OSPOS::class)->settings);
 
         return [$controller, $receiving_lib, $reload_exception];

@@ -180,7 +180,7 @@ class Item_offer extends Model
      */
     public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false): ?string
     {
-        if (preg_match('/^[A-Za-z0-9._-]+$/', $barcode) !== 1) {
+        if (preg_match('/^[A-Za-z0-9._-]{1,255}$/D', $barcode) !== 1) {
             return lang($barcode_required ? 'Items.box_barcode_error' : 'Items.offer_barcode_error');
         }
         if (ctype_digit($barcode) && strlen($barcode) < 8) {

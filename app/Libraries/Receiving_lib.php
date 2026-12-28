@@ -332,11 +332,12 @@ class Receiving_lib
      *
      * @param float|null $freeQuantity Units given free in the same unit as quantity.
      * @param float|null $vatRate      Saved line VAT rate, or null to resolve it from the item and settings.
+     * @param bool       $addById      Whether itemId is surely an item ID, never another item's barcode.
      */
-    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null): bool
+    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null, bool $addById = false): bool
     {
         $config   = config(OSPOS::class)->settings;
-        $itemInfo = $this->item->get_info_by_id_or_number($itemId, $includeDeleted);
+        $itemInfo = $addById ? $this->item->get_info((int) $itemId) : $this->item->get_info_by_id_or_number($itemId, $includeDeleted);
 
         if (empty($itemInfo)) {
             return false;
@@ -502,8 +503,8 @@ class Receiving_lib
                 $line['unit_barcode'] = $unitBarcode;
                 $line['item_number']  = $unitBarcode;
             }
-            // Saved boxes keep their unit and price in a return, and in the restaurant version, which has no unit choice.
-            if ($old_pack_unit !== null && $mode !== 'requisition' && ($mode === 'return' || ! $shop)) {
+            // Boxes loaded from a saved receiving keep their unit and price in a return, and all boxes do so in the restaurant version, which has no unit choice.
+            if ($old_pack_unit !== null && $mode !== 'requisition' && (($mode === 'return' && ! empty($line['saved_receiving'])) || ! $shop)) {
                 $packUnit            = $old_pack_unit;
                 $receiving_quantity  = (float) ($line['receiving_quantity'] ?? 0);
                 $packPrice           = isset($line['pack_price']) ? (float) $line['pack_price'] : null;

@@ -115,6 +115,7 @@ return [
     'box_price_error'                         => 'cost must be zero or more and a typed selling price must be above zero',
     'box_barcode_error'                       => 'barcode is required and can use letters, digits, dot, dash and underscore only',
     'box_item_type_error'                     => 'remove boxes before changing this item to another type',
+    'boxes_changed_elsewhere'                 => 'The boxes of this item were changed meanwhile, for example on another PC. Close this window, open the item again, and repeat your change.',
     'offer_title'                             => 'Offers',
     'offer_add'                               => 'Add offer',
     'offer_remove'                            => 'Remove',

@@ -330,7 +330,7 @@ $client_config = [
                                     <td class="receiving-cost-cell">
                                         <?php $box_price_label = $pack_unit === 'olba' ? 'Receivings.price_per_olba' : 'Receivings.price_per_big_box'; ?>
                                         <span class="receiving-mobile-label" data-live="cost-label"><?= esc($is_pack_line ? lang($box_price_label) : lang('Receivings.cost')) ?></span>
-                                        <?php if ($is_editable && ! ($mode === 'return' && $is_pack_line)) { ?>
+                                        <?php if ($is_editable && ! ($mode === 'return' && $is_pack_line && ! empty($item['saved_receiving']))) { ?>
                                             <?= form_input([
                                                 'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
                                                 'value' => $price_input,

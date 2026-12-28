@@ -1607,6 +1607,16 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertTrue($unchanged['success'], $unchanged['message'] ?? 'The unchanged box should save again.');
         $this->assertSame('1.34', (new Item_box())->get_for_item($item_id)[0]['box_cost']);
 
+        // A form opened before another PC changed the boxes must not undo that change.
+        $old_version = (new Item_box())->get_version($item_id);
+        $this->database->table('item_offers')->where('offer_number', $box_barcode)->update(['box_cost' => '2.00']);
+        $stale = $this->saveItemThroughController(['boxes_version' => $old_version] + $post, $item_id);
+        $this->assertFalse($stale['success']);
+        $this->assertSame(lang('Items.boxes_changed_elsewhere'), $stale['message']);
+        $this->assertSame('2.00', (new Item_box())->get_for_item($item_id)[0]['box_cost']);
+        $current = $this->saveItemThroughController(['boxes_version' => (new Item_box())->get_version($item_id)] + $post, $item_id);
+        $this->assertTrue($current['success'], $current['message'] ?? 'A current form should save.');
+
         $this->assertNull($this->offer_model->save_for_item($item_id, [[
             'quantity'     => '3',
             'price'        => '2.24',

@@ -1269,7 +1269,8 @@
                         queue.shift();
                     }
                     var unknownBarcode = $partial.attr('data-unknown-barcode') || '';
-                    failedScans[job.item] = { job: job, reason: reason, noAnswer: false, unknown: unknownBarcode === job.item };
+                    var retryJob = { type: 'add', item: job.item, op: null, before: null };
+                    failedScans[job.item] = { job: retryJob, reason: reason, noAnswer: false, unknown: unknownBarcode === job.item };
                     finishRequested = false;
                     $('.receiving-finish-error').text(message('finishFailed'));
                 } else if (job.type === 'small') {
@@ -1296,7 +1297,7 @@
                 currentJob = null;
                 stopped = false;
                 renderLineFailures();
-                if (job.type === 'add' && failedScans[job.item] && failedScans[job.item].unknown) {
+                if (job.type === 'add' && !job.assignedItemId && failedScans[job.item] && failedScans[job.item].unknown) {
                     openMissingBarcodeDialog(job.item);
                 }
                 if (queue.length) {
@@ -1527,12 +1528,14 @@
             if (pendingValue === stringValue) {
                 return;
             }
-            if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)) {
+            if (stringValue === String(controlValue(control)) && !hasPendingLineField(key, fieldName, null)
+                && !(priceUnit && hasPendingLineField(key, 'pack_unit', null))) {
                 return;
             }
             lineGoneReason = '';
             var last = queue.length ? queue[queue.length - 1] : null;
-            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key) {
+            if (last && !last.inFlight && last.type === 'edit' && lineKey(last.line, last.itemId) === key
+                && !(fieldName === 'receiving_quantity' && last.changes.pack_unit)) {
                 last.changes[fieldName] = stringValue;
                 if (priceUnit) {
                     last.changes.price_unit = priceUnit;
@@ -2387,7 +2390,8 @@
         });
 
         $(document).off('keydown.receivingmissingcapture').on('keydown.receivingmissingcapture', function(event) {
-            if (missingDialogStage !== 'choice' && missingDialogStage !== 'transition') {
+            if (missingDialogStage !== 'choice' && missingDialogStage !== 'transition'
+                && !(missingDialogStage === 'item' && missingDialogOpen && !$('#item_form').length)) {
                 return;
             }
             var now = Date.now();
@@ -2407,7 +2411,7 @@
                 missingScan = null;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                if (code.length >= 8) {
+                if (code.length >= 3) {
                     enqueueScan(code);
                 }
             }
@@ -2509,7 +2513,9 @@
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response, stay_open) {
             if (!response || !response.success) {
-                return;
+                $.notify($('<div>').text((response && response.message) || message('notSaved')).html(), { type: 'danger', z_index: 2000 });
+                $('#submit').prop('disabled', false).css('opacity', '');
+                return false;
             }
             var action = pendingDialogAction;
             pendingDialogAction = { type: 'add' };

@@ -1958,6 +1958,7 @@
                 source: config.urls.missingSearch,
                 minLength: 1,
                 delay: 100,
+                appendTo: dialogRef.getModalContent(),
                 select: function(event, ui) {
                     event.preventDefault();
                     if (ui.item.kind === 'item') {

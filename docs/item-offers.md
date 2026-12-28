@@ -12,6 +12,8 @@ Offer lines cannot be returned. Returning a receipt leaves those lines out and t
 
 Removing an offer stops future scans. Its barcode remains reserved for a message and can be reused for another offer. Deleting the item also stops its offers from scanning; restoring the item makes its saved offers work again. Old receipts and reports keep the sold offer price even after an offer changes or is removed. The Discounts report lists cashier discounts, not the saving built into an offer.
 
-Use **Print label** beside a saved offer to print its barcode, item name, pieces, and LL price. Test that the label scans on the shop's actual scanner before relying on it.
+Use **Print label** beside a saved offer to choose the number of copies (a whole number from 1 to 500) and print its barcode, item name, pieces, and LL price.
+With the 40 × 25 mm settings in [Windows client install](windows-client-install.md), names of one or two lines fit one sticker; a longer name can run onto a second sticker.
+Test that the label scans on the shop's actual scanner before relying on it.
 
 Rolling back the offers migration removes the offers and their saved sale fields. Old offer sales would then display and report at their normal item price. Restore a database backup from before the rollback to keep offer history; do not roll back on a live shop without that backup.

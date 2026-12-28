@@ -7,6 +7,7 @@ use App\Controllers\Items as ItemsController;
 use App\Controllers\Sales as SalesController;
 use App\Database\Migrations\Migration_item_offers;
 use App\Database\Migrations\Migration_item_offers_show_in_quick;
+use App\Libraries\Barcode_lib;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
@@ -927,7 +928,36 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString('<div class="btn-toolbar">', $html);
         $this->assertStringContainsString('data-remove-offer', $html);
         $this->assertMatchesRegularExpression('/data-remove-offer[^>]*>.*?<\/button><\/div><\/div><\/div>/s', $html);
-        $this->assertStringContainsString('items/printOfferLabel/5', $html);
+        $this->assertStringContainsString('target="_blank" rel="noopener" href="' . site_url('items/printOfferLabel/5') . '" data-print-offer-label', $html);
+        $this->assertStringContainsString("type: 'number', min: 1, max: 500, step: 1, value: 1, id: 'offer_label_copies'", $html);
+        $this->assertStringContainsString(".attr('for', 'offer_label_copies')", $html);
+        $this->assertStringContainsString("toggleClass('has-error', !valid)", $html);
+        $this->assertStringContainsString("addClass('alert alert-danger')", $html);
+        $this->assertMatchesRegularExpression('/on\(.keyup., .\[data-print-offer-label\]., function\(event\) \{\s+if \(event\.which === 13\) \{\s+event\.stopPropagation/', $html);
+    }
+
+    public function testPrintOfferLabelDefaultsToOneCopyAndPrintsRequestedCount(): void
+    {
+        [$offer_id, $barcode] = $this->createOfferLabelFixture();
+
+        $default_html = $this->renderOfferLabel($offer_id);
+        $this->assertSame(1, substr_count($default_html, '<div class="barcode">'));
+        $this->assertStringContainsString($barcode, $default_html);
+
+        $multiple_html = $this->renderOfferLabel($offer_id, '4');
+        $this->assertSame(4, substr_count($multiple_html, '<div class="barcode">'));
+        $this->assertSame(4, substr_count($multiple_html, '<bdi dir="ltr">' . $barcode . '</bdi>'));
+    }
+
+    public function testPrintOfferLabelRejectsInvalidCopyCounts(): void
+    {
+        [$offer_id] = $this->createOfferLabelFixture();
+
+        foreach (['0', '501', '1.5', '', 'x'] as $copies) {
+            $html = $this->renderOfferLabel($offer_id, $copies);
+            $this->assertStringContainsString(lang('Items.offer_copies_invalid'), $html, 'copies query=' . var_export($copies, true));
+            $this->assertStringNotContainsString('<div class="barcode">', $html, 'copies query=' . var_export($copies, true));
+        }
     }
 
     public function testQuickOffersMigrationAddsDefaultColumnAndCanRunUpDownAndUpAgain(): void
@@ -1937,6 +1967,44 @@ final class ItemOfferTest extends CIUnitTestCase
         ]));
 
         return $controller;
+    }
+
+    /**
+     * @return array{int, string}
+     */
+    private function createOfferLabelFixture(): array
+    {
+        $item_id = $this->createPlainItem('Offer label print fixture');
+        $barcode = $this->trackBarcode('label-print');
+        $this->assertNull($this->offer_model->save_for_item($item_id, [[
+            'quantity'     => '3.000',
+            'price'        => '1.12',
+            'offer_number' => $barcode,
+        ]]));
+        $offer = $this->offer_model->get_offer_by_number($barcode);
+        $this->assertNotNull($offer);
+
+        return [(int) $offer->offer_id, $barcode];
+    }
+
+    private function renderOfferLabel(int $offer_id, ?string $copies = null): string
+    {
+        $get     = $copies === null ? [] : ['copies' => $copies];
+        $request = new IncomingRequest(new App(), new URI('/items/printOfferLabel/' . $offer_id), null, new UserAgent());
+        $request->setGlobal('get', $get);
+        $request->setGlobal('request', $get);
+        $controller = $this->makeItemsController([]);
+        $this->setControllerProperty($controller, 'request', $request);
+        $this->setControllerProperty($controller, 'barcode_lib', new Barcode_lib());
+        ob_start();
+
+        try {
+            $controller->getPrintOfferLabel($offer_id);
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
     }
 
     private function itemSavePost(array $overrides = []): array

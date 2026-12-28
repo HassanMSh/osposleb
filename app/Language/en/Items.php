@@ -102,6 +102,8 @@ return [
     'offer_barcode'                           => 'Barcode',
     'offer_barcode_blank'                     => 'Leave empty to create one',
     'offer_label'                             => 'Print label',
+    'offer_copies'                            => 'Number of copies',
+    'offer_copies_invalid'                    => 'Enter a whole number from 1 to 500.',
     'offer_row_error'                         => 'Offer row {0}: {1}',
     'offer_quantity_error'                    => 'pieces must be a whole number of 2 or more',
     'offer_price_error'                       => 'price must be above zero',

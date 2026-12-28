@@ -81,10 +81,20 @@ async function changeHelper(page, tender) {
     await page.locator("#change_helper_currency").selectOption(tender.currency);
     await page.locator("#change_helper_amount").fill(String(tender.amount));
     await page.waitForTimeout(300);
+    return changeShown(page);
+}
+
+/** Reads the change shown in the change helper without typing anything. */
+async function changeShown(page) {
     return {
         usd: digits(await page.locator("#change_helper_dollars").innerText()),
         ll: digits(await page.locator("#change_helper_pounds").innerText()),
     };
+}
+
+/** Reads the currency and amount typed in the change helper. */
+async function helperEntry(page) {
+    return `${await page.locator("#change_helper_currency").inputValue()} ${await page.locator("#change_helper_amount").inputValue()}`;
 }
 
 async function complete(ctx, page, label) {
@@ -277,8 +287,19 @@ export async function sales(ctx) {
     await openTill(ctx, en);
     await scan(en, I.detergent.barcode);
     await scan(en, I.milk.barcode);
+    run.check("S6: the change helper starts empty for a new customer", "usd ", await helperEntry(en));
+    // The typed cash stays when a line is removed and when the whole-sale discount is applied.
+    const typedCash = `${S.S6.tender.currency} ${S.S6.tender.amount}`;
+    await scan(en, I.rice.barcode);
+    await changeHelper(en, S.S6.tender);
+    const riceForm = await lineForm(en, I.rice.name);
+    await en.locator(`#cart_contents tr:has(input[form=${riceForm}]) .cart-delete-button`).first().click();
+    await en.locator("#remove_line_confirm").click();
+    await settle(en, 800);
+    run.check("S6: removing a line keeps the change helper", typedCash, await helperEntry(en));
     await saleDiscount(en, 10);
-    change = await changeHelper(en, S.S6.tender);
+    run.check("S6: the whole-sale discount keeps the change helper", typedCash, await helperEntry(en));
+    change = await changeShown(en);
     text = await panelText(en);
     await run.screenshot(en, "S6-before-complete");
     result = await complete(ctx, en, "S6");
@@ -295,6 +316,7 @@ export async function returns(ctx) {
     await settle(en, 800);
     let notes = await scan(en, `POS ${ctx.ids.S1}`);
     await run.screenshot(en, "S7-receipt-loaded");
+    run.check("S7: the cash typed for S6 is gone", "usd ", await helperEntry(en));
     const colaForm = await lineForm(en, I.cola.name).catch(() => null);
     if (colaForm) {
         await en.locator(`#cart_contents tr:has(input[form=${colaForm}]) .cart-delete-button`).first().click();

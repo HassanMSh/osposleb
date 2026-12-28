@@ -184,7 +184,8 @@ async function cashierMin(ctx) {
     await scan(c1, "1111");
     await scan(c1, "2222");
     const before = await amountDue(c1);
-    await c1.locator("#cart_contents tr:has-text('Whisky') a[href*='deleteItem']").click();
+    await c1.locator("#cart_contents tr:has-text('Whisky') .cart-delete-button").click();
+    await c1.locator("#remove_line_confirm").click();
     await settle(c1);
     const id = await complete(c1, "r1-delete-line");
     record(

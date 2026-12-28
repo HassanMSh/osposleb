@@ -185,7 +185,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertEqualsWithDelta($overview['sales_week']['total'], $this->summarySalesTotal('2031-03-03', '2031-03-03'), 0.001);
         $this->assertEqualsWithDelta($overview['sales_month']['total'], $this->summarySalesTotal('2031-03-01', '2031-03-03'), 0.001);
 
-        $receipt = $model->getTodayReceiptData($now, true);
+        $receipt = $model->getReceiptData($now->setTime(0, 0), $now, true);
         $this->assertArrayHasKey('lbp_total', $receipt['sales_total']);
         $this->assertSame(2, $receipt['sales_count']);
         $this->assertSame(1, $receipt['returns_count']);
@@ -203,10 +203,88 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertArrayHasKey('cash_expenses', $receipt);
 
         $withoutReceivingAccess        = $model->getOverview($now, false);
-        $receiptWithoutReceivingAccess = $model->getTodayReceiptData($now, false);
+        $receiptWithoutReceivingAccess = $model->getReceiptData($now->setTime(0, 0), $now, false);
         $this->assertArrayNotHasKey('drawer_cash', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('cash_receivings', $receiptWithoutReceivingAccess);
         $this->assertArrayNotHasKey('cash_expenses', $receiptWithoutReceivingAccess);
+    }
+
+    /**
+     * Calculates sold, VAT-inclusive bought, all-payment expenses, and a negative net for one period only.
+     */
+    public function testPeriodFiguresIncludeNonCashCostsAndExcludeOutsideSales(): void
+    {
+        $this->saveSale('2031-03-01 23:59:59', 100.0, lang('Sales.cash'), 9000000);
+        $this->saveSale('2031-03-02 10:00:00', 10.0, lang('Sales.credit'), 900000);
+        $this->saveSale('2031-03-03 11:00:00', 3.0, lang('Sales.check'), -270000, SALE_TYPE_RETURN);
+        $this->saveSale('2031-03-03 12:31:00', 500.0, lang('Sales.cash'), 45000000);
+        $this->addReceiving('2031-03-02 10:30:00', 8.0, lang('Sales.credit'), 720000, vatAmount: 1.5);
+        $this->addReceiving('2031-03-03 11:30:00', 2.0, lang('Sales.credit'), -180000, vatAmount: -0.25, quantity: -1.0);
+        $this->database->query('SET FOREIGN_KEY_CHECKS = 0');
+
+        try {
+            $this->addReceiving('2031-03-03 12:00:00', 1.0, lang('Sales.credit'), 90000, employeeId: 999999);
+        } finally {
+            $this->database->query('SET FOREIGN_KEY_CHECKS = 1');
+        }
+        $this->addReceiving('2031-03-03 12:31:00', 100.0, lang('Sales.cash'), 9000000);
+        $this->addExpense('2031-03-02 11:00:00', 3.5, lang('Expenses.debit'));
+        $this->addExpense('2031-03-02 11:30:00', 90.0, lang('Expenses.cash'), deleted: true);
+        $this->addExpense('2031-03-03 12:31:00', 100.0, lang('Expenses.cash'));
+
+        $start   = new DateTimeImmutable('2031-03-02 00:00:00', new DateTimeZone(date_default_timezone_get()));
+        $end     = new DateTimeImmutable('2031-03-03 12:30:00', new DateTimeZone(date_default_timezone_get()));
+        $model   = new ReportsOverview();
+        $figures = $model->getReceiptData($start, $end, true);
+
+        $this->assertSame(7.0, $figures['sales_total']['total']);
+        $this->assertSame(1, $figures['sales_count']);
+        $this->assertSame(1, $figures['returns_count']);
+        $this->assertSame(8.25, $figures['bought_total']);
+        $this->assertSame(3.5, $figures['expenses_total']);
+        $this->assertSame(-4.75, $figures['net_total']);
+        $this->assertSame(10.0, $figures['payments'][lang('Sales.credit')]['total']);
+        $this->assertSame(-3.0, $figures['payments'][lang('Sales.check')]['total']);
+
+        $withoutReceivingAccess = $model->getReceiptData($start, $end, false);
+        $this->assertArrayNotHasKey('bought_total', $withoutReceivingAccess);
+        $this->assertArrayNotHasKey('expenses_total', $withoutReceivingAccess);
+        $this->assertArrayNotHasKey('net_total', $withoutReceivingAccess);
+        $this->assertArrayNotHasKey('cash_accounts', $withoutReceivingAccess);
+    }
+
+    /**
+     * Sorts Daily Sales rows by the employee who saved the sale and includes the user field in the table whitelist.
+     */
+    public function testSalesSearchCanSortByUser(): void
+    {
+        $amy     = $this->createEmployee('Amy', 'Cashier', 'amy-sort');
+        $zoe     = $this->createEmployee('Zoe', 'Cashier', 'zoe-sort');
+        $zoeSale = $this->saveSale('2031-03-03 10:00:00', 5.0, lang('Sales.cash'), 450000);
+        $amySale = $this->saveSale('2031-03-03 11:00:00', 4.0, lang('Sales.cash'), 360000);
+        $this->database->table('sales')->where('sale_id', $amySale)->update(['employee_id' => $amy]);
+        $this->database->table('sales')->where('sale_id', $zoeSale)->update(['employee_id' => $zoe]);
+        helper('tabular');
+
+        $filters = [
+            'start_date'        => '2031-03-03',
+            'end_date'          => '2031-03-03',
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'selected_customer' => false,
+            'only_invoices'     => false,
+            'only_cash'         => false,
+            'only_creditcard'   => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'is_valid_receipt'  => false,
+        ];
+        $ascending = (new Sale())->search('', $filters, 0, 0, 'employee_name', 'asc')->getResultArray();
+        $names     = array_column($ascending, 'employee_name');
+        $headers   = array_merge(...sales_headers());
+
+        $this->assertContains('employee_name', array_keys($headers));
+        $this->assertSame(['Amy Cashier', 'Zoe Cashier'], $names);
     }
 
     /**
@@ -307,10 +385,10 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertStringStartsWith('shared-b-', $byId[$sameNameB]['username']);
         $this->assertSame($drawer['total'], round(array_sum(array_column($drawer['accounts'], 'total')), 2));
 
-        $receipt = $model->getTodayReceiptData($now, true);
+        $receipt = $model->getReceiptData($now->setTime(0, 0), $now, true);
         $this->assertSame($drawer['accounts'], $receipt['cash_accounts']);
         $this->assertSame($drawer['total'], $receipt['drawer_cash']['total']);
-        $this->assertArrayNotHasKey('cash_accounts', $model->getTodayReceiptData($now, false));
+        $this->assertArrayNotHasKey('cash_accounts', $model->getReceiptData($now->setTime(0, 0), $now, false));
     }
 
     /**
@@ -320,7 +398,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     {
         $this->seedSales();
 
-        $receipt = (new ReportsOverview())->getTodayReceiptData($this->reportNow(), false);
+        $receipt = (new ReportsOverview())->getReceiptData($this->reportNow()->setTime(0, 0), $this->reportNow(), false);
 
         $this->assertArrayNotHasKey('drawer_cash', $receipt);
         $this->assertArrayNotHasKey('cash_receivings', $receipt);
@@ -340,7 +418,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         try {
             foreach (['shop', 'restaurant'] as $layout) {
                 config(OSPOS::class)->settings['till_layout'] = $layout;
-                $receipt                                      = (new ReportsOverview())->getTodayReceiptData($this->reportNow(), true);
+                $receipt                                      = (new ReportsOverview())->getReceiptData($this->reportNow()->setTime(0, 0), $this->reportNow(), true);
 
                 $this->assertArrayHasKey('lbp_total', $receipt['sales_total'], $layout);
                 $this->assertArrayNotHasKey('lbp_total', $receipt['drawer_cash'], $layout);
@@ -533,7 +611,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertSame(0.0, $overview['drawer_cash']['total']);
         $this->assertSame(0.0, $overview['drawer_cash']['cash_in']['total']);
 
-        $receipt = $model->getTodayReceiptData($now, true);
+        $receipt = $model->getReceiptData($now->setTime(0, 0), $now, true);
         $this->assertSame(0.0, $receipt['sales_total']['total']);
         $this->assertSame(0, $receipt['sales_count']);
         $this->assertSame([], $receipt['payments']);
@@ -631,7 +709,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
 
                 $model    = new ReportsOverview();
                 $overview = $model->getOverview($now, true);
-                $receipt  = $model->getTodayReceiptData($now, true);
+                $receipt  = $model->getReceiptData($now->setTime(0, 0), $now, true);
 
                 $this->assertSame(8.0, $overview['drawer_cash']['total'], $locale);
                 $this->assertSame(20.0, $overview['drawer_cash']['cash_in']['total'], $locale);

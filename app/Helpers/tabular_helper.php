@@ -26,7 +26,7 @@ function transform_headers_readonly(array $headers): string
 }
 
 /**
- * Basic tabular headers function
+ * Returns the table columns as JSON. A column with `forceHide` stays on screen but is left out of exports.
  */
 function transform_headers(array $headers, bool $readonly = false, bool $editable = true): string    // TODO: $array needs to be refactored to a new name.  Perhaps $headers?
 {
@@ -51,7 +51,7 @@ function transform_headers(array $headers, bool $readonly = false, bool $editabl
             'checkbox'   => $element['checkbox'] ?? false,
             'class'      => isset($element['checkbox']) || preg_match('(^$|&nbsp)', current($element)) ? 'print_hide' : '',
             'sorter'     => $element['sorter'] ?? '',
-        ];
+        ] + (isset($element['forceHide']) ? ['forceHide' => $element['forceHide']] : []);
     }
 
     return json_encode($result);
@@ -62,7 +62,7 @@ function sales_headers(): array
     return [
         ['sale_id' => lang('Common.id')],
         ['sale_time'       => lang('Sales.sale_time')],
-        ['customer_name'   => lang('Customers.customer')],
+        ['employee_name'   => lang('Reports.user')],
         ['amount_due'      => lang('Sales.amount_due')],
         ['amount_tendered' => lang('Sales.amount_tendered')],
         ['change_due'      => lang('Sales.change_due')],
@@ -107,7 +107,7 @@ function get_sale_data_row(object $sale): array
     $row = [
         'sale_id'         => $sale->sale_id,
         'sale_time'       => to_datetime(strtotime($sale->sale_time)),
-        'customer_name'   => $sale->customer_name,
+        'employee_name'   => $sale->employee_name,
         'amount_due'      => to_currency($sale->amount_due),
         'amount_tendered' => to_currency($sale->amount_tendered),
         'change_due'      => to_currency($sale->change_due),

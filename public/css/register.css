@@ -74,6 +74,26 @@ html[dir="rtl"] #add_item_form:has(#quick_categories_button) #item {
     white-space: pre-line;
 }
 
+.remove-line-question .modal-dialog {
+    width: 460px;
+    max-width: calc(100vw - 24px);
+}
+
+.remove-line-question-text {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.remove-line-question-text bdi {
+    font-weight: 700;
+}
+
+.remove-line-question .modal-footer .btn {
+    min-height: 44px;
+}
+
 .quick-category-section + .quick-category-section {
     margin-top: 20px;
 }
@@ -515,6 +535,8 @@ input#amount_tendered:disabled {
 }
 
 .shop-till-layout .cart-delete-button {
+    padding: 0;
+    background: transparent;
     display: inline-flex;
     min-width: 38px;
     min-height: 38px;

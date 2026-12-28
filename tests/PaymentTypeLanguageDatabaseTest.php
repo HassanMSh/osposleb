@@ -140,7 +140,7 @@ final class PaymentTypeLanguageDatabaseTest extends CIUnitTestCase
 
             $now      = new DateTimeImmutable(self::DAY . ' 12:00:00');
             $overview = (new ReportsOverview())->getOverview($now, true);
-            $receipt  = (new ReportsOverview())->getTodayReceiptData($now, true);
+            $receipt  = (new ReportsOverview())->getReceiptData($now->setTime(0, 0), $now, true);
             $this->assertSame(43.25, $overview['drawer_cash']['total'], "Drawer cash for {$locale}");
             $this->assertSame(43.25, $overview['drawer_cash']['cash_in']['total'], "Cash sales for {$locale}");
             $this->assertSame(43.25, $receipt['drawer_cash']['total'], "Receipt drawer cash for {$locale}");

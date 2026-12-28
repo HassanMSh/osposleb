@@ -2,7 +2,6 @@
 
 namespace Tests;
 
-use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Item;
@@ -10,12 +9,12 @@ use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_sales_taxes;
 use App\Models\Reports\Summary_taxes;
+use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
-use ReflectionClass;
-use ReflectionMethod;
+use DateTimeImmutable;
 use RuntimeException;
 use Throwable;
 
@@ -175,15 +174,12 @@ final class SavedTvaReportsDatabaseTest extends CIUnitTestCase
         $footer = get_sale_data_last_row((new Sale())->search('', $filters));
         $this->assertSame(to_currency('36.44'), $footer['amount_due']);
 
-        $printTotals = new ReflectionMethod(SalesController::class, 'getDailySalesPrintTotals');
-        $printTotals->setAccessible(true);
-        $printSummary = $printTotals->invoke(
-            (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor(),
-            array_map(static fn (array $row): object => (object) $row, $dailyRows),
-            array_map('intval', array_column($dailyRows, 'sale_id')),
-            $filters,
+        $period = (new ReportsOverview())->getReceiptData(
+            new DateTimeImmutable(self::REPORT_DAY . ' 00:00:00'),
+            new DateTimeImmutable(self::REPORT_DAY . ' 23:59:59'),
+            false,
         );
-        $this->assertSame('36.44', $printSummary['sales_total']);
+        $this->assertSame(36.44, $period['sales_total']['total']);
     }
 
     /**

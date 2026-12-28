@@ -1312,7 +1312,7 @@ class Sale_lib
             $offer_data['offer_discount'] = isset($offer_data['offer_discount'])
                 ? (string) $offer_data['offer_discount']
                 : $this->calculate_offer_discount($quantity, (string) $price, $offer_data['offer_quantity'], $offer_data['offer_price']);
-            $offer_data['box_kind'] = $offer_data['box_kind'] ?? null;
+            $offer_data['box_kind'] ??= null;
         }
 
         if ($price_mode == PRICE_MODE_KIT) {

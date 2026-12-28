@@ -1114,8 +1114,8 @@ class Sales extends Secure_Controller
         $scan_barcode                             = trim((string) $item_id_or_number_or_item_kit_or_receipt);
         $any_offer                                = $shop_layout ? $this->itemOfferModel()->get_offer_by_number($scan_barcode) : null;
         $offer_info                               = $any_offer !== null && (int) $any_offer->offer_deleted === 0 ? $any_offer : null;
-        $any_box = $shop_layout ? model(Item_box::class)->get_by_number($scan_barcode, true) : null;
-        $box_info = $any_box !== null && (int) $any_box['deleted'] === 0 ? $any_box : null;
+        $any_box                                  = $shop_layout ? model(Item_box::class)->get_by_number($scan_barcode, true) : null;
+        $box_info                                 = $any_box !== null && (int) $any_box['deleted'] === 0 ? $any_box : null;
 
         if ($mode === 'return' && $offer_info !== null) {
             $this->_reload(['error' => lang('Items.offer_return_forbidden')]);
@@ -1151,8 +1151,8 @@ class Sales extends Secure_Controller
                         $data['error'] = lang('Common.lbp_rate_missing');
                     } else {
                         $piece_price_lbp = round_lbp_to_thousand((float) $box_info['unit_price'] * (float) $lbp_rate);
-                        $box_price_lbp  = $piece_price_lbp * (int) $box_info['quantity'];
-                        $box_price      = lbp_to_dollar_string(
+                        $box_price_lbp   = $piece_price_lbp * (int) $box_info['quantity'];
+                        $box_price       = lbp_to_dollar_string(
                             $box_price_lbp,
                             $lbp_rate,
                             null,

@@ -28,6 +28,14 @@ class Item_box extends Model
     }
 
     /**
+     * Returns a mark that changes whenever an item's saved boxes change.
+     */
+    public function get_version(int $item_id): string
+    {
+        return md5((string) json_encode($this->get_for_item($item_id)));
+    }
+
+    /**
      * Returns a saved box and its item for a scanned box barcode.
      *
      * @param bool $include_deleted Whether removed box rows can be returned for till refusal messages.
@@ -180,7 +188,8 @@ class Item_box extends Model
             $box['item_id'] = $item_id;
             $box['deleted'] = 0;
             if ($box['offer_id'] !== null) {
-                if (! $this->db->table('item_offers')->where('offer_id', (int) $box['offer_id'])->update($box)) {
+                // Another save may have taken this removed barcode a moment ago.
+                if (! $this->db->table('item_offers')->where('offer_id', (int) $box['offer_id'])->where('deleted', 1)->update($box) || $this->db->affectedRows() !== 1) {
                     return lang('Items.box_row_error', [$row_number, lang('Items.box_barcode_error')]);
                 }
             } else {

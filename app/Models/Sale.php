@@ -1834,6 +1834,7 @@ class Sale extends Model
                     MAX(sales_items.item_cost_price) AS item_cost_price,
                     MAX(sales_items.item_unit_price) AS item_unit_price,
                     MAX(sales_items.discount) AS discount,
+                    MAX(sales_items.offer_id) AS offer_id,
                     MAX(sales_items.offer_quantity) AS offer_quantity,
                     MAX(sales_items.box_kind) AS box_kind,
                     sales_items.discount_type AS discount_type,

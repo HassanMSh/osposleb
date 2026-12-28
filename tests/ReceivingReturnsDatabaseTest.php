@@ -429,6 +429,84 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Receives a box into the item that owns it, even when another item's barcode is that item's number.
+     */
+    public function testBoxNeverLandsOnAnItemWhoseBarcodeIsTheOwnersNumber(): void
+    {
+        $owner = $this->createItem('0.50', 1, 0, 0, 'Box owner');
+        $olba  = $this->saveBox($owner, 'olba', 6, '2.91');
+        $other = $this->createItem('0.50', 1, 0, 0, 'Barcode twin');
+        $this->database->table('items')->where('item_id', $other)->update(['item_number' => (string) $owner]);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $this->assertSame($owner, (int) $library->get_cart()[1]['item_id']);
+        $this->captureAction($this->makeController($library, ['item' => 'any-1', 'item_id' => (string) $owner, 'new_item' => '1']), 'postAddAssignedBarcode');
+        $this->assertSame($owner, (int) $library->get_cart()[2]['item_id']);
+    }
+
+    /**
+     * Returns the scanned box, not a delivery whose reference is the same number, and lets its cost be changed.
+     */
+    public function testReturnedBoxBeatsAReferenceAndItsCostCanBeChanged(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 100, 'Returned box');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '12.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 40, $this->location_id));
+        $library->set_reference($olba);
+        $delivery = $this->complete($library);
+
+        try {
+            $library = $this->prepareReceiving('return', 'USD', 'shop');
+            $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+            $this->assertCount(1, $library->get_cart());
+            $this->assertSame('olba', $library->get_cart()[1]['pack_unit']);
+            $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '-1', 'price' => '10.00', 'price_unit' => 'olba', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+            $this->assertSame(10.0, (float) $library->get_cart()[1]['pack_price']);
+            $this->assertSame(-10.0, (float) $library->get_cart()[1]['total']);
+        } finally {
+            $this->database->table('receivings')->where('receiving_id', $delivery)->update(['reference' => $this->newReference('returned-box')]);
+        }
+    }
+
+    /**
+     * Loads a box's current pieces and cost together when the browser still shows an older size.
+     */
+    public function testChoosingABoxUsesItsCurrentPiecesAndCost(): void
+    {
+        $item_id = $this->createItem('1.00', 1, 0, 0, 'Resized box');
+        $this->saveBox($item_id, 'olba', 12, '12.00');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $this->edit($library, 1, $item_id, ['currency' => 'USD', 'quantity' => '1', 'price' => '6.00', 'price_unit' => '', 'pack_unit' => 'olba', 'receiving_quantity' => '6']);
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['receiving_quantity']);
+        $this->assertSame(12.0, (float) $library->get_cart()[1]['pack_price']);
+    }
+
+    /**
+     * Ignores a cost sent by an employee without the Items permission.
+     */
+    public function testCostNeedsTheItemsPermission(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 0, 'Protected cost');
+        $olba    = $this->saveBox($item_id, 'olba', 6, '2.91');
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $olba]), 'postAdd');
+        $employee = $this->getMockBuilder(Employee::class)->onlyMethods(['has_grant', 'get_logged_in_employee_info'])->getMock();
+        $employee->method('has_grant')->willReturn(false);
+        $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => $this->administrator_id]);
+        $controller = $this->makeController($library, [
+            'item_id'            => (string) $item_id, 'currency' => 'USD', 'quantity' => '2', 'price' => '1.00', 'price_unit' => 'olba', 'pack_unit' => 'olba',
+            'receiving_quantity' => '6', 'discount' => '0', 'discount_type' => (string) FIXED, 'description' => '', 'serialnumber' => '', 'free_quantity' => '0',
+        ]);
+        $this->setControllerProperty($controller, 'employee', $employee);
+        $this->captureAction($controller, 'postEditItem', ['1']);
+        $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+        $this->assertSame(2.91, (float) $library->get_cart()[1]['pack_price']);
+    }
+
+    /**
      * Exposes unknown receiving scans for repair only to shop Receive users who can edit items.
      */
     public function testUnknownBarcodeRecoveryIsRestrictedToShopReceiveMode(): void

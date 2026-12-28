@@ -400,7 +400,16 @@ class Receivings extends Secure_Controller
         $discount      = $this->config['default_receivings_discount'];
         $discount_type = $this->config['default_receivings_discount_type'];
 
-        if ($mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
+        // An exact box barcode comes before a delivery whose reference is the same number.
+        $box = Till_layout::get_layout($this->config) === 'shop' && in_array($mode, ['receive', 'return'], true)
+            ? model(Item_box::class)->get_by_number($scanned_barcode)
+            : null;
+
+        if ($box !== null) {
+            if (! $this->addReceivingBox($box, $scanned_barcode, $quantity, $item_location, (float) $discount, (int) $discount_type)) {
+                $data['error'] = lang('Receivings.unable_to_add_item');
+            }
+        } elseif ($mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
             $receipt_pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
             $receiving_id   = count($receipt_pieces) === 2 && in_array($receipt_pieces[0], ['RECV', 'KIT'], true)
                 ? $receipt_pieces[1]
@@ -415,14 +424,6 @@ class Receivings extends Secure_Controller
                     $data['error'] = lang('Receivings.only_deliveries_returned');
                 }
             } else {
-                $data['error'] = lang('Receivings.unable_to_add_item');
-            }
-        } elseif (Till_layout::get_layout($this->config) === 'shop' && in_array($mode, ['receive', 'return'], true)
-            && ($box = model(Item_box::class)->get_by_number($scanned_barcode)) !== null
-        ) {
-            if ((int) $box['item_deleted'] !== 0 || (int) $box['item_type'] !== ITEM || (int) $box['is_serialized'] !== 0) {
-                $data['error'] = lang('Receivings.unable_to_add_item');
-            } elseif (! $this->addReceivingBox($box, $scanned_barcode, $quantity, $item_location, (float) $discount, (int) $discount_type)) {
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
         } elseif ($this->item_kit->is_valid_item_kit($item_id_or_number_or_item_kit_or_receipt)) {
@@ -443,7 +444,7 @@ class Receivings extends Secure_Controller
 
     /**
      * Adds the unit that owns the scanned barcode after its item was saved.
-     * A new item saved with another barcode is added as one piece, and an existing item without this barcode adds nothing.
+     * A new item saved with another barcode is added as one piece, and an existing item without this barcode is refused, so the scan stays in the list.
      *
      * @noinspection PhpUnused
      */
@@ -471,21 +472,24 @@ class Receivings extends Secure_Controller
         $barcode = trim($barcode);
         $item_id = (int) $item_id;
 
-        $item_owner = $this->item->get_item_number_owner($barcode);
-        if ($item_owner !== null && (int) $item_owner->deleted === 0 && (int) $item_owner->item_id === $item_id
-            && $this->item->is_receiving_box_item($item_id)
-        ) {
-            $this->receiving_lib->add_item((string) $item_id, 1, $this->receiving_lib->get_stock_source(), $this->config['default_receivings_discount'], $this->config['default_receivings_discount_type']);
+        $location      = $this->receiving_lib->get_stock_source();
+        $discount      = (float) $this->config['default_receivings_discount'];
+        $discount_type = (int) $this->config['default_receivings_discount_type'];
+        $item_owner    = $this->item->get_item_number_owner($barcode);
+        $owns_piece    = $item_owner !== null && (int) $item_owner->deleted === 0 && (int) $item_owner->item_id === $item_id;
+        $box           = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
+
+        if ($box !== null && (int) $box['item_id'] === $item_id) {
+            $added = $this->addReceivingBox($box, $barcode, 1, $location, $discount, $discount_type);
         } else {
-            $box = model(Item_box::class)->get_by_number($barcode);
-            if ($box !== null && (int) $box['item_deleted'] === 0 && (int) $box['item_id'] === $item_id) {
-                $this->addReceivingBox($box, $barcode, 1, $this->receiving_lib->get_stock_source(), (float) $this->config['default_receivings_discount'], (int) $this->config['default_receivings_discount_type']);
-            } elseif ($this->request->getPost('new_item') === '1') {
-                $this->receiving_lib->add_item((string) $item_id, 1, $this->receiving_lib->get_stock_source(), $this->config['default_receivings_discount'], $this->config['default_receivings_discount_type']);
-            }
+            $added = ($owns_piece || $this->request->getPost('new_item') === '1')
+                && $this->receiving_lib->add_item((string) $item_id, 1, $location, $discount, $discount_type, addById: true);
         }
 
-        $this->_reload();
+        $this->_reload($added ? [] : [
+            'error'           => lang('Receivings.unable_to_add_item'),
+            'unknown_barcode' => $this->isUnknownReceivingBarcode($barcode) ? $barcode : '',
+        ]);
     }
 
     /**
@@ -507,7 +511,7 @@ class Receivings extends Secure_Controller
         $item_info  = $this->item->get_info((int) $box['item_id']);
         $piece_cost = $box_cost === null ? (float) $item_info->cost_price : round($box_cost / $box_pieces, 2, PHP_ROUND_HALF_UP);
 
-        return $this->receiving_lib->add_item((string) $box['item_id'], $quantity, $item_location, $discount, $discount_type, $piece_cost, null, null, $box_pieces, null, false, null, null, (string) $box['box_kind'], $box_cost, $barcode);
+        return $this->receiving_lib->add_item((string) $box['item_id'], $quantity, $item_location, $discount, $discount_type, $piece_cost, null, null, $box_pieces, null, false, null, null, (string) $box['box_kind'], $box_cost, $barcode, true);
     }
 
     /**
@@ -605,20 +609,23 @@ class Receivings extends Secure_Controller
 
                     return;
                 }
-                if ($selected_box !== null && ($line_item['pack_unit'] ?? null) !== $pack_unit && (int) $raw_receiving_quantity <= 1) {
+                if ($selected_box !== null && ($line_item['pack_unit'] ?? null) !== $pack_unit) {
                     $raw_receiving_quantity = (string) (int) $selected_box['quantity'];
                 }
             }
         } elseif ($mode === 'return' && ! empty($line_item['pack_unit'])) {
             $pack_unit = $line_item['pack_unit'];
         }
-        $is_pack_line = $shop_layout && $mode === 'receive' && $pack_unit !== null;
+        $own_return_box = $mode === 'return' && $pack_unit !== null && empty($line_item['saved_receiving']);
+        $unit_pricing   = $shop_layout && ($mode === 'receive' || $own_return_box);
+        $is_pack_line   = $unit_pricing && $pack_unit !== null;
+        $may_edit_cost  = ! $shop_layout || $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
 
         // The page names the unit only when a person typed the price. Any other price is kept from the saved line.
         $is_transition_to_piece = $shop_layout && $mode === 'receive' && $pack_unit === null && ! empty($line_item['pack_unit']);
-        $price_was_typed        = $shop_layout && $mode === 'receive' && trim($price_input) !== '' && $posted_price_unit === ($pack_unit ?? 'piece');
-        $keep_saved_price       = $shop_layout && $mode === 'receive' && ! $price_was_typed
-            && ($is_pack_line || $is_transition_to_piece || ! in_array($posted_price_unit, [null, 'piece'], true));
+        $price_was_typed        = $may_edit_cost && $unit_pricing && trim($price_input) !== '' && $posted_price_unit === ($pack_unit ?? 'piece');
+        $keep_saved_price       = ! $may_edit_cost || ($unit_pricing && ! $price_was_typed
+            && ($is_pack_line || $is_transition_to_piece || ! in_array($posted_price_unit, [null, 'piece'], true)));
 
         $validation_rule = [
             'price'         => $keep_saved_price ? 'permit_empty' : 'trim|required|decimal_locale',

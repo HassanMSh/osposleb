@@ -39,7 +39,7 @@ function sale_line_display_quantity(array $item): string
         $count       = to_quantity_decimals($offer_count);
         $pieces      = to_quantity_decimals($item['offer_quantity']);
         if (in_array($item['box_kind'] ?? null, ['olba', 'box'], true)) {
-            $settings  = config(\Config\OSPOS::class)->settings;
+            $settings  = config(Config\OSPOS::class)->settings;
             $formatter = new NumberFormatter($settings['number_locale'], NumberFormatter::DECIMAL);
             $formatter->setAttribute(NumberFormatter::MIN_FRACTION_DIGITS, 0);
             $formatter->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, 0);

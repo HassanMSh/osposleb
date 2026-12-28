@@ -272,14 +272,10 @@ if ($restaurant_till) {
                         $offer_count = (float) $item['quantity'] / (float) $item['offer_quantity'];
                         echo '<div class="shop-offer-packs input-group input-group-sm" dir="ltr">';
                         echo form_input(['name' => 'quantity', 'type' => 'number', 'min' => '1', 'step' => '1', 'inputmode' => 'numeric', 'class' => 'form-control', 'value' => (string) (int) $offer_count, 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
-                        echo '<span class="input-group-addon">';
-                        if (($item['box_kind'] ?? null) !== null) {
-                            echo '<bdi dir="auto">' . esc(lang('Receivings.unit_' . $item['box_kind'])) . '</bdi> ';
-                        }
                         $offer_pieces = ($item['box_kind'] ?? null) !== null
                             ? (string) (int) $item['offer_quantity']
                             : to_quantity_decimals((string) $item['offer_quantity']);
-                        echo '× ' . esc($offer_pieces) . '</span></div>';
+                        echo '<span class="input-group-addon">× ' . esc($offer_pieces) . '</span></div>';
                         echo '<small class="text-muted shop-offer-pieces" dir="auto">' . esc(lang('Sales.quick_offer_pieces', [(int) $item['quantity']])) . '</small>';
                     } elseif ($offer_line) {
                         echo ($item['box_kind'] ?? null) !== null

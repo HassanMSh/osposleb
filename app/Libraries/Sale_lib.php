@@ -2183,10 +2183,12 @@ class Sale_lib
                 if ($returnable_box !== null) {
                     $saved_return_share = $this->box_return_discount_share((string) $row->quantity_purchased, $original_quantity, $original_share);
                 }
-                $return_limit = $return_sale_id !== null && $return_line !== null
+                // In a return, a line without a receipt carries no share of the receipt's whole-sale discount.
+                $carries_discount = ! $is_return || $return_sale_id !== null || bccomp($saved_return_share, '0', 2) !== 0;
+                $return_limit     = $return_sale_id !== null && $return_line !== null
                     ? $this->sale->get_returnable_line_quantity($return_sale_id, $return_line, $sale_id) ?? '0'
                     : null;
-                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, true, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer);
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, $carries_discount, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer);
             }
         }
 

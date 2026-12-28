@@ -18,6 +18,7 @@ use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Throwable;
 
@@ -437,6 +438,77 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         } finally {
             $library->clear_all();
         }
+    }
+
+    /**
+     * A held return shows the same refund when it is opened again, and only the receipt's line carries the receipt's discount.
+     */
+    #[DataProvider('tillLayoutProvider')]
+    public function testHeldReturnKeepsItsRefundWhenALineHasNoReceipt(string $layout): void
+    {
+        config(OSPOS::class)->settings['till_layout'] = $layout;
+
+        $receipt_item = $this->createItem('20.000');
+        $loose_item   = $this->createItem('20.000');
+        $sale_id      = $this->createSale([[
+            'item_id'             => $receipt_item,
+            'line'                => 1,
+            'quantity'            => '1.000',
+            'price'               => '10.00',
+            'sale_discount_share' => '1.00',
+        ]], '10.00', PERCENT);
+        $library = new Sale_lib();
+        $library->set_mode('return');
+        $library->set_sale_type(SALE_TYPE_RETURN);
+
+        try {
+            $this->assertTrue($library->return_entire_sale('POS ' . $sale_id));
+            $loose_item_id = (string) $loose_item;
+            $discount      = '0.0';
+            $this->assertTrue($library->add_item($loose_item_id, $this->location_id, '-1', $discount, PERCENT, PRICE_MODE_STANDARD, null, null, '10.00'));
+            $before = $this->returnTotals($library);
+            $this->assertSame(['-19.00', -1710000], $before);
+
+            for ($round = 1; $round <= 2; $round++) {
+                $cart    = $library->get_cart();
+                $details = $library->get_sale_discount_details();
+                $status  = (string) SUSPENDED;
+                $taxes   = [[], []];
+                $held_id = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Held mixed return', null, null, null, SALE_TYPE_RETURN, [], null, $taxes, null, null, $details['value'], $details['type']);
+                $this->assertGreaterThan(0, $held_id);
+                $this->sale_ids[] = $held_id;
+                $library->clear_all();
+                $library->copy_entire_sale($held_id);
+                $library->set_mode('return');
+
+                $this->assertSame($before, $this->returnTotals($library), 'Round ' . $round);
+                $this->assertSame([true, false], array_map(static fn (array $line): bool => $line['sale_discount_frozen'], array_values($library->get_cart())));
+            }
+        } finally {
+            $library->clear_all();
+        }
+    }
+
+    /**
+     * Provides both till layouts.
+     */
+    public static function tillLayoutProvider(): array
+    {
+        return ['shop' => ['shop'], 'restaurant' => ['restaurant']];
+    }
+
+    /**
+     * Returns the refund of the open cart in dollars and, at 90,000 LL per dollar, in pounds.
+     */
+    private function returnTotals(Sale_lib $library): array
+    {
+        $cart  = $library->get_cart();
+        $taxes = (new Tax_lib())->get_taxes($cart);
+
+        return [
+            number_format((float) $library->get_totals($taxes[0])['total'], 2, '.', ''),
+            get_lbp_cart_totals($cart, $taxes[1], '90000')['total'],
+        ];
     }
 
     public function testConcurrentReturnsHaveOneWinner(): void

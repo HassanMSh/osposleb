@@ -1336,7 +1336,7 @@ class Sales extends Secure_Controller
      * Edit an item in the sale. Used in app/Views/sales/register.php
      *
      * Converts posted LBP prices, restaurant fixed discounts, and amount-entry totals to dollars before editing a cart line.
-     * Rejects restaurant percent discounts above 100 without changing shop validation.
+     * Rejects percent discounts above 100, and negative discounts on every line that does not come from a receipt.
      * Refuses the edit when the LBP exchange rate is missing or invalid.
      * Rejects missing or non-string price and quantity values before validation.
      * Rejects a quantity of zero, so a cart line cannot be sold for nothing. Negative
@@ -1456,7 +1456,7 @@ class Sales extends Secure_Controller
                     : parse_decimals($discount_input);
             }
 
-            if (((int) $discount_type === PERCENT && (float) $discount > 100) || ($box_line && (float) $discount < 0)) {
+            if (((int) $discount_type === PERCENT && (float) $discount > 100) || (! $linked_return && (float) $discount < 0)) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 

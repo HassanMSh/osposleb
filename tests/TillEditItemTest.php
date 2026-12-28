@@ -910,6 +910,56 @@ final class TillEditItemTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses a negative percent discount on sold and returned lines in both tills, without changing the cart.
+     */
+    #[DataProvider('negativeDiscountProvider')]
+    public function testNegativeLineDiscountIsRefusedWithoutChangingCart(string $layout, string $quantity, string $discount): void
+    {
+        [$controller, $saleLibrary, $reloadException] = $this->makeController(
+            [
+                'location'      => '1',
+                'item_id'       => '7',
+                'price'         => '900000',
+                'quantity'      => $quantity,
+                'description'   => '',
+                'serialnumber'  => '',
+                'discount'      => $discount,
+                'discount_type' => (string) PERCENT,
+            ],
+            expectOutOfStock: false,
+            employeeGrants: ['sales_give_discount' => true, 'sales_return_items' => true, 'sales_return_no_receipt' => true],
+            layout: $layout,
+            cartLineOverrides: [
+                'price'            => '10',
+                'quantity'         => $quantity,
+                'discount'         => '0',
+                'discount_type'    => PERCENT,
+                'total'            => bcmul($quantity, '10', 0),
+                'discounted_total' => bcmul($quantity, '10', 0),
+            ],
+        );
+        $cartBefore = $saleLibrary->get_cart();
+
+        $this->invokeEditItem($controller, $reloadException);
+
+        $this->assertSame($cartBefore, $saleLibrary->get_cart());
+    }
+
+    /**
+     * Provides negative discounts on a sold and a returned piece in both tills.
+     */
+    public static function negativeDiscountProvider(): array
+    {
+        return [
+            'shop return, -100'       => ['shop', '-1', '-100'],
+            'shop return, -0.5'       => ['shop', '-1', '-0.5'],
+            'shop sale, -100'         => ['shop', '1', '-100'],
+            'restaurant return, -100' => ['restaurant', '-1', '-100'],
+            'restaurant sale, -100'   => ['restaurant', '1', '-100'],
+        ];
+    }
+
+    /**
      * Enforces the configured percent limit on percent discounts in both tills.
      */
     #[DataProvider('maxDiscountPercentProvider')]

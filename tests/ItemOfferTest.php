@@ -1419,12 +1419,24 @@ final class ItemOfferTest extends CIUnitTestCase
         $report_day = '2036-12-29';
         $this->database->table('sales')->where('sale_id', $sale_id)->update(['sale_time' => $report_day . ' 12:00:00']);
         $report_inputs = ['start_date' => $report_day, 'end_date' => $report_day, 'sale_type' => 'complete', 'location_id' => 'all'];
+        $this->database->table('items')->where('item_id', $new_owner_id)->update(['name' => 'New barcode owner fixture']);
         $summary_rows = (new Summary_items())->getData($report_inputs);
         $item_name = (string) $this->database->table('items')->select('name')->where('item_id', $item_id)->get()->getRow('name');
-        $this->assertNotEmpty(array_filter($summary_rows, static fn (array $row): bool => $row['name'] === $item_name));
+        $this->assertNotSame('New barcode owner fixture', $item_name);
+        $this->assertSame([$item_name], array_column($summary_rows, 'name'));
         $detailed = new Detailed_sales();
         $detailed->create($report_inputs + ['definition_ids' => []]);
         $this->assertSame($sale_id, (int) $detailed->getDataBySaleId($sale_id)['sale_id']);
+        $detail_lines = array_merge(...array_values($detailed->getData($report_inputs + ['definition_ids' => []])['details']));
+        $this->assertSame([$item_name], array_column($detail_lines, 'name'));
+        $reprint = new Sale_lib();
+        $reprint->empty_cart();
+        $reprint->copy_entire_sale($sale_id);
+        $reprinted = array_values($reprint->get_cart());
+        $this->assertCount(1, $reprinted);
+        $this->assertSame($item_id, (int) $reprinted[0]['item_id']);
+        $this->assertSame($main_barcode, $reprinted[0]['item_number']);
+        $reprint->empty_cart();
 
         [$new_owner_sale, $new_owner_reload] = $this->makeSaleLibraryStoppingAtReload();
         $new_owner_sale->empty_cart();
@@ -3214,6 +3226,29 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Replaces the main barcode and keeps the old one as an extra barcode in the same save.
+     */
+    public function testOldMainBarcodeCanBecomeAnExtraWhenItIsReplaced(): void
+    {
+        $old     = $this->trackBarcode('old-main');
+        $new     = $this->trackBarcode('new-main');
+        $created = $this->saveItemThroughController($this->itemSavePost(['name' => 'Replaced main fixture', 'item_number' => $old]));
+        $this->assertTrue($created['success'], $created['message'] ?? 'The item should save.');
+        $item_id               = (int) $created['id'];
+        $this->test_item_ids[] = $item_id;
+
+        $this->assertTrue($this->checkExtraBarcodeThroughController($old, $item_id, $new));
+        $this->assertIsString($this->checkExtraBarcodeThroughController($old, $item_id, $old));
+
+        $kept = $this->saveItemThroughController($this->itemSavePost(['name' => 'Replaced main fixture', 'item_number' => $old, 'extra_barcodes_added' => [$old]]), $item_id);
+        $this->assertFalse($kept['success']);
+        $saved = $this->saveItemThroughController($this->itemSavePost(['name' => 'Replaced main fixture', 'item_number' => $new, 'extra_barcodes_added' => [$old]]), $item_id);
+        $this->assertTrue($saved['success'], $saved['message'] ?? 'The old main barcode should become an extra one.');
+        $this->assertSame($new, $this->database->table('items')->select('item_number')->where('item_id', $item_id)->get()->getRow('item_number'));
+        $this->assertSame([$old], (new Item_barcode())->get_for_item($item_id));
+    }
+
+    /**
      * Lets the main barcode field take this item's own extra barcode only after it is removed from the list.
      */
     public function testMainBarcodeCheckAllowsOwnExtraOnlyAfterRemoval(): void
@@ -3998,9 +4033,9 @@ final class ItemOfferTest extends CIUnitTestCase
     /**
      * Returns one extra-barcode validation result from the real Items controller endpoint.
      */
-    private function checkExtraBarcodeThroughController(string $barcode, int $item_id): array|bool|string
+    private function checkExtraBarcodeThroughController(string $barcode, int $item_id, string $main_barcode = ''): array|bool|string
     {
-        $controller = $this->makeItemsController(['barcode' => $barcode, 'item_id' => (string) $item_id]);
+        $controller = $this->makeItemsController(['barcode' => $barcode, 'item_id' => (string) $item_id, 'main_barcode' => $main_barcode]);
         ob_start();
 
         try {

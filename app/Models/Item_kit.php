@@ -170,7 +170,7 @@ class Item_kit extends Model
     public function save_value(array &$item_kit_data, int $item_kit_id = NEW_ENTRY): bool
     {
         $barcode = isset($item_kit_data['item_kit_number']) && is_string($item_kit_data['item_kit_number'])
-            ? trim($item_kit_data['item_kit_number'])
+            ? $item_kit_data['item_kit_number']
             : '';
         $has_barcode = $barcode !== '';
         $depth       = $this->db->transDepth;

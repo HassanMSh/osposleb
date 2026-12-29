@@ -376,6 +376,8 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             ['operation' => 'extra', 'item_id' => $extra_item_id, 'barcode' => $barcode, 'wait_for_claim' => true],
         ]);
 
+        $winner = (string) $this->database->table('items')->select('name')->where('item_id', $main_item_id)->get()->getRow('name');
+        $this->assertStringContainsString($winner, $results[1]['message']);
         $this->assertSame(1, count(array_filter($results, static fn (array $result): bool => $result['success'] === true)));
         $this->assertNotNull($this->offers()->get_barcode_owner($barcode));
     }
@@ -410,6 +412,8 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             ['operation' => 'extra', 'item_id' => $second, 'barcode' => $barcode, 'wait_for_claim' => true],
         ]);
 
+        $winner = (string) $this->database->table('items')->select('name')->where('item_id', $first)->get()->getRow('name');
+        $this->assertStringContainsString($winner, $results[1]['message']);
         $this->assertSame(1, count(array_filter($results, static fn (array $result): bool => $result['success'] === true)));
     }
 
@@ -771,7 +775,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             $decoded = json_decode($matches[1] ?? '', true);
             $this->assertIsArray($decoded, $entry['stdout'] . $entry['stderr']);
             $this->assertArrayNotHasKey('error', $decoded, $entry['stderr']);
-            $results[] = ['success' => (bool) ($decoded['success'] ?? false)];
+            $results[] = ['success' => (bool) ($decoded['success'] ?? false), 'message' => (string) ($decoded['message'] ?? '')];
         }
 
         $this->assertTrue($all_workers_ready, 'Every barcode worker must reach the launch barrier.');

@@ -50,8 +50,8 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
     <?= form_label(lang('Items.box_title'), 'item_box_rows', ['class' => 'control-label col-xs-3']) ?>
     <div class="col-xs-8">
         <div class="help-block"><?= esc(lang('Items.box_optional_note')) ?></div>
-        <?php if ($receiving_box_full_code !== '') { ?>
-            <div class="text-danger" role="alert" id="receiving_box_full_message"><?= esc(lang('Receivings.item_missing_boxes_full')) ?> <bdi dir="ltr"><?= esc($receiving_box_full_code) ?></bdi></div>
+        <?php if (! empty($receiving_scan_requires_choice)) { ?>
+            <div class="text-danger" role="alert" id="receiving_box_full_message"<?= $receiving_box_full_code === '' ? ' hidden' : '' ?>><?= esc(lang('Receivings.item_missing_boxes_full')) ?> <bdi dir="ltr"><?= esc($receiving_scanned_barcode) ?></bdi></div>
         <?php } ?>
         <?php if (! empty($receiving_scanned_barcode) && $is_new_item) { ?>
             <button type="button" class="btn btn-info btn-sm" id="use_scanned_box_barcode" data-scanned-barcode="<?= esc($receiving_scanned_barcode, 'attr') ?>">

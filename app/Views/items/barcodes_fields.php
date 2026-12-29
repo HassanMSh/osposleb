@@ -310,6 +310,8 @@ $extra_barcode_count = count($extra_barcodes);
                     row.querySelector('[data-remove-extra-barcode]').click();
                 }
             });
+            var createdField = receivingBoxCreated && receivingBoxRow ? receivingBoxRow.querySelector('[data-box-barcode]') : null;
+            var removeCreatedRow = createdField !== null && String(createdField.value || '').trim().toLowerCase() === code;
             var boxes = form.querySelectorAll('[data-box-barcode]');
             for (var index = 0; index < boxes.length; index++) {
                 if (String(boxes[index].value || '').trim().toLowerCase() === code) {
@@ -317,7 +319,7 @@ $extra_barcode_count = count($extra_barcodes);
                     $(boxes[index]).trigger('input');
                 }
             }
-            if (receivingBoxCreated && receivingBoxRow) {
+            if (removeCreatedRow) {
                 var remove = receivingBoxRow.querySelector('[data-remove-item-box]');
                 if (remove) remove.click();
                 receivingBoxCreated = false;
@@ -373,7 +375,8 @@ $extra_barcode_count = count($extra_barcodes);
 
             $.post(<?= json_encode(site_url('items/checkExtraBarcode'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>, {
                 barcode: barcode,
-                item_id: <?= json_encode((int) $item_info->item_id) ?>
+                item_id: <?= json_encode((int) $item_info->item_id) ?>,
+                main_barcode: String(document.getElementById('item_number').value || '')
             }).done(function(response) {
                 var result = response;
                 if (typeof result === 'string') {
@@ -382,6 +385,7 @@ $extra_barcode_count = count($extra_barcodes);
                 if (result === true || result === 'true' || result === null || !row.parentNode) return;
                 row.remove();
                 removeHidden(addedInputs, key);
+                if (wasRemoved && !removedInputs.has(key)) removedInputs.set(key, hiddenField('extra_barcodes_removed[]', barcode));
                 updateList();
                 if (result && typeof result === 'object' && result.message) showOwnerAlert(result);
                 else if (typeof result === 'string') showBarcodeAlert(result, barcode);
@@ -391,6 +395,7 @@ $extra_barcode_count = count($extra_barcodes);
                 if (!row.parentNode) return;
                 row.remove();
                 removeHidden(addedInputs, key);
+                if (wasRemoved && !removedInputs.has(key)) removedInputs.set(key, hiddenField('extra_barcodes_removed[]', barcode));
                 updateList();
                 showAlert(messages.error);
                 updateReceivingChoice();

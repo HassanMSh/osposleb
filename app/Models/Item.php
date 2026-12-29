@@ -569,10 +569,6 @@ class Item extends Model
         $has_barcode = array_key_exists('item_number', $item_data)
             && $item_data['item_number'] !== null
             && $item_data['item_number'] !== '';
-        if ($has_barcode && ! $create_item) {
-            $current_item = $this->db->table('items')->select('item_number')->where('item_id', $item_id)->get()->getRow();
-            $has_barcode  = $current_item === null || (string) $current_item->item_number !== (string) $item_data['item_number'];
-        }
         $will_generate = $generate_if_empty
             && array_key_exists('item_number', $item_data)
             && ($item_data['item_number'] === null || $item_data['item_number'] === '');

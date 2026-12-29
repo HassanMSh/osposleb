@@ -148,16 +148,16 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             $this->assertStringContainsString(esc($scanned_barcode), $form, $state);
             $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_piece')), $form, $state);
             $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_box')), $form, $state);
-            $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_choose')), $form, $state);
+            $this->assertStringContainsString(json_encode(lang('Items.extra_barcode_receiving_choose'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), $form, $state);
             $this->assertStringContainsString('name="receiving_scanned_barcode"', $form, $state);
             $this->assertMatchesRegularExpression('/<input(?=[^>]*id="item_number")(?=[^>]*value="' . preg_quote(esc($main_barcode, 'attr'), '/') . '")[^>]*>/', $form, $state);
-            $this->assertStringNotContainsString('id="receiving_box_full_message"', $form, $state);
+            $this->assertStringContainsString('id="receiving_box_full_message" hidden>', $form, $state);
             $this->assertStringNotContainsString('value="' . esc($scanned_barcode, 'attr') . '" data-box-barcode', $form, $state);
         }
 
         $full_form = $this->renderReceivingItemForm('both boxes', 'MAIN-12345678', $both_boxes, $scanned_barcode);
         $this->assertStringContainsString('id="receiving_barcode_box" disabled', $full_form);
-        $this->assertStringContainsString('id="receiving_box_full_message"', $full_form);
+        $this->assertStringContainsString('id="receiving_box_full_message">', $full_form);
         $this->assertStringContainsString(esc(lang('Receivings.item_missing_boxes_full')), $full_form);
         $this->assertStringNotContainsString('value="' . esc($scanned_barcode, 'attr') . '" data-box-barcode', $full_form);
     }

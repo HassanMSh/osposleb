@@ -290,7 +290,7 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
         <?php endif; ?>
 
         <?php if ($show_boxes) { ?>
-            <?= view('items/boxes_fields', ['box_rows' => $box_rows, 'lbp_rate' => $lbp_rate, 'show_boxes' => $show_boxes, 'is_new_item' => $is_new_item, 'receiving_scanned_barcode' => $receiving_scanned_barcode, 'receiving_box_full_code' => $receiving_box_full_code]) ?>
+            <?= view('items/boxes_fields', ['box_rows' => $box_rows, 'lbp_rate' => $lbp_rate, 'show_boxes' => $show_boxes, 'is_new_item' => $is_new_item, 'receiving_scanned_barcode' => $receiving_scanned_barcode, 'receiving_box_full_code' => $receiving_box_full_code, 'receiving_scan_requires_choice' => $receiving_scan_requires_choice]) ?>
         <?php } ?>
 
         <?php if ($show_offers) { ?>

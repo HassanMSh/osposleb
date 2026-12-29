@@ -1140,8 +1140,7 @@ class Items extends Secure_Controller
             $offers_to_save !== []
             || array_filter($box_values, static fn (array $box): bool => trim((string) ($box['offer_number'] ?? '')) !== '') !== []
         );
-        $main_barcode_changes   = $main_barcode_is_set && ($stored_item === null || (string) $stored_item->item_number !== (string) $item_data['item_number']);
-        $lock_barcode_ownership = $has_extra_changes || $main_barcode_changes || $main_barcode_will_generate || $offer_or_box_barcodes;
+        $lock_barcode_ownership = $has_extra_changes || $main_barcode_is_set || $main_barcode_will_generate || $offer_or_box_barcodes;
 
         $receiving_scan = $this->request->getPost('receiving_scanned_barcode');
         if ($shop_layout && $item_id !== NEW_ENTRY && is_string($receiving_scan) && trim($receiving_scan) !== '') {
@@ -1784,7 +1783,7 @@ class Items extends Secure_Controller
             $own_item_extra = $existing_offer->offer_id === null && $existing_offer->box_kind === null
                 && $this->request->getPost('item_id') !== null
                 && (int) $existing_offer->item_id === (int) $this->request->getPost('item_id');
-            if ($own_item_extra && in_array(strtolower((string) $item_number), $removed, true)) {
+            if ($own_item_extra && Till_layout::get_layout($this->config) !== 'restaurant' && in_array(strtolower((string) $item_number), $removed, true)) {
                 echo json_encode(true);
 
                 return;
@@ -1826,7 +1825,10 @@ class Items extends Secure_Controller
         $item_id = is_numeric($item_id) ? (int) $item_id : null;
         $owner   = model(Item_offer::class)->get_barcode_owner($barcode);
         if ($owner !== null && $owner['kind'] === 'item' && $item_id !== null && (int) $owner['id'] === $item_id) {
-            echo json_encode(lang('Items.extra_barcode_main', [$barcode]));
+            // The main field of the open form may already hold a new barcode, which frees the old one for the list.
+            $main_in_form = $this->request->getPost('main_barcode');
+            $is_replaced  = is_string($main_in_form) && strtolower(trim($main_in_form)) !== strtolower($barcode);
+            echo json_encode($is_replaced ? true : lang('Items.extra_barcode_main', [$barcode]));
 
             return;
         }

@@ -61,13 +61,14 @@ try {
     }
 
     $barcode = (string) ($task['barcode'] ?? '');
+    $message = null;
     $success = match ($task['operation'] ?? '') {
         'main' => (static function () use ($task, $barcode): bool {
             $item_data = ['item_number' => $barcode];
 
             return (new Item())->save_value($item_data, (int) $task['item_id'], true);
         })(),
-        'extra' => (new Item_barcode())->save_changes_for_item((int) $task['item_id'], [$barcode], []) === null,
+        'extra' => ($message = (new Item_barcode())->save_changes_for_item((int) $task['item_id'], [$barcode], [])) === null,
         'kit' => (static function () use ($task, $barcode): bool {
             $kit_data = ['item_kit_number' => $barcode];
 
@@ -83,7 +84,15 @@ try {
         }
         echo "CLAIMED\n";
         flush();
-        usleep(1_000_000);
+        // Finish only after the other connection is seen waiting for the shared ownership row.
+        $deadline = microtime(true) + 15;
+        do {
+            usleep(20_000);
+            $waiting = (int) $db->query("SELECT COUNT(*) AS waiting FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND DB = DATABASE() AND INFO LIKE 'SELECT%barcode_generate_if_empty%FOR UPDATE'")->getRow()->waiting;
+        } while ($waiting === 0 && microtime(true) < $deadline);
+        if ($waiting === 0) {
+            throw new RuntimeException('The second save never waited for the shared barcode lock.');
+        }
         if ($success) {
             $success = $db->transCommit();
         } else {
@@ -92,7 +101,7 @@ try {
         $db->query('SELECT RELEASE_LOCK(?)', [$claim_lock]);
     }
 
-    echo 'RESULT:' . json_encode(['success' => $success]) . "\n";
+    echo 'RESULT:' . json_encode(['success' => $success, 'message' => $message]) . "\n";
     flush();
 
     exit(0);

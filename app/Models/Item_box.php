@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Libraries\Till_layout;
 use CodeIgniter\Model;
+use Config\OSPOS;
 
 class Item_box extends Model
 {
@@ -63,7 +65,11 @@ class Item_box extends Model
      */
     public function get_search_suggestions(string $search): array
     {
-        $rows = $this->db->table('item_offers AS boxes')
+        $extra_barcodes = '';
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
+        }
+        $builder = $this->db->table('item_offers AS boxes')
             ->select('boxes.offer_number, boxes.box_kind, items.name')
             ->join('items', 'items.item_id = boxes.item_id', 'inner')
             ->where('boxes.box_kind IS NOT NULL', null, false)
@@ -74,8 +80,11 @@ class Item_box extends Model
             ->groupStart()
             ->like('boxes.offer_number', $search)
             ->orLike('items.name', $search)
-            ->orLike('items.item_number', $search)
-            ->groupEnd()
+            ->orLike('items.item_number', $search);
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $builder->orWhere($this->db->prefixTable('items') . '.item_id IN (' . $extra_barcodes . ')', null, false);
+        }
+        $rows = $builder->groupEnd()
             ->orderBy('items.name', 'ASC')
             ->orderBy('boxes.box_kind', 'ASC')
             ->limit(25)

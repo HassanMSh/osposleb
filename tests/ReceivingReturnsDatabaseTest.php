@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Controllers\Receivings as ReceivingsController;
+use App\Database\Migrations\Migration_item_barcodes;
 use App\Database\Migrations\Migration_item_boxes;
 use App\Database\Migrations\Migration_item_offers;
 use App\Libraries\Barcode_lib;
@@ -33,6 +34,7 @@ require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
 require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
 require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
 require_once APPPATH . 'Database/Migrations/20261228000000_item_boxes.php';
+require_once APPPATH . 'Database/Migrations/20261229000000_item_barcodes.php';
 
 /**
  * Checks receiving returns through the controller and database.
@@ -73,6 +75,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
         (new Migration_item_offers(Database::forge('tests')))->up();
         (new Migration_item_boxes(Database::forge('tests')))->up();
+        (new Migration_item_barcodes(Database::forge('tests')))->up();
 
         helper(['currency', 'locale']);
         $this->saved_settings                                               = config(OSPOS::class)->settings;
@@ -129,6 +132,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('item_barcodes')->where('item_id', $item_id)->delete();
                 $this->database->table('item_offers')->where('item_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
@@ -363,6 +367,42 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->captureAction($this->makeController($library, ['item' => $unused, 'item_id' => (string) $item_id, 'new_item' => '1']), 'postAddAssignedBarcode');
         $this->assertCount(1, $library->get_cart());
         $this->assertNull($library->get_cart()[1]['pack_unit']);
+    }
+
+    /**
+     * Resolves an extra barcode as one piece, receives it, and returns that same piece to the supplier.
+     */
+    public function testExtraBarcodeResolvesAndMovesStockAsOnePiece(): void
+    {
+        $item_id = $this->createItem('0.50', 1, 0, 10, 'Extra barcode receiving item');
+        $barcode = 'receiving-extra-' . bin2hex(random_bytes(5));
+        $this->database->table('item_barcodes')->insert(['item_id' => $item_id, 'barcode' => $barcode]);
+
+        $library  = $this->prepareReceiving('receive', 'USD', 'shop');
+        $resolved = $this->captureAction($this->makeController($library, ['lookup' => $barcode]), 'postResolveMissingItem');
+        $this->assertSame(['item_id' => $item_id, 'kind' => 'piece'], json_decode($resolved, true));
+
+        $assigned = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($assigned, ['item' => $barcode, 'item_id' => (string) $item_id, 'op' => '9802']), 'postAddAssignedBarcode');
+        $this->assertSame($item_id, (int) $assigned->get_cart()[1]['item_id']);
+        $this->assertSame(1.0, (float) $assigned->get_cart()[1]['quantity']);
+        $this->assertNull($assigned->get_cart()[1]['pack_unit']);
+
+        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $this->assertSame($item_id, (int) $library->get_cart()[1]['item_id']);
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+        $receive_id = $this->complete($library);
+        $this->assertSame($item_id, (int) $this->receivingRows($receive_id)[0]['item_id']);
+        $this->assertSame('11.000', (string) $this->database->table('item_quantities')->select('quantity')->where(['item_id' => $item_id, 'location_id' => $this->location_id])->get()->getRow()->quantity);
+
+        $library = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => $barcode]), 'postAdd');
+        $this->assertSame($item_id, (int) $library->get_cart()[1]['item_id']);
+        $this->assertSame(-1.0, (float) $library->get_cart()[1]['quantity']);
+        $return_id = $this->complete($library);
+        $this->assertSame($item_id, (int) $this->receivingRows($return_id)[0]['item_id']);
+        $this->assertSame('10.000', (string) $this->database->table('item_quantities')->select('quantity')->where(['item_id' => $item_id, 'location_id' => $this->location_id])->get()->getRow()->quantity);
     }
 
     /**

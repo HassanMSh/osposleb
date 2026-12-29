@@ -3613,7 +3613,7 @@ class Sales extends Secure_Controller
             $existing_item = $duplicate_number === null || $duplicate_number === ''
                 ? null
                 : $this->item->get_item_number_owner((string) $duplicate_number, (string) $item_id);
-            $existing_offer = $duplicate_number === null || $duplicate_number === '' ? null : $this->itemOfferModel()->get_live_offer((string) $duplicate_number);
+            $existing_offer = $duplicate_number === null || $duplicate_number === '' ? null : $this->itemOfferModel()->get_live_extra_barcode((string) $duplicate_number);
             $message        = $existing_offer !== null
                 ? lang('Items.offer_barcode_taken', [isolate_direction((string) $existing_offer->name)])
                 : ($existing_item === null

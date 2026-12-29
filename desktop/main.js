@@ -10,6 +10,7 @@ const {
   isHttpUrl,
   nextZoom,
   normalizeSettings,
+  runsWithoutSandbox,
   sameOrigin,
   zoomKeyAction
 } = require('./lib');
@@ -226,7 +227,7 @@ if (!lock) {
     getSettings: () => shopSettings,
     getPrinters: (contents) => contents.getPrintersAsync(),
     send: (contents, job) => new Promise((resolve, reject) => {
-      // Paper size and quality come from the Windows printer driver.
+      // Paper size and quality come from the printer's own settings in Windows or CUPS.
       // Receipts keep the margins set by the page. Labels use the whole label.
       const options = job.silent
         ? {
@@ -414,7 +415,7 @@ if (!lock) {
 
   /**
    * Asks the shop for its first page and returns the status and any redirect address.
-   * Uses Chromium's network code because Node's fetch ignores certificates installed in Windows,
+   * Uses Chromium's network code because Node's fetch ignores certificates installed on the computer,
    * so a shop server with its own certificate would never open.
    */
   function requestShopPage(address) {
@@ -522,6 +523,10 @@ if (!lock) {
   });
 
   app.whenReady().then(async () => {
+    if (runsWithoutSandbox(process.platform, app.commandLine.hasSwitch('no-sandbox'))) {
+      throw new Error('This computer does not allow the browser sandbox that protects the till, so the app stays closed. See docs/desktop-app.md.\nلا يسمح هذا الحاسوب بالبيئة المعزولة التي تحمي نقطة البيع، لذلك لن يعمل التطبيق.');
+    }
+
     const shopSession = session.fromPartition(SHOP_PARTITION);
     shopSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     shopSession.setPermissionCheckHandler(() => false);
@@ -547,7 +552,7 @@ if (!lock) {
     await mainWindow.loadFile(waitingPage);
     void startShopCheck();
 
-    // Ask on the first start, and again when a saved printer is gone from Windows.
+    // Ask on the first start, and again when a saved printer is gone from the computer.
     const printers = await mainWindow.webContents.getPrintersAsync().catch(() => []);
     const printerIsGone = [shopSettings.receiptPrinter, shopSettings.labelPrinter]
       .some((name) => name && !printers.some((printer) => printer.name === name));

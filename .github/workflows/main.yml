@@ -429,7 +429,7 @@ jobs:
             echo "desktop=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # npm test and the installer build from desktop-app.yml (#343).
+  # npm test, the Windows installer and the Linux AppImage from desktop-app.yml (#343).
   desktop-app:
     name: Desktop app
     needs: desktop-changes

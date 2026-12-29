@@ -125,6 +125,24 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
                 }
             }
         });
+
+        // This Enter may close the window before it is released, and its release would then save the item form.
+        var stopEnterRelease = function(event) {
+            if (event.type === 'keydown' ? event.repeat : event.key !== 'Enter') {
+                return;
+            }
+            document.removeEventListener('keyup', stopEnterRelease, true);
+            document.removeEventListener('keydown', stopEnterRelease, true);
+            if (event.type === 'keyup') {
+                event.stopPropagation();
+            }
+        };
+        offer_label_dialog.getModal().get(0).addEventListener('keydown', function(event) {
+            if (event.key === 'Enter') {
+                document.addEventListener('keyup', stopEnterRelease, true);
+                document.addEventListener('keydown', stopEnterRelease, true);
+            }
+        }, true);
     });
 
     // Enter on the label button opens the copies dialog and does not save the item.

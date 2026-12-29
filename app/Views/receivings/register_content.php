@@ -48,6 +48,7 @@ $client_config = [
         'currency'       => site_url($controller_name . '/changeCurrency'),
         'supplier'       => site_url($controller_name . '/setSupplier'),
         'reference'      => site_url($controller_name . '/setReference'),
+        'paymentType'    => site_url($controller_name . '/setPaymentType'),
         'print'          => site_url($controller_name . '/setPrintAfterSale'),
         'mode'           => site_url($controller_name . '/changeMode'),
         'stockSearch'    => site_url($controller_name . '/stockItemSearch'),
@@ -480,7 +481,7 @@ $client_config = [
                 <?= form_open(site_url($controller_name . '/complete'), ['id' => 'finish_receiving_form', 'class' => 'receiving-finish-form']) ?>
                     <?= form_input(['type' => 'hidden', 'name' => 'supplier_id', 'id' => 'finish_supplier_id', 'value' => $supplier_id ?? '']) ?>
                     <label for="payment_types"><?= lang('Receivings.payment_type') ?></label>
-                    <?= form_dropdown('payment_type', $payment_options, [], ['id' => 'payment_types', 'class' => 'form-control input-sm selectpicker', 'data-width' => '100%']) ?>
+                    <?= form_dropdown('payment_type', $payment_options, $payment_type ?? [], ['id' => 'payment_types', 'class' => 'form-control input-sm selectpicker', 'data-width' => '100%']) ?>
                     <label for="amount_tendered"><?= lang('Sales.amount_tendered') ?></label>
                     <?= form_input(['name' => 'amount_tendered', 'id' => 'amount_tendered', 'value' => $amount_tendered_input ?? '', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'inputmode' => 'decimal']) ?>
                     <div class="receiving-change-row"><span><?= lang('Receivings.change_due') ?></span><bdi id="receiving_change_due" dir="ltr" class="receiving-number" data-currency="<?= esc($currency) ?>" data-total-usd="<?= esc((string) $total) ?>" data-total-lbp="<?= esc((string) $lbp_totals['total']) ?>" data-locale="<?= esc(str_replace('_', '-', $config['number_locale'] ?? 'en-US')) ?>"></bdi></div>

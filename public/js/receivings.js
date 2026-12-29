@@ -890,6 +890,15 @@
                 currentPrint.checked = serverPrint.defaultChecked;
                 smallServerValues.print = currentPrint.checked;
             }
+            var serverPaymentType = $partial.find('#payment_types')[0];
+            var currentPaymentType = document.getElementById('payment_types');
+            if (serverPaymentType && currentPaymentType && !hasPendingSmall('paymentType')) {
+                smallServerValues.paymentType = serverPaymentType.value;
+                if (currentPaymentType.value !== serverPaymentType.value) {
+                    currentPaymentType.value = serverPaymentType.value;
+                    $(currentPaymentType).selectpicker('refresh');
+                }
+            }
             if (serverRoot) {
                 var serverMode = serverRoot.getAttribute('data-mode') || 'receive';
                 if (lastModeValues.mode !== undefined) {
@@ -1130,6 +1139,8 @@
                 smallServerValues[job.field] = job.value;
             } else if (job.field === 'print') {
                 smallServerValues.print = !!job.value;
+            } else if (job.field === 'paymentType') {
+                smallServerValues.paymentType = job.value;
             }
         };
 
@@ -1419,6 +1430,8 @@
                     data = { recv_reference: job.value };
                 } else if (job.field === 'print') {
                     data = job.value ? { recv_print_after_sale: 1 } : {};
+                } else if (job.field === 'paymentType') {
+                    data = { payment_type: job.value };
                 }
             }
             return { url: url, method: method, data: data };
@@ -1599,6 +1612,8 @@
                 value = $('#receiving_supplier_id').val() || '';
             } else if (field === 'print') {
                 value = $('#recv_print_after_sale').is(':checked');
+            } else if (field === 'paymentType' && $('#payment_types').length) {
+                value = $('#payment_types').val();
             } else {
                 return;
             }
@@ -1612,6 +1627,7 @@
             flushSmallField('reference');
             flushSmallField('supplier');
             flushSmallField('print');
+            flushSmallField('paymentType');
         };
 
         var enqueueScan = function(item) {
@@ -2317,6 +2333,9 @@
             $('#recv_print_after_sale').off('change.receiving').on('change.receiving', function() {
                 enqueueSmall('print', $(this).is(':checked'));
             });
+            $('#payment_types').off('change.receiving').on('change.receiving', function() {
+                enqueueSmall('paymentType', $(this).val());
+            });
             $('#amount_tendered').off('input.receiving change.receiving').on('input.receiving change.receiving', function() {
                 if (inFlight && currentJob && currentJob.type === 'currency') {
                     currentJob.paymentChangedAfterSend = true;
@@ -2537,12 +2556,7 @@
 
         window.table_support = window.table_support || {};
         /** Adds or refreshes a receiving line after an item form saves successfully. */
-        table_support.handle_submit = function(resource, response, stay_open) {
-            if (!response || !response.success) {
-                $.notify($('<div>').text((response && response.message) || message('notSaved')).html(), { type: 'danger', z_index: 2000 });
-                $('#submit').prop('disabled', false).css('opacity', '');
-                return 'keep_open';
-            }
+        table_support.handle_submit = function(resource, response) {
             var action = pendingDialogAction;
             pendingDialogAction = { type: 'add' };
             if (action.type === 'refresh') {
@@ -2560,6 +2574,7 @@
         smallServerValues.reference = bootstrapReference;
         smallServerValues.supplier = $('#receiving_supplier_id').val() || '';
         smallServerValues.print = $('#recv_print_after_sale').is(':checked');
+        smallServerValues.paymentType = $('#payment_types').val() || '';
         readServerOp(root);
         lastModeValues = readModeValues();
         showRecoveryNotice();

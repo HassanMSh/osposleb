@@ -50,7 +50,7 @@ final class ReceivingBackgroundSaveAddressTest extends CIUnitTestCase
 
         $this->assertContains('add', $addresses, 'The addresses used by receivings.js were not found.');
 
-        foreach (['reference', 'supplier', 'print'] as $field) {
+        foreach (['reference', 'supplier', 'print', 'paymentType'] as $field) {
             $this->assertContains($field, $fields, "The background save of \"{$field}\" was not found in receivings.js.");
         }
 

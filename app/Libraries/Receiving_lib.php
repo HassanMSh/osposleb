@@ -184,6 +184,24 @@ class Receiving_lib
         $this->session->remove('recv_supplier_id');
     }
 
+    /**
+     * Returns the selected payment type for the current receiving.
+     */
+    public function get_payment_type(): ?string
+    {
+        $payment_type = $this->session->get('recv_payment_type');
+
+        return is_string($payment_type) ? $payment_type : null;
+    }
+
+    /**
+     * Stores the selected payment type for the current receiving.
+     */
+    public function set_payment_type(string $payment_type): void
+    {
+        $this->session->set('recv_payment_type', $payment_type);
+    }
+
     public function is_print_after_sale(): bool
     {
         return $this->session->get('recv_print_after_sale') == 'true'
@@ -844,6 +862,7 @@ class Receiving_lib
         $this->clear_comment();
         $this->clear_reference();
         $this->clear_supplier_id();
+        $this->session->remove('recv_payment_type');
         $this->session->remove('recv_currency');
         $this->session->remove('recv_exchange_rate');
     }

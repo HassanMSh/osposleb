@@ -682,18 +682,18 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     $(form).ajaxSubmit({
                         success: function(response) {
                             let stay_open = dialog_support.clicked_id() != 'submit';
+                            if (! response || ! response.success) {
+                                $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
+                                $('#submit').prop('disabled', false).css('opacity', '');
+
+                                return;
+                            }
                             if (response.success && response.barcode_notice) {
                                 var notice_html = '<bdi dir="auto">' + $('<div>').text(response.barcode_notice).html().replace(/\d[\d.,]*/g, '<bdi dir="ltr">$&</bdi>') + '</bdi>';
                                 $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
                             }
-                            // A page can keep the form open, so its entries are not lost after a refused save.
-                            if (table_support.handle_submit('<?= 'items' ?>', response, stay_open) === 'keep_open') {
-                                return;
-                            }
+                            table_support.handle_submit('<?= 'items' ?>', response);
                             if (stay_open) {
-                                if (! response.success) {
-                                    return;
-                                }
                                 var $form_container = $('#item_form').closest('.bootstrap-dialog-message');
                                 if ($form_container.length === 0) {
                                     $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
@@ -711,6 +711,10 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                             } else {
                                 dialog_support.hide();
                             }
+                        },
+                        error: function() {
+                            $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
+                            $('#submit').prop('disabled', false).css('opacity', '');
                         },
                         dataType: 'json'
                     });

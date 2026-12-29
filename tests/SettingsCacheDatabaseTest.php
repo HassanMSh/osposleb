@@ -50,6 +50,7 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
 
         $cache_config                    = new Cache();
         $cache_config->file['storePath'] = $this->cache_directory;
+        $cache_config->prefix            = '';
         $this->cache                     = new SettingsCacheFileHandler($cache_config);
         Services::injectMock('cache', $this->cache);
     }
@@ -103,8 +104,24 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
 
             $settings = new OSPOS();
 
+            $this->cache->throw_on_get = false;
             $this->assertSame('database value ' . $case, $settings->settings[self::SETTING], 'Cache case: ' . $case);
+            $this->assertSame('database value ' . $case, $this->cachedValue(), 'Cache case: ' . $case);
+            $this->assertSame(60, $this->cache->readRaw()['ttl'], 'Cache case: ' . $case);
         }
+    }
+
+    /**
+     * Answers with the database value when a half-written file cannot be replaced because the disk is full.
+     */
+    public function testFailedCacheWriteStillLoadsSettings(): void
+    {
+        $this->cache->writeRaw('a:3:{s:4:"time";');
+        $this->cache->throw_on_save = true;
+
+        $settings = new OSPOS();
+
+        $this->assertSame('database value', $settings->settings[self::SETTING]);
     }
 
     /**
@@ -139,9 +156,10 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
      */
     public function testSettingsRefreshReportsCopyThatStaysInTheCache(): void
     {
-        $settings                     = new OSPOS();
+        $settings = new OSPOS();
+        $this->assertSame('database value', $this->cachedValue());
         $this->cache->throw_on_delete = true;
-        $this->cache->refuse_save     = true;
+        $this->cache->throw_on_save   = true;
 
         $this->expectException(ErrorException::class);
 
@@ -154,8 +172,9 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
     public function testSettingsRefreshDeletesOldCopy(): void
     {
         $settings = new OSPOS();
+        $this->assertSame('database value', $this->cachedValue());
         $this->saveDatabaseValue('new value');
-        $this->cache->refuse_save = true;
+        $this->cache->throw_on_save = true;
 
         $settings->update_settings();
 
@@ -205,7 +224,7 @@ final class SettingsCacheFileHandler extends FileHandler
 {
     public bool $throw_on_get         = false;
     public bool $throw_on_delete      = false;
-    public bool $refuse_save          = false;
+    public bool $throw_on_save        = false;
     public ?array $write_after_delete = null;
 
     public function get(string $key)
@@ -219,7 +238,11 @@ final class SettingsCacheFileHandler extends FileHandler
 
     public function save(string $key, $value, int $ttl = 60)
     {
-        return ! $this->refuse_save && parent::save($key, $value, $ttl);
+        if ($this->throw_on_save) {
+            throw new ErrorException('No space left on device.');
+        }
+
+        return parent::save($key, $value, $ttl);
     }
 
     public function delete(string $key)
@@ -234,6 +257,14 @@ final class SettingsCacheFileHandler extends FileHandler
         }
 
         return $deleted;
+    }
+
+    /**
+     * Reads the stored entry with its lifetime.
+     */
+    public function readRaw(): array
+    {
+        return unserialize(file_get_contents($this->path . $this->prefix . 'settings'));
     }
 
     /**

@@ -79,6 +79,13 @@ class OSPOS extends BaseConfig
             $this->settings[$app_config->key] = $app_config->value;
         }
 
-        return $this->cache->save('settings', encode_array($this->settings));
+        $encoded_settings = encode_array($this->settings);
+
+        try {
+            return $this->cache->save('settings', $encoded_settings);
+        } catch (Throwable $exception) {
+            // A full disk stops the write, but this request already has its settings.
+            return false;
+        }
     }
 }

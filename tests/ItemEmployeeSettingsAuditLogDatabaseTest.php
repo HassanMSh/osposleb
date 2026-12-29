@@ -326,6 +326,9 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         $this->database->resetTransStatus();
     }
 
+    /**
+     * Audits manager permission and password changes and refuses administrative changes.
+     */
     public function testEmployeeGrantAndPasswordChangesAndPermissionRefusals(): void
     {
         $actor_name  = 'audit-actor-' . bin2hex(random_bytes(3));
@@ -366,16 +369,33 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
 
         $this->assertFalse($employee->change_password(['username' => 'admin', 'password' => password_hash('blocked-route', PASSWORD_DEFAULT)], $this->admin_id));
         $this->assertSame('cannot_edit_settings_employee', $employee->get_save_failure_reason());
+        $this->assertFalse($employee->delete_list([$this->admin_id]));
+        $this->assertSame('cannot_edit_settings_employee', $employee->get_save_failure_reason());
         $this->assertSame($admin_before['password'], $this->database->table('employees')->where('person_id', $this->admin_id)->get()->getRow('password'));
+        $this->assertSame(0, (int) $this->database->table('employees')->where('person_id', $this->admin_id)->get()->getRow('deleted'));
 
         foreach (['employees', 'config'] as $permission_id) {
             $refused_person_data   = ['first_name' => 'Audit', 'last_name' => 'Target updated'];
             $refused_employee_data = ['username' => 'audit-target-renamed'];
             $refused_grants        = [['permission_id' => $permission_id, 'menu_group' => 'office']];
-            // The shop lockdown strips the grant and saves the rest of the form.
-            $this->assertTrue($employee->save_employee($refused_person_data, $refused_employee_data, $refused_grants, $target_id));
+            $this->assertFalse($employee->save_employee($refused_person_data, $refused_employee_data, $refused_grants, $target_id));
+            $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
             $this->assertSame(0, $this->database->table('grants')->where(['person_id' => $target_id, 'permission_id' => $permission_id])->countAllResults());
         }
+
+        $manager_person_data   = ['first_name' => 'Audit', 'last_name' => 'Target updated'];
+        $manager_employee_data = [
+            'username'     => 'audit-target-renamed',
+            'password'     => password_hash('manager-reset-audit-password', PASSWORD_DEFAULT),
+            'hash_version' => 2,
+        ];
+        $manager_grants = [['permission_id' => 'items']];
+        $this->assertTrue($employee->save_employee($manager_person_data, $manager_employee_data, $manager_grants, $target_id));
+        $manager_line = $this->latestLine('employee', $target_id);
+        $this->assertSame($actor_id, (int) $manager_line['employee_id']);
+        $this->assertSame(['items'], $manager_line['new_values']['grants_added']);
+        $this->assertSame(['reports'], $manager_line['new_values']['grants_removed']);
+        $this->assertTrue($manager_line['new_values']['password_changed']);
 
         $this->assertFalse($employee->delete($this->admin_id));
         $this->assertSame('cannot_edit_settings_employee', $employee->get_save_failure_reason());
@@ -439,6 +459,9 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         $this->database->resetTransStatus();
     }
 
+    /**
+     * Returns translated JSON when a manager submits an administrative grant.
+     */
     public function testEmployeePermissionRefusalsKeepTheTranslatedJsonShape(): void
     {
         $actor_id  = $this->createEmployee('audit-json-actor-' . bin2hex(random_bytes(3)), ['employees']);
@@ -463,7 +486,7 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
         ]);
         $this->assertSame(['success' => false, 'message' => lang('Employees.cannot_edit_settings_employee'), 'id' => NEW_ENTRY], $account_refusal);
 
-        $grant_stripped = $this->postEmployeeSave($target_id, [
+        $grant_refused = $this->postEmployeeSave($target_id, [
             'first_name'   => 'Audit',
             'last_name'    => 'Target',
             'gender'       => '',
@@ -480,8 +503,35 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
             'language'     => 'en:english',
             'grant_config' => 'config',
         ]);
-        $this->assertTrue($grant_stripped['success']);
+        $this->assertSame([
+            'success' => false,
+            'message' => lang('Employees.cannot_give_permission'),
+            'id'      => NEW_ENTRY,
+        ], $grant_refused);
+        $this->assertSame(1, $this->database->table('grants')->where(['person_id' => $target_id, 'permission_id' => 'items'])->countAllResults());
         $this->assertSame(0, $this->database->table('grants')->where(['person_id' => $target_id, 'permission_id' => 'config'])->countAllResults());
+    }
+
+    /**
+     * Audits the implied Office grant when an administrator gives and removes Employees.
+     */
+    public function testEmployeeGrantAndRemovalAuditIncludeImpliedOffice(): void
+    {
+        $target_id     = $this->createEmployee('audit-employees-' . bin2hex(random_bytes(3)), ['items']);
+        $employee      = new Employee();
+        $person_data   = ['first_name' => 'Audit', 'last_name' => 'Employees'];
+        $employee_data = ['username' => $this->database->table('employees')->where('person_id', $target_id)->get()->getRow('username')];
+
+        session()->set('person_id', $this->admin_id);
+        $grant_employees = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+        $this->assertTrue($employee->save_employee($person_data, $employee_data, $grant_employees, $target_id));
+        $grant_line = $this->latestLine('employee', $target_id);
+        $this->assertSame(['employees', 'office'], $grant_line['new_values']['grants_added']);
+
+        $remove_employees = [['permission_id' => 'items']];
+        $this->assertTrue($employee->save_employee($person_data, $employee_data, $remove_employees, $target_id));
+        $remove_line = $this->latestLine('employee', $target_id);
+        $this->assertSame(['employees', 'office'], $remove_line['new_values']['grants_removed']);
     }
 
     private function createItem(): int

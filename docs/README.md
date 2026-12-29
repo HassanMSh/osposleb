@@ -23,7 +23,7 @@ Upstream files outside this directory are left as the original developers wrote 
 - [returns.md](returns.md) — how to return receipt items, what the till refuses, and when a no-receipt return is allowed.
 - `windows-client-install.md` — step-by-step checklist for a new Windows shop computer, the one-time switch to `./shop` for a shop installed by hand, and the Chrome shortcuts for silent receipt printing, with the problems found on the first run.
 - [multi-register-setup.md](multi-register-setup.md) — set up one server PC with several registers and an office PC, over HTTPS on the shop network.
-- [desktop-app.md](desktop-app.md) — install and test the Windows OSPOS Till app with receipt and barcode label printers.
+- [desktop-app.md](desktop-app.md) — install and test the OSPOS Till app (Windows, and a Linux version) with receipt and barcode label printers.
 
 Later phases may add hardware setup notes to this directory.
 

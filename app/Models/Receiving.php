@@ -581,6 +581,80 @@ class Receiving extends Model
     }
 
     /**
+     * Reads a receiving audit snapshot for the hand-run VAT correction.
+     */
+    public function snapshot_for_vat_correction(int $receiving_id): ?array
+    {
+        return $this->snapshot($receiving_id);
+    }
+
+    /**
+     * Writes the VAT correction as a receiving edit with its changed line and total values.
+     */
+    public function write_vat_correction_audit(int $receiving_id, int $employee_id, array $old_snapshot): bool
+    {
+        $new_snapshot = $this->snapshot($receiving_id);
+        if ($new_snapshot === null) {
+            return false;
+        }
+        $line_query = $this->db->table('receivings_items')
+            ->select('line')
+            ->where('receiving_id', $receiving_id)
+            ->orderBy('line', 'asc')
+            ->get();
+        if ($line_query === false) {
+            return false;
+        }
+        $line_numbers = array_map(static fn (array $line): int => (int) $line['line'], $line_query->getResultArray());
+        if (count($line_numbers) !== count($new_snapshot['lines'])) {
+            return false;
+        }
+
+        $old_values                     = $this->receiving_edit_values($old_snapshot);
+        $new_values                     = $this->receiving_edit_values($new_snapshot);
+        $old_values['total']            = $old_snapshot['total'];
+        $new_values['total']            = $new_snapshot['total'];
+        $old_values['lbp_total']        = $old_snapshot['receiving']['lbp_total'];
+        $new_values['lbp_total']        = $new_snapshot['receiving']['lbp_total'];
+        $old_values['lines']            = $this->vat_correction_audit_lines($old_snapshot, $new_snapshot, $line_numbers, false);
+        $new_values['lines']            = $this->vat_correction_audit_lines($old_snapshot, $new_snapshot, $line_numbers, true);
+        $new_values['vat_recalculated'] = true;
+
+        return $this->write_audit('edit', $receiving_id, $employee_id, $old_values, $new_values);
+    }
+
+    /**
+     * Returns only the receiving lines changed by the VAT correction for the audit entry.
+     */
+    private function vat_correction_audit_lines(array $old_snapshot, array $new_snapshot, array $line_numbers, bool $new_values): array
+    {
+        $lines = [];
+
+        foreach ($new_snapshot['lines'] as $index => $new_line) {
+            $old_line = $old_snapshot['lines'][$index] ?? null;
+            if ($old_line === null || (int) $old_line['price_includes_vat'] === (int) $new_line['price_includes_vat']) {
+                continue;
+            }
+            $line    = $new_values ? $new_line : $old_line;
+            $lines[] = [
+                'line'               => $line_numbers[$index],
+                'quantity'           => $line['quantity'],
+                'name'               => $line['item_name'] === '' ? 'Item ' . $line['item_id'] : $line['item_name'],
+                'price'              => $line['pack_price'] ?? $line['price'],
+                'pack_unit'          => $line['pack_unit'],
+                'free_quantity'      => $line['free_quantity'],
+                'discount'           => $line['discount'],
+                'discount_type'      => $line['discount_type'],
+                'total'              => $line['line_total'],
+                'vat_amount'         => $line['vat_amount'],
+                'price_includes_vat' => (int) $line['price_includes_vat'] === 1,
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
      * Selects every editable field for a receiving edit audit line.
      */
     private function receiving_edit_values(array $snapshot): array

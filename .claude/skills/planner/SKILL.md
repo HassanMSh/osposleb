@@ -19,9 +19,9 @@ The owner runs several agent sessions at once in Orca, often from a phone. One s
 **Planner session** (`mislmani-planner`)
 
 - Tracks the open issues, recommends the order and what to group, opens and updates issues, writes the briefs, and starts the worker sessions. It does not write application code.
-- Does not watch the workers. The owner answers their questions in their own tabs. When the owner asks for a status, read the tabs, the pull requests, and the checks on the merged branch first, then answer.
+- Changed 2026-12-29: while a worker is running, checks it every 30 minutes, also overnight. Restarts a stopped one, and messages the owner only when something is ready, stuck or needs an answer. The owner answers the workers' questions in their own tabs, and the planner never answers a permission prompt or a question meant for the owner. When the owner asks for a status, read the tabs, the pull requests, and the checks on the merged branch first, then answer.
 - Checks every worker report on GitHub before repeating it: the merge, the `Checks passed` job, and any new issue.
-- Keeps answers to the owner short: what is done, what is waiting, and numbered questions, each with a recommendation, so the owner can reply "1. Yes 2. No". Never present an agent's proposal as the owner's decision.
+- Keeps answers to the owner short: what is done, what is waiting, and numbered questions, each with a recommendation, so the owner can reply "1. Yes 2. No". Never present an agent's proposal as the owner's decision. Added 2026-12-29: under 150 words, unless the owner asks for detail.
 
 **Starting a worker**
 
@@ -71,6 +71,10 @@ Changed 2026-12-23 (owner, 2026-12-14): start every worker as a Claude session. 
 Added 2026-12-23 from how the planner works in practice.
 
 **Brief.** Keep a shared footer for every brief with: read `AGENTS.md` in `murex` first, follow `.claude/skills/build-review/SKILL.md`, never edit `murex`, never prune Docker or remove what you did not create, comment on the issue before starting, ask the owner in this tab with a recommendation, and report once to the planner with `SendMessage` or `orca orchestration send --to <planner handle>`, then wait for the planner to close the tab. Put the planner's current handle in the footer; it changes when the planner tab is reopened.
+
+**Design first.** Added 2026-12-29: for any screen change, the brief says that the owner approves a mockup before any code is written. The mockup is made from the real OSPOS page, not drawn by hand, and all design questions come in one numbered list.
+
+**Server updates.** Added 2026-12-29: before recommending an update of a shop computer, say what else is coming and ask: now, or wait for it? There is no fixed schedule.
 
 **Status.** Before answering, read: the tabs (`orca terminal list`, then `orca terminal read --terminal <handle> --screen`), `orca orchestration check --terminal <planner handle>`, the open pull requests against `mislmani`, and the last push run on `mislmani`. Answer with what is done, what waits for the owner (with the pull request URL), and numbered questions with a recommendation.
 

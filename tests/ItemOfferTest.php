@@ -1328,6 +1328,9 @@ final class ItemOfferTest extends CIUnitTestCase
             'cart'                 => [['offer_id' => 14, 'offer_quantity' => '6', 'quantity' => '12.000']],
             'config'               => config(OSPOS::class)->settings,
         ]);
+        $this->assertStringContainsString('<section id="quick-category-offers"', $html);
+        $this->assertStringContainsString('<section id="quick-category-boxes"', $html);
+        $this->assertStringContainsString('<section id="quick-category-section-Snacks"', $html);
         $this->assertLessThan(strpos($html, '<section id="quick-category-boxes"'), strpos($html, '<section id="quick-category-offers"'));
         $this->assertStringContainsString('value="' . esc($barcode, 'attr') . '"', $html);
         $this->assertStringContainsString(lang('Receivings.unit_olba') . ' · ' . lang('Sales.quick_offer_pieces', [6]), $html);
@@ -1687,7 +1690,7 @@ final class ItemOfferTest extends CIUnitTestCase
     {
         $rate = (float) config(OSPOS::class)->settings['lbp_exchange_rate'];
 
-        foreach ([['0.45', '12', null], ['0.45', '12', '6.00'], ['0.01', '2', null]] as $case => [$unit_price, $pieces, $price]) {
+        foreach ([['0.45', '12', null], ['0.45', '12', '537000'], ['0.01', '2', null]] as $case => [$unit_price, $pieces, $price]) {
             [$item_id, $location_id] = $this->createStockItem($unit_price);
             $barcode                 = $this->trackBarcode('quick-box-price-' . $case);
             $this->assertNull((new Item_box())->save_for_item($item_id, [[
@@ -1709,6 +1712,16 @@ final class ItemOfferTest extends CIUnitTestCase
             $till_price = (new Item_box())->get_till_price($quick, $rate, 2);
             $this->assertSame((float) $cart[$line]['offer_price'], (float) $till_price['price']);
             $this->assertSame((int) get_lbp_cart_totals($cart, [], (string) $rate)['lines'][$line]['price_unit_lbp'], (int) $till_price['price_lbp']);
+            $this->assertGreaterThan(0, (float) $till_price['price']);
+            $html = view('sales/quick_categories', [
+                'quick_category_items' => [],
+                'quick_offers'         => [],
+                'quick_boxes'          => [$quick + ['till_price' => $till_price]],
+                'cart'                 => [],
+                'config'               => config(OSPOS::class)->settings,
+            ]);
+            $this->assertStringContainsString('<strong>' . format_lbp(get_lbp_cart_totals($cart, [], (string) $rate)['lines'][$line]['price_unit_lbp']) . '</strong>', $html);
+            $this->assertStringContainsString('<small>' . to_currency($cart[$line]['offer_price']) . '</small>', $html);
         }
 
         // Two pieces at 1,000 LL become $0.02, which the cart shows as 3,000 LL at this rate.

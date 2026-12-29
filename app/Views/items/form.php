@@ -720,8 +720,8 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                             }
                         },
                         error: function(xhr) {
-                            // Without an answer the item may be saved already, and saving again could count its stock twice.
-                            if (xhr.status < 400) {
+                            // Without an answer from the app itself the item may be saved already, and saving again could count its stock twice.
+                            if (xhr.status < 400 || xhr.status > 500) {
                                 return;
                             }
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});

@@ -525,7 +525,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         }
         $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only a refusal may allow another save.');
         // Without an answer the item may be saved already, so Save must not be offered again.
-        $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400'));
+        $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400 || xhr.status > 500'));
     }
 
     /**

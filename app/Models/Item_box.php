@@ -12,7 +12,7 @@ class Item_box extends Model
     protected $primaryKey       = 'offer_id';
     protected $useAutoIncrement = true;
     protected $useSoftDeletes   = false;
-    protected $allowedFields    = ['item_id', 'box_kind', 'quantity', 'price', 'box_cost', 'offer_number', 'deleted'];
+    protected $allowedFields    = ['item_id', 'box_kind', 'quantity', 'price', 'box_cost', 'offer_number', 'show_in_quick', 'deleted'];
 
     /**
      * Returns the active saved boxes for an item, small box first.
@@ -27,6 +27,53 @@ class Item_box extends Model
             ->where('deleted', 0)
             ->orderBy('box_kind', 'DESC')
             ->get()->getResultArray();
+    }
+
+    /**
+     * Returns boxes ticked for the shop till's quick window that a scan would accept: live, standard, stock-tracked, non-serialized items.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function get_quick_boxes(): array
+    {
+        return $this->db->table('item_offers AS boxes')
+            ->select('boxes.offer_id, boxes.offer_number, boxes.box_kind, boxes.quantity, boxes.price, items.name, items.unit_price')
+            ->join('items', 'items.item_id = boxes.item_id', 'inner')
+            ->where('boxes.deleted', 0)
+            ->whereIn('boxes.box_kind', ['olba', 'box'])
+            ->where('boxes.show_in_quick', 1)
+            ->where('items.deleted', 0)
+            ->where('items.item_type', ITEM)
+            ->where('items.is_serialized', 0)
+            ->where('items.stock_type', HAS_STOCK)
+            ->orderBy('items.name', 'ASC')
+            ->orderBy('boxes.quantity', 'ASC')
+            ->get()->getResultArray();
+    }
+
+    /**
+     * Returns the exact LL and dollar prices used when a saved box is scanned, or null when its required rate is missing.
+     *
+     * @return array{price: string, price_lbp: int|null}|null
+     */
+    public function get_till_price(array $box, ?float $lbp_rate, int $currency_decimals): ?array
+    {
+        $has_rate = $lbp_rate !== null && $lbp_rate > 0;
+        $price    = $box['price'];
+        if ($price === null) {
+            if (! $has_rate) {
+                return null;
+            }
+
+            $box_price_lbp = round_lbp_to_thousand((float) $box['unit_price'] * $lbp_rate) * (int) $box['quantity'];
+            $price         = lbp_to_dollar_string($box_price_lbp, $lbp_rate, null, true, $currency_decimals, $box_price_lbp);
+        }
+
+        // The cart shows the LL amount of the dollar price, which can differ from the piece total on very cheap items.
+        return [
+            'price'     => (string) $price,
+            'price_lbp' => $has_rate ? round_lbp_to_thousand((float) $price * $lbp_rate) : null,
+        ];
     }
 
     /**
@@ -212,10 +259,13 @@ class Item_box extends Model
             $reusable    = $this->db->table('item_offers')
                 ->where('offer_number', $barcode)->where('deleted', 1)->get()->getRowArray();
 
+            $show_in_quick = array_key_exists('show_in_quick', $box)
+                ? ((int) $box['show_in_quick'] === 1 ? 1 : 0)
+                : ($offer_id !== null ? (int) ($owned[$offer_id]['show_in_quick'] ?? 0) : 0);
             $save_rows[] = [
                 'offer_id'      => $reusable['offer_id'] ?? null,
                 'box_kind'      => $kind,
-                'show_in_quick' => 0,
+                'show_in_quick' => $show_in_quick,
                 'quantity'      => (string) $quantity,
                 'price'         => $price === null ? null : lbp_to_dollar_string((string) $price, $lbp_rate, $existing_price, true, (int) (config(OSPOS::class)->settings['currency_decimals'] ?? 2), $shown_price ?? $saved_price_lbp),
                 'box_cost'      => lbp_to_dollar_string((string) ($cost ?? 0), $lbp_rate, $saved_cost, true, (int) (config(OSPOS::class)->settings['currency_decimals'] ?? 2), $shown_cost),

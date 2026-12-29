@@ -589,7 +589,7 @@ if ($restaurant_till) {
         }
 ?>
     </div>
-</div></div><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'cart' => $cart, 'config' => $config]) ?><?= $restaurant_till ? '' : view('sales/remove_line_question') ?>
+</div></div><?= $restaurant_till ? '' : view('sales/quick_categories', ['quick_category_items' => $quick_category_items, 'quick_offers' => $quick_offers ?? [], 'quick_boxes' => $quick_boxes ?? [], 'cart' => $cart, 'config' => $config]) ?><?= $restaurant_till ? '' : view('sales/remove_line_question') ?>
 
 <script type="text/javascript">
     $(document).ready(function() {

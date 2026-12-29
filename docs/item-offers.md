@@ -8,7 +8,7 @@
 - Each item can save one small box and one big box, each with its own barcode, whole piece count, cost in LL, and optional selling price in LL.
 - Leave a box barcode blank to have the system make one starting with 22 and show it after saving; clearing a saved box's barcode gives that box a new one.
 - The box section is shown only in the shop item form, and restaurant item forms do not show or edit saved boxes.
-- Offer forms, labels, the quick window, and offer lists only read offer rows.
+- Offer forms, labels, the quick window, and offer lists read offer rows; tick a saved box in Items to show it in its own group in the shop quick window.
 - Scanning a box barcode on the shop till adds that box, and scanning it again adds another box to the same line.
 - A box with no saved selling price uses the item price shown on the till, rounded to the nearest 1,000 LL per piece and multiplied by the saved piece count.
 - Box sales lower stock by their pieces, use the saved box price for sales totals, and use the item's piece cost for profit.

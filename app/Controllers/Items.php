@@ -1012,7 +1012,7 @@ class Items extends Secure_Controller
                     return;
                 }
 
-                foreach (['box_kind', 'offer_number', 'quantity', 'cost_lbp', 'price_lbp', 'offer_id'] as $field) {
+                foreach (['box_kind', 'offer_number', 'quantity', 'cost_lbp', 'price_lbp', 'offer_id', 'show_in_quick'] as $field) {
                     if (isset($posted_box[$field]) && ! is_string($posted_box[$field])) {
                         echo json_encode(['success' => false, 'message' => lang('Items.box_row_error', [$row_number, lang('Items.box_barcode_error')]), 'id' => $item_id]);
 
@@ -1048,13 +1048,14 @@ class Items extends Secure_Controller
                     return;
                 }
                 $box_values[] = [
-                    'offer_id'     => $posted_box_id === '' ? null : (int) $posted_box_id,
-                    'box_kind'     => $kind,
-                    'quantity'     => parse_quantity($pieces_text),
-                    'box_cost'     => $box_cost_lbp,
-                    'price'        => $price_lbp,
-                    'offer_number' => $code,
-                    '_row_number'  => $row_number,
+                    'offer_id'      => $posted_box_id === '' ? null : (int) $posted_box_id,
+                    'box_kind'      => $kind,
+                    'quantity'      => parse_quantity($pieces_text),
+                    'box_cost'      => $box_cost_lbp,
+                    'price'         => $price_lbp,
+                    'offer_number'  => $code,
+                    'show_in_quick' => ($posted_box['show_in_quick'] ?? null) === '1' ? 1 : 0,
+                    '_row_number'   => $row_number,
                 ];
             }
         }

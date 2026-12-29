@@ -233,6 +233,7 @@ return [
     'quick_category_no_results'        => 'No items match this name.',
     'quick_category_added'             => 'Added: {0}',
     'quick_offers'                     => 'Offers',
+    'quick_boxes'                      => 'Boxes',
     'quick_offer_pieces'               => '{0} pieces',
     'offer_tag'                        => 'Offer',
     'offer_pack_quantity_invalid'      => 'Enter the number of offers as a whole number of 1 or more. Nothing was changed.',

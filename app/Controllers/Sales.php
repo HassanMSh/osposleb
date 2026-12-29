@@ -1178,23 +1178,15 @@ class Sales extends Secure_Controller
             } elseif ((int) $box_info['item_type'] !== ITEM || (int) $box_info['is_serialized'] !== 0 || (int) $box_info['stock_type'] !== HAS_STOCK) {
                 $data['error'] = lang('Sales.unable_to_add_item');
             } else {
-                $box_price = $box_info['price'];
-                if ($box_price === null) {
-                    $lbp_rate = $this->config['lbp_exchange_rate'] ?? null;
-                    if (! is_numeric($lbp_rate) || (float) $lbp_rate <= 0) {
-                        $data['error'] = lang('Common.lbp_rate_missing');
-                    } else {
-                        $piece_price_lbp = round_lbp_to_thousand((float) $box_info['unit_price'] * (float) $lbp_rate);
-                        $box_price_lbp   = $piece_price_lbp * (int) $box_info['quantity'];
-                        $box_price       = lbp_to_dollar_string(
-                            $box_price_lbp,
-                            $lbp_rate,
-                            null,
-                            true,
-                            (int) ($this->config['currency_decimals'] ?? 2),
-                            $box_price_lbp,
-                        );
-                    }
+                $lbp_rate       = $this->config['lbp_exchange_rate'] ?? null;
+                $box_till_price = model(Item_box::class)->get_till_price(
+                    $box_info,
+                    is_numeric($lbp_rate) ? (float) $lbp_rate : null,
+                    (int) ($this->config['currency_decimals'] ?? 2),
+                );
+                $box_price = $box_till_price['price'] ?? null;
+                if ($box_till_price === null) {
+                    $data['error'] = lang('Common.lbp_rate_missing');
                 }
 
                 if (! isset($data['error'])) {
@@ -2401,6 +2393,13 @@ class Sales extends Secure_Controller
         } else {
             $data['quick_category_items'] = $this->item->get_restaurant_menu_items(true);
             $data['quick_offers']         = $this->itemOfferModel()->get_quick_offers();
+            $box_model                    = model(Item_box::class);
+            $lbp_rate                     = $this->config['lbp_exchange_rate'] ?? null;
+            $data['quick_boxes']          = array_map(fn (array $box): array => $box + ['till_price' => $box_model->get_till_price(
+                $box,
+                is_numeric($lbp_rate) ? (float) $lbp_rate : null,
+                (int) ($this->config['currency_decimals'] ?? 2),
+            )], $box_model->get_quick_boxes());
             $this->sale_lib->clear_restaurant_target_line();
             $data['restaurant_target_line'] = null;
         }

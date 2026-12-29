@@ -41,9 +41,11 @@ $box_input_row = static function (array $box, int|string $index, float $rate, bo
         . '<label for="box_price_' . $index . '">' . esc(lang('Items.box_selling_price')) . '</label>'
         . '<input class="form-control input-sm" type="text" inputmode="numeric" dir="ltr" id="box_price_' . $index . '" name="' . $name . '[price_lbp]" value="' . esc($price, 'attr') . '">'
         . '<div class="help-block" data-box-price-hint>' . esc(lang('Items.box_selling_price_hint')) . '</div>'
-        . '<div class="btn-toolbar item-offer-actions item-box-actions">'
+        . '<div class="item-offer-actions">'
+        . '<label class="checkbox-inline"><input type="checkbox" name="' . $name . '[show_in_quick]" value="1"' . (! empty($box['show_in_quick']) ? ' checked' : '') . '> ' . esc(lang('Items.show_in_quick_categories')) . '</label>'
+        . '<div class="btn-toolbar">'
         . ($saved && $offer_id > 0 ? '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printBoxLabel/' . $offer_id), 'attr') . '" data-print-offer-label>' . esc(lang('Items.offer_label')) . '</a>' : '')
-        . '<button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' style="display:none"') . '>' . esc(lang('Items.offer_remove')) . '</button></div>'
+        . '<button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' style="display:none"') . '>' . esc(lang('Items.offer_remove')) . '</button></div></div>'
         . '</div>';
 };
 ?>

@@ -1196,6 +1196,159 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringNotContainsString(lang('Sales.quick_offers'), $empty);
     }
 
+    /**
+     * Saves, retains, clears, and filters the box quick-window flag while preserving box barcode ownership.
+     */
+    public function testQuickBoxesSaveFlagAndUseLiveItemRules(): void
+    {
+        $boxes            = new Item_box();
+        [$item_id]        = $this->createStockItem();
+        [$second_item_id] = $this->createStockItem();
+        $barcode          = $this->trackBarcode('quick-box-live');
+        $changed_barcode  = $this->trackBarcode('quick-box-changed');
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'box_kind'     => 'olba', 'quantity' => '6', 'box_cost' => '1', 'price' => null,
+            'offer_number' => $barcode, 'show_in_quick' => 1,
+        ]], 89500));
+        $saved = $boxes->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $saved['show_in_quick']);
+
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'offer_id' => (string) $saved['offer_id'], 'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '1',
+            'price'    => null, 'offer_number' => $changed_barcode,
+        ]], 89500));
+        $kept = $boxes->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $kept['show_in_quick']);
+        $this->assertSame($changed_barcode, $kept['offer_number']);
+
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'offer_id' => (string) $kept['offer_id'], 'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '1',
+            'price'    => null, 'offer_number' => $changed_barcode, 'show_in_quick' => 0,
+        ]], 89500));
+        $this->assertSame('0', (string) $boxes->get_for_item($item_id)[0]['show_in_quick']);
+        $this->assertNotContains($changed_barcode, array_column($boxes->get_quick_boxes(), 'offer_number'));
+
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'offer_id' => (string) $boxes->get_for_item($item_id)[0]['offer_id'], 'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '1',
+            'price'    => null, 'offer_number' => $barcode, 'show_in_quick' => 1,
+        ]], 89500));
+        $this->assertContains($barcode, array_column($boxes->get_quick_boxes(), 'offer_number'));
+        $this->assertNull($boxes->save_for_item($item_id, [], 89500));
+        $this->assertNotContains($barcode, array_column($boxes->get_quick_boxes(), 'offer_number'));
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'box_kind'     => 'olba', 'quantity' => '6', 'box_cost' => '1', 'price' => null,
+            'offer_number' => $barcode, 'show_in_quick' => 0,
+        ]], 89500));
+        $this->assertNotContains($barcode, array_column($boxes->get_quick_boxes(), 'offer_number'));
+        $this->assertNull($boxes->save_for_item($item_id, [], 89500));
+        $this->assertNull($boxes->save_for_item($item_id, [[
+            'box_kind'     => 'box', 'quantity' => '12', 'box_cost' => '1', 'price' => null,
+            'offer_number' => $barcode, 'show_in_quick' => 1,
+        ]], 89500));
+        $readded = $boxes->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $readded['show_in_quick']);
+        $this->assertSame('box', $readded['box_kind']);
+        $small_barcode = $this->trackBarcode('quick-box-small');
+        $this->assertNull($boxes->save_for_item($item_id, [
+            ['offer_id' => (string) $readded['offer_id'], 'box_kind' => 'box', 'quantity' => '12', 'box_cost' => '1', 'price' => null, 'offer_number' => $barcode, 'show_in_quick' => 1],
+            ['box_kind' => 'olba', 'quantity' => '4', 'box_cost' => '1', 'price' => null, 'offer_number' => $small_barcode, 'show_in_quick' => 1],
+        ], 89500));
+
+        $deleted_barcode = $this->trackBarcode('quick-box-deleted-item');
+        $this->assertNull($boxes->save_for_item($second_item_id, [[
+            'box_kind'     => 'olba', 'quantity' => '4', 'box_cost' => '1', 'price' => null,
+            'offer_number' => $deleted_barcode, 'show_in_quick' => 1,
+        ]], 89500));
+        $this->database->table('items')->where('item_id', $second_item_id)->update(['deleted' => 1]);
+
+        $quick = $boxes->get_quick_boxes();
+        $this->assertSame([$small_barcode, $barcode], array_column($quick, 'offer_number'));
+        $this->assertSame(['olba', 'box'], array_column($quick, 'box_kind'));
+        $this->assertNotContains($deleted_barcode, array_column($quick, 'offer_number'));
+        $this->database->table('items')->where('item_id', $item_id)->update(['stock_type' => HAS_NO_STOCK]);
+        $this->assertNotContains($barcode, array_column($boxes->get_quick_boxes(), 'offer_number'));
+    }
+
+    /**
+     * Saves box quick-window selections from the item form and treats a tick-only row as empty.
+     */
+    public function testItemsPostSaveStoresQuickBoxSelectionAndUncheckedMeansOff(): void
+    {
+        $barcode = $this->trackBarcode('quick-box-post-save');
+        $saved   = $this->saveItemThroughController($this->itemSavePost([
+            'name'  => 'Quick box post save fixture',
+            'boxes' => [
+                ['box_kind' => '', 'quantity' => '', 'cost_lbp' => '', 'price_lbp' => '', 'offer_number' => '', 'show_in_quick' => '1'],
+                ['box_kind' => 'olba', 'quantity' => '6', 'cost_lbp' => '0', 'price_lbp' => '', 'offer_number' => $barcode, 'show_in_quick' => '1'],
+            ],
+        ]));
+        $this->assertTrue($saved['success'], $saved['message'] ?? 'Selected quick box should save.');
+        $item_id               = (int) $saved['id'];
+        $this->test_item_ids[] = $item_id;
+        $box                   = (new Item_box())->get_for_item($item_id)[0];
+        $this->assertSame('1', (string) $box['show_in_quick']);
+        $this->assertCount(1, (new Item_box())->get_for_item($item_id));
+
+        $updated = $this->saveItemThroughController($this->itemSavePost([
+            'name'  => 'Quick box post save fixture',
+            'boxes' => [[
+                'offer_id'  => (string) $box['offer_id'], 'box_kind' => 'olba', 'quantity' => '6', 'cost_lbp' => '0',
+                'price_lbp' => '', 'offer_number' => $barcode, 'show_in_quick' => '1',
+            ]],
+        ]), $item_id);
+        $this->assertTrue($updated['success'], $updated['message'] ?? 'Ticked quick box should remain selected.');
+        $this->assertSame('1', (string) (new Item_box())->get_for_item($item_id)[0]['show_in_quick']);
+
+        $updated = $this->saveItemThroughController($this->itemSavePost([
+            'name'  => 'Quick box post save fixture',
+            'boxes' => [[
+                'offer_id'  => (string) $box['offer_id'], 'box_kind' => 'olba', 'quantity' => '6', 'cost_lbp' => '0',
+                'price_lbp' => '', 'offer_number' => $barcode,
+            ]],
+        ]), $item_id);
+        $this->assertTrue($updated['success'], $updated['message'] ?? 'Unticked quick box should save.');
+        $this->assertSame('0', (string) (new Item_box())->get_for_item($item_id)[0]['show_in_quick']);
+    }
+
+    /**
+     * Renders boxes after offers, counts their cart packs, and keeps the window populated by boxes alone.
+     */
+    public function testQuickBoxesViewUsesBarcodeAndCartPackCount(): void
+    {
+        $this->assertSame('Boxes', lang('Sales.quick_boxes', [], 'en'));
+        $this->assertSame('الفئات السريعة', lang('Sales.quick_categories', [], 'ar-LB'));
+        $this->assertSame('الفئات السريعة', lang('Sales.quick_categories', [], 'ar-EG'));
+        $this->assertSame('العلب والصناديق', lang('Sales.quick_boxes', [], 'ar-LB'));
+        $this->assertSame('العلب والصناديق', lang('Sales.quick_boxes', [], 'ar-EG'));
+        $barcode = $this->trackBarcode('quick-box-view');
+        $offer   = ['offer_id' => 13, 'offer_number' => 'offer-view', 'quantity' => '3', 'price' => '1.00', 'name' => 'Offer'];
+        $box     = ['offer_id' => 14, 'offer_number' => $barcode, 'box_kind' => 'olba', 'quantity' => '6', 'price' => '5.36', 'unit_price' => '0.45', 'name' => 'Quick Box', 'till_price' => ['price' => '5.36', 'price_lbp' => 480000]];
+        $html    = view('sales/quick_categories', [
+            'quick_category_items' => [['item_id' => 7, 'name' => 'Plain item', 'category' => 'Snacks', 'unit_price' => '1.00']], 'quick_offers' => [$offer], 'quick_boxes' => [$box],
+            'cart'                 => [['offer_id' => 14, 'offer_quantity' => '6', 'quantity' => '12.000']],
+            'config'               => config(OSPOS::class)->settings,
+        ]);
+        $this->assertLessThan(strpos($html, '<section id="quick-category-boxes"'), strpos($html, '<section id="quick-category-offers"'));
+        $this->assertStringContainsString('value="' . esc($barcode, 'attr') . '"', $html);
+        $this->assertStringContainsString(lang('Receivings.unit_olba') . ' · ' . lang('Sales.quick_offer_pieces', [6]), $html);
+        $this->assertStringContainsString('<span class="quick-category-count" dir="ltr">× 2', $html);
+        $this->assertLessThan(strpos($html, '<section id="quick-category-section-Snacks"'), strpos($html, '<section id="quick-category-boxes"'));
+        $this->assertMatchesRegularExpression('~data-section="quick-category-boxes">\s*<span>' . preg_quote(lang('Sales.quick_boxes'), '~') . '</span><small>1</small>~', $html);
+        $this->assertStringContainsString(format_lbp(480000), $html);
+        $this->assertStringContainsString(to_currency('5.36'), $html);
+        $only_box = view('sales/quick_categories', ['quick_category_items' => [], 'quick_offers' => [], 'quick_boxes' => [$box], 'config' => config(OSPOS::class)->settings]);
+        $this->assertStringNotContainsString(lang('Sales.quick_categories_empty'), $only_box);
+        $this->assertStringContainsString(lang('Sales.quick_boxes'), $only_box);
+        $boxes     = new Item_box();
+        $price_box = ['price' => null, 'unit_price' => '0.45', 'quantity' => '12'];
+        $this->assertSame(['price' => '5.36', 'price_lbp' => 480000], $boxes->get_till_price($price_box, 89500.0, 2));
+        $price_box['price'] = '6.00';
+        $this->assertSame(['price' => '6.00', 'price_lbp' => 537000], $boxes->get_till_price($price_box, 89500.0, 2));
+        $this->assertSame(['price' => '6.00', 'price_lbp' => null], $boxes->get_till_price($price_box, null, 2));
+        $price_box['price'] = null;
+        $this->assertNull($boxes->get_till_price($price_box, null, 2));
+    }
+
     public function testSalesPostEditItemIgnoresForgedOfferTermsAndAppliesPercentPerOffer(): void
     {
         [$item_id, $location_id]  = $this->createStockItem();
@@ -1525,6 +1678,44 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame('12.000', number_format((float) $box_line['quantity'], 3, '.', ''));
         $this->assertSame('5.36', $box_line['offer_price']);
         $this->assertSame(480000, get_lbp_cart_totals($sale_lib->get_cart(), [], '89500')['total']);
+    }
+
+    /**
+     * Shows the same box price in LL and dollars on the quick window as the cart line made by scanning that box.
+     */
+    public function testQuickBoxPriceMatchesTheScannedCartLine(): void
+    {
+        $rate = (float) config(OSPOS::class)->settings['lbp_exchange_rate'];
+
+        foreach ([['0.45', '12', null], ['0.45', '12', '6.00'], ['0.01', '2', null]] as $case => [$unit_price, $pieces, $price]) {
+            [$item_id, $location_id] = $this->createStockItem($unit_price);
+            $barcode                 = $this->trackBarcode('quick-box-price-' . $case);
+            $this->assertNull((new Item_box())->save_for_item($item_id, [[
+                'box_kind'      => 'olba',
+                'quantity'      => $pieces,
+                'box_cost'      => '0',
+                'price'         => $price,
+                'offer_number'  => $barcode,
+                'show_in_quick' => 1,
+            ]], $rate));
+            [$sale_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload();
+            $sale_lib->empty_cart();
+            $sale_lib->set_sale_location($location_id);
+            $this->invokeUntilRegisterReload($this->makeSalesController(['item' => $barcode], $sale_lib, 'shop', []), $reload_exception, 'postAdd');
+
+            $cart       = $sale_lib->get_cart();
+            $line       = array_key_first($cart);
+            $quick      = array_column((new Item_box())->get_quick_boxes(), null, 'offer_number')[$barcode];
+            $till_price = (new Item_box())->get_till_price($quick, $rate, 2);
+            $this->assertSame((float) $cart[$line]['offer_price'], (float) $till_price['price']);
+            $this->assertSame((int) get_lbp_cart_totals($cart, [], (string) $rate)['lines'][$line]['price_unit_lbp'], (int) $till_price['price_lbp']);
+        }
+
+        // Two pieces at 1,000 LL become $0.02, which the cart shows as 3,000 LL at this rate.
+        $this->assertSame(
+            ['price' => '0.02', 'price_lbp' => 3000],
+            (new Item_box())->get_till_price(['price' => null, 'unit_price' => '0.01', 'quantity' => '2'], 130000.0, 2),
+        );
     }
 
     /**
@@ -3075,7 +3266,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame($box_barcode, $box_suggestions[0]['value']);
 
         $html = view('items/boxes_fields', [
-            'box_rows'                  => $boxes,
+            'box_rows'                  => [array_merge($boxes[0], ['show_in_quick' => 1])],
             'lbp_rate'                  => 89500.0,
             'show_boxes'                => true,
             'is_new_item'               => false,
@@ -3085,6 +3276,13 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString(lang('Items.box_add'), $html);
         $this->assertStringContainsString(lang('Items.box_kind_olba'), $html);
         $this->assertStringContainsString(lang('Items.box_kind_box'), $html);
+        $this->assertStringContainsString('name="boxes[0][show_in_quick]" value="1" checked', $html);
+        $this->assertStringContainsString(lang('Items.show_in_quick_categories'), $html);
+        $blank_html = view('items/boxes_fields', [
+            'box_rows'                  => [[]], 'lbp_rate' => 89500.0, 'show_boxes' => true, 'is_new_item' => true,
+            'receiving_scanned_barcode' => '', 'receiving_box_full_code' => '',
+        ]);
+        $this->assertMatchesRegularExpression('/name="boxes\[0\]\[show_in_quick\]" value="1"(?! checked)/', $blank_html);
 
         $restaurant_barcode = $this->trackBarcode('restaurant-box-ignored');
         $restaurant         = $this->saveItemThroughController($this->itemSavePost([

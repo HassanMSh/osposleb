@@ -134,6 +134,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('audit_log')->where('record_type', 'item')->where('record_id', $item_id)->delete();
                 $this->database->table('item_barcodes')->where('item_id', $item_id)->delete();
                 $this->database->table('item_offers')->where('item_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();

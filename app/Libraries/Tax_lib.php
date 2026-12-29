@@ -124,7 +124,7 @@ class Tax_lib
      *
      * New sales use the item's no-TVA switch, then its own rate rows, then the
      * configured global rate. Existing sales use their stored tax rows so later
-     * item or configuration changes cannot alter historical TVA.
+     * item or configuration changes cannot alter historical TVA. Linked returns cap partial VAT at the source line's saved remainder and use it exactly on the finishing part.
      *
      * @param array $cart    Cart lines, updated with their tax markers.
      * @param int   $sale_id Existing sale id when resolving stored historical tax rows.
@@ -133,14 +133,15 @@ class Tax_lib
      */
     public function get_taxes(array &$cart, int $sale_id = -1): array    // TODO: Replace -1 with constant.
     {
-        $register_mode     = $this->sale_lib->get_mode();
-        $tax_decimals      = (int) ($this->config['tax_decimals'] ?? tax_decimals());
-        $currency_decimals = (int) ($this->config['currency_decimals'] ?? totals_decimals());
-        $tax_precision     = max(8, $currency_decimals + $tax_decimals + 4);
-        $customer_id       = $this->sale_lib->get_customer();
-        $customer_info     = $this->customer->get_info($customer_id);
-        $taxes             = [];
-        $item_taxes        = [];
+        $register_mode        = $this->sale_lib->get_mode();
+        $tax_decimals         = (int) ($this->config['tax_decimals'] ?? tax_decimals());
+        $currency_decimals    = (int) ($this->config['currency_decimals'] ?? totals_decimals());
+        $tax_precision        = max(8, $currency_decimals + $tax_decimals + 4);
+        $customer_id          = $this->sale_lib->get_customer();
+        $customer_info        = $this->customer->get_info($customer_id);
+        $taxes                = [];
+        $item_taxes           = [];
+        $settled_return_taxes = [];
 
         // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
         if ($sale_id !== -1 && ! $this->config['use_destination_based_tax']) {
@@ -223,6 +224,41 @@ class Tax_lib
                                 bcdiv((string) $tax['percent'], '100', $tax_precision),
                                 $tax_precision,
                             );
+                        }
+
+                        $settlement = $item['return_settlement'] ?? null;
+                        if (is_array($settlement) && isset($item['return_sale_id'], $item['return_line'])) {
+                            $settlement_key = $item['return_sale_id'] . ':' . $item['return_line'];
+                            $saved_tax      = null;
+
+                            foreach ($settlement['remaining_taxes'] ?? [] as $remaining_tax) {
+                                if ((string) ($remaining_tax['name'] ?? '') === (string) $tax['name']
+                                    && (string) ($remaining_tax['percent'] ?? '') === (string) $tax['percent']
+                                    && (string) ($remaining_tax['tax_type'] ?? '') === $tax_type) {
+                                    $saved_tax = $remaining_tax;
+                                    break;
+                                }
+                            }
+                            if ($saved_tax !== null) {
+                                $tax_key  = $settlement_key . '|' . $tax['name'] . '|' . $tax['percent'] . '|' . $tax_type;
+                                $tax_left = bcsub((string) $saved_tax['tax_amount'], (string) ($settled_return_taxes[$tax_key] ?? '0'), $tax_precision);
+                                if (bccomp($tax_left, '0', $tax_precision) < 0) {
+                                    $tax_left = '0';
+                                }
+                                if (! empty($item['return_settlement_finishes_line'])) {
+                                    $tax_amount = bcmul($tax_left, '-1', $tax_precision);
+                                } elseif (bccomp($tax_amount, '0', $tax_precision) > 0) {
+                                    if (bccomp($tax_amount, $tax_left, $tax_precision) > 0) {
+                                        $tax_amount = $tax_left;
+                                    }
+                                } elseif (bccomp(bcmul($tax_amount, '-1', $tax_precision), $tax_left, $tax_precision) > 0) {
+                                    $tax_amount = bcmul($tax_left, '-1', $tax_precision);
+                                }
+                                $settled_return_taxes[$tax_key] = bcadd((string) ($settled_return_taxes[$tax_key] ?? '0'), $tax_amount, $tax_precision);
+                                $settled_return_taxes[$tax_key] = bccomp($settled_return_taxes[$tax_key], '0', $tax_precision) < 0
+                                    ? bcmul($settled_return_taxes[$tax_key], '-1', $tax_precision)
+                                    : $settled_return_taxes[$tax_key];
+                            }
                         }
 
                         $tax_amount_is_nonzero = bccomp($tax_amount, '0', $tax_precision) !== 0;

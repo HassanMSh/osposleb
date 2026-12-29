@@ -13,27 +13,34 @@ Previously saved mixed carts keep their stored lines when reopened, reprinted, r
 ## Return with the receipt (shop till)
 
 1. Set Register Mode to **Return**.
-2. Scan the receipt, or type its number, for example `POS 120`.
-3. The till loads only what has not been returned yet.
+2. Scan the receipt, or type its number, for example **POS 120**.
+3. The till loads only the lines and quantities that have not been returned yet.
 4. Delete the lines the customer keeps, or lower the quantity.
-5. Quantities stay negative, so `-1` returns one piece.
+5. Quantities stay negative, so **-1** returns one piece.
 6. Complete the return as usual.
 
 The price and item discount are the ones from the sale and cannot be changed.
+A linked return uses the item's cost saved on the sale for profit reports.
 The receipt return uses the source sale's saved Lebanese pound rate when one exists.
 Partial returns and shop boxes use that same source rate.
 A source sale without a saved rate uses today's rate.
 The source receipt's whole-sale discount is refunded at its saved rate.
+Each partial refund is capped at the amount still available on that receipt line.
+The last part of a line refunds exactly what is left, so all parts together never exceed what was paid in dollars.
+When the source sale has a saved rate, the same limit applies to the Lebanese pound total.
+Offer lines cannot be returned.
 The customer can bring the rest back later with the same receipt.
+If another register completes a return first, the till refreshes the amounts, clears entered payments, and asks you to check the new total before completing again.
 
 ## When the till refuses a receipt
 
 | Message | Why | What to do |
 |---|---|---|
-| Nothing is left to return | Everything on it was already returned | Nothing more can be refunded |
+| Nothing is left to return | Everything returnable on it was already returned | Nothing more can be refunded |
 | Not a completed sale | It is a held or cancelled sale, a quote, a work order, or another return | Use the receipt of the sale itself |
 | From before receipt returns were tracked | The sale was completed before this update | Someone with **Return No Receipt** can return the items without the receipt, after checking the price on the paper receipt |
 | The quantity is no longer available | Another register returned it first, so nothing was saved | Scan the receipt again to see what is left |
+| The return amount changed | Another register returned part of the same receipt first | Check the refreshed total and complete the return again |
 
 A held return does not count as refunded until it is completed.
 Previously held returns that mix receipt-linked and loose lines can still be opened and completed.

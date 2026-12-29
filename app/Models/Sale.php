@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Till_layout;
@@ -17,9 +18,10 @@ use Throwable;
  */
 class Sale extends Model
 {
-    public const HELD_SALE_ENDED     = -2;
-    public const HELD_SALE_CHANGED   = -3;
-    public const RETURN_LINK_INVALID = -4;
+    public const HELD_SALE_ENDED       = -2;
+    public const HELD_SALE_CHANGED     = -3;
+    public const RETURN_LINK_INVALID   = -4;
+    public const RETURN_AMOUNT_CHANGED = -5;
 
     private ?int $delete_blocked_sale_id = null;
     protected $table                     = 'sales';
@@ -552,6 +554,159 @@ class Sale extends Model
     }
 
     /**
+     * Reads the saved source line and completed returns that determine its remaining receipt amount.
+     *
+     * Saved return totals and tax allocations are used so older returns remain part of the balance exactly as recorded.
+     *
+     * @return array<string, mixed>|null Source terms, remaining amounts, prior rows, and their concurrency fingerprint.
+     */
+    public function get_return_settlement_snapshot(int $sale_id, int $line, ?int $exclude_return_sale_id = null): ?array
+    {
+        $amount_expression = Sale_line::sql_total_expression('sales_items', totals_decimals());
+        $original          = $this->db->table('sales_items AS sales_items')
+            ->select('sales_items.*, sales.sale_discount, sales.sale_discount_type, sales.lbp_total, sales.lbp_exchange_rate, ' . $amount_expression . ' AS line_amount', false)
+            ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
+            ->where('sales_items.sale_id', $sale_id)
+            ->where('sales_items.line', $line)
+            ->get()
+            ->getRowArray();
+        if ($original === null || bccomp((string) $original['quantity_purchased'], '0', 8) <= 0) {
+            return null;
+        }
+
+        $previous_query = $this->db->table('sales_items AS sales_items')
+            ->select('sales_items.*, sales.sale_discount, sales.sale_discount_type, sales.lbp_total, sales.lbp_exchange_rate, sales.sale_status, ' . $amount_expression . ' AS line_amount', false)
+            ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
+            ->where('sales_items.return_sale_id', $sale_id)
+            ->where('sales_items.return_line', $line)
+            ->where('sales.sale_status', COMPLETED)
+            ->where('sales_items.quantity_purchased <', 0);
+        if ($exclude_return_sale_id !== null && $exclude_return_sale_id !== NEW_ENTRY) {
+            $previous_query->where('sales_items.sale_id !=', $exclude_return_sale_id);
+        }
+        $previous_returns   = $previous_query->orderBy('sales_items.sale_id', 'asc')->orderBy('sales_items.line', 'asc')->get()->getResultArray();
+        $remaining_quantity = (string) $original['quantity_purchased'];
+        $remaining_net      = Return_settlement::round((string) $original['line_amount'], 2);
+
+        foreach ($previous_returns as $return_row) {
+            $remaining_quantity = bcadd($remaining_quantity, (string) $return_row['quantity_purchased'], 8);
+            $remaining_net      = bcadd($remaining_net, Return_settlement::round((string) $return_row['line_amount'], 2), 2);
+        }
+        if (bccomp($remaining_quantity, '0', 8) < 0) {
+            $remaining_quantity = '0';
+        }
+        if (bccomp($remaining_net, '0', 2) < 0) {
+            $remaining_net = '0.00';
+        }
+
+        $tax_rows = [];
+
+        foreach (array_merge([$original], $previous_returns) as $saved_row) {
+            $allocations = $this->get_saved_tax_allocations((int) $saved_row['sale_id']);
+
+            foreach ($allocations as $allocation) {
+                if ((int) $allocation['line'] !== (int) $saved_row['line']) {
+                    continue;
+                }
+                $tax_key                                                       = (string) $allocation['name'] . '|' . (string) $allocation['percent'] . '|' . (string) $allocation['tax_type'];
+                $tax_rows[$saved_row['sale_id']][$saved_row['line']][$tax_key] = [
+                    'name'       => (string) $allocation['name'],
+                    'percent'    => (string) $allocation['percent'],
+                    'tax_type'   => (string) $allocation['tax_type'],
+                    'tax_amount' => (string) $allocation['tax_amount'],
+                ];
+            }
+        }
+
+        $remaining_taxes = $tax_rows[$sale_id][$line] ?? [];
+
+        foreach ($previous_returns as $return_row) {
+            foreach ($tax_rows[$return_row['sale_id']][$return_row['line']] ?? [] as $tax_key => $tax_row) {
+                if (isset($remaining_taxes[$tax_key])) {
+                    $remaining_taxes[$tax_key]['tax_amount'] = bcadd(
+                        (string) $remaining_taxes[$tax_key]['tax_amount'],
+                        (string) $tax_row['tax_amount'],
+                        totals_decimals(),
+                    );
+                }
+            }
+        }
+
+        foreach ($remaining_taxes as &$tax_row) {
+            if (bccomp((string) $tax_row['tax_amount'], '0', totals_decimals()) < 0) {
+                $tax_row['tax_amount'] = '0.00';
+            }
+        }
+        unset($tax_row);
+
+        $fingerprint_query = $this->db->table('sales_items AS sales_items')
+            ->select('sales_items.sale_id, sales_items.line, sales_items.item_id, sales_items.quantity_purchased, sales_items.item_unit_price, sales_items.discount, sales_items.discount_type, sales_items.sale_discount_share, sales_items.item_cost_price, sales_items.return_line, sales_items.offer_id, sales_items.offer_quantity, sales_items.offer_discount, sales_items.box_kind, sales.sale_discount, sales.sale_discount_type, sales.lbp_total, sales.lbp_exchange_rate, ' . $amount_expression . ' AS line_amount', false)
+            ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
+            ->where('sales_items.return_sale_id', $sale_id)
+            ->where('sales.sale_status', COMPLETED)
+            ->orderBy('sales_items.sale_id', 'asc')
+            ->orderBy('sales_items.line', 'asc')
+            ->get()
+            ->getResultArray();
+        $returnable_lines = $this->db->table('sales_items AS sales_items')
+            ->select('sales_items.line, sales_items.quantity_purchased, sales_items.offer_id, sales_items.box_kind, ' . $amount_expression . ' AS line_amount', false)
+            ->where('sales_items.sale_id', $sale_id)
+            ->where('sales_items.quantity_purchased >', 0)
+            ->get()
+            ->getResultArray();
+        $shop_layout                  = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
+        $receipt_remaining_quantities = [];
+        $receipt_net                  = '0';
+
+        foreach ($returnable_lines as $row) {
+            if ($row['offer_id'] === null || ($shop_layout && $row['box_kind'] !== null)) {
+                $receipt_remaining_quantities[(int) $row['line']] = (string) $row['quantity_purchased'];
+                $receipt_net                                      = bcadd($receipt_net, (string) $row['line_amount'], 8);
+            }
+        }
+        $receipt_net = Return_settlement::round($receipt_net, 2);
+        $return_nets = [];
+
+        foreach ($fingerprint_query as $row) {
+            $return_nets[$row['sale_id']] = bcadd($return_nets[$row['sale_id']] ?? '0', (string) $row['line_amount'], 8);
+            if (isset($receipt_remaining_quantities[(int) $row['return_line']])) {
+                $receipt_remaining_quantities[(int) $row['return_line']] = bcadd($receipt_remaining_quantities[(int) $row['return_line']], (string) $row['quantity_purchased'], 8);
+            }
+        }
+
+        foreach ($return_nets as $return_net) {
+            $receipt_net = bcadd($receipt_net, Return_settlement::round($return_net, 2), 2);
+        }
+
+        $return_sale_ids         = array_values(array_unique(array_map('intval', array_column($fingerprint_query, 'sale_id'))));
+        $fingerprint_taxes       = [];
+        $return_sale_line_counts = [];
+
+        foreach ($return_sale_ids as $return_sale_id) {
+            $fingerprint_taxes[$return_sale_id]       = $this->get_saved_tax_allocations($return_sale_id);
+            $return_sale_line_counts[$return_sale_id] = (int) $this->db->table('sales_items')
+                ->where('sale_id', $return_sale_id)
+                ->countAllResults();
+        }
+
+        return [
+            'original'                     => $original,
+            'previous_returns'             => $previous_returns,
+            'remaining_quantity'           => $remaining_quantity,
+            'remaining_net'                => $remaining_net,
+            'remaining_taxes'              => array_values($remaining_taxes),
+            'receipt_remaining_net'        => bccomp($receipt_net, '0', 2) < 0 ? '0.00' : $receipt_net,
+            'receipt_remaining_quantities' => $receipt_remaining_quantities,
+            'receipt_returns'              => $fingerprint_query,
+            'return_sale_line_counts'      => $return_sale_line_counts,
+            'fingerprint'                  => Return_settlement::fingerprint([[
+                'rows'  => $fingerprint_query,
+                'taxes' => $fingerprint_taxes,
+            ]]),
+        ];
+    }
+
+    /**
      * Checks linked cart lines against their original sales and refuses incomplete shop box counts. The locking form is used inside save_value().
      */
     public function check_return_links(array $items, int $sale_id = NEW_ENTRY): bool
@@ -646,6 +801,28 @@ class Sale extends Model
                 if ($remaining === null || bccomp($proposed, $remaining, 8) > 0) {
                     return false;
                 }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks linked return amount fingerprints while the source sales remain locked for completion.
+     */
+    private function validate_return_amounts(array $items, int $sale_id): bool
+    {
+        foreach ($items as $item) {
+            $settlement  = $item['return_settlement'] ?? null;
+            $source_id   = $item['return_sale_id'] ?? null;
+            $source_line = $item['return_line'] ?? null;
+            if (! is_array($settlement) || $source_id === null || $source_line === null) {
+                continue;
+            }
+
+            $snapshot = $this->get_return_settlement_snapshot((int) $source_id, (int) $source_line, $sale_id);
+            if ($snapshot === null || ! hash_equals((string) ($settlement['fingerprint'] ?? ''), (string) $snapshot['fingerprint'])) {
+                return false;
             }
         }
 
@@ -926,6 +1103,8 @@ class Sale extends Model
      * The rounded Lebanese pound total and the exchange rate are written to the sale row on every save.
      * Pass them only for completed sales; null clears them, for example when a sale is suspended.
      * Shop box return quantities are refused unless each negative piece quantity is an exact number of saved boxes.
+     * Completed linked returns verify quantity and amount fingerprints while the source sale is locked.
+     * A changed amount returns RETURN_AMOUNT_CHANGED before any sale rows are written.
      *
      * @param int|null    $lbp_total         Rounded pound total the till showed, negative for returns.
      * @param float|null  $lbp_exchange_rate Pounds per dollar used for that total.
@@ -1012,6 +1191,12 @@ class Sale extends Model
                 $this->db->transRollback();
 
                 return self::RETURN_LINK_INVALID;
+            }
+
+            if ((int) $sale_status === COMPLETED && ! $this->validate_return_amounts($items, $sale_id)) {
+                $this->db->transRollback();
+
+                return self::RETURN_AMOUNT_CHANGED;
             }
 
             // Lock every item before the sales_items foreign keys acquire shared locks.
@@ -1376,6 +1561,35 @@ class Sale extends Model
     }
 
     /**
+     * Returns the saved, unrounded tax rows of every line in one sale.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function get_saved_item_taxes(int $sale_id): array
+    {
+        return $this->db->table('sales_items_taxes')->where('sale_id', $sale_id)->get()->getResultArray();
+    }
+
+    /**
+     * Returns receipt-rounded saved tax allocations for every line in one sale.
+     *
+     * @return array<int, array<string, mixed>> Saved allocation rows keyed by their result order.
+     */
+    public function get_saved_tax_allocations(int $sale_id): array
+    {
+        $sql = Sale_line::sql_saved_tax_allocation(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $this->db->prefixTable('sales_items_taxes'),
+            $this->db->prefixTable('sales_taxes'),
+            'sales.sale_id = ' . $sale_id,
+            totals_decimals(),
+        );
+
+        return $this->db->query($sql)->getResultArray();
+    }
+
+    /**
      * Deletes list of sales
      *
      * @throws ReflectionException
@@ -1678,15 +1892,15 @@ class Sale extends Model
     }
 
     /**
-     * Returns the saved whole-sale discount entry.
+     * Returns the saved whole-sale discount entry with the saved pound rate and total.
      */
     public function get_sale_discount_data(int $sale_id): array
     {
         $builder = $this->db->table('sales');
-        $builder->select('sale_discount, sale_discount_type, lbp_exchange_rate');
+        $builder->select('sale_discount, sale_discount_type, lbp_exchange_rate, lbp_total');
         $builder->where('sale_id', $sale_id);
 
-        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null, 'lbp_exchange_rate' => null];
+        return $builder->get()->getRowArray() ?? ['sale_discount' => null, 'sale_discount_type' => null, 'lbp_exchange_rate' => null, 'lbp_total' => null];
     }
 
     /**

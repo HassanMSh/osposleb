@@ -1,5 +1,6 @@
 <?php
 
+use App\Libraries\Return_settlement;
 use App\Libraries\Tax_lib;
 use Config\OSPOS;
 
@@ -141,6 +142,7 @@ function get_receipt_lbp_rate(array $cart, float|int|string|null $fallback_rate)
 
 /**
  * Builds display prices for cart lines and the sum of their rounded pound totals, using saved return rates per linked line.
+ * Linked return lines refund no more pounds than their receipt still holds, and the last part refunds exactly what is left.
  *
  * The customer unit includes the discounted line amount and only excluded tax.
  * The separate price unit is the line's editable base price. Zero-quantity lines
@@ -198,11 +200,11 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
     $discount_data = get_sale_discount_lbp_reduction($cart, $item_taxes, $rate, $lines, $total);
     $reduction     = $discount_data['reduction'];
 
-    return [
+    return Return_settlement::applyLbpTotals($cart, [
         'lines'                       => $lines,
         'total'                       => $total - $reduction,
         'sale_discount_reduction_lbp' => $reduction,
-    ];
+    ], $item_taxes, $rate);
 }
 
 /**
@@ -460,6 +462,11 @@ function get_stored_sale_lbp_totals(array $cart, array $item_taxes, ?array $sale
     $has_saved   = $saved_rate !== null && is_numeric($saved_total);
     $rate        = $has_saved ? $saved_rate : ($config_rate ?? 0);
     $lbp_totals  = get_lbp_cart_totals($cart, $item_taxes, $rate);
+
+    // A saved receipt return can hold a settled last part, so its discount row follows the saved total.
+    if ($has_saved && $lbp_totals['sale_discount_reduction_lbp'] !== 0 && array_filter(array_column($cart, 'return_sale_id')) !== []) {
+        $lbp_totals['sale_discount_reduction_lbp'] = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp')) - (int) $saved_total;
+    }
 
     return [
         'rate'       => $rate,

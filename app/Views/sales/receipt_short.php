@@ -1,20 +1,21 @@
 <?php
 /**
- * @var string $transaction_time
- * @var string $sale_id
- * @var int    $sale_id_num
- * @var string $employee
- * @var float  $discount
- * @var array  $cart
- * @var float  $subtotal
- * @var array  $taxes
- * @var float  $total
- * @var int    $lbp_total
- * @var float  $lbp_rate  Exchange rate used for the pound figures.
- * @var array  $payments
- * @var float  $amount_change
- * @var string $barcode
- * @var array  $config
+ * @var string          $transaction_time
+ * @var string          $sale_id
+ * @var int             $sale_id_num
+ * @var string          $employee
+ * @var float           $discount
+ * @var array           $cart
+ * @var float           $subtotal
+ * @var array           $taxes
+ * @var float           $total
+ * @var int             $lbp_total
+ * @var float           $lbp_rate  Exchange rate used for the pound figures.
+ * @var array           $payments
+ * @var float           $amount_change
+ * @var string          $barcode
+ * @var array           $config
+ * @var int|string|null $sale_type Saved sale type; a return prints its own title.
  */
 
 use App\Libraries\Till_layout;
@@ -35,7 +36,7 @@ use App\Libraries\Till_layout;
 
         <div id="company_address"><?= nl2br(esc($config['address'])) ?></div>
         <div id="company_phone"><?= esc($config['phone']) ?></div>
-        <div id="sale_receipt"><?= lang('Sales.receipt') ?></div>
+        <div id="sale_receipt"><?= lang((int) ($sale_type ?? SALE_TYPE_POS) === SALE_TYPE_RETURN ? 'Sales.return_receipt' : 'Sales.receipt') ?></div>
         <div id="sale_time"><?= esc($transaction_time) ?></div>
         <?= view('sales/receipt_reprint_mark', ['reprint_time' => $reprint_time ?? null]) ?>
     </div>
@@ -132,7 +133,7 @@ use App\Libraries\Till_layout;
         </tr>
 
         <?php foreach ($taxes as $tax) { ?>
-            <?php if ((float) $tax['tax_rate'] > 0 && (float) $tax['sale_tax_amount'] > 0) { ?>
+            <?php if ((float) $tax['tax_rate'] > 0 && (float) $tax['sale_tax_amount'] !== 0.0) { ?>
                 <tr>
                     <?php $vat_label_parts = explode('{0}', lang('Sales.vat_included'), 2); ?>
                     <td colspan="2" class="total-value">

@@ -275,7 +275,7 @@ return [
     'receipt_show_total_discount'               => 'Show Total Discount',
     'receipt_template'                          => 'Receipt Template',
     'receiving_calculate_average_price'         => 'Deliveries update the wholesale price (average)',
-    'receiving_cost_includes_vat'               => 'Include VAT in the wholesale price',
+    'receiving_cost_includes_vat'               => 'Wholesale prices include VAT (items and deliveries)',
     'recv_invoice_format'                       => 'Receivings Invoice Format',
     'register_mode_default'                     => 'Default Register Mode',
     'report_an_issue'                           => 'Report an issue',

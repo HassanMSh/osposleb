@@ -8,6 +8,7 @@
  * @var string $period_start
  * @var string $period_end
  * @var bool   $can_view_receivings
+ * @var bool   $receiving_cost_includes_vat
  */
 ?>
 
@@ -90,7 +91,12 @@
             <?php if ($can_view_receivings) { ?>
                 $('#sales-period-sales-before-vat').text(data.item_profit.sales_before_tax);
                 $('#sales-period-sales-with-vat').text(data.item_profit.sales_with_tax);
-                $('#sales-period-item-cost').text(data.item_profit.cost);
+                <?php if ($receiving_cost_includes_vat) { ?>
+                    $('#sales-period-item-cost-before-vat').text(data.item_profit.cost);
+                    $('#sales-period-item-cost-with-vat').text(data.item_profit.cost_with_tax);
+                <?php } else { ?>
+                    $('#sales-period-item-cost').text(data.item_profit.cost);
+                <?php } ?>
                 $('#sales-period-profit-before-vat').text(data.item_profit.profit_before_tax);
                 $('#sales-period-profit-with-vat').text(data.item_profit.profit_with_tax);
                 $('#sales-period-bought').text(data.bought);
@@ -372,10 +378,21 @@
             <span><?= esc(lang('Reports.sales_with_vat')) ?></span>
             <strong><bdi dir="ltr" id="sales-period-sales-with-vat">—</bdi></strong>
         </div>
-        <div class="sales-period-tile">
-            <span><?= esc(lang('Reports.cost_of_items_sold')) ?></span>
-            <strong><bdi dir="ltr" id="sales-period-item-cost">—</bdi></strong>
-        </div>
+        <?php if ($receiving_cost_includes_vat) { ?>
+            <div class="sales-period-tile">
+                <span><?= esc(lang('Reports.cost_before_vat')) ?></span>
+                <strong><bdi dir="ltr" id="sales-period-item-cost-before-vat">—</bdi></strong>
+            </div>
+            <div class="sales-period-tile">
+                <span><?= esc(lang('Reports.cost_with_vat')) ?></span>
+                <strong><bdi dir="ltr" id="sales-period-item-cost-with-vat">—</bdi></strong>
+            </div>
+        <?php } else { ?>
+            <div class="sales-period-tile">
+                <span><?= esc(lang('Reports.cost_of_items_sold')) ?></span>
+                <strong><bdi dir="ltr" id="sales-period-item-cost">—</bdi></strong>
+            </div>
+        <?php } ?>
         <div class="sales-period-tile">
             <span><?= esc(lang('Reports.profit_before_vat')) ?></span>
             <strong><bdi dir="ltr" id="sales-period-profit-before-vat">—</bdi></strong>

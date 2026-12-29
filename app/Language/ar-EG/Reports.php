@@ -105,6 +105,8 @@ return [
     'sales_before_vat'                        => 'المبيعات قبل الضريبة',
     'sales_with_vat'                          => 'المبيعات مع الضريبة',
     'cost_of_items_sold'                      => 'تكلفة الأصناف المباعة',
+    'cost_before_vat'                         => 'التكلفة قبل الضريبة',
+    'cost_with_vat'                           => 'التكلفة مع الضريبة',
     'profit_before_vat'                       => 'الربح قبل الضريبة',
     'profit_with_vat'                         => 'الربح مع الضريبة',
     'payment_types'                           => 'المدفوعات حسب النوع',

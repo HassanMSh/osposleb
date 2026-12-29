@@ -236,6 +236,38 @@ final class ReceivingAuditLogDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Records saved VAT-inclusive receiving amounts in the row, detailed report, and audit snapshot.
+     */
+    public function testInclusiveReceivingUsesSavedVatForReportAndAuditTotals(): void
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+        $drawer_before                                                = $this->drawerTotal()['receivings']['total'];
+        $items                                                        = $this->receivingItems(5, 1, 11.10, 11);
+        $items[1]['price_includes_vat']                               = true;
+        $receiving_id                                                 = $this->saveReceiving($items, $this->merchant_id, 'USD', null);
+        $line                                                         = $this->database->table('receivings_items')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $snapshot                                                     = json_decode($this->auditFor($receiving_id, 'finish')['new_values'], true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame('1', $line['price_includes_vat']);
+        $this->assertSame('8.80', $line['vat_amount']);
+        $this->assertSame(1, $snapshot['lines'][0]['price_includes_vat']);
+        $this->assertSame(8.8, (float) $snapshot['lines'][0]['vat_amount']);
+        $this->assertSame(88.8, (float) $snapshot['lines'][0]['line_total']);
+        $this->assertSame(80.0, (float) $snapshot['subtotal']);
+        $this->assertSame(8.8, (float) $snapshot['vat']);
+        $this->assertSame(88.8, (float) $snapshot['total']);
+
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+        $report = new \App\Models\Reports\Detailed_receivings();
+        $report->create(['receiving_id' => $receiving_id]);
+        $report_row = $report->getDataByReceivingId((string) $receiving_id);
+        $this->assertSame(80.0, (float) $report_row['subtotal']);
+        $this->assertSame(8.8, (float) $report_row['vat']);
+        $this->assertSame(88.8, (float) $report_row['total']);
+        $this->assertEqualsWithDelta(88.8, $this->drawerTotal()['receivings']['total'] - $drawer_before, 0.001);
+    }
+
+    /**
      * Writes finish audit lines for a return and a requisition.
      */
     public function testReturnAndRequisitionWriteAuditLines(): void

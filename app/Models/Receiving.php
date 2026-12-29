@@ -112,7 +112,7 @@ class Receiving extends Model
     }
 
     /**
-     * Saves receiving lines, shop box costs, free units, VAT, currency, stock changes, and the paid unit cost.
+     * Saves receiving lines, the VAT-price rule, shop box costs, free units, VAT, currency, stock changes, and the paid unit cost.
      * The pound total and exchange rate are stored as shown when the receiving was entered.
      *
      * @throws ReflectionException
@@ -187,6 +187,7 @@ class Receiving extends Model
                     (float) ($item_data['free_quantity'] ?? 0),
                     (float) ($item_data['vat_rate'] ?? 0),
                     isset($item_data['pack_price']) ? (float) $item_data['pack_price'] : null,
+                    ! $is_requisition && ! empty($item_data['price_includes_vat'] ?? false),
                 );
                 $net_amount = $amounts['net'];
                 $vat_amount = $amounts['vat'];
@@ -209,6 +210,7 @@ class Receiving extends Model
                     'free_quantity'      => $is_requisition ? 0 : ($item_data['free_quantity'] ?? 0),
                     'vat_rate'           => $is_requisition ? 0 : ($item_data['vat_rate'] ?? 0),
                     'vat_amount'         => $is_requisition ? 0 : $vat_amount,
+                    'price_includes_vat' => $is_requisition ? 0 : (int) ! empty($item_data['price_includes_vat'] ?? false),
                 ];
 
                 $builder->insert($receivings_items_data);
@@ -498,7 +500,7 @@ class Receiving extends Model
         }
 
         $lines = $this->db->table('receivings_items')
-            ->select('receivings_items.item_id, items.name AS item_name, items.item_number, receivings_items.item_location AS location_id, stock_locations.location_name, receivings_items.quantity_purchased, receivings_items.receiving_quantity, receivings_items.pack_price, receivings_items.pack_unit, receivings_items.free_quantity, receivings_items.item_unit_price, receivings_items.item_cost_price, receivings_items.discount, receivings_items.discount_type, receivings_items.vat_rate, receivings_items.vat_amount, receivings_items.description, receivings_items.serialnumber')
+            ->select('receivings_items.item_id, items.name AS item_name, items.item_number, receivings_items.item_location AS location_id, stock_locations.location_name, receivings_items.quantity_purchased, receivings_items.receiving_quantity, receivings_items.pack_price, receivings_items.pack_unit, receivings_items.free_quantity, receivings_items.item_unit_price, receivings_items.item_cost_price, receivings_items.discount, receivings_items.discount_type, receivings_items.vat_rate, receivings_items.vat_amount, receivings_items.price_includes_vat, receivings_items.description, receivings_items.serialnumber')
             ->join('items', 'items.item_id = receivings_items.item_id', 'left')
             ->join('stock_locations', 'stock_locations.location_id = receivings_items.item_location', 'left')
             ->where('receivings_items.receiving_id', $receiving_id)
@@ -521,32 +523,35 @@ class Receiving extends Model
                 (float) ($line['free_quantity'] ?? 0),
                 (float) ($line['vat_rate'] ?? 0),
                 isset($line['pack_price']) ? (float) $line['pack_price'] : null,
+                ! empty($line['price_includes_vat']),
             );
             $line_vat         = (string) ($line['vat_amount'] ?? '0');
-            $line_total       = bcadd($amounts['net'], $line_vat, 8);
-            $subtotal         = bcadd($subtotal, $amounts['net'], 8);
+            $line_total       = ! empty($line['price_includes_vat']) ? $amounts['total'] : bcadd($amounts['net'], $line_vat, 8);
+            $line_subtotal    = bcsub($line_total, $line_vat, 8);
+            $subtotal         = bcadd($subtotal, $line_subtotal, 8);
             $vat              = bcadd($vat, $line_vat, 8);
             $total            = bcadd($total, $line_total, 8);
             $snapshot_lines[] = [
-                'item_id'       => (int) $line['item_id'],
-                'item_name'     => html_entity_decode((string) ($line['item_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                'item_number'   => $line['item_number'],
-                'location_id'   => (int) $line['location_id'],
-                'location_name' => $line['location_name'],
-                'quantity'      => $line['quantity_purchased'],
-                'pack_size'     => $line['receiving_quantity'],
-                'pack_price'    => $line['pack_price'],
-                'pack_unit'     => $line['pack_unit'],
-                'free_quantity' => $line['free_quantity'] ?? 0,
-                'price'         => $line['item_unit_price'],
-                'cost'          => $line['item_cost_price'],
-                'discount'      => $line['discount'],
-                'discount_type' => $line['discount_type'],
-                'vat_rate'      => $line['vat_rate'] ?? 0,
-                'vat_amount'    => $line_vat,
-                'line_total'    => $line_total,
-                'description'   => $line['description'],
-                'serial_number' => $line['serialnumber'],
+                'item_id'            => (int) $line['item_id'],
+                'item_name'          => html_entity_decode((string) ($line['item_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'item_number'        => $line['item_number'],
+                'location_id'        => (int) $line['location_id'],
+                'location_name'      => $line['location_name'],
+                'quantity'           => $line['quantity_purchased'],
+                'pack_size'          => $line['receiving_quantity'],
+                'pack_price'         => $line['pack_price'],
+                'pack_unit'          => $line['pack_unit'],
+                'free_quantity'      => $line['free_quantity'] ?? 0,
+                'price'              => $line['item_unit_price'],
+                'cost'               => $line['item_cost_price'],
+                'discount'           => $line['discount'],
+                'discount_type'      => $line['discount_type'],
+                'vat_rate'           => $line['vat_rate'] ?? 0,
+                'vat_amount'         => $line_vat,
+                'price_includes_vat' => (int) ! empty($line['price_includes_vat']),
+                'line_total'         => $line_total,
+                'description'        => $line['description'],
+                'serial_number'      => $line['serialnumber'],
             ];
         }
 
@@ -615,8 +620,8 @@ class Receiving extends Model
     }
 
     /**
-     * Creates the report table with each line's net, VAT-inclusive total, and saved receiving currency.
-     * Profit remains based on net and each receiving's pound total is kept for the footer.
+     * Creates the report table with each line's saved VAT basis, total, cost, and receiving currency.
+     * Each receiving's saved pound total is kept for the footer.
      */
     public function create_temp_table(array $inputs): void
     {
@@ -645,6 +650,11 @@ class Receiving extends Model
         $net_amount   = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`discount_type` = ' . PERCENT
             . ' THEN ' . $gross_amount . ' - (' . $gross_amount . ') * `discount` / 100'
             . ' ELSE ' . $gross_amount . ' - `discount` END';
+        $subtotal_amount = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`price_includes_vat` = 1'
+            . ' THEN (' . $net_amount . ') - `vat_amount` ELSE ' . $net_amount . ' END';
+        $total_amount = 'CASE WHEN `' . $db_prefix . 'receivings_items`.`price_includes_vat` = 1'
+            . ' THEN ' . $net_amount . ' ELSE (' . $net_amount . ') + `vat_amount` END';
+        $cost_vat_divisor = '(CASE WHEN `' . $db_prefix . 'receivings_items`.`price_includes_vat` = 1 THEN 1 + `vat_rate` / 100 ELSE 1 END)';
         $builder->select([
             'MAX(DATE(`receiving_time`)) AS receiving_date',
             'MAX(`receiving_time`) AS receiving_time',
@@ -668,14 +678,15 @@ class Receiving extends Model
             'MAX(`discount_type`) AS discount_type',
             'MAX(`free_quantity`) AS free_quantity',
             'MAX(`vat_rate`) AS vat_rate',
+            'MAX(`' . $db_prefix . 'receivings_items`.`price_includes_vat`) AS price_includes_vat',
             'receivings_items.line AS line',
             'MAX(`serialnumber`) AS serialnumber',
             'MAX(`' . $db_prefix . 'receivings_items`.`description`) AS description',
-            'MAX(' . $net_amount . ') AS subtotal',
-            'MAX((' . $net_amount . ') + `vat_amount`) AS total',
+            'MAX(' . $subtotal_amount . ') AS subtotal',
+            'MAX(' . $total_amount . ') AS total',
             'MAX(`vat_amount`) AS vat_amount',
-            'MAX((' . $net_amount . ') - (CASE WHEN `pack_unit` IS NOT NULL THEN `item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ELSE `item_cost_price` * `quantity_purchased` END)) AS profit',
-            'MAX(`item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ) AS cost',
+            'MAX((' . $subtotal_amount . ') - (CASE WHEN `pack_unit` IS NOT NULL THEN `item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` ELSE `item_cost_price` * `quantity_purchased` END) / ' . $cost_vat_divisor . ') AS profit',
+            'MAX(`item_cost_price` * `quantity_purchased` * `' . $db_prefix . 'receivings_items`.`receiving_quantity` / ' . $cost_vat_divisor . ') AS cost',
         ]);
         $builder->join('receivings', 'receivings_items.receiving_id = receivings.receiving_id', 'inner');
         $builder->join('items', 'receivings_items.item_id = items.item_id', 'inner');

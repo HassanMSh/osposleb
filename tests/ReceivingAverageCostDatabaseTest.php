@@ -278,7 +278,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         $item_id                                                      = $this->createStockItem('0.00', 0);
         config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
         $drawer_before                                                = $this->cashReceivingTotal();
-        $receiving_id                                                 = $this->completeReceiving($item_id, 12, '10.00', 90_000.0, 2, 11, 'USD');
+        $receiving_id                                                 = $this->completeReceiving($item_id, 12, '11.10', 90_000.0, 2, 11, 'USD');
 
         $this->assertSame('9.25', $this->savedCost($item_id));
         $this->assertSame('12.000', $this->savedQuantity($item_id));
@@ -286,12 +286,14 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         $this->assertSame('2.000', $line['free_quantity']);
         $this->assertSame('11.000', $line['vat_rate']);
         $this->assertSame('11.00', $line['vat_amount']);
+        $this->assertSame('1', $line['price_includes_vat']);
 
         $this->database->query('DROP TEMPORARY TABLE IF EXISTS `' . $this->database->prefixTable('receivings_items_temp') . '`');
         $report = new Detailed_receivings();
         $report->create(['receiving_id' => $receiving_id]);
         $report_row = $report->getDataByReceivingId((string) $receiving_id);
         $this->assertSame('USD', $report_row['currency']);
+        $this->assertEqualsWithDelta(100, (float) $report_row['subtotal'], 0.000001);
         $this->assertEqualsWithDelta(111, (float) $report_row['total'], 0.000001);
         $this->assertEqualsWithDelta(11, (float) $report_row['vat'], 0.000001);
         $this->assertEqualsWithDelta(111, $this->cashReceivingTotal() - $drawer_before, 0.000001);
@@ -906,9 +908,18 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
      */
     private function completeReceiving(int $item_id, float $quantity, string $price, ?float $rate = 90_000.0, float $free_quantity = 0, float $vat_rate = 0, ?string $currency = null): int
     {
-        $net        = ($quantity - $free_quantity) * (float) $price;
-        $vat        = round($net * $vat_rate / 100, 2, PHP_ROUND_HALF_UP);
-        $line_total = number_format($net + $vat, 2, '.', '');
+        $priceIncludesVat = ! empty(config(OSPOS::class)->settings['receiving_cost_includes_vat'] ?? false);
+        $gross            = ($quantity - $free_quantity) * (float) $price;
+        if ($priceIncludesVat) {
+            $line_total = $gross;
+            $vat        = round($line_total * $vat_rate / (100 + $vat_rate), 2, PHP_ROUND_HALF_UP);
+            $net        = $line_total - $vat;
+        } else {
+            $net        = $gross;
+            $vat        = round($net * $vat_rate / 100, 2, PHP_ROUND_HALF_UP);
+            $line_total = $net + $vat;
+        }
+        $line_total = number_format($line_total, 2, '.', '');
         $cart       = [1 => [
             'item_id'            => $item_id,
             'line'               => 1,
@@ -925,6 +936,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             'item_location'      => $this->location_id,
             'free_quantity'      => $free_quantity,
             'vat_rate'           => $vat_rate,
+            'price_includes_vat' => $priceIncludesVat,
         ]];
 
         $lbp_total = $currency === null ? null : get_receiving_lbp_totals($cart, $rate ?? 0, $currency)['total'];

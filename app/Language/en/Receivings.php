@@ -11,6 +11,7 @@ return [
     'confirm_finish_receiving'      => 'Are you sure you want to submit this receiving? This cannot be undone.',
     'confirm_restore'               => 'Are you sure you want to restore this receiving?',
     'cost'                          => 'Cost',
+    'cost_with_vat'                 => 'Cost with VAT',
     'cost_lbp'                      => 'Cost (LL)',
     'currency'                      => 'Currency',
     'daily'                         => 'Daily',

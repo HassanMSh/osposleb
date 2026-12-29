@@ -166,9 +166,9 @@ class Detailed_receivings extends Report
             }
 
             $builder->where('receivings_items_temp.receiving_id', $value['receiving_id']);
-            // Keep the old per-item rollup for legacy and piece lines, but retain every saved pack line.
+            // Keep the old per-item rollup for legacy and piece lines, but retain every saved pack line and every line priced with VAT.
             $builder->groupBy(['receivings_items_temp.receiving_id', 'receivings_items_temp.item_id']);
-            $builder->groupBy('CASE WHEN pack_unit IS NOT NULL THEN line ELSE 0 END', false);
+            $builder->groupBy('CASE WHEN pack_unit IS NOT NULL OR price_includes_vat = 1 THEN line ELSE 0 END', false);
             $details = $builder->get()->getResultArray();
 
             foreach ($details as &$detail) {

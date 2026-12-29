@@ -246,6 +246,13 @@
             });
         };
 
+        /** Returns the newest queued save of a field, also while it is being sent. */
+        var newestQueuedSmall = function(field) {
+            return queue.filter(function(job) {
+                return job.type === 'small' && job.field === field;
+            }).pop();
+        };
+
         var syncFinishSupplier = function(value) {
             $('#finish_supplier_id').val(value || '');
         };
@@ -892,12 +899,8 @@
             }
             var serverPaymentType = $partial.find('#payment_types')[0];
             var currentPaymentType = document.getElementById('payment_types');
-            if (serverPaymentType && currentPaymentType && !hasPendingSmall('paymentType')) {
-                smallServerValues.paymentType = serverPaymentType.value;
-                if (currentPaymentType.value !== serverPaymentType.value) {
-                    currentPaymentType.value = serverPaymentType.value;
-                    $(currentPaymentType).selectpicker('refresh');
-                }
+            if (serverPaymentType && currentPaymentType) {
+                showPaymentType(serverPaymentType.value);
             }
             if (serverRoot) {
                 var serverMode = serverRoot.getAttribute('data-mode') || 'receive';
@@ -1123,6 +1126,16 @@
             return snapshot;
         };
 
+        /** Shows the saved payment type, or a newer choice that is still being saved. */
+        var showPaymentType = function(savedType) {
+            var unsaved = newestQueuedSmall('paymentType') || (failedSmall.paymentType && failedSmall.paymentType.job);
+            var shown = unsaved ? unsaved.value : savedType;
+            smallServerValues.paymentType = savedType;
+            if ($('#payment_types').val() !== shown) {
+                $('#payment_types').val(shown).selectpicker('refresh');
+            }
+        };
+
         var syncSmallField = function(job, $partial) {
             delete failedSmall[job.field];
             if (job.field === 'supplier') {
@@ -1173,11 +1186,8 @@
                     // Use the prior URL and message table if parsing fails.
                 }
             }
-            if (state.paymentType !== undefined && $('#payment_types').length) {
-                $('#payment_types').val(state.paymentType);
-                if ($('#payment_types').hasClass('selectpicker')) {
-                    $('#payment_types').selectpicker('refresh');
-                }
+            if ($('#payment_types').length) {
+                showPaymentType($('#payment_types').val());
             }
             if (state.itemValue !== undefined) {
                 $('#item').val(state.itemValue);
@@ -1617,7 +1627,8 @@
             } else {
                 return;
             }
-            if (String(value) === String(smallServerValues[field])) {
+            var queued = newestQueuedSmall(field);
+            if (String(value) === String(queued ? queued.value : smallServerValues[field])) {
                 return;
             }
             enqueueSmall(field, value);
@@ -1782,7 +1793,7 @@
             if (!cancelRequested) {
                 return;
             }
-            var form = document.getElementById('finish_receiving_form');
+            var form = document.getElementById('finish_receiving_form') || document.getElementById('mode_form');
             if (!form) {
                 return;
             }

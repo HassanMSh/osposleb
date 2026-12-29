@@ -679,9 +679,14 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
         var init_validation = function() {
             $('#item_form').validate($.extend({
                 submitHandler: function(form, event) { // Event is not used as a parameter here
+                    // One save at a time: a second click or Enter waits for the answer.
+                    if ($(form).data('saving')) {
+                        return;
+                    }
+                    $(form).data('saving', true);
+                    const stay_open = dialog_support.clicked_id() != 'submit';
                     $(form).ajaxSubmit({
                         success: function(response) {
-                            let stay_open = dialog_support.clicked_id() != 'submit';
                             if (! response || ! response.success) {
                                 $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
                                 $('#submit').prop('disabled', false).css('opacity', '');
@@ -706,15 +711,23 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                         dialog_support.hide();
                                         return;
                                     }
+                                    $('#submit').prop('disabled', false).css('opacity', '');
                                     $('#item_number').trigger('focus');
                                 });
                             } else {
                                 dialog_support.hide();
                             }
                         },
-                        error: function() {
+                        error: function(xhr) {
+                            // Without an answer the item may be saved already, and saving again could count its stock twice.
+                            if (xhr.status < 400) {
+                                return;
+                            }
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
                             $('#submit').prop('disabled', false).css('opacity', '');
+                        },
+                        complete: function() {
+                            $(form).removeData('saving');
                         },
                         dataType: 'json'
                     });

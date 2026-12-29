@@ -573,6 +573,11 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $this->captureAction($this->makeController($library, ['payment_type' => 'not-an-option']), 'postSetPaymentType');
         $this->assertSame($payment_type, $library->get_payment_type());
 
+        $other_type = array_keys($payment_options)[5];
+        $this->captureAction($this->makeController($library, ['payment_type' => $other_type]), 'postSetPaymentType');
+        $reloaded = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getIndex');
+        $this->assertStringContainsString('value="' . esc($other_type, 'attr') . '" selected="selected"', $reloaded);
+
         $library->clear_all();
         $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
         $reference = 'payment-type-' . bin2hex(random_bytes(4));

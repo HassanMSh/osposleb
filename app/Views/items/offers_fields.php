@@ -128,7 +128,7 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
 
         // This Enter may close the window before it is released, and its release would then save the item form.
         var stopEnterRelease = function(event) {
-            if (event.type === 'keydown' ? event.repeat : event.key !== 'Enter') {
+            if (event.key !== 'Enter' || event.repeat) {
                 return;
             }
             document.removeEventListener('keyup', stopEnterRelease, true);

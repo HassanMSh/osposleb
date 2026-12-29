@@ -852,7 +852,7 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['supplier'];
+            $labels[]   = $row['supplier'];
             $percentage = $total == 0.0 ? 0 : round($row['total'] / $total * 100, 2);
             $series[]   = ['meta' => $row['supplier'] . ' ' . $percentage . '%', 'value' => $row['total']];
         }
@@ -1614,7 +1614,7 @@ class Reports extends Secure_Controller
             $supplier_info  = $this->supplier->get_info(ctype_digit($supplier_id) ? (int) $supplier_id : null);
             $supplier_title = $supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ')';
         }
-        $data          = [
+        $data = [
             'title'        => $supplier_title . ' ' . lang('Reports.report'),
             'subtitle'     => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
             'headers'      => $specific_supplier->getDataColumns(),

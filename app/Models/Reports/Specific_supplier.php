@@ -6,17 +6,10 @@ use App\Models\Sale;
 use CodeIgniter\Database\BaseBuilder;
 
 /**
- *
- *
- * @property sale sale
- *
+ * @property Sale sale
  */
 class Specific_supplier extends Report
 {
-    /**
-     * @param array $inputs
-     * @return void
-     */
     public function create(array $inputs): void
     {
         // Create our temp tables to work with the data in our report
@@ -25,12 +18,12 @@ class Specific_supplier extends Report
     }
 
     /**
-     * @return array[]
+     * @return list<array>
      */
     public function getDataColumns(): array
     {
         return [
-            ['id'          => lang('Reports.sale_id')],
+            ['id' => lang('Reports.sale_id')],
             ['type_code'   => lang('Reports.code_type')],
             ['sale_time'   => lang('Reports.date'), 'sortable' => false],
             ['name'        => lang('Reports.name')],
@@ -42,14 +35,10 @@ class Specific_supplier extends Report
             ['total'       => lang('Reports.total'), 'sorter' => 'number_sorter'],
             ['cost'        => lang('Reports.cost'), 'sorter' => 'number_sorter'],
             ['profit'      => lang('Reports.profit'), 'sorter' => 'number_sorter'],
-            ['discount'    => lang('Reports.discount')]
+            ['discount'    => lang('Reports.discount')],
         ];
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
@@ -124,10 +113,6 @@ class Specific_supplier extends Report
         return $builder->get()->getResultArray();
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getSummaryData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
@@ -178,7 +163,7 @@ class Specific_supplier extends Report
     /**
      * Applies the selected merchant filter, including items without a merchant.
      */
-    private function whereSupplierId(BaseBuilder $builder, string|int $supplier_id): void
+    private function whereSupplierId(BaseBuilder $builder, int|string $supplier_id): void
     {
         if ($supplier_id === 'none') {
             $builder->where('supplier_id', null);

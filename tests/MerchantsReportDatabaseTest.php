@@ -27,16 +27,16 @@ require_once APPPATH . 'Database/Migrations/20260926000000_sale_lbp_total.php';
  */
 final class MerchantsReportDatabaseTest extends CIUnitTestCase
 {
-    private const REPORT_DATE = '2041-07-18';
+    private const REPORT_DATE = '2035-07-18';
 
     private ?BaseConnection $database = null;
-    private array $saleIds           = [];
-    private array $itemIds           = [];
-    private array $supplierIds       = [];
-    private array $peopleIds         = [];
-    private array $savedSettings     = [];
-    private int $employeeId          = 0;
-    private int $locationId          = 0;
+    private array $saleIds            = [];
+    private array $itemIds            = [];
+    private array $supplierIds        = [];
+    private array $peopleIds          = [];
+    private array $savedSettings      = [];
+    private int $employeeId           = 0;
+    private int $locationId           = 0;
 
     /**
      * Connects to the test database and selects an employee and location for report fixtures.
@@ -55,7 +55,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
         }
 
         (new Migration_sale_lbp_total(Database::forge('tests')))->up();
-        $this->savedSettings = config(OSPOS::class)->settings;
+        $this->savedSettings                                  = config(OSPOS::class)->settings;
         config(OSPOS::class)->settings['date_or_time_format'] = '';
 
         $employee = $this->database->table('employees')
@@ -175,7 +175,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
     {
         $supplierId = $this->createSupplier('Only Merchant', 'Only', 'Merchant');
         $itemId     = $this->createItem('Only merchant item', $supplierId);
-        $date       = '2041-07-19';
+        $date       = '2035-07-19';
         $this->saveSale($date . ' 09:00:00', [[
             'item_id'    => $itemId,
             'quantity'   => '1',
@@ -237,6 +237,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
 
         $this->assertCount(2, $noneRows);
         $this->assertSame(['Unassigned report item', 'Unassigned report item'], array_column($noneRows, 'name'));
+
         foreach (['subtotal', 'tax', 'total', 'cost', 'profit'] as $column) {
             $this->assertEqualsWithDelta((float) $noMerchant[$column], (float) $noneSummary[$column], 0.00001, $column);
         }
@@ -363,7 +364,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
             'low_sell_item_id'      => 0,
             'hsn_code'              => '',
         ]);
-        $itemId         = (int) $this->database->insertID();
+        $itemId          = (int) $this->database->insertID();
         $this->itemIds[] = $itemId;
 
         return $itemId;
@@ -403,7 +404,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
                 continue;
             }
 
-            $rate = '11';
+            $rate          = '11';
             $itemTaxRows[] = [
                 'item_id'           => $line['item_id'],
                 'line'              => $lineNumber,
@@ -439,9 +440,11 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
             'cash_refund'     => '0.00',
             'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
         ]];
-        $saleId = (new Sale())->save_value(
+        $saleStatus = (string) COMPLETED;
+        $salesTaxes = [array_values($taxByRate), $itemTaxRows];
+        $saleId     = (new Sale())->save_value(
             NEW_ENTRY,
-            (string) COMPLETED,
+            $saleStatus,
             $items,
             NEW_ENTRY,
             $this->employeeId,
@@ -452,7 +455,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
             $saleType,
             $payments,
             null,
-            [array_values($taxByRate), $itemTaxRows],
+            $salesTaxes,
         );
 
         if ($saleId < 1) {

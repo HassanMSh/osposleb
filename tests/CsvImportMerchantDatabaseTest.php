@@ -34,16 +34,16 @@ require_once APPPATH . 'Database/Migrations/20261229000000_item_barcodes.php';
 final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
 {
     private ?BaseConnection $database = null;
-    private array $itemIds           = [];
-    private array $supplierIds       = [];
-    private array $peopleIds         = [];
-    private array $locations         = [];
-    private array $savedSettings     = [];
-    private mixed $savedPersonId     = null;
-    private int $employeeId          = 0;
-    private int $goodsSupplierId     = 0;
-    private int $costSupplierId      = 0;
-    private int $deletedSupplierId   = 0;
+    private array $itemIds            = [];
+    private array $supplierIds        = [];
+    private array $peopleIds          = [];
+    private array $locations          = [];
+    private array $savedSettings      = [];
+    private mixed $savedPersonId      = null;
+    private int $employeeId           = 0;
+    private int $goodsSupplierId      = 0;
+    private int $costSupplierId       = 0;
+    private int $deletedSupplierId    = 0;
 
     /**
      * Connects to the test database and creates active and deleted merchant fixtures.
@@ -62,7 +62,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
         }
 
         (new Migration_item_barcodes(Database::forge('tests')))->up();
-        $this->savedSettings = config(OSPOS::class)->settings;
+        $this->savedSettings           = config(OSPOS::class)->settings;
         config(OSPOS::class)->settings = array_merge($this->savedSettings, [
             'barcode_generate_if_empty' => '0',
             'currency_decimals'         => '2',
@@ -149,7 +149,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
             $this->csvRow(0, $emptyItemName, ''),
         ]);
 
-        $this->assertTrue($response['success']);
+        $this->assertTrue($response['success'], $response['message'] ?? '');
         $newItem = $this->database->table('items')->where('name', $newItemName)->get()->getRowArray();
         $this->assertNotNull($newItem);
         $this->itemIds[] = (int) $newItem['item_id'];
@@ -161,7 +161,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
         $this->assertNull($emptyItem['supplier_id']);
 
         config(OSPOS::class)->settings['till_layout'] = 'restaurant';
-        $restaurantResponse = $this->runImport([$this->csvRow($existingItemId, 'Restaurant merchant update', (string) $this->goodsSupplierId)]);
+        $restaurantResponse                           = $this->runImport([$this->csvRow($existingItemId, 'Restaurant merchant update', (string) $this->goodsSupplierId)]);
         $this->assertTrue($restaurantResponse['success']);
         $this->assertSame($this->goodsSupplierId, (int) $this->itemRow($existingItemId)['supplier_id']);
     }
@@ -184,6 +184,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
             '1.5',
         ];
         $rows = [$this->csvRow(0, $validName, (string) $this->goodsSupplierId)];
+
         foreach ($invalidIds as $index => $invalidId) {
             $rows[] = $this->csvRow(0, 'Invalid merchant row ' . $index, $invalidId);
         }
@@ -192,6 +193,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
         $response = $this->runImport($rows);
 
         $this->assertFalse($response['success']);
+
         foreach ($invalidIds as $index => $invalidId) {
             $lineNumber = $index + 3;
             $this->assertStringContainsString($lineNumber . ':', $response['message']);
@@ -267,7 +269,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
             'low_sell_item_id'      => 0,
             'hsn_code'              => '',
         ]);
-        $itemId         = (int) $this->database->insertID();
+        $itemId          = (int) $this->database->insertID();
         $this->itemIds[] = $itemId;
 
         return $itemId;
@@ -311,6 +313,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
      * Runs the uploaded CSV through the real import controller and returns its JSON response.
      *
      * @param list<list<int|string>> $rows CSV data rows.
+     *
      * @return array{success: bool, message: string}
      */
     private function runImport(array $rows): array
@@ -319,12 +322,14 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
             'Id', 'Barcode', 'Item Name', 'Category', 'Supplier ID', 'Cost Price', 'Unit Price', 'Tax 1 Name', 'Tax 1 Percent',
             'Tax 2 Name', 'Tax 2 Percent', 'Reorder Level', 'Description', 'Allow Alt Description', 'Item has Serial Number', 'Image', 'HSN',
         ];
+
         foreach ($this->locations as $locationName) {
             $header[] = 'location_' . $locationName;
         }
 
         $stream = fopen('php://temp', 'r+b');
         fputcsv($stream, $header);
+
         foreach ($rows as $row) {
             fputcsv($stream, $row);
         }
@@ -334,7 +339,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
         $csvPath = tempnam(sys_get_temp_dir(), 'ospos-csv-merchant-');
         file_put_contents($csvPath, $csvContent);
 
-        $oldFiles           = $_FILES;
+        $oldFiles            = $_FILES;
         $_FILES['file_path'] = [
             'error'    => UPLOAD_ERR_OK,
             'name'     => 'items.csv',
@@ -344,6 +349,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
         ];
 
         ob_start();
+
         try {
             $this->makeItemsController()->postImportCsvFile();
             $response = json_decode((string) ob_get_clean(), true);
@@ -361,7 +367,7 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
 
     private function makeItemsController(): ItemsController
     {
-        $request = new IncomingRequest(new App(), new URI('/items/importCsv'), null, new UserAgent());
+        $request  = new IncomingRequest(new App(), new URI('/items/importCsv'), null, new UserAgent());
         $employee = $this->createMock(Employee::class);
         $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => $this->employeeId]);
         $stockLocation = $this->createMock(Stock_location::class);

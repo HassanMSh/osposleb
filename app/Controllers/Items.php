@@ -2257,7 +2257,7 @@ class Items extends Secure_Controller
                         if (isset($supplier_id['supplier_id'])) {
                             $item_data['supplier_id'] = $supplier_id['supplier_id'];
                         } elseif (isset($supplier_id['error'])) {
-                            $row_error     ??= $supplier_id['error'];
+                            $row_error ??= $supplier_id['error'];
                             $is_failed_row = true;
                         }
 
@@ -2386,6 +2386,7 @@ class Items extends Secure_Controller
      * Validates a CSV Supplier ID and caches whether each active merchant exists.
      *
      * @param array<int, bool> $known_suppliers
+     *
      * @return array{supplier_id?: int|null, error?: string}
      */
     private function validateCsvSupplierId(mixed $supplier_id, array &$known_suppliers): array
@@ -2410,7 +2411,7 @@ class Items extends Secure_Controller
 
         $supplier_number = (int) $supplier_number;
         if (! array_key_exists($supplier_number, $known_suppliers)) {
-            $supplier = $this->supplier->get_info($supplier_number);
+            $supplier                          = $this->supplier->get_info($supplier_number);
             $known_suppliers[$supplier_number] = (int) ($supplier->person_id ?? 0) === $supplier_number && (int) ($supplier->deleted ?? 1) === 0;
         }
 
@@ -2461,7 +2462,6 @@ class Items extends Secure_Controller
             'cost_price'    => $item_data['cost_price'],
             'unit_price'    => $item_data['unit_price'],
             'reorder_level' => $item_data['reorder_level'],
-            'supplier_id'   => $row['Supplier ID'],
             'Tax 1 Percent' => $row['Tax 1 Percent'],
             'Tax 2 Percent' => $row['Tax 2 Percent'],
         ];

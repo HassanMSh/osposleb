@@ -518,10 +518,12 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
 
         foreach ([$refused[1][0], $lost[1]] as $handler) {
             $this->assertStringContainsString('z_index: 2000', $handler);
+            $this->assertStringContainsString("$(form).removeData('saving')", $handler);
             $this->assertStringContainsString("$('#submit').prop('disabled', false)", $handler);
             $this->assertStringNotContainsString('hide()', $handler);
             $this->assertStringNotContainsString('load(', $handler);
         }
+        $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only a refusal may allow another save.');
         // Without an answer the item may be saved already, so Save must not be offered again.
         $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400'));
     }

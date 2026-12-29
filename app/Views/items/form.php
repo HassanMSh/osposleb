@@ -679,7 +679,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
         var init_validation = function() {
             $('#item_form').validate($.extend({
                 submitHandler: function(form, event) { // Event is not used as a parameter here
-                    // One save at a time: a second click or Enter waits for the answer.
+                    // One save at a time, and only a refusal allows another try from this form.
                     if ($(form).data('saving')) {
                         return;
                     }
@@ -689,6 +689,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                         success: function(response) {
                             if (! response || ! response.success) {
                                 $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
+                                $(form).removeData('saving');
                                 $('#submit').prop('disabled', false).css('opacity', '');
 
                                 return;
@@ -724,10 +725,8 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 return;
                             }
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
-                            $('#submit').prop('disabled', false).css('opacity', '');
-                        },
-                        complete: function() {
                             $(form).removeData('saving');
+                            $('#submit').prop('disabled', false).css('opacity', '');
                         },
                         dataType: 'json'
                     });

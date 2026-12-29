@@ -37,6 +37,29 @@ try {
     }
     $db->query('SELECT RELEASE_LOCK(?)', [$launch_lock]);
 
+    if ((bool) ($task['wait_for_claim'] ?? false)) {
+        $claim_lock = (string) ($task['claim_lock'] ?? '');
+        $deadline   = microtime(true) + 20;
+        do {
+            $claimed = $claim_lock !== '' && $db->query('SELECT IS_USED_LOCK(?) AS owner', [$claim_lock])->getRow()->owner !== null;
+            if ($claimed) {
+                break;
+            }
+            usleep(10_000);
+        } while (microtime(true) < $deadline);
+        if (! $claimed) {
+            throw new RuntimeException('Timed out waiting for the first worker to claim the barcode.');
+        }
+    }
+
+    $hold_transaction = (bool) ($task['hold_transaction'] ?? false);
+    if ($hold_transaction) {
+        $db->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        if (! $db->transBegin()) {
+            throw new RuntimeException('Unable to begin the held barcode transaction.');
+        }
+    }
+
     $barcode = (string) ($task['barcode'] ?? '');
     $success = match ($task['operation'] ?? '') {
         'main' => (static function () use ($task, $barcode): bool {
@@ -52,6 +75,22 @@ try {
         })(),
         default => throw new RuntimeException('The barcode worker operation is unsupported.'),
     };
+
+    if ($hold_transaction) {
+        $claim_lock = (string) ($task['claim_lock'] ?? '');
+        if ($claim_lock === '' || (int) $db->query('SELECT GET_LOCK(?, 0) AS acquired', [$claim_lock])->getRow()->acquired !== 1) {
+            throw new RuntimeException('Unable to publish the held barcode claim.');
+        }
+        echo "CLAIMED\n";
+        flush();
+        usleep(1_000_000);
+        if ($success) {
+            $success = $db->transCommit();
+        } else {
+            $db->transRollback();
+        }
+        $db->query('SELECT RELEASE_LOCK(?)', [$claim_lock]);
+    }
 
     echo 'RESULT:' . json_encode(['success' => $success]) . "\n";
     flush();

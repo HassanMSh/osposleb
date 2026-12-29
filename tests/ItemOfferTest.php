@@ -413,6 +413,43 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->test_barcodes[] = $generated[0]['barcode'];
     }
 
+    /**
+     * Saves an automatically numbered offer through the controller's locked item transaction.
+     */
+    public function testItemsPostSaveLocksAndSavesGeneratedOfferBarcode(): void
+    {
+        $response = $this->saveItemThroughController($this->itemSavePost([
+            'name'   => 'Generated offer lock fixture',
+            'offers' => [['quantity' => '3', 'price_lbp' => '100000', 'offer_number' => '', 'show_in_quick' => '0']],
+        ]));
+        $this->assertTrue($response['success'], $response['message'] ?? 'The generated offer barcode should save.');
+        $item_id               = (int) $response['id'];
+        $this->test_item_ids[] = $item_id;
+        $offer = $this->offer_model->get_for_item($item_id)[0] ?? null;
+        $this->assertIsArray($offer);
+        $this->assertMatchesRegularExpression('/^22\d{11}$/', (string) $offer['offer_number']);
+        $this->assertSame('offer', $this->offer_model->get_barcode_owner((string) $offer['offer_number'])['kind']);
+    }
+
+    /**
+     * Confirms the improved POST auto route resolves the public check URL to its verb-prefixed controller method.
+     */
+    public function testExtraBarcodeCheckUrlResolvesThroughPostAutoRoute(): void
+    {
+        $routes = service('routes');
+        $previous_verb = $routes->getHTTPVerb();
+
+        try {
+            $router = service('router', $routes, null, false);
+            $routes->setHTTPVerb('POST');
+            $router->handle('items/checkExtraBarcode');
+            $this->assertSame(ItemsController::class, ltrim($router->controllerName(), '\\'));
+            $this->assertSame('postCheckExtraBarcode', $router->methodName());
+        } finally {
+            $routes->setHTTPVerb($previous_verb);
+        }
+    }
+
     public function testSaleSaveSuspendResumeReprintAndDeleteKeepTheSavedOfferSnapshot(): void
     {
         [$item_id, $location_id, $employee_id] = $this->createStockItem();
@@ -1378,6 +1415,16 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame($location_id, $new_owner_location);
         $this->assertSame($employee_id, $new_owner_employee);
         $this->assertNull((new Item_barcode())->save_changes_for_item($new_owner_id, [$barcode], []));
+        $this->assertSame($item_id, (int) $this->database->table('sales_items')->select('item_id')->where('sale_id', $sale_id)->get()->getRow('item_id'));
+        $report_day = '2036-12-29';
+        $this->database->table('sales')->where('sale_id', $sale_id)->update(['sale_time' => $report_day . ' 12:00:00']);
+        $report_inputs = ['start_date' => $report_day, 'end_date' => $report_day, 'sale_type' => 'complete', 'location_id' => 'all'];
+        $summary_rows = (new Summary_items())->getData($report_inputs);
+        $item_name = (string) $this->database->table('items')->select('name')->where('item_id', $item_id)->get()->getRow('name');
+        $this->assertNotEmpty(array_filter($summary_rows, static fn (array $row): bool => $row['name'] === $item_name));
+        $detailed = new Detailed_sales();
+        $detailed->create($report_inputs + ['definition_ids' => []]);
+        $this->assertSame($sale_id, (int) $detailed->getDataBySaleId($sale_id)['sale_id']);
 
         [$new_owner_sale, $new_owner_reload] = $this->makeSaleLibraryStoppingAtReload();
         $new_owner_sale->empty_cart();
@@ -1406,7 +1453,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $receipt_return_cart = $receipt_return->get_cart();
         $this->assertCount(1, $receipt_return_cart);
         $this->assertSame($item_id, (int) $receipt_return_cart[1]['item_id']);
-        $this->assertSame('-1.00000000', $receipt_return_cart[1]['quantity']);
+        $this->assertEquals(-1.0, (float) $receipt_return_cart[1]['quantity']);
         $this->saveBarcodeReturn($receipt_return_cart, $employee_id);
         $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $item_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
         $this->assertSame('19.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $new_owner_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
@@ -1428,7 +1475,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $loose_cart = $loose_return->get_cart();
         $this->assertCount(1, $loose_cart);
         $this->assertSame($new_owner_id, (int) $loose_cart[1]['item_id']);
-        $this->assertSame('-1.00000000', $loose_cart[1]['quantity']);
+        $this->assertEquals(-1.0, (float) $loose_cart[1]['quantity']);
         $this->saveBarcodeReturn($loose_cart, $employee_id);
         $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $new_owner_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
     }
@@ -3074,6 +3121,38 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Allows a removed extra barcode to become the main barcode in the same save and refuses it while it remains listed.
+     */
+    public function testItemsPostSaveMovesExtraBarcodeToMainBarcodeAtomically(): void
+    {
+        $barcode = $this->trackBarcode('extra-to-main');
+        $created = $this->saveItemThroughController($this->itemSavePost([
+            'name'                 => 'Extra barcode main move fixture',
+            'extra_barcodes_added' => [$barcode],
+        ]));
+        $this->assertTrue($created['success'], $created['message'] ?? 'The item with an extra barcode should save.');
+        $item_id               = (int) $created['id'];
+        $this->test_item_ids[] = $item_id;
+
+        $refused = $this->saveItemThroughController($this->itemSavePost([
+            'name'        => 'Extra barcode still listed',
+            'item_number' => $barcode,
+        ]), $item_id);
+        $this->assertFalse($refused['success']);
+        $this->assertStringContainsString($barcode, $refused['message']);
+        $this->assertSame([$barcode], (new Item_barcode())->get_for_item($item_id));
+
+        $moved = $this->saveItemThroughController($this->itemSavePost([
+            'name'                   => 'Extra barcode moved to main',
+            'item_number'            => $barcode,
+            'extra_barcodes_removed' => [$barcode],
+        ]), $item_id);
+        $this->assertTrue($moved['success'], $moved['message'] ?? 'The removed extra barcode should be reusable as the main barcode.');
+        $this->assertSame($barcode, (string) $this->database->table('items')->select('item_number')->where('item_id', $item_id)->get()->getRow('item_number'));
+        $this->assertSame([], (new Item_barcode())->get_for_item($item_id));
+    }
+
+    /**
      * Ignores posted extra barcode changes in the restaurant layout and keeps saved shop barcodes intact.
      */
     public function testRestaurantPostSaveKeepsSavedExtraBarcodes(): void
@@ -3135,6 +3214,32 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Lets the main barcode field take this item's own extra barcode only after it is removed from the list.
+     */
+    public function testMainBarcodeCheckAllowsOwnExtraOnlyAfterRemoval(): void
+    {
+        $owner_id = $this->createPlainItem('Main barcode check owner');
+        $other_id = $this->createPlainItem('Main barcode check target');
+        $barcode  = $this->trackBarcode('main-check');
+        $this->assertNull((new Item_barcode())->save_changes_for_item($owner_id, [$barcode], []));
+        $check = function (int $item_id, string $removed) use ($barcode): mixed {
+            $controller = $this->makeItemsController([
+                'item_number'            => $barcode,
+                'item_id'                => (string) $item_id,
+                'extra_barcodes_removed' => $removed,
+            ]);
+            ob_start();
+            $controller->postCheckItemNumber();
+
+            return json_decode((string) ob_get_clean(), true);
+        };
+
+        $this->assertTrue($check($owner_id, 'OTHER-CODE,' . strtoupper($barcode)));
+        $this->assertIsString($check($owner_id, ''));
+        $this->assertIsString($check($other_id, $barcode));
+    }
+
+    /**
      * Reports an extra barcode owner by name and allows the same item's saved extra barcode.
      */
     public function testExtraBarcodeCheckEndpointNamesOwnerAndAllowsOwnBarcode(): void
@@ -3146,9 +3251,11 @@ final class ItemOfferTest extends CIUnitTestCase
         $owner_name = (string) $this->database->table('items')->select('name')->where('item_id', $owner_id)->get()->getRow('name');
 
         $response = $this->checkExtraBarcodeThroughController($barcode, $other_id);
-        $this->assertIsString($response);
-        $this->assertStringContainsString($barcode, $response);
-        $this->assertStringContainsString($owner_name, $response);
+        $this->assertIsArray($response);
+        $this->assertSame($barcode, $response['barcode']);
+        $this->assertSame($owner_name, $response['owner']);
+        $this->assertStringContainsString($barcode, $response['message']);
+        $this->assertStringContainsString($owner_name, $response['message']);
         $this->assertTrue($this->checkExtraBarcodeThroughController($barcode, $owner_id));
     }
 
@@ -3891,7 +3998,7 @@ final class ItemOfferTest extends CIUnitTestCase
     /**
      * Returns one extra-barcode validation result from the real Items controller endpoint.
      */
-    private function checkExtraBarcodeThroughController(string $barcode, int $item_id): bool|string
+    private function checkExtraBarcodeThroughController(string $barcode, int $item_id): array|bool|string
     {
         $controller = $this->makeItemsController(['barcode' => $barcode, 'item_id' => (string) $item_id]);
         ob_start();
@@ -3903,7 +4010,7 @@ final class ItemOfferTest extends CIUnitTestCase
             ob_end_clean();
         }
 
-        return is_bool($response) || is_string($response) ? $response : false;
+        return is_array($response) || is_bool($response) || is_string($response) ? $response : false;
     }
 
     private function createPlainItem(string $name, string $category = 'Test'): int

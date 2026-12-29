@@ -820,7 +820,7 @@ if ($restaurant_till) {
                     dataType: 'json',
                     success: function(response) {
                         $.notify({
-                            message: response.message
+                            message: $('<div>').text(response.message || '').html()
                         }, {
                             type: response.success ? 'success' : 'danger'
                         });

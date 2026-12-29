@@ -62,9 +62,8 @@ class Item_kit extends Model
      */
     public function item_number_exists(string $item_kit_number, string $item_kit_id = ''): bool
     {
-        $owner = model(Item_offer::class)->get_barcode_owner($item_kit_number);
-
-        return $owner !== null && ! ($owner['kind'] === 'kit' && $item_kit_id !== '' && (int) $owner['id'] === (int) $item_kit_id);
+        return model(Item_offer::class)->get_live_extra_barcode($item_kit_number) !== null
+            || $this->kit_number_exists($item_kit_number, $item_kit_id);
     }
 
     /**
@@ -191,9 +190,7 @@ class Item_kit extends Model
                     return false;
                 }
 
-                $owner = model(Item_offer::class)->get_barcode_owner($barcode);
-                $is_own_kit = $owner !== null && $owner['kind'] === 'kit' && $item_kit_id > 0 && (int) $owner['id'] === $item_kit_id;
-                if ($owner !== null && ! $is_own_kit) {
+                if (model(Item_offer::class)->get_live_extra_barcode($barcode) !== null) {
                     $this->rollbackKitSave($depth);
 
                     return false;

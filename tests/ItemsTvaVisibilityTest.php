@@ -132,7 +132,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     public function testExistingReceivingBarcodeNeedsAChoiceForEveryMainBarcodeState(): void
     {
         $this->injectSettings('shop');
-        $scanned_barcode = 'SCAN-12345678';
+        $scanned_barcode = (new Item())->generate_item_number(123456789);
         $both_boxes      = [
             ['offer_id' => 10, 'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '1.00', 'price' => null, 'offer_number' => 'BOX-ONE-1234'],
             ['offer_id' => 11, 'box_kind' => 'box', 'quantity' => '24', 'box_cost' => '4.00', 'price' => null, 'offer_number' => 'BOX-TWO-1234'],

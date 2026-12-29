@@ -242,6 +242,18 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     padding-top: 0;
 }
 
+.item-barcodes [hidden],
+#receiving_barcode_choice[hidden],
+#receiving_barcode_choice [hidden] {
+    display: none !important;
+}
+
+.item-barcodes .text-danger,
+.scanned-choice .text-danger,
+#receiving_box_full_message {
+    color: #a82315 !important;
+}
+
 .item-barcodes-panel {
     margin-top: 10px;
 }
@@ -256,7 +268,7 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     min-width: 0;
 }
 
-.item-barcodes-list {
+.item-barcodes .item-barcodes-list[id] {
     max-height: 380px;
     overflow-y: auto;
     margin: 0;
@@ -273,7 +285,7 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
 }
 
 .item-barcodes-list li + li {
-    border-top: 1px solid;
+    border-top: 1px solid #d7d7d7;
 }
 
 .item-barcodes-list bdi {

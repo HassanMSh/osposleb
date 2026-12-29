@@ -16,21 +16,15 @@ class Item_barcode extends Model
     /**
      * Returns an item's extra barcodes with the newest first.
      *
-     * @param bool $for_update Use a current locking read inside a transaction.
      * @return list<string>
      */
-    public function get_for_item(int $item_id, bool $for_update = false): array
+    public function get_for_item(int $item_id): array
     {
         $builder = $this->db->table('item_barcodes')
             ->select('barcode')
             ->where('item_id', $item_id)
             ->orderBy('barcode_id', 'DESC');
-        if ($for_update && $this->db->transDepth > 0) {
-            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
-            $rows  = $query === false ? [] : $query->getResultArray();
-        } else {
-            $rows = $builder->get()->getResultArray();
-        }
+        $rows = $builder->get()->getResultArray();
 
         return array_map(static fn (array $row): string => (string) $row['barcode'], $rows);
     }
@@ -44,12 +38,6 @@ class Item_barcode extends Model
             ->select('extra.item_id, extra.barcode, items.name, items.deleted AS item_deleted')
             ->join('items', 'items.item_id = extra.item_id', 'left')
             ->where('extra.barcode', $barcode);
-
-        if ($this->db->transDepth > 0) {
-            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
-
-            return $query === false ? null : $query->getRow();
-        }
 
         return $builder->get()->getRow();
     }
@@ -76,8 +64,8 @@ class Item_barcode extends Model
     /**
      * Applies added and removed barcode changes without replacing another editor's list.
      *
-     * @param array<mixed> $added
-     * @param array<mixed> $removed
+     * @param list<mixed> $added
+     * @param list<mixed> $removed
      */
     public function save_changes_for_item(int $item_id, array $added, array $removed): ?string
     {
@@ -118,6 +106,7 @@ class Item_barcode extends Model
         };
 
         $current_barcode = '';
+
         try {
             if (! $this->lock_barcode_ownership()) {
                 $finish(false);
@@ -125,7 +114,7 @@ class Item_barcode extends Model
                 return lang('Items.error_adding_updating');
             }
 
-            $existing       = $this->get_for_item($item_id, true);
+            $existing       = $this->get_for_item($item_id);
             $existing_lower = array_fill_keys(array_map('strtolower', $existing), true);
 
             foreach ($removed as $barcode) {
@@ -137,6 +126,7 @@ class Item_barcode extends Model
             }
 
             $seen = [];
+
             foreach ($added as $barcode) {
                 $current_barcode = $barcode;
 

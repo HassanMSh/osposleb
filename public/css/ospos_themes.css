@@ -1527,9 +1527,12 @@ html[data-ospos-theme="earthy"] #receipt_wrapper .text-muted {
     color: #444444;
 }
 
-html:not([data-ospos-theme="dark"]) .item-barcodes .text-danger,
-html:not([data-ospos-theme="dark"]) .scanned-choice .text-danger,
-html:not([data-ospos-theme="dark"]) #receiving_box_full_message {
+html[data-ospos-theme="tech"] .item-barcodes .text-danger,
+html[data-ospos-theme="tech"] .scanned-choice .text-danger,
+html[data-ospos-theme="tech"] #receiving_box_full_message,
+html[data-ospos-theme="earthy"] .item-barcodes .text-danger,
+html[data-ospos-theme="earthy"] .scanned-choice .text-danger,
+html[data-ospos-theme="earthy"] #receiving_box_full_message {
     color: #a82315 !important;
 }
 
@@ -1537,10 +1540,6 @@ html[data-ospos-theme="dark"] .item-barcodes .text-danger,
 html[data-ospos-theme="dark"] .scanned-choice .text-danger,
 html[data-ospos-theme="dark"] #receiving_box_full_message {
     color: #ffa79b !important;
-}
-
-html:not([data-ospos-theme]) .item-barcodes-list li + li {
-    border-color: #d7d7d7;
 }
 
 html[data-ospos-theme="dark"] .item-barcodes-list li + li,

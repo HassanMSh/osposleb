@@ -95,12 +95,6 @@ class Item extends Model
             $builder->where('item_id !=', (int) $item_id);
         }
 
-        if ($this->db->transDepth > 0) {
-            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
-
-            return $query === false ? null : $query->getRow();
-        }
-
         return $builder->get()->getRow();
     }
 
@@ -179,7 +173,11 @@ class Item extends Model
             $count_only = false;
         }
 
-        $config  = config(OSPOS::class)->settings;
+        $config         = config(OSPOS::class)->settings;
+        $extra_barcodes = '';
+        if ($search !== '' && Till_layout::get_layout($config) !== 'restaurant') {
+            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
+        }
         $builder = $this->db->table('items AS items');    // TODO: I'm not sure if it's needed to write items AS items... I think you can just get away with items
 
         // get_found_rows case
@@ -243,23 +241,15 @@ class Item extends Model
 
         if (! empty($search)) {
             if ($attributes_enabled && $filters['search_custom']) {
-                $search_like = $this->db->escape('%' . $this->db->escapeLikeString($search) . '%');
-                $builder->havingGroupStart();
-                $builder->having('attribute_values LIKE ' . $search_like, null, false);
-                $builder->orHaving('attribute_dtvalues LIKE ' . $search_like, null, false);
-                $builder->orHaving('attribute_dvalues LIKE ' . $search_like, null, false);
-                if (Till_layout::get_layout($config) !== 'restaurant') {
-                    $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
-                    $builder->orHaving('items.item_id IN (' . $extra_barcodes . ')', null, false);
-                }
-                $builder->havingGroupEnd();
+                $builder->having("attribute_values LIKE '%{$search}%'");
+                $builder->orHaving("attribute_dtvalues LIKE '%{$search}%'");
+                $builder->orHaving("attribute_dvalues LIKE '%{$search}%'");
             } else {
                 $builder->groupStart();
                 $builder->like('name', $search);
                 $builder->orLike('item_number', $search);
                 $builder->orLike('items.item_id', $search);
                 if (Till_layout::get_layout($config) !== 'restaurant') {
-                    $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
                     $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
                 }
                 $builder->orLike('company_name', $search);
@@ -579,6 +569,10 @@ class Item extends Model
         $has_barcode = array_key_exists('item_number', $item_data)
             && $item_data['item_number'] !== null
             && $item_data['item_number'] !== '';
+        if ($has_barcode && ! $create_item) {
+            $current_item = $this->db->table('items')->select('item_number')->where('item_id', $item_id)->get()->getRow();
+            $has_barcode  = $current_item === null || (string) $current_item->item_number !== (string) $item_data['item_number'];
+        }
         $will_generate = $generate_if_empty
             && array_key_exists('item_number', $item_data)
             && ($item_data['item_number'] === null || $item_data['item_number'] === '');
@@ -682,19 +676,8 @@ class Item extends Model
         }
 
         $offer_model = model(Item_offer::class);
-        if ($offer_model->get_live_extra_barcode($barcode) !== null) {
-            return false;
-        }
 
-        $owner = $offer_model->get_barcode_owner($barcode);
-        if ($owner === null) {
-            return true;
-        }
-        if ($owner['kind'] === 'item' && $item_id !== null && (int) $owner['id'] === $item_id) {
-            return true;
-        }
-
-        return false;
+        return $offer_model->get_live_extra_barcode($barcode) === null;
     }
 
     /**
@@ -1387,13 +1370,13 @@ class Item extends Model
      * Puts matching extra-barcode suggestions first while preserving filters and returning each item only once.
      *
      * @param list<array<string, mixed>> $suggestions
-     * @param list<int> $item_types
-     * @param bool      $non_serialized Require an un-serialized item.
-     * @param bool      $include_kind   Include the item kind for receiving pickers.
+     * @param list<int>                  $item_types
+     * @param bool                       $non_serialized Require an un-serialized item.
+     * @param bool                       $include_kind   Include the item kind for receiving pickers.
      */
     private function prepend_extra_barcode_suggestions(array &$suggestions, string $search, mixed $is_deleted, array $item_types, ?string $excluded_category, bool $stock_only, bool $non_serialized = false, bool $include_kind = false): void
     {
-        $seen = [];
+        $seen    = [];
         $builder = $this->db->table('item_barcodes AS extra')
             ->select('items.item_id, items.name, extra.barcode')
             ->join('items', 'items.item_id = extra.item_id', 'inner')
@@ -1408,10 +1391,11 @@ class Item extends Model
             $builder->where('items.is_serialized', 0);
         }
         if ($excluded_category !== null && trim($excluded_category) !== '') {
-            $builder->where('LOWER(TRIM(items.category)) <> ' . $this->db->escape(mb_strtolower(trim($excluded_category))), null, false);
+            $builder->where('LOWER(TRIM(' . $this->db->prefixTable('items') . '.category)) <> ' . $this->db->escape(mb_strtolower(trim($excluded_category))), null, false);
         }
 
         $extra_suggestions = [];
+
         foreach ($builder->get()->getResult() as $row) {
             $item_id = (int) $row->item_id;
             if (isset($seen[$item_id])) {
@@ -1425,22 +1409,16 @@ class Item extends Model
                 $suggestion['kind'] = 'item';
             }
             $extra_suggestions[] = $suggestion;
-            $seen[$item_id] = true;
+            $seen[$item_id]      = true;
         }
 
-        $unique_suggestions = [];
-        $seen_items         = [];
-        foreach (array_merge($extra_suggestions, $suggestions) as $suggestion) {
-            if (isset($suggestion['value']) && is_numeric($suggestion['value'])) {
-                $item_id = (int) $suggestion['value'];
-                if (isset($seen_items[$item_id])) {
-                    continue;
-                }
-                $seen_items[$item_id] = true;
-            }
-            $unique_suggestions[] = $suggestion;
+        if ($extra_suggestions !== []) {
+            $extra_item_ids = array_fill_keys(array_keys($seen), true);
+            $suggestions    = array_merge(
+                $extra_suggestions,
+                array_values(array_filter($suggestions, static fn (array $suggestion): bool => ! isset($suggestion['value']) || ! is_numeric($suggestion['value']) || ! isset($extra_item_ids[(int) $suggestion['value']]))),
+            );
         }
-        $suggestions = $unique_suggestions;
     }
 
     public function get_kit_search_suggestions(string $search, array $filters = ['is_deleted' => false, 'search_custom' => false], bool $unique = false, int $limit = 25): array

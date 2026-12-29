@@ -96,7 +96,7 @@ class Item_offer extends Model
             ->where('extra.offer_number', $barcode)
             ->where('extra.deleted', 0));
         if ($extra !== null) {
-            return $extra;
+            return (object) $extra;
         }
 
         $item_barcode = model(Item_barcode::class)->get_owner($barcode);
@@ -199,10 +199,10 @@ class Item_offer extends Model
     /**
      * Returns the shared validation error for a barcode that is invalid, duplicated, or already owned.
      *
-     * @param array<string, bool> $seen_barcodes    Barcodes already validated in the current item form.
-     * @param bool                $barcode_required Whether the barcode must be present rather than generated.
+     * @param array<string, bool> $seen_barcodes            Barcodes already validated in the current item form.
+     * @param bool                $barcode_required         Whether the barcode must be present rather than generated.
      * @param int|null            $allow_item_barcode_owner Allow this item's existing extra barcode to remain.
-     * @param bool                $extra_item_context Use item-list wording for a duplicate extra barcode.
+     * @param bool                $extra_item_context       Use item-list wording for a duplicate extra barcode.
      */
     public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false, ?int $allow_item_barcode_owner = null, bool $extra_item_context = false): ?string
     {
@@ -242,19 +242,14 @@ class Item_offer extends Model
     }
 
     /**
-     * Reads a barcode owner as a current locking read inside a transaction.
+     * Reads a barcode owner without locking its item row.
      *
      * @param object $builder A query builder for one ownership table.
+     *
      * @return array<string, mixed>|null
      */
     private function getRow($builder): ?array
     {
-        if ($this->db->transDepth > 0) {
-            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
-
-            return $query === false ? null : $query->getRowArray();
-        }
-
         return $builder->get()->getRowArray();
     }
 
@@ -264,15 +259,15 @@ class Item_offer extends Model
     }
 
     /**
-     * Generates an EAN-13 barcode with the requested two-digit prefix when it has no owner.
+     * Generates a free EAN-13 barcode with the requested prefix, optionally starting at a supplied counter.
      */
-    public function generate_free_barcode(string $prefix): ?string
+    public function generate_free_barcode(string $prefix, ?int $starting_counter = null): ?string
     {
         if (preg_match('/^\d{2}$/', $prefix) !== 1) {
             return null;
         }
 
-        $counter = random_int(0, 9999999999);
+        $counter = $starting_counter ?? random_int(0, 9999999999);
 
         for ($attempt = 0; $attempt < 10000; $attempt++) {
             $digits = $prefix . str_pad((string) (($counter + $attempt) % 10000000000), 10, '0', STR_PAD_LEFT);

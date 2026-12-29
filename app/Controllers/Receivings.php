@@ -491,7 +491,7 @@ class Receivings extends Secure_Controller
             $extra_owner = model(Item_barcode::class)->get_owner($barcode);
             $owns_piece  = $extra_owner !== null && (int) $extra_owner->item_deleted === 0 && (int) $extra_owner->item_id === $item_id;
         }
-        $box           = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
+        $box = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
 
         if ($box !== null && (int) $box['item_id'] === $item_id) {
             $added = $this->addReceivingBox($box, $barcode, 1, $location, $discount, $discount_type);

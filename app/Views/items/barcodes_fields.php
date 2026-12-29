@@ -71,24 +71,24 @@ $extra_barcode_count = count($extra_barcodes);
         var receivingBoxRow = null;
         var receivingBoxCreated = false;
         var messages = <?= json_encode([
-            'count' => lang('Items.extra_barcode_count', ['{0}']),
-            'duplicate' => lang('Items.extra_barcode_duplicate', ['{0}']),
-            'main' => lang('Items.extra_barcode_main', ['{0}']),
-            'invalid' => lang('Items.extra_barcode_invalid', ['{0}']),
-            'form_conflict' => lang('Items.extra_barcode_form_conflict', ['{0}']),
-            'error' => lang('Items.extra_barcode_error'),
-            'remove' => lang('Items.extra_barcode_remove_accessible', ['{0}']),
-            'remove_button' => lang('Items.extra_barcode_remove'),
-            'show_all' => lang('Items.extra_barcode_show_all', ['{0}']),
-            'show_less' => lang('Items.extra_barcode_show_less'),
-            'receiving_title' => lang('Items.extra_barcode_receiving_title'),
-            'receiving_question' => lang('Items.extra_barcode_receiving_question'),
-            'receiving_piece' => lang('Items.extra_barcode_receiving_piece'),
-            'receiving_box' => lang('Items.extra_barcode_receiving_box'),
-            'receiving_choose' => lang('Items.extra_barcode_receiving_choose'),
+            'count'                => lang('Items.extra_barcode_count', ['{0}']),
+            'duplicate'            => lang('Items.extra_barcode_duplicate', ['{0}']),
+            'main'                 => lang('Items.extra_barcode_main', ['{0}']),
+            'invalid'              => lang('Items.extra_barcode_invalid', ['{0}']),
+            'form_conflict'        => lang('Items.extra_barcode_form_conflict', ['{0}']),
+            'error'                => lang('Items.extra_barcode_error'),
+            'remove'               => lang('Items.extra_barcode_remove_accessible', ['{0}']),
+            'remove_button'        => lang('Items.extra_barcode_remove'),
+            'show_all'             => lang('Items.extra_barcode_show_all', ['{0}']),
+            'show_less'            => lang('Items.extra_barcode_show_less'),
+            'receiving_title'      => lang('Items.extra_barcode_receiving_title'),
+            'receiving_question'   => lang('Items.extra_barcode_receiving_question'),
+            'receiving_piece'      => lang('Items.extra_barcode_receiving_piece'),
+            'receiving_box'        => lang('Items.extra_barcode_receiving_box'),
+            'receiving_choose'     => lang('Items.extra_barcode_receiving_choose'),
             'receiving_piece_done' => lang('Items.extra_barcode_receiving_piece_done'),
-            'receiving_box_done' => lang('Items.extra_barcode_receiving_box_done'),
-            'receiving_change' => lang('Items.extra_barcode_receiving_change'),
+            'receiving_box_done'   => lang('Items.extra_barcode_receiving_box_done'),
+            'receiving_change'     => lang('Items.extra_barcode_receiving_change'),
         ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
         /** Returns the visible barcode rows in newest-first order. */
@@ -99,6 +99,50 @@ $extra_barcode_count = count($extra_barcodes);
         /** Shows a localized message as text and updates its accessibility state. */
         function showAlert(message) {
             alertBox.textContent = message || '';
+            alertBox.hidden = !message;
+        }
+
+        /** Displays a barcode inside a left-to-right isolate while keeping the complete message as text. */
+        function showBarcodeAlert(message, barcode) {
+            var text = String(message || '');
+            var code = String(barcode || '');
+            var at = text.indexOf(code);
+            if (!code || at < 0) {
+                showAlert(text);
+                return;
+            }
+            alertBox.replaceChildren(document.createTextNode(text.slice(0, at)));
+            var isolate = document.createElement('bdi');
+            isolate.dir = 'ltr';
+            isolate.textContent = code;
+            alertBox.appendChild(isolate);
+            alertBox.appendChild(document.createTextNode(text.slice(at + code.length)));
+            alertBox.hidden = false;
+        }
+
+        /** Displays an owner refusal with barcode and owner text isolated from surrounding Arabic text. */
+        function showOwnerAlert(result) {
+            var message = String(result.message || '');
+            var barcode = String(result.barcode || '');
+            var owner = String(result.owner || '');
+            var barcodeAt = message.indexOf(barcode);
+            var ownerAt = message.indexOf(owner, barcodeAt < 0 ? 0 : barcodeAt + barcode.length);
+            alertBox.replaceChildren();
+            if (barcodeAt < 0 || ownerAt < 0) {
+                alertBox.textContent = message;
+            } else {
+                alertBox.appendChild(document.createTextNode(message.slice(0, barcodeAt)));
+                var code = document.createElement('bdi');
+                code.dir = 'ltr';
+                code.textContent = barcode;
+                alertBox.appendChild(code);
+                alertBox.appendChild(document.createTextNode(message.slice(barcodeAt + barcode.length, ownerAt)));
+                var name = document.createElement('bdi');
+                name.dir = 'auto';
+                name.textContent = owner;
+                alertBox.appendChild(name);
+                alertBox.appendChild(document.createTextNode(message.slice(ownerAt + owner.length)));
+            }
             alertBox.hidden = !message;
         }
 
@@ -129,7 +173,7 @@ $extra_barcode_count = count($extra_barcodes);
                 moreButton.appendChild(icon);
                 moreButton.appendChild(document.createTextNode(' ' + (showLess
                     ? messages.show_less
-                    : messages.show_all.replace('{0}', String(rows.length))));
+                    : messages.show_all.replace('{0}', String(rows.length)))));
             }
         }
 
@@ -211,9 +255,22 @@ $extra_barcode_count = count($extra_barcodes);
         }
 
         /** Displays the pending receiving choice or the selected destination. */
-        function updateReceivingChoice() {
+        function updateBoxChoice() {
             if (!receivingPanel) return;
             var fullMessage = document.getElementById('receiving_box_full_message');
+            var boxRows = Array.prototype.slice.call(form.querySelectorAll('[data-item-box-row]'));
+            var hasEmptyBox = boxRows.some(function(row) {
+                var field = row.querySelector('[data-box-barcode]');
+                return field && String(field.value || '').trim() === '';
+            });
+            receivingBoxButton.disabled = !hasEmptyBox && boxRows.length >= 2;
+            if (fullMessage) fullMessage.hidden = receivingChoice !== 'ask' || !receivingBoxButton.disabled;
+        }
+
+        /** Displays the pending receiving choice or the selected destination. */
+        function updateReceivingChoice() {
+            if (!receivingPanel) return;
+            updateBoxChoice();
             var placement = receivingPlacement();
             if (placement) receivingChoice = placement === 'main' ? 'piece' : placement;
             else if (receivingChoice !== 'ask') receivingChoice = 'ask';
@@ -237,7 +294,6 @@ $extra_barcode_count = count($extra_barcodes);
                 receivingStatus.appendChild(document.createElement('br'));
                 receivingStatus.appendChild(change);
             }
-            if (fullMessage) fullMessage.hidden = receivingChoice !== 'ask';
             if (receivingChoice !== 'ask') receivingStatus.classList.remove('text-danger');
         }
 
@@ -280,23 +336,23 @@ $extra_barcode_count = count($extra_barcodes);
             }
             var key = barcode.toLowerCase();
             if (barcodeRows().some(function(row) { return row.getAttribute('data-barcode').toLowerCase() === key; })) {
-                showAlert(messages.duplicate.replace('{0}', barcode));
+                showBarcodeAlert(messages.duplicate.replace('{0}', barcode), barcode);
                 readyScannerInput(focusInput);
                 return null;
             }
             var conflict = formConflict(barcode);
             if (conflict === 'main') {
-                showAlert(messages.main.replace('{0}', barcode));
+                showBarcodeAlert(messages.main.replace('{0}', barcode), barcode);
                 readyScannerInput(focusInput);
                 return null;
             }
             if (conflict === 'other') {
-                showAlert(messages.form_conflict.replace('{0}', barcode));
+                showBarcodeAlert(messages.form_conflict.replace('{0}', barcode), barcode);
                 readyScannerInput(focusInput);
                 return null;
             }
             if (!/^[A-Za-z0-9._-]{1,255}$/.test(barcode) || (/^\d+$/.test(barcode) && barcode.length < 8)) {
-                showAlert(messages.invalid.replace('{0}', barcode));
+                showBarcodeAlert(messages.invalid.replace('{0}', barcode), barcode);
                 readyScannerInput(focusInput);
                 return null;
             }
@@ -315,7 +371,7 @@ $extra_barcode_count = count($extra_barcodes);
             if (focusInput) input.focus();
             updateReceivingChoice();
 
-            $.post(<?= json_encode(site_url('items/postCheckExtraBarcode'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>, {
+            $.post(<?= json_encode(site_url('items/checkExtraBarcode'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>, {
                 barcode: barcode,
                 item_id: <?= json_encode((int) $item_info->item_id) ?>
             }).done(function(response) {
@@ -327,7 +383,9 @@ $extra_barcode_count = count($extra_barcodes);
                 row.remove();
                 removeHidden(addedInputs, key);
                 updateList();
-                showAlert(typeof result === 'string' ? result : messages.error);
+                if (result && typeof result === 'object' && result.message) showOwnerAlert(result);
+                else if (typeof result === 'string') showBarcodeAlert(result, barcode);
+                else showAlert(messages.error);
                 updateReceivingChoice();
             }).fail(function() {
                 if (!row.parentNode) return;
@@ -410,12 +468,22 @@ $extra_barcode_count = count($extra_barcodes);
                 addBarcode(input.value, true);
             }
         });
+        /** Refuses a save and leaves the window's Save button usable after the dialog has disabled it. */
+        function refuseSave(event) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            setTimeout(function() { $('#submit').prop('disabled', false).css('opacity', ''); }, 0);
+        }
+
         $(form).on('submit.itemBarcodes', function(event) {
-            if (String(input.value || '').trim() !== '') addBarcode(input.value, false);
+            if (String(input.value || '').trim() !== '' && addBarcode(input.value, false) === null) {
+                refuseSave(event);
+                input.focus();
+                return;
+            }
             updateReceivingChoice();
             if (receivingBarcode && receivingPlacement() === '') {
-                event.preventDefault();
-                event.stopImmediatePropagation();
+                refuseSave(event);
                 receivingStatus.textContent = messages.receiving_choose;
                 receivingStatus.hidden = false;
                 receivingStatus.classList.add('text-danger');
@@ -432,9 +500,9 @@ $extra_barcode_count = count($extra_barcodes);
         form.addEventListener('input', function(event) {
             if (event.target.id === 'item_number' || event.target.matches('[data-box-barcode]')) updateReceivingChoice();
         });
+        new MutationObserver(updateBoxChoice).observe(form, { childList: true, subtree: true });
 
         updateList();
-        if (receivingBoxButton && <?= $receiving_box_full_code !== '' ? 'true' : 'false' ?>) receivingBoxButton.disabled = true;
         updateReceivingChoice();
     }());
 </script>

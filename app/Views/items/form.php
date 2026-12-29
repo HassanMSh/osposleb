@@ -95,12 +95,12 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
 
         <?php if ($show_extra_barcodes) { ?>
             <?= view('items/barcodes_fields', [
-                'extra_barcodes' => $extra_barcodes,
-                'show_extra_barcodes' => $show_extra_barcodes,
-                'receiving_scanned_barcode' => $receiving_scanned_barcode,
-                'receiving_box_full_code' => $receiving_box_full_code,
+                'extra_barcodes'                 => $extra_barcodes,
+                'show_extra_barcodes'            => $show_extra_barcodes,
+                'receiving_scanned_barcode'      => $receiving_scanned_barcode,
+                'receiving_box_full_code'        => $receiving_box_full_code,
                 'receiving_scan_requires_choice' => $receiving_scan_requires_choice,
-                'item_info' => $item_info,
+                'item_info'                      => $item_info,
             ]) ?>
         <?php } ?>
 
@@ -730,7 +730,10 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                             url: "<?= esc("{$controller_name}/checkItemNumber") ?>",
                             type: 'POST',
                             data: {
-                                'item_id': "<?= $item_info->item_id ?>"
+                                'item_id': "<?= $item_info->item_id ?>",
+                                'extra_barcodes_removed': function() {
+                                    return $('#item_form input[name="extra_barcodes_removed[]"]').map(function() { return this.value; }).get().join(',');
+                                }
                                 // item_number should be passed into the function by default
                             },
                             dataFilter: function(data) {
@@ -740,7 +743,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                     return 'true';
                                 }
 
-                                item_number_duplicate_message = response;
+                                item_number_duplicate_message = $('<div>').text(response).html();
 
                                 return 'false';
                             }

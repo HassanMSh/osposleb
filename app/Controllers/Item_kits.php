@@ -6,6 +6,7 @@ use App\Libraries\Barcode_lib;
 use App\Models\Item;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
+use App\Models\Item_offer;
 
 class Item_kits extends Secure_Controller
 {
@@ -143,6 +144,9 @@ class Item_kits extends Secure_Controller
         echo view('item_kits/form', $data);
     }
 
+    /**
+     * Saves a kit and reports a barcode owner when a shared item barcode blocks it.
+     */
     public function postSave(int $item_kit_id = NEW_ENTRY): void
     {
         $item_kit_data = [
@@ -198,10 +202,14 @@ class Item_kits extends Secure_Controller
                 ]);
             }
         } else { // Failure
+            $barcode = $item_kit_data['item_kit_number'];
+            $owner   = is_string($barcode) && $barcode !== '' ? model(Item_offer::class)->get_live_extra_barcode($barcode) : null;
             echo json_encode([
                 'success' => false,
-                'message' => lang('Item_kits.error_adding_updating') . ' ' . $item_kit_data['name'],
-                'id'      => NEW_ENTRY,
+                'message' => $owner === null
+                    ? lang('Item_kits.error_adding_updating') . ' ' . $item_kit_data['name']
+                    : lang('Items.barcode_owner_taken', [$barcode, $owner->name]),
+                'id' => NEW_ENTRY,
             ]);
         }
     }

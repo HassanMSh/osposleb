@@ -2338,14 +2338,14 @@
             $('#cancel_receiving_button').off('click.receiving').on('click.receiving', requestCancel);
         };
 
-        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"]), #item_form textarea', function(event) {
+        $(document).off('input.receivingScanBurst keydown.receivingScanBurst').on('input.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"], [data-extra-barcode-input]), #item_form textarea', function(event) {
             if (!scanKeyState || scanKeyState.target !== this) {
                 return;
             }
             var elapsed = new Date().getTime() - scanKeyState.lastTime;
             scanKeyState.valid = scanKeyState.valid && elapsed < 50;
             scanKeyState.lastTime = new Date().getTime();
-        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"]), #item_form textarea', function(event) {
+        }).on('keydown.receivingScanBurst', '.receiving-line input, .receiving-line textarea, #amount_tendered, #recv_reference, #item_form input:not(#item_number, [name$="[offer_number]"], [data-extra-barcode-input]), #item_form textarea', function(event) {
             if (event.which === 13 || event.key === 'Enter') {
                 if (scanKeyState && scanKeyState.target === this && scanKeyState.count >= 6 && scanKeyState.valid) {
                     event.preventDefault();
@@ -2404,6 +2404,9 @@
         });
 
         $(document).off('keydown.receivingmissingcapture').on('keydown.receivingmissingcapture', function(event) {
+            if (event.target instanceof Element && event.target.closest('[data-extra-barcode-input]')) {
+                return;
+            }
             // The time of the key press itself, so a busy page cannot split one scan in two.
             var now = event.timeStamp || Date.now();
             // A scan that began before the form appeared ends here, not in a form field.

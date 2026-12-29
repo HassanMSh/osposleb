@@ -6,6 +6,7 @@ use App\Controllers\Employees as EmployeesController;
 use App\Controllers\Items as ItemsController;
 use App\Database\Migrations\Migration_audit_log;
 use App\Database\Migrations\Migration_audit_log_ip_address;
+use App\Database\Migrations\Migration_item_barcodes;
 use App\Models\Appconfig;
 use App\Models\Attribute;
 use App\Models\Employee;
@@ -31,6 +32,7 @@ use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
 require_once APPPATH . 'Database/Migrations/20261216100000_audit_log_ip_address.php';
+require_once APPPATH . 'Database/Migrations/20261229000000_item_barcodes.php';
 
 /**
  * Covers item, employee and settings audit lines and the permission refusals (#392).
@@ -50,6 +52,9 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
     private string $audit_backup      = '';
     private bool $audit_renamed       = false;
 
+    /**
+     * Connects to the test database and prepares audit logging and extra barcode storage.
+     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -65,6 +70,7 @@ final class ItemEmployeeSettingsAuditLogDatabaseTest extends CIUnitTestCase
 
         (new Migration_audit_log(Database::forge('tests')))->up();
         (new Migration_audit_log_ip_address(Database::forge('tests')))->up();
+        (new Migration_item_barcodes(Database::forge('tests')))->up();
 
         $administrator = $this->database->table('employees AS employees')
             ->select('employees.person_id')

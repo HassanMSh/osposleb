@@ -7,6 +7,7 @@ use App\Libraries\Receiving_lib;
 use App\Libraries\Till_layout;
 use App\Libraries\Token_lib;
 use App\Models\Item;
+use App\Models\Item_barcode;
 use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_offer;
@@ -142,6 +143,15 @@ class Receivings extends Secure_Controller
             return;
         }
         $lookup = trim($lookup);
+
+        if (Till_layout::get_layout($this->config) !== 'restaurant') {
+            $extra_owner = model(Item_barcode::class)->get_owner($lookup);
+            if ($extra_owner !== null && (int) $extra_owner->item_deleted === 0 && $this->item->is_receiving_box_item((int) $extra_owner->item_id)) {
+                echo json_encode(['item_id' => (int) $extra_owner->item_id, 'kind' => 'piece']);
+
+                return;
+            }
+        }
 
         $owner = $this->item->get_item_number_owner($lookup);
         if ($owner !== null && (int) $owner->deleted === 0 && $this->item->is_receiving_box_item((int) $owner->item_id)) {
@@ -477,7 +487,11 @@ class Receivings extends Secure_Controller
         $discount_type = (int) $this->config['default_receivings_discount_type'];
         $item_owner    = $this->item->get_item_number_owner($barcode);
         $owns_piece    = $item_owner !== null && (int) $item_owner->deleted === 0 && (int) $item_owner->item_id === $item_id;
-        $box           = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
+        if (! $owns_piece && Till_layout::get_layout($this->config) !== 'restaurant') {
+            $extra_owner = model(Item_barcode::class)->get_owner($barcode);
+            $owns_piece  = $extra_owner !== null && (int) $extra_owner->item_deleted === 0 && (int) $extra_owner->item_id === $item_id;
+        }
+        $box = $owns_piece ? null : model(Item_box::class)->get_by_number($barcode);
 
         if ($box !== null && (int) $box['item_id'] === $item_id) {
             $added = $this->addReceivingBox($box, $barcode, 1, $location, $discount, $discount_type);

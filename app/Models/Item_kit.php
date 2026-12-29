@@ -6,6 +6,7 @@ use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
 use stdClass;
+use Throwable;
 
 /**
  * Item_kit class
@@ -57,12 +58,13 @@ class Item_kit extends Model
     }
 
     /**
-     * Determines if a given item_number exists
+     * Determines whether a barcode has an owner other than this kit.
      */
     public function item_number_exists(string $item_kit_number, string $item_kit_id = ''): bool
     {
-        return model(Item_offer::class)->get_live_extra_barcode($item_kit_number) !== null
-            || $this->kit_number_exists($item_kit_number, $item_kit_id);
+        $owner = model(Item_offer::class)->get_barcode_owner($item_kit_number);
+
+        return $owner !== null && ! ($owner['kind'] === 'kit' && $item_kit_id !== '' && (int) $owner['id'] === (int) $item_kit_id);
     }
 
     /**
@@ -164,29 +166,82 @@ class Item_kit extends Model
     }
 
     /**
-     * Inserts or updates an item kit
+     * Validates shared barcode ownership and inserts or updates an item kit in a transaction or savepoint.
      */
     public function save_value(array &$item_kit_data, int $item_kit_id = NEW_ENTRY): bool
     {
-        if (isset($item_kit_data['item_kit_number']) && $item_kit_data['item_kit_number'] !== ''
-            && model(Item_offer::class)->get_live_extra_barcode((string) $item_kit_data['item_kit_number']) !== null) {
+        $barcode = isset($item_kit_data['item_kit_number']) && is_string($item_kit_data['item_kit_number'])
+            ? trim($item_kit_data['item_kit_number'])
+            : '';
+        $has_barcode = $barcode !== '';
+        $depth       = $this->db->transDepth;
+        if ($depth === 0) {
+            if (! $this->db->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') || ! $this->db->transBegin()) {
+                return false;
+            }
+        } elseif (! $this->db->query('SAVEPOINT item_kit_save_value')) {
             return false;
         }
 
-        $builder = $this->db->table('item_kits');
-        if ($item_kit_id == NEW_ENTRY || ! $this->exists($item_kit_id)) {
-            if ($builder->insert($item_kit_data)) {
-                $item_kit_data['item_kit_id'] = $this->db->insertID();
+        try {
+            if ($has_barcode) {
+                if (! model(Item_barcode::class)->lock_barcode_ownership()) {
+                    $this->rollbackKitSave($depth);
 
-                return true;
+                    return false;
+                }
+
+                $owner = model(Item_offer::class)->get_barcode_owner($barcode);
+                $is_own_kit = $owner !== null && $owner['kind'] === 'kit' && $item_kit_id > 0 && (int) $owner['id'] === $item_kit_id;
+                if ($owner !== null && ! $is_own_kit) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
             }
 
+            $builder = $this->db->table('item_kits');
+            if ($item_kit_id == NEW_ENTRY || ! $this->exists($item_kit_id)) {
+                if (! $builder->insert($item_kit_data)) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
+                $item_kit_data['item_kit_id'] = $this->db->insertID();
+            } else {
+                $builder->where('item_kit_id', $item_kit_id);
+                if (! $builder->update($item_kit_data)) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
+            }
+
+            if ($depth === 0) {
+                return $this->db->transCommit();
+            }
+
+            return (bool) $this->db->query('RELEASE SAVEPOINT item_kit_save_value');
+        } catch (Throwable) {
+            $this->rollbackKitSave($depth);
+
             return false;
         }
+    }
 
-        $builder->where('item_kit_id', $item_kit_id);
+    /**
+     * Rolls back the item kit save transaction or nested savepoint.
+     */
+    private function rollbackKitSave(int $depth): void
+    {
+        if ($depth === 0) {
+            $this->db->transRollback();
 
-        return $builder->update($item_kit_data);
+            return;
+        }
+
+        $this->db->query('ROLLBACK TO SAVEPOINT item_kit_save_value');
+        $this->db->query('RELEASE SAVEPOINT item_kit_save_value');
     }
 
     /**

@@ -95,6 +95,12 @@ class Item extends Model
             $builder->where('item_id !=', (int) $item_id);
         }
 
+        if ($this->db->transDepth > 0) {
+            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
+
+            return $query === false ? null : $query->getRow();
+        }
+
         return $builder->get()->getRow();
     }
 
@@ -237,14 +243,25 @@ class Item extends Model
 
         if (! empty($search)) {
             if ($attributes_enabled && $filters['search_custom']) {
-                $builder->having("attribute_values LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dtvalues LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dvalues LIKE '%{$search}%'");
+                $search_like = $this->db->escape('%' . $this->db->escapeLikeString($search) . '%');
+                $builder->havingGroupStart();
+                $builder->having('attribute_values LIKE ' . $search_like, null, false);
+                $builder->orHaving('attribute_dtvalues LIKE ' . $search_like, null, false);
+                $builder->orHaving('attribute_dvalues LIKE ' . $search_like, null, false);
+                if (Till_layout::get_layout($config) !== 'restaurant') {
+                    $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
+                    $builder->orHaving('items.item_id IN (' . $extra_barcodes . ')', null, false);
+                }
+                $builder->havingGroupEnd();
             } else {
                 $builder->groupStart();
                 $builder->like('name', $search);
                 $builder->orLike('item_number', $search);
                 $builder->orLike('items.item_id', $search);
+                if (Till_layout::get_layout($config) !== 'restaurant') {
+                    $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
+                    $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
+                }
                 $builder->orLike('company_name', $search);
                 $builder->orLike('items.category', $search);
                 $builder->groupEnd();
@@ -437,7 +454,7 @@ class Item extends Model
     }
 
     /**
-     * Gets information about a particular item by item id or number
+     * Returns the existing item ID or main-barcode match, then a shop extra-barcode match when neither exists.
      */
     public function get_info_by_id_or_number(string $item_id, bool $include_deleted = true)
     {
@@ -465,6 +482,20 @@ class Item extends Model
 
         if ($query->getNumRows() === 1) {
             return $query->getRow();
+        }
+
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $builder = $this->db->table('items');
+            $builder->join('item_barcodes', 'item_barcodes.item_id = items.item_id', 'inner');
+            $builder->where('item_barcodes.barcode', $item_id);
+            if (! $include_deleted) {
+                $builder->where('items.deleted', 0);
+            }
+            $builder->limit(1);
+            $extra_query = $builder->get();
+            if ($extra_query->getNumRows() === 1) {
+                return $extra_query->getRow();
+            }
         }
 
         return '';
@@ -522,7 +553,7 @@ class Item extends Model
     }
 
     /**
-     * Saves item fields with shared item, offer, and box barcode checks and atomic empty-barcode generation.
+     * Saves item fields with shared item, offer, box, and extra-barcode checks and atomic empty-barcode generation.
      *
      * @param array<string, mixed> $item_data
      *
@@ -530,72 +561,74 @@ class Item extends Model
      */
     public function save_value(array &$item_data, int $item_id = NEW_ENTRY, bool $defer_audit = false): bool    // TODO: need to bring this in line with parent or change the name
     {
-        $builder           = $this->db->table('items');
         $config            = config(OSPOS::class)->settings;
         $generate_if_empty = ($config['barcode_generate_if_empty'] ?? '0') == '1';
-        $offer_model       = model(Item_offer::class);
+        $create_item       = $item_id < 1 || ! $this->exists_by_item_id($item_id);
 
-        if ($item_id < 1 || ! $this->exists_by_item_id($item_id)) {
-            if (! isset($item_data['name']) || ! is_string($item_data['name']) || trim($item_data['name']) === '') {
+        if ($create_item && (! isset($item_data['name']) || ! is_string($item_data['name']) || trim($item_data['name']) === '')) {
+            return false;
+        }
+
+        $item_type_change = array_key_exists('item_type', $item_data) && (int) $item_data['item_type'] !== ITEM;
+        $serialized_item  = array_key_exists('is_serialized', $item_data) && (bool) $item_data['is_serialized'];
+        if (! $create_item && ($item_type_change || $serialized_item)
+            && $this->db->table('item_offers')->where('item_id', $item_id)->where('deleted', 0)->countAllResults() > 0) {
+            return false;
+        }
+
+        $has_barcode = array_key_exists('item_number', $item_data)
+            && $item_data['item_number'] !== null
+            && $item_data['item_number'] !== '';
+        $will_generate = $generate_if_empty
+            && array_key_exists('item_number', $item_data)
+            && ($item_data['item_number'] === null || $item_data['item_number'] === '');
+        $will_generate = $will_generate || ($generate_if_empty && $create_item && ! array_key_exists('item_number', $item_data));
+
+        $transaction_depth = $this->beginItemSaveTransaction(true);
+        if ($transaction_depth === false) {
+            return false;
+        }
+
+        try {
+            if (($has_barcode || $will_generate) && ! model(Item_barcode::class)->lock_barcode_ownership()) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
                 return false;
             }
 
-            if (array_key_exists('item_number', $item_data)
-                && $item_data['item_number'] !== null
-                && $item_data['item_number'] !== ''
-                && ($this->item_number_exists((string) $item_data['item_number']) || $offer_model->get_live_extra_barcode((string) $item_data['item_number']) !== null)) {
+            if ($has_barcode && ! $this->is_item_barcode_available((string) $item_data['item_number'], $create_item ? null : $item_id)) {
+                $this->rollbackItemSaveTransaction($transaction_depth);
+
                 return false;
             }
 
-            $transaction_depth = $this->beginItemSaveTransaction();
-
-            if ($transaction_depth === false) {
-                return false;
-            }
-
-            try {
+            if ($create_item) {
+                $builder = $this->db->table('items');
                 if (! $builder->insert($item_data)) {
                     $this->rollbackItemSaveTransaction($transaction_depth);
 
                     return false;
                 }
-
                 $item_data['item_id'] = (int) $this->db->insertID();
 
-                if ($item_id < 1) {
-                    $builder = $this->db->table('items');
-                    $builder->where('item_id', $item_data['item_id']);
+                if ($item_id < 1 && ! $this->db->table('items')->where('item_id', $item_data['item_id'])->update(['low_sell_item_id' => $item_data['item_id']])) {
+                    $this->rollbackItemSaveTransaction($transaction_depth);
 
-                    if (! $builder->update(['low_sell_item_id' => $item_data['item_id']])) {
-                        $this->rollbackItemSaveTransaction($transaction_depth);
-
-                        return false;
-                    }
+                    return false;
                 }
 
-                if ($generate_if_empty
-                    && (! array_key_exists('item_number', $item_data)
-                        || $item_data['item_number'] === null
-                        || $item_data['item_number'] === '')) {
+                if ($will_generate) {
                     $item_number = $this->generate_free_item_number();
-
-                    if ($item_number === null
-                        || $this->item_number_exists($item_number, (string) $item_data['item_id'])
-                        || $offer_model->get_live_extra_barcode($item_number) !== null) {
+                    if ($item_number === null || ! $this->is_item_barcode_available($item_number, (int) $item_data['item_id'])) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
                     }
-
-                    $builder = $this->db->table('items');
-                    $builder->where('item_id', $item_data['item_id']);
-
-                    if (! $builder->update(['item_number' => $item_number])) {
+                    if (! $this->db->table('items')->where('item_id', $item_data['item_id'])->update(['item_number' => $item_number])) {
                         $this->rollbackItemSaveTransaction($transaction_depth);
 
                         return false;
                     }
-
                     $item_data['item_number'] = $item_number;
                 }
 
@@ -604,64 +637,25 @@ class Item extends Model
 
                     return false;
                 }
+            } else {
+                $item_data['item_id'] = $item_id;
+                if ($will_generate) {
+                    $item_number = $this->generate_free_item_number();
+                    if ($item_number === null || ! $this->is_item_barcode_available($item_number, $item_id)) {
+                        $this->rollbackItemSaveTransaction($transaction_depth);
 
-                if (! $this->finishItemSaveTransaction($transaction_depth)) {
+                        return false;
+                    }
+                    $item_data['item_number'] = $item_number;
+                }
+
+                $old_values = $defer_audit ? null : $this->get_item_audit_snapshot($item_id);
+                $success    = $this->db->table('items')->where('item_id', $item_id)->update($item_data);
+                if (! $success || (! $defer_audit && ! $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), 'edit'))) {
                     $this->rollbackItemSaveTransaction($transaction_depth);
 
                     return false;
                 }
-
-                return true;
-            } catch (Throwable) {
-                $this->rollbackItemSaveTransaction($transaction_depth);
-
-                return false;
-            }
-        }
-        $item_data['item_id'] = $item_id;
-
-        $item_type_change = array_key_exists('item_type', $item_data) && (int) $item_data['item_type'] !== ITEM;
-        $serialized_item  = array_key_exists('is_serialized', $item_data) && (bool) $item_data['is_serialized'];
-        if (($item_type_change || $serialized_item)
-            && $this->db->table('item_offers')->where('item_id', $item_id)->where('deleted', 0)->countAllResults() > 0) {
-            return false;
-        }
-
-        if (array_key_exists('item_number', $item_data)) {
-            if ($item_data['item_number'] !== null
-                && $item_data['item_number'] !== ''
-                && ($this->item_number_exists((string) $item_data['item_number'], (string) $item_id) || $offer_model->get_live_extra_barcode((string) $item_data['item_number']) !== null)) {
-                return false;
-            }
-
-            if ($generate_if_empty && ($item_data['item_number'] === null || $item_data['item_number'] === '')) {
-                $item_number = $this->generate_free_item_number();
-
-                if ($item_number === null
-                    || $this->item_number_exists($item_number, (string) $item_id)
-                    || $offer_model->get_live_extra_barcode($item_number) !== null) {
-                    return false;
-                }
-
-                $item_data['item_number'] = $item_number;
-            }
-        }
-
-        $transaction_depth = $this->beginItemSaveTransaction();
-        if ($transaction_depth === false) {
-            return false;
-        }
-
-        $old_values = $defer_audit ? null : $this->get_item_audit_snapshot($item_id);
-        $builder    = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-
-        try {
-            $success = $builder->update($item_data);
-            if (! $success || (! $defer_audit && ! $this->write_item_audit($old_values, $this->get_item_audit_snapshot($item_id), 'edit'))) {
-                $this->rollbackItemSaveTransaction($transaction_depth);
-
-                return false;
             }
 
             if (! $this->finishItemSaveTransaction($transaction_depth)) {
@@ -679,7 +673,32 @@ class Item extends Model
     }
 
     /**
-     * Returns item audit fields with the active offer and box barcodes, quantities and prices.
+     * Confirms that a primary item barcode has no owner outside this item's main barcode.
+     */
+    private function is_item_barcode_available(string $barcode, ?int $item_id): bool
+    {
+        if ($this->item_number_exists($barcode, $item_id === null ? '' : (string) $item_id)) {
+            return false;
+        }
+
+        $offer_model = model(Item_offer::class);
+        if ($offer_model->get_live_extra_barcode($barcode) !== null) {
+            return false;
+        }
+
+        $owner = $offer_model->get_barcode_owner($barcode);
+        if ($owner === null) {
+            return true;
+        }
+        if ($owner['kind'] === 'item' && $item_id !== null && (int) $owner['id'] === $item_id) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns stable item audit fields with extra item, offer, and box barcodes, quantities, and prices.
      *
      * @return array<string, mixed>|null
      */
@@ -712,6 +731,8 @@ class Item extends Model
             ->orderBy('box_kind', 'asc')
             ->get()
             ->getResultArray();
+        $extra_barcodes = model(Item_barcode::class)->get_for_item($item_id);
+        sort($extra_barcodes, SORT_STRING);
 
         return [
             'item_id'     => $item_id,
@@ -723,7 +744,7 @@ class Item extends Model
                 'id'   => (int) $item['supplier_id'],
                 'name' => html_entity_decode((string) ($item['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             ],
-            'extra_barcodes' => array_values(array_merge(array_column($offers, 'offer_number'), array_column($boxes, 'offer_number'))),
+            'extra_barcodes' => array_values(array_merge($extra_barcodes, array_column($offers, 'offer_number'), array_column($boxes, 'offer_number'))),
             'offers'         => array_map(static fn (array $offer): array => [
                 'offer_number' => (string) $offer['offer_number'],
                 'quantity'     => (string) $offer['quantity'],
@@ -813,13 +834,17 @@ class Item extends Model
     }
 
     /**
-     * Starts an item save transaction or savepoint and returns the prior transaction depth.
+     * Starts an item save transaction or savepoint and optionally uses READ COMMITTED for barcode ownership reads.
      */
-    private function beginItemSaveTransaction(): false|int
+    private function beginItemSaveTransaction(bool $read_committed = false): false|int
     {
         $transaction_depth = $this->db->transDepth;
 
         if ($transaction_depth === 0) {
+            if ($read_committed && ! $this->db->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')) {
+                return false;
+            }
+
             return $this->db->transBegin() ? 0 : false;
         }
 
@@ -1084,7 +1109,7 @@ class Item extends Model
     }
 
     /**
-     * Returns item suggestions, optionally excluding a category for the restaurant till.
+     * Returns filtered item suggestions and matches shop extra barcodes once per item.
      */
     public function get_search_suggestions(string $search, array $filters = ['is_deleted' => false, 'search_custom' => false], bool $unique = false, int $limit = 25, ?string $excluded_category = null): array
     {
@@ -1178,6 +1203,10 @@ class Item extends Model
             }
         }
 
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $this->prepend_extra_barcode_suggestions($suggestions, $search, $filters['is_deleted'], $non_kit, $excluded_category, false);
+        }
+
         // Only return $limit suggestions
         if (count($suggestions) > $limit) {
             $suggestions = array_slice($suggestions, 0, $limit);
@@ -1187,7 +1216,7 @@ class Item extends Model
     }
 
     /**
-     * Returns active standard items that can receive saved box barcodes.
+     * Returns active standard items that can receive saved box barcodes, including matching extra piece barcodes.
      *
      * @return list<array{value: int, label: string, kind: string}>
      */
@@ -1206,11 +1235,18 @@ class Item extends Model
             ->limit(25)
             ->get()->getResult();
 
-        return array_map(fn (object $row): array => [
+        $suggestions = array_map(fn (object $row): array => [
             'value' => (int) $row->item_id,
             'label' => $this->get_search_suggestion_label($row),
             'kind'  => 'item',
         ], $rows);
+
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $this->prepend_extra_barcode_suggestions($suggestions, $search, 0, [ITEM], null, false, true, true);
+            $suggestions = array_slice($suggestions, 0, 25);
+        }
+
+        return $suggestions;
     }
 
     /**
@@ -1242,6 +1278,9 @@ class Item extends Model
             ->countAllResults() === 1;
     }
 
+    /**
+     * Returns filtered stocked-item suggestions and matches shop extra barcodes once per item.
+     */
     public function get_stock_search_suggestions(string $search, array $filters = ['is_deleted' => false, 'search_custom' => false], bool $unique = false, int $limit = 25): array
     {
         $suggestions = [];
@@ -1332,12 +1371,76 @@ class Item extends Model
             }
         }
 
+        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
+            $this->prepend_extra_barcode_suggestions($suggestions, $search, $filters['is_deleted'], $non_kit, null, true);
+        }
+
         // Only return $limit suggestions
         if (count($suggestions) > $limit) {
             $suggestions = array_slice($suggestions, 0, $limit);
         }
 
         return array_unique($suggestions, SORT_REGULAR);
+    }
+
+    /**
+     * Puts matching extra-barcode suggestions first while preserving filters and returning each item only once.
+     *
+     * @param list<array<string, mixed>> $suggestions
+     * @param list<int> $item_types
+     * @param bool      $non_serialized Require an un-serialized item.
+     * @param bool      $include_kind   Include the item kind for receiving pickers.
+     */
+    private function prepend_extra_barcode_suggestions(array &$suggestions, string $search, mixed $is_deleted, array $item_types, ?string $excluded_category, bool $stock_only, bool $non_serialized = false, bool $include_kind = false): void
+    {
+        $seen = [];
+        $builder = $this->db->table('item_barcodes AS extra')
+            ->select('items.item_id, items.name, extra.barcode')
+            ->join('items', 'items.item_id = extra.item_id', 'inner')
+            ->where('items.deleted', $is_deleted)
+            ->whereIn('items.item_type', $item_types)
+            ->like('extra.barcode', $search)
+            ->orderBy('extra.barcode_id', 'DESC');
+        if ($stock_only) {
+            $builder->where('items.stock_type', HAS_STOCK);
+        }
+        if ($non_serialized) {
+            $builder->where('items.is_serialized', 0);
+        }
+        if ($excluded_category !== null && trim($excluded_category) !== '') {
+            $builder->where('LOWER(TRIM(items.category)) <> ' . $this->db->escape(mb_strtolower(trim($excluded_category))), null, false);
+        }
+
+        $extra_suggestions = [];
+        foreach ($builder->get()->getResult() as $row) {
+            $item_id = (int) $row->item_id;
+            if (isset($seen[$item_id])) {
+                continue;
+            }
+            $suggestion = [
+                'value' => $item_id,
+                'label' => (string) $row->name . NAME_SEPARATOR . (string) $row->barcode,
+            ];
+            if ($include_kind) {
+                $suggestion['kind'] = 'item';
+            }
+            $extra_suggestions[] = $suggestion;
+            $seen[$item_id] = true;
+        }
+
+        $unique_suggestions = [];
+        $seen_items         = [];
+        foreach (array_merge($extra_suggestions, $suggestions) as $suggestion) {
+            if (isset($suggestion['value']) && is_numeric($suggestion['value'])) {
+                $item_id = (int) $suggestion['value'];
+                if (isset($seen_items[$item_id])) {
+                    continue;
+                }
+                $seen_items[$item_id] = true;
+            }
+            $unique_suggestions[] = $suggestion;
+        }
+        $suggestions = $unique_suggestions;
     }
 
     public function get_kit_search_suggestions(string $search, array $filters = ['is_deleted' => false, 'search_custom' => false], bool $unique = false, int $limit = 25): array

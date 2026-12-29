@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Items as ItemsController;
 use App\Controllers\Sales as SalesController;
 use App\Database\Migrations\Migration_barcode_generation;
+use App\Database\Migrations\Migration_item_barcodes;
 use App\Libraries\Sale_lib;
 use App\Models\Attribute;
 use App\Models\Employee;
@@ -27,6 +28,7 @@ use RuntimeException;
 use Throwable;
 
 require_once APPPATH . 'Database/Migrations/20260922000001_barcode_generation.php';
+require_once APPPATH . 'Database/Migrations/20261229000000_item_barcodes.php';
 
 /**
  * Covers D-005 item barcode generation, preservation, uniqueness, migrations, and operator paths.
@@ -501,6 +503,53 @@ final class BarcodeGenerationTest extends CIUnitTestCase
     }
 
     /**
+     * Refuses an imported main barcode that is already an extra barcode and names its owning item.
+     */
+    public function testCsvImportNamesAnExtraBarcodeOwner(): void
+    {
+        $this->requireDatabase();
+        session()->set('person_id', 1);
+
+        $owner_data = $this->itemData('csv-extra-owner-main-' . bin2hex(random_bytes(4)), 'CSV extra owner');
+        $this->assertTrue($this->makeItem()->save_value($owner_data));
+        $barcode = 'CSV-EXTRA-' . bin2hex(random_bytes(5));
+        $this->database->table('item_barcodes')->insert(['item_id' => $owner_data['item_id'], 'barcode' => $barcode]);
+
+        $csv_path = tempnam(sys_get_temp_dir(), 'ospos-barcode-');
+        file_put_contents($csv_path, implode("\n", [
+            'Id,Barcode,"Item Name",Category,"Supplier ID","Cost Price","Unit Price","Tax 1 Name","Tax 1 Percent","Tax 2 Name","Tax 2 Percent","Reorder Level",Description,"Allow Alt Description","Item has Serial Number",Image,HSN',
+            '0,"' . $barcode . '",New item,Test,,1,2,,,,,0,Description,0,0,,',
+        ]));
+        $old_files           = $_FILES;
+        $_FILES['file_path'] = [
+            'error'    => UPLOAD_ERR_OK,
+            'name'     => 'items.csv',
+            'tmp_name' => $csv_path,
+            'type'     => 'text/csv',
+            'size'     => filesize($csv_path),
+        ];
+
+        try {
+            $controller = $this->makeItemsController($this->makeItem());
+            ob_start();
+            $controller->postImportCsvFile();
+            $response = json_decode((string) ob_get_clean(), true);
+        } catch (Throwable $exception) {
+            ob_end_clean();
+
+            throw $exception;
+        } finally {
+            $_FILES = $old_files;
+            unlink($csv_path);
+        }
+
+        $this->assertIsArray($response);
+        $this->assertFalse($response['success']);
+        $this->assertStringContainsString($barcode, $response['message']);
+        $this->assertStringContainsString('CSV extra owner', $response['message']);
+    }
+
+    /**
      * Keeps a bad Tax Mode failure when the same CSV row also has a new, unique barcode.
      */
     public function testCsvImportBadTaxModeWithUniqueBarcodeIsNotSaved(): void
@@ -773,6 +822,21 @@ final class BarcodeGenerationTest extends CIUnitTestCase
         $this->assertFalse($response['success']);
         $this->assertStringContainsString('Sales duplicate owner', $response['message']);
         $this->assertStringContainsString((string) $owner_data['item_id'], $response['message']);
+        $this->assertSame('sales-target', $this->database->table('items')->where('item_id', $target_data['item_id'])->get()->getRow('item_number'));
+
+        $extra_barcode = 'sales-extra-' . bin2hex(random_bytes(5));
+        $this->database->table('item_barcodes')->insert(['item_id' => $owner_data['item_id'], 'barcode' => $extra_barcode]);
+        $controller = $this->makeSalesController($item, $sale_library, [
+            'item_id'     => (string) $target_data['item_id'],
+            'item_number' => $extra_barcode,
+        ]);
+
+        ob_start();
+        $controller->postChangeItemNumber();
+        $response = json_decode((string) ob_get_clean(), true);
+
+        $this->assertFalse($response['success']);
+        $this->assertStringContainsString('Sales duplicate owner', $response['message']);
         $this->assertSame('sales-target', $this->database->table('items')->where('item_id', $target_data['item_id'])->get()->getRow('item_number'));
     }
 
@@ -1106,6 +1170,7 @@ final class BarcodeGenerationTest extends CIUnitTestCase
             $this->database = Database::connect('tests');
             $this->database->initialize();
             $this->database->query('SELECT 1');
+            (new Migration_item_barcodes(Database::forge('tests')))->up();
         } catch (Throwable $exception) {
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }

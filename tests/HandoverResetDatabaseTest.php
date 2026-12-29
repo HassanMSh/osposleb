@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Database\Migrations\Migration_item_barcodes;
 use App\Models\Item;
 use App\Models\Item_taxes;
 use App\Models\Receiving;
@@ -12,6 +13,8 @@ use Config\Database;
 use Config\OSPOS;
 use RuntimeException;
 use Throwable;
+
+require_once APPPATH . 'Database/Migrations/20261229000000_item_barcodes.php';
 
 /**
  * Runs the handover reset SQL on a seeded database, checks what is removed and kept, and puts the database back.
@@ -29,7 +32,7 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
     ];
     private const EMPTIED_TABLES = [
         'sales', 'sales_items', 'sales_items_taxes', 'sales_payments', 'sales_taxes', 'sales_reward_points',
-        'receivings', 'receivings_items', 'items', 'items_taxes', 'item_quantities', 'item_kits', 'item_kit_items',
+        'receivings', 'receivings_items', 'item_barcodes', 'items', 'items_taxes', 'item_quantities', 'item_kits', 'item_kit_items',
         'item_offers', 'inventory', 'expenses', 'customers', 'customers_points', 'suppliers', 'giftcards', 'cash_up',
         'audit_log', 'sessions',
     ];
@@ -46,6 +49,9 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
     private int $admin_id             = 0;
     private int $location_id          = 0;
 
+    /**
+     * Connects to the seeded database and ensures the extra barcode table exists before snapshots.
+     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -58,6 +64,8 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
             $this->database = null;
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
+
+        (new Migration_item_barcodes(Database::forge('tests')))->up();
 
         $admin    = $this->database->table('employees')->where('username', 'admin')->where('deleted', 0)->get()->getRow();
         $location = $this->database->table('stock_locations')->where('deleted', 0)->orderBy('location_id', 'asc')->get()->getRow();
@@ -121,6 +129,7 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
         $this->assertSame('0', $counters['last_used_work_order_number']);
         $this->assertSame('0', $counters['return_link_sale_id_at_update']);
         $this->assertSame('', $counters['return_link_sale_time_at_update']);
+        $this->assertSame('1', (string) $after[$this->table('item_barcodes')]['auto_increment']);
 
         $this->assertSame([$this->admin_id], array_map('intval', array_column($after[$this->table('people')]['rows'], 'person_id')));
         $admin_before = $this->rowsFor($before, 'employees', 'person_id', $this->admin_id);
@@ -212,6 +221,7 @@ final class HandoverResetDatabaseTest extends CIUnitTestCase
         $taxes    = [['name' => 'TVA', 'percent' => '11']];
         $this->assertTrue((new Item_taxes())->save_value($taxes, $item_id));
         $db->table('item_offers')->insert(['item_id' => $item_id, 'quantity' => '3.000', 'price' => '12.00', 'offer_number' => 'OFFER-' . $suffix, 'deleted' => 0]);
+        $db->table('item_barcodes')->insert(['item_id' => $item_id, 'barcode' => 'BARCODE-' . $suffix]);
         $db->table('item_kits')->insert(['name' => 'Handover kit', 'description' => 'Kit']);
         $kit_id = (int) $db->insertID();
         $db->table('item_kit_items')->insert(['item_kit_id' => $kit_id, 'item_id' => $other_id, 'quantity' => '1.000']);

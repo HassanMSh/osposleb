@@ -51,7 +51,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
     <div class="col-xs-8">
         <div class="help-block"><?= esc(lang('Items.box_optional_note')) ?></div>
         <?php if ($receiving_box_full_code !== '') { ?>
-            <div class="text-danger" role="alert"><?= esc(lang('Receivings.item_missing_boxes_full')) ?> <bdi dir="ltr"><?= esc($receiving_box_full_code) ?></bdi></div>
+            <div class="text-danger" role="alert" id="receiving_box_full_message"><?= esc(lang('Receivings.item_missing_boxes_full')) ?> <bdi dir="ltr"><?= esc($receiving_box_full_code) ?></bdi></div>
         <?php } ?>
         <?php if (! empty($receiving_scanned_barcode) && $is_new_item) { ?>
             <button type="button" class="btn btn-info btn-sm" id="use_scanned_box_barcode" data-scanned-barcode="<?= esc($receiving_scanned_barcode, 'attr') ?>">
@@ -132,7 +132,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
     });
     // The window saves when Enter is released, so a scanner's Enter in a barcode field must be stopped there too.
     var barcodeEnterPressed = false;
-    $('#item_form').on('keydown', '#item_number, [data-box-barcode], [data-offer-barcode]', function(event) {
+    $('#item_form').on('keydown', '#item_number, [data-box-barcode], [data-offer-barcode], [data-extra-barcode-input]', function(event) {
         if (event.which === 13) {
             event.preventDefault();
             barcodeEnterPressed = true;

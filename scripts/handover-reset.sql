@@ -39,6 +39,7 @@ DELETE FROM `ospos_items_taxes`;
 DELETE FROM `ospos_item_kit_items`;
 DELETE FROM `ospos_item_kits`;
 DELETE FROM `ospos_item_offers`;
+DELETE FROM `ospos_item_barcodes`;
 DELETE FROM `ospos_items`;
 
 -- Other records.
@@ -74,6 +75,7 @@ ALTER TABLE `ospos_receivings` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_inventory` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_item_kits` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_item_offers` AUTO_INCREMENT = 1;
+ALTER TABLE `ospos_item_barcodes` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_items` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_expenses` AUTO_INCREMENT = 1;
 ALTER TABLE `ospos_giftcards` AUTO_INCREMENT = 1;

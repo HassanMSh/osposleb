@@ -237,6 +237,76 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     margin: 8px 0;
 }
 
+.item-barcodes .checkbox-inline {
+    margin: 0;
+    padding-top: 0;
+}
+
+.item-barcodes-panel {
+    margin-top: 10px;
+}
+
+.item-barcodes-add {
+    display: flex;
+    gap: 6px;
+}
+
+.item-barcodes-add input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.item-barcodes-list {
+    max-height: 380px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.item-barcodes-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 0;
+}
+
+.item-barcodes-list li + li {
+    border-top: 1px solid;
+}
+
+.item-barcodes-list bdi {
+    overflow-wrap: anywhere;
+    font-size: 15px;
+}
+
+.item-barcodes-more {
+    margin-top: 8px;
+}
+
+.item-barcodes-count {
+    margin: 8px 0 4px;
+    font-weight: 700;
+}
+
+.item-barcodes-alert {
+    margin: 6px 0;
+    font-weight: 700;
+}
+
+.scanned-choice .btn {
+    margin: 6px 0 0;
+    margin-inline-end: 6px;
+    white-space: normal;
+}
+
+@media (max-width: 600px) {
+    .item-barcodes-list bdi {
+        font-size: 14px;
+    }
+}
+
 /*
  * Item form (#367): fields the shops do not use are hidden. They stay in the form, so a saved
  * image, serial flag, alternate-description flag or attribute value is posted back unchanged.

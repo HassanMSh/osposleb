@@ -56,8 +56,20 @@ $tax_name_1_value = $item_tax_info[0]['name'] ?? ((string) $config['default_tax_
 // Unused fields are hidden, not removed, so their saved values are posted back unchanged (#367).
 $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_form_alt_description'] ?? '0', [true, 1, '1'], true) ? ' item-form-show-alt-description' : '');
 ?>
+<?php if ($show_extra_barcodes && $receiving_scan_requires_choice) { ?>
+    <div class="well well-sm scanned-choice" id="receiving_barcode_choice">
+        <?= esc(lang('Items.extra_barcode_receiving_title')) ?><bdi dir="ltr"><?= esc($receiving_scanned_barcode) ?></bdi>
+        <div id="receiving_barcode_question"><strong><?= esc(lang('Items.extra_barcode_receiving_question')) ?></strong></div>
+        <button type="button" class="btn btn-info btn-sm" id="receiving_barcode_piece"><?= esc(lang('Items.extra_barcode_receiving_piece')) ?></button>
+        <button type="button" class="btn btn-info btn-sm" id="receiving_barcode_box"<?= $receiving_box_full_code !== '' ? ' disabled' : '' ?>><?= esc(lang('Items.extra_barcode_receiving_box')) ?></button>
+        <div class="text-danger" id="receiving_barcode_status" role="alert" aria-live="assertive" hidden></div>
+    </div>
+<?php } ?>
 <?= form_open("items/save/{$item_info->item_id}", ['id' => 'item_form', 'enctype' => 'multipart/form-data', 'class' => $item_form_class]) ?>
     <?= form_hidden('original_cost_price', (string) ($is_new_item ? 0 : $cost_price_lbp)) ?>
+    <?php if ($show_extra_barcodes && $receiving_scan_requires_choice) { ?>
+        <?= form_hidden('receiving_scanned_barcode', $receiving_scanned_barcode) ?>
+    <?php } ?>
     <?= form_input(['type' => 'hidden', 'name' => 'box_cost_piece_cost_touched', 'id' => 'box_cost_piece_cost_touched', 'value' => '0']) ?>
     <?= form_input(['type' => 'hidden', 'name' => 'boxes_version', 'value' => $boxes_version]) ?>
     <fieldset id="item_basic_info">
@@ -80,6 +92,17 @@ $item_form_class = 'form-horizontal item-form-short' . (in_array($config['item_f
                 <?php } ?>
             </div>
         </div>
+
+        <?php if ($show_extra_barcodes) { ?>
+            <?= view('items/barcodes_fields', [
+                'extra_barcodes' => $extra_barcodes,
+                'show_extra_barcodes' => $show_extra_barcodes,
+                'receiving_scanned_barcode' => $receiving_scanned_barcode,
+                'receiving_box_full_code' => $receiving_box_full_code,
+                'receiving_scan_requires_choice' => $receiving_scan_requires_choice,
+                'item_info' => $item_info,
+            ]) ?>
+        <?php } ?>
 
         <div class="form-group form-group-sm">
             <?= form_label(lang('Items.name'), 'name', ['class' => 'required control-label col-xs-3']) ?>

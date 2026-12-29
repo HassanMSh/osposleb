@@ -6,6 +6,7 @@ use App\Controllers\Items;
 use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Item;
+use App\Models\Item_barcode;
 use App\Models\Item_box;
 use App\Models\Item_offer;
 use App\Models\Item_quantity;
@@ -123,6 +124,42 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $this->assertStringContainsString('<option value="own">' . lang('Items.tax_mode_own') . '</option>', $item_form);
         $this->assertStringContainsString('<option value="none">' . lang('Items.tax_mode_none') . '</option>', $item_form);
         $this->assertStringNotContainsString('type="radio" name="tax_mode"', $item_form);
+    }
+
+    /**
+     * Renders existing receiving items without preplacing the unknown barcode in the main field or a box.
+     */
+    public function testExistingReceivingBarcodeNeedsAChoiceForEveryMainBarcodeState(): void
+    {
+        $this->injectSettings('shop');
+        $scanned_barcode = 'SCAN-12345678';
+        $both_boxes      = [
+            ['offer_id' => 10, 'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '1.00', 'price' => null, 'offer_number' => 'BOX-ONE-1234'],
+            ['offer_id' => 11, 'box_kind' => 'box', 'quantity' => '24', 'box_cost' => '4.00', 'price' => null, 'offer_number' => 'BOX-TWO-1234'],
+        ];
+
+        foreach ([
+            'main'      => 'MAIN-12345678',
+            'generated' => '2000000000128',
+            'empty'     => '',
+        ] as $state => $main_barcode) {
+            $form = $this->renderReceivingItemForm($state, $main_barcode, [], $scanned_barcode);
+            $this->assertStringContainsString('id="receiving_barcode_choice"', $form, $state);
+            $this->assertStringContainsString(esc($scanned_barcode), $form, $state);
+            $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_piece')), $form, $state);
+            $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_box')), $form, $state);
+            $this->assertStringContainsString(esc(lang('Items.extra_barcode_receiving_choose')), $form, $state);
+            $this->assertStringContainsString('name="receiving_scanned_barcode"', $form, $state);
+            $this->assertMatchesRegularExpression('/<input(?=[^>]*id="item_number")(?=[^>]*value="' . preg_quote(esc($main_barcode, 'attr'), '/') . '")[^>]*>/', $form, $state);
+            $this->assertStringNotContainsString('id="receiving_box_full_message"', $form, $state);
+            $this->assertStringNotContainsString('value="' . esc($scanned_barcode, 'attr') . '" data-box-barcode', $form, $state);
+        }
+
+        $full_form = $this->renderReceivingItemForm('both boxes', 'MAIN-12345678', $both_boxes, $scanned_barcode);
+        $this->assertStringContainsString('id="receiving_barcode_box" disabled', $full_form);
+        $this->assertStringContainsString('id="receiving_box_full_message"', $full_form);
+        $this->assertStringContainsString(esc(lang('Receivings.item_missing_boxes_full')), $full_form);
+        $this->assertStringNotContainsString('value="' . esc($scanned_barcode, 'attr') . '" data-box-barcode', $full_form);
     }
 
     /**
@@ -304,6 +341,9 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         bool $supplierDeleted = false,
         array $itemTaxes = [],
         string $layout = 'shop',
+        ?string $mainBarcode = null,
+        array $boxRows = [],
+        array $extraBarcodes = [],
     ): Items {
         $stock_result = $this->createMock(ResultInterface::class);
         $stock_result->method('getResultArray')->willReturn([
@@ -331,7 +371,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
 
         $item = $this->createMock(Item::class);
         $item->method('get_info')->willReturnCallback(
-            fn (int $item_id): object => $this->itemInfo($item_id),
+            fn (int $item_id): object => $this->itemInfo($item_id, $mainBarcode ?? ''),
         );
 
         $item_taxes = $this->createMock(Item_taxes::class);
@@ -340,7 +380,13 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
         $item_offer = $this->createMock(Item_offer::class);
         $item_offer->method('get_for_item')->willReturn([]);
         Factories::injectMock('models', Item_offer::class, $item_offer);
-        Factories::injectMock('models', Item_box::class, $this->createMock(Item_box::class));
+        $item_box = $this->createMock(Item_box::class);
+        $item_box->method('get_for_item')->willReturn($boxRows);
+        $item_box->method('get_version')->willReturn('receiving-form-test');
+        Factories::injectMock('models', Item_box::class, $item_box);
+        $item_barcode = $this->createMock(Item_barcode::class);
+        $item_barcode->method('get_for_item')->willReturn($extraBarcodes);
+        Factories::injectMock('models', Item_barcode::class, $item_barcode);
 
         $item_quantity = $this->createMock(Item_quantity::class);
         $item_quantity->method('get_item_quantity')->willReturn((object) ['quantity' => 0]);
@@ -397,7 +443,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     /**
      * Returns an item record with the fields required by the item form.
      */
-    private function itemInfo(int $item_id): object
+    private function itemInfo(int $item_id, string $mainBarcode = ''): object
     {
         return (object) [
             'allow_alt_description' => 0,
@@ -408,7 +454,7 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'hsn_code'              => '',
             'is_serialized'         => 0,
             'item_id'               => $item_id,
-            'item_number'           => '',
+            'item_number'           => $mainBarcode,
             'item_type'             => ITEM,
             'low_sell_item_id'      => $item_id,
             'name'                  => 'Coffee',
@@ -424,6 +470,30 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
             'taxable'               => 1,
             'unit_price'            => 100,
         ];
+    }
+
+    /**
+     * Renders one existing item form with a receiving scan and the requested saved box state.
+     *
+     * @param list<array<string, mixed>> $boxRows
+     */
+    private function renderReceivingItemForm(string $state, string $mainBarcode, array $boxRows, string $scannedBarcode): string
+    {
+        $this->injectSettings('shop');
+        $controller = $this->makeItemsController(layout: 'shop', mainBarcode: $mainBarcode, boxRows: $boxRows);
+        $request    = new IncomingRequest(new App(), new URI('/items/view/1?receiving_scan=' . rawurlencode($scannedBarcode)), null, new UserAgent());
+        $request->setGlobal('get', ['receiving_scan' => $scannedBarcode]);
+        $this->setProperty($controller, 'request', $request);
+
+        ob_start();
+
+        try {
+            $controller->getView(1);
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
     }
 
     /**

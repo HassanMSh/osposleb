@@ -86,16 +86,32 @@ class Item_offer extends Model
     }
 
     /**
-     * Returns a live offer or box that reserves a barcode.
+     * Returns the active owner that reserves a barcode, including extra item barcodes.
      */
     public function get_live_extra_barcode(string $barcode): ?object
     {
-        return $this->db->table('item_offers AS extra')
+        $extra = $this->getRow($this->db->table('item_offers AS extra')
             ->select('extra.offer_id, extra.item_id, extra.box_kind, extra.offer_number, items.name, extra.deleted')
             ->join('items', 'items.item_id = extra.item_id', 'left')
             ->where('extra.offer_number', $barcode)
-            ->where('extra.deleted', 0)
-            ->get()->getRow();
+            ->where('extra.deleted', 0));
+        if ($extra !== null) {
+            return $extra;
+        }
+
+        $item_barcode = model(Item_barcode::class)->get_owner($barcode);
+        if ($item_barcode === null) {
+            return null;
+        }
+
+        return (object) [
+            'offer_id'     => null,
+            'item_id'      => (int) $item_barcode->item_id,
+            'box_kind'     => null,
+            'offer_number' => (string) $item_barcode->barcode,
+            'name'         => (string) ($item_barcode->name ?? ''),
+            'deleted'      => 0,
+        ];
     }
 
     /**
@@ -136,23 +152,23 @@ class Item_offer extends Model
     }
 
     /**
-     * Returns a human-readable owner of a barcode, including saved boxes and deleted items.
+     * Returns the human-readable owner of a barcode, including deleted items and extra item barcodes.
      */
     public function get_barcode_owner(string $barcode): ?array
     {
-        $item = $this->db->table('items')->select('item_id, name')->where('item_number', $barcode)->get()->getRowArray();
+        $item = $this->getRow($this->db->table('items')->select('item_id, name')->where('item_number', $barcode));
         if ($item !== null) {
             return ['kind' => 'item', 'id' => (int) $item['item_id'], 'name' => (string) $item['name']];
         }
 
         if (ctype_digit($barcode)) {
-            $item = $this->db->table('items')->select('item_id, name')->where('item_id', (int) $barcode)->get()->getRowArray();
+            $item = $this->getRow($this->db->table('items')->select('item_id, name')->where('item_id', (int) $barcode));
             if ($item !== null) {
                 return ['kind' => 'item_id', 'id' => (int) $item['item_id'], 'name' => (string) $item['name']];
             }
         }
 
-        $kit = $this->db->table('item_kits')->select('item_kit_id, name')->where('item_kit_number', $barcode)->get()->getRowArray();
+        $kit = $this->getRow($this->db->table('item_kits')->select('item_kit_id, name')->where('item_kit_number', $barcode));
         if ($kit !== null) {
             return ['kind' => 'kit', 'id' => (int) $kit['item_kit_id'], 'name' => (string) $kit['name']];
         }
@@ -160,7 +176,7 @@ class Item_offer extends Model
         $builder = $this->db->table('item_offers AS offers')->select('offers.offer_id, offers.item_id, offers.box_kind, items.name')
             ->join('items', 'items.item_id = offers.item_id', 'left')
             ->where('offers.offer_number', $barcode)->where('offers.deleted', 0);
-        $offer = $builder->get()->getRowArray();
+        $offer = $this->getRow($builder);
         if ($offer !== null) {
             return [
                 'kind' => $offer['box_kind'] === null ? 'offer' : 'box',
@@ -169,16 +185,26 @@ class Item_offer extends Model
             ];
         }
 
+        $item_barcode = $this->getRow($this->db->table('item_barcodes AS extra')
+            ->select('extra.barcode_id, extra.item_id, items.name')
+            ->join('items', 'items.item_id = extra.item_id', 'left')
+            ->where('extra.barcode', $barcode));
+        if ($item_barcode !== null) {
+            return ['kind' => 'item_barcode', 'id' => (int) $item_barcode['item_id'], 'name' => (string) ($item_barcode['name'] ?? '')];
+        }
+
         return null;
     }
 
     /**
-     * Returns the shared validation error for an extra item barcode that is already invalid or owned.
+     * Returns the shared validation error for a barcode that is invalid, duplicated, or already owned.
      *
      * @param array<string, bool> $seen_barcodes    Barcodes already validated in the current item form.
      * @param bool                $barcode_required Whether the barcode must be present rather than generated.
+     * @param int|null            $allow_item_barcode_owner Allow this item's existing extra barcode to remain.
+     * @param bool                $extra_item_context Use item-list wording for a duplicate extra barcode.
      */
-    public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false): ?string
+    public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false, ?int $allow_item_barcode_owner = null, bool $extra_item_context = false): ?string
     {
         if (preg_match('/^[A-Za-z0-9._-]{1,255}$/D', $barcode) !== 1) {
             return lang($barcode_required ? 'Items.box_barcode_error' : 'Items.offer_barcode_error');
@@ -195,7 +221,11 @@ class Item_offer extends Model
 
         $owner = $this->get_barcode_owner($barcode);
         if ($owner !== null) {
-            return lang('Items.offer_barcode_taken', [$owner['name']]);
+            if ($allow_item_barcode_owner !== null && $owner['kind'] === 'item_barcode' && $owner['id'] === $allow_item_barcode_owner) {
+                return null;
+            }
+
+            return lang($extra_item_context ? 'Items.extra_barcode_taken' : 'Items.offer_barcode_taken', [$owner['name']]);
         }
 
         return null;
@@ -209,6 +239,23 @@ class Item_offer extends Model
         (new Token_lib())->parse_barcode($quantity, $price, $parsed);
 
         return $parsed === $barcode;
+    }
+
+    /**
+     * Reads a barcode owner as a current locking read inside a transaction.
+     *
+     * @param object $builder A query builder for one ownership table.
+     * @return array<string, mixed>|null
+     */
+    private function getRow($builder): ?array
+    {
+        if ($this->db->transDepth > 0) {
+            $query = $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE');
+
+            return $query === false ? null : $query->getRowArray();
+        }
+
+        return $builder->get()->getRowArray();
     }
 
     public function generate_offer_number(): ?string

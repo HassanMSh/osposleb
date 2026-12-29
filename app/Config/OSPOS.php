@@ -26,51 +26,59 @@ class OSPOS extends BaseConfig
     }
 
     /**
-     * Loads the settings from the cache, or from the database when nothing usable is cached, and then caches them.
-     *
-     * @param bool $refresh Reads the database even when settings are cached.
+     * Loads the settings from the cache, or from the database when nothing usable is cached.
      */
-    public function set_settings(bool $refresh = false): void
+    public function set_settings(): void
     {
         $cache = null;
 
-        if (! $refresh) {
-            try {
-                $cache = $this->cache->get('settings');
-            } catch (Throwable $exception) {
-                // Another request can remove the file during the read, which counts as nothing cached.
-            }
+        try {
+            $cache = $this->cache->get('settings');
+        } catch (Throwable $exception) {
+            // Another request can remove the file during the read, which counts as nothing cached.
         }
 
         if ($cache) {
             $this->settings = decode_array($cache);
         } else {
-            $appconfig = model(Appconfig::class);
-            foreach ($appconfig->get_all()->getResult() as $app_config) {
-                $this->settings[$app_config->key] = $app_config->value;
-            }
-
-            $encoded_settings = encode_array($this->settings);
-
-            try {
-                $this->cache->save('settings', $encoded_settings);
-            } catch (Throwable $exception) {
-                // The database settings are available for this request even when the cache cannot be written.
-            }
+            $this->load_from_database();
         }
     }
 
     /**
-     * Reloads settings from the database and refreshes the cache.
+     * Reloads the settings from the database and replaces the cached copy.
+     *
+     * @throws Throwable When the old copy can be neither deleted nor replaced, so other requests would keep using it.
      */
     public function update_settings(): void
     {
+        $delete_error = null;
+
         try {
             $this->cache->delete('settings');
         } catch (Throwable $exception) {
-            // The settings refresh still reads from the database when the cache cannot be deleted.
+            // Another request can remove the file first, which leaves nothing to delete.
+            $delete_error = $exception;
         }
 
-        $this->set_settings(true);
+        if (! $this->load_from_database() && $delete_error !== null) {
+            throw $delete_error;
+        }
+    }
+
+    /**
+     * Reads the settings from the database and caches them.
+     *
+     * @return bool Whether the cached copy was written.
+     */
+    private function load_from_database(): bool
+    {
+        $appconfig = model(Appconfig::class);
+
+        foreach ($appconfig->get_all()->getResult() as $app_config) {
+            $this->settings[$app_config->key] = $app_config->value;
+        }
+
+        return $this->cache->save('settings', encode_array($this->settings));
     }
 }

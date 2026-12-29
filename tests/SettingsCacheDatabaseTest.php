@@ -37,6 +37,7 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
             $this->database->initialize();
             $this->database->query('SELECT 1');
         } catch (Throwable $exception) {
+            $this->database = null;
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
@@ -55,13 +56,6 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
 
     protected function tearDown(): void
     {
-        if ($this->database !== null) {
-            $this->database->table('app_config')->where('key', self::SETTING)->delete();
-            if ($this->original_value !== null) {
-                $this->database->table('app_config')->insert($this->original_value);
-            }
-        }
-
         if ($this->original_cache !== null) {
             Services::injectMock('cache', $this->original_cache);
         }
@@ -73,35 +67,43 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
             rmdir($this->cache_directory);
         }
 
+        if ($this->database !== null) {
+            $this->database->table('app_config')->where('key', self::SETTING)->delete();
+            if ($this->original_value !== null) {
+                $this->database->table('app_config')->insert($this->original_value);
+            }
+        }
+
         $this->database = null;
         parent::tearDown();
     }
 
     /**
-     * Loads database settings when the cache file is missing, empty, incomplete, expired, or disappears during a read.
+     * Loads the database value when the cache file is missing, empty, half-written, expired, or disappears during a read.
      */
     public function testCacheReadFailuresLoadSettingsFromDatabase(): void
     {
-        foreach (['missing', 'empty', 'half-written', 'expired', 'deleted-during-read'] as $case) {
-            $this->saveDatabaseValue('database value');
-            $this->cache->throw_type_error_on_get = $case === 'deleted-during-read';
+        $complete = serialize(['time' => time(), 'ttl' => 60, 'data' => encode_array([self::SETTING => 'stale value'])]);
+        $expired  = serialize(['time' => 1, 'ttl' => 1, 'data' => encode_array([self::SETTING => 'stale value'])]);
+        $files    = [
+            'missing'             => null,
+            'empty'               => '',
+            'half-written'        => substr($complete, 0, -10),
+            'expired'             => $expired,
+            'deleted-during-read' => $complete,
+        ];
 
-            if ($case === 'empty') {
-                $this->cache->writeRaw('');
-            } elseif ($case === 'half-written') {
-                $this->cache->writeRaw('a:3:{s:4:"time";');
-            } elseif ($case === 'expired') {
-                $this->cache->writeRaw(serialize([
-                    'time' => 1,
-                    'ttl'  => 1,
-                    'data' => encode_array([self::SETTING => 'stale value']),
-                ]));
+        foreach ($files as $case => $contents) {
+            $this->saveDatabaseValue('database value ' . $case);
+            $this->cache->clean();
+            if ($contents !== null) {
+                $this->cache->writeRaw($contents);
             }
+            $this->cache->throw_on_get = $case === 'deleted-during-read';
 
             $settings = new OSPOS();
 
-            $this->assertSame('database value', $settings->settings[self::SETTING], 'Cache case: ' . $case);
-            $this->cache->throw_type_error_on_get = false;
+            $this->assertSame('database value ' . $case, $settings->settings[self::SETTING], 'Cache case: ' . $case);
         }
     }
 
@@ -118,32 +120,70 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Loads database settings when another request removes the cache before this request deletes it.
+     * Loads and caches the new database value when another request removes the file before this request deletes it.
      */
     public function testSettingsRefreshSurvivesCacheDeleteError(): void
     {
-        $this->saveDatabaseValue('database value');
-        $settings                                     = new OSPOS();
-        $this->cache->throw_error_exception_on_delete = true;
+        $settings = new OSPOS();
+        $this->saveDatabaseValue('new value');
+        $this->cache->throw_on_delete = true;
 
         $settings->update_settings();
 
-        $this->assertSame('database value', $settings->settings[self::SETTING]);
+        $this->assertSame('new value', $settings->settings[self::SETTING]);
+        $this->assertSame('new value', $this->cachedValue());
     }
 
     /**
-     * Returns the database value even if another request writes stale settings after the cache is deleted.
+     * Reports the error when the old file can be neither deleted nor replaced.
      */
-    public function testSettingsRefreshDoesNotReadCacheAfterDelete(): void
+    public function testSettingsRefreshReportsCopyThatStaysInTheCache(): void
     {
-        $this->saveDatabaseValue('database value');
-        $settings                                  = new OSPOS();
-        $this->cache->write_old_value_after_delete = true;
+        $settings                     = new OSPOS();
+        $this->cache->throw_on_delete = true;
+        $this->cache->refuse_save     = true;
+
+        $this->expectException(ErrorException::class);
+
+        $settings->update_settings();
+    }
+
+    /**
+     * Deletes the old file, so the next request reads the new value even when the new file cannot be written.
+     */
+    public function testSettingsRefreshDeletesOldCopy(): void
+    {
+        $settings = new OSPOS();
+        $this->saveDatabaseValue('new value');
+        $this->cache->refuse_save = true;
 
         $settings->update_settings();
 
-        $this->assertSame('database value', $settings->settings[self::SETTING]);
-        $this->assertSame('database value', decode_array($this->cache->get('settings'))[self::SETTING]);
+        $this->assertNull($this->cache->get('settings'));
+        $this->assertSame('new value', (new OSPOS())->settings[self::SETTING]);
+    }
+
+    /**
+     * Uses the database value even if another request writes an old value right after the delete.
+     */
+    public function testSettingsRefreshDoesNotReadCacheAfterDelete(): void
+    {
+        $settings = new OSPOS();
+        $this->saveDatabaseValue('new value');
+        $this->cache->write_after_delete = encode_array([self::SETTING => 'stale value']);
+
+        $settings->update_settings();
+
+        $this->assertSame('new value', $settings->settings[self::SETTING]);
+        $this->assertSame('new value', $this->cachedValue());
+    }
+
+    /**
+     * Returns the value another request would read from the cache.
+     */
+    private function cachedValue(): string
+    {
+        return decode_array($this->cache->get('settings'))[self::SETTING];
     }
 
     /**
@@ -157,44 +197,50 @@ final class SettingsCacheDatabaseTest extends CIUnitTestCase
 }
 
 /**
- * Uses a temporary directory and can reproduce cache races in settings tests.
+ * Stores the cache in a temporary directory and reproduces what other requests do to the file.
  *
  * @internal
  */
 final class SettingsCacheFileHandler extends FileHandler
 {
-    private const SETTING = 'settings_cache_test_value';
-
-    public bool $throw_type_error_on_get         = false;
-    public bool $throw_error_exception_on_delete = false;
-    public bool $write_old_value_after_delete    = false;
+    public bool $throw_on_get         = false;
+    public bool $throw_on_delete      = false;
+    public bool $refuse_save          = false;
+    public ?array $write_after_delete = null;
 
     public function get(string $key)
     {
-        if ($this->throw_type_error_on_get) {
+        if ($this->throw_on_get) {
             throw new TypeError('Cache file disappeared during the read.');
         }
 
         return parent::get($key);
     }
 
+    public function save(string $key, $value, int $ttl = 60)
+    {
+        return ! $this->refuse_save && parent::save($key, $value, $ttl);
+    }
+
     public function delete(string $key)
     {
-        if ($this->throw_error_exception_on_delete) {
+        if ($this->throw_on_delete) {
             throw new ErrorException('Cache file was already removed.');
         }
 
         $deleted = parent::delete($key);
-        if ($this->write_old_value_after_delete) {
-            $this->write_old_value_after_delete = false;
-            $this->save($key, encode_array([self::SETTING => 'stale value']));
+        if ($this->write_after_delete !== null) {
+            $this->save($key, $this->write_after_delete);
         }
 
         return $deleted;
     }
 
+    /**
+     * Puts exact file contents in place of the cached settings.
+     */
     public function writeRaw(string $contents): void
     {
-        file_put_contents($this->path . 'settings', $contents);
+        file_put_contents($this->path . $this->prefix . 'settings', $contents);
     }
 }

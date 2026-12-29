@@ -237,10 +237,6 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     margin: 8px 0;
 }
 
-.item-offer-actions.item-box-actions {
-    justify-content: flex-start;
-}
-
 .item-barcodes .checkbox-inline {
     margin: 0;
     padding-top: 0;

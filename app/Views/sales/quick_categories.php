@@ -2,10 +2,12 @@
 /**
  * @var array $quick_category_items
  * @var array $quick_offers
+ * @var array $quick_boxes
  * @var array $cart
  * @var array $config
  */
 $quick_offers ??= [];
+$quick_boxes ??= [];
 $cart ??= [];
 $categories   = [];
 $item_counts  = [];
@@ -37,7 +39,7 @@ $section_ids = [];
                 <h4 class="modal-title" id="quick_categories_title"><?= lang('Sales.quick_categories') ?></h4>
             </div>
             <div class="modal-body">
-                <?php if ($categories === [] && $quick_offers === []) { ?>
+                <?php if ($categories === [] && $quick_offers === [] && $quick_boxes === []) { ?>
                     <p class="quick-category-empty"><?= lang('Sales.quick_categories_empty') ?></p>
                 <?php } else { ?>
                     <div class="quick-category-window">
@@ -45,6 +47,11 @@ $section_ids = [];
                             <?php if ($quick_offers !== []) { ?>
                                 <button type="button" class="quick-category-nav-link" data-section="quick-category-offers">
                                     <span><?= lang('Sales.quick_offers') ?></span><small><?= count($quick_offers) ?></small>
+                                </button>
+                            <?php } ?>
+                            <?php if ($quick_boxes !== []) { ?>
+                                <button type="button" class="quick-category-nav-link" data-section="quick-category-boxes">
+                                    <span><?= lang('Sales.quick_boxes') ?></span><small><?= count($quick_boxes) ?></small>
                                 </button>
                             <?php } ?>
                             <?php foreach ($categories as $category_index => $category_items) { ?>
@@ -78,6 +85,27 @@ $section_ids = [];
                                                         <small><?= to_currency((string) $offer['price']) ?></small>
                                                     </span>
                                                     <span class="quick-category-count" dir="ltr"<?= $offer_count > 0 ? '' : ' hidden' ?>>× <?= esc(to_quantity_decimals((string) $offer_count)) ?></span>
+                                                </button>
+                                            <?php } ?>
+                                        </div>
+                                    </section>
+                                <?php } ?>
+                                <?php if ($quick_boxes !== []) { ?>
+                                    <section id="quick-category-boxes" class="quick-category-section quick-offers-section">
+                                        <h4><?= lang('Sales.quick_boxes') ?></h4>
+                                        <div class="quick-category-grid">
+                                            <?php foreach ($quick_boxes as $box) { ?>
+                                                <?php $box_count = $offer_counts[(int) $box['offer_id']] ?? 0; ?>
+                                                <button type="button" class="btn btn-default quick-category-item quick-offer-item" name="item" value="<?= esc((string) $box['offer_number'], 'attr') ?>" data-search="<?= esc($box['name'], 'attr') ?>">
+                                                    <span class="quick-category-offer-tag"><?= esc(lang('Receivings.unit_' . (string) $box['box_kind'])) ?> · <?= lang('Sales.quick_offer_pieces', [(int) $box['quantity']]) ?></span>
+                                                    <span class="restaurant-menu-item-name" title="<?= esc($box['name'], 'attr') ?>"><?= esc($box['name']) ?></span>
+                                                    <?php if ($box['till_price'] !== null) { ?>
+                                                        <span class="restaurant-menu-item-price" dir="ltr">
+                                                            <?php if ($box['till_price']['price_lbp'] !== null) { ?><strong><?= esc(format_lbp($box['till_price']['price_lbp'])) ?></strong><?php } ?>
+                                                            <small><?= to_currency($box['till_price']['price']) ?></small>
+                                                        </span>
+                                                    <?php } ?>
+                                                    <span class="quick-category-count" dir="ltr"<?= $box_count > 0 ? '' : ' hidden' ?>>× <?= esc(to_quantity_decimals((string) $box_count)) ?></span>
                                                 </button>
                                             <?php } ?>
                                         </div>

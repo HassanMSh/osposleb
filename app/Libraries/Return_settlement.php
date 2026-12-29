@@ -42,14 +42,13 @@ class Return_settlement
                 }
 
                 $total    = (string) $item['discounted_total'];
-                $amount   = self::round(bcsub($normal, $total, 8), 2);
+                $excess   = self::centsAbove(bcsub($normal, $total, 8), $left);
                 $finishes = $finishes_line && $key === $last_key;
                 $share    = $normal;
-                if ($finishes || bccomp($amount, $left, 2) > 0) {
-                    $amount = $left;
-                    $share  = self::round(bcadd($total, $left, 8), 2);
+                if ($finishes || bccomp($excess, '0', 2) > 0) {
+                    $share = bcsub($normal, $excess, 2);
                 }
-                $left = bcsub($left, $amount, 2);
+                $left = bcsub($left, self::round(bcsub($share, $total, 8), 2), 2);
 
                 $cart[$key]['sale_discount_share']                = $share;
                 $cart[$key]['return_settlement_normal_share']     = $normal;
@@ -69,7 +68,7 @@ class Return_settlement
                 }
             }
 
-            $difference = bcsub(self::round($current, 2), (string) $cart[$keys[0]]['return_settlement']['receipt_remaining_net'], 2);
+            $difference = self::centsAbove($current, (string) $cart[$keys[0]]['return_settlement']['receipt_remaining_net']);
             if (bccomp($difference, '0', 2) > 0 || (bccomp($difference, '0', 2) < 0 && self::finishesReceipt($cart, $keys))) {
                 $cart[$largest]['sale_discount_share'] = bcsub((string) $cart[$largest]['sale_discount_share'], $difference, 2);
             }
@@ -241,6 +240,18 @@ class Return_settlement
         }
 
         return $allocations;
+    }
+
+    /**
+     * Returns by how many whole cents an amount is above what is left, negative when it is below.
+     *
+     * Half a cent above counts as a cent and half a cent below as nothing, so the refund never rounds up past the rest.
+     */
+    private static function centsAbove(string $amount, string $left): string
+    {
+        $difference = bcsub($amount, $left, 8);
+
+        return bccomp($difference, '0', 8) < 0 ? bcsub($difference, '0.00499999', 2) : bcadd($difference, '0.005', 2);
     }
 
     /**

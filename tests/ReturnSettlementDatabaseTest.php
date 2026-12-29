@@ -873,6 +873,38 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Returns 96 grams that cost $0.11 with VAT in six small parts, where the last part only gives back the VAT cent.
+     */
+    public function testTinyPartsDoNotRoundUpPastThePaidAmount(): void
+    {
+        config(OSPOS::class)->settings['tax_included'] = false;
+
+        $library = new Sale_lib();
+        $library->clear_all();
+        $item_id  = (string) $this->createTaxedItem('11.0000', '1.00');
+        $discount = '0.00';
+        $this->assertTrue($library->add_item($item_id, $this->location_id, '0.096', $discount, PERCENT));
+        $cart    = $library->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+        $status  = (string) COMPLETED;
+        $sale_id = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Tiny weighed sale', null, null, null, SALE_TYPE_POS, [], null, $taxes, $lbp['total'], 90000.0);
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+        $this->assertSame('0.11', Return_settlement::round((string) $library->get_totals($taxes[0])['total'], 2));
+        $returned = '0.00';
+
+        foreach (['-0.019', '-0.018', '-0.018', '-0.018', '-0.018', '-0.005'] as $quantity) {
+            $return       = $this->returnSpecificLine($sale_id, 1, $quantity);
+            $return_cart  = $return->get_cart();
+            $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+            $returned     = bcadd($returned, Return_settlement::round((string) $return->get_totals($return_taxes[0])['total'], 2), 2);
+            $this->saveReturn($return, $return_cart, $return_taxes, get_lbp_cart_totals($return_cart, $return_taxes[1], '90000'), true);
+        }
+        $this->assertSame('-0.11', $returned);
+    }
+
+    /**
      * Shows the last part's 1,000 LL discount row again on the reprint, even when the percent alone rounds to zero.
      */
     public function testReprintKeepsTheDiscountRowOfTheLastPart(): void

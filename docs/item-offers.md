@@ -6,6 +6,7 @@
 - Saved boxes share the item barcode table with offers, so a live barcode cannot belong to an item, kit, offer, or box at the same time.
 - An item's extra piece barcodes and how to move one between items are covered in [Item barcodes](item-barcodes.md).
 - Each item can save one small box and one big box, each with its own barcode, whole piece count, cost in LL, and optional selling price in LL.
+- Leave a box barcode blank to have the system make one starting with 22 and show it after saving; clearing a saved box's barcode gives that box a new one.
 - The box section is shown only in the shop item form, and restaurant item forms do not show or edit saved boxes.
 - Offer forms, labels, the quick window, and offer lists only read offer rows.
 - Scanning a box barcode on the shop till adds that box, and scanning it again adds another box to the same line.

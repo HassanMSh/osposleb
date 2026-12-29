@@ -218,7 +218,7 @@ class Item_offer extends Model
      * Returns the shared validation error for a barcode that is invalid, duplicated, or already owned.
      *
      * @param array<string, bool> $seen_barcodes            Barcodes already validated in the current item form.
-     * @param bool                $barcode_required         Whether the barcode must be present rather than generated.
+     * @param bool                $barcode_required         Whether to use the box wording for refused characters.
      * @param int|null            $allow_item_barcode_owner Allow this item's existing extra barcode to remain.
      * @param bool                $extra_item_context       Use item-list wording for a duplicate extra barcode.
      */

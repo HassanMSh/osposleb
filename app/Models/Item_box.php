@@ -122,16 +122,21 @@ class Item_box extends Model
 
     /**
      * Saves an item's active boxes after validating names, sizes, prices, and shared barcode ownership.
+     * A box with an empty barcode gets a free generated one.
+     *
+     * @param list<array{box_kind: string, quantity: string, barcode: string}>|null $generated Boxes that got a generated barcode, empty when an error is returned.
      */
-    public function save_for_item(int $item_id, array $boxes, float $lbp_rate): ?string
+    public function save_for_item(int $item_id, array $boxes, float $lbp_rate, ?array &$generated = null): ?string
     {
-        $barcode_db = model(Item_offer::class);
-        $existing   = $this->get_for_item($item_id);
-        $owned      = array_column($existing, null, 'offer_id');
-        $seen_ids   = [];
-        $seen_kinds = [];
-        $seen_codes = [];
-        $save_rows  = [];
+        $generated       = [];
+        $generated_boxes = [];
+        $barcode_db      = model(Item_offer::class);
+        $existing        = $this->get_for_item($item_id);
+        $owned           = array_column($existing, null, 'offer_id');
+        $seen_ids        = [];
+        $seen_kinds      = [];
+        $seen_codes      = [];
+        $save_rows       = [];
 
         if (count($boxes) > 2) {
             return lang('Items.box_row_error', [3, lang('Items.box_kind_error')]);
@@ -165,6 +170,17 @@ class Item_box extends Model
             }
             if ($offer_id !== null) {
                 $seen_ids[$offer_id] = true;
+            }
+            if ($barcode === '') {
+                $barcode = $barcode_db->generate_offer_number();
+                if ($barcode === null) {
+                    return lang('Items.box_row_error', [$row_number, lang('Items.offer_barcode_format')]);
+                }
+                $generated_boxes[] = [
+                    'box_kind' => $kind,
+                    'quantity' => (string) $quantity,
+                    'barcode'  => $barcode,
+                ];
             }
             $barcode_error = $barcode_db->get_barcode_validation_error($barcode, $seen_codes, true);
             if ($barcode_error !== null) {
@@ -210,6 +226,8 @@ class Item_box extends Model
                 }
             }
         }
+
+        $generated = $generated_boxes;
 
         return null;
     }

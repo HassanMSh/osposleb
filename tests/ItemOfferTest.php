@@ -49,6 +49,7 @@ use App\Models\Tax;
 use App\Models\Tax_category;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Events\Events;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
 use CodeIgniter\HTTP\UserAgent;
@@ -3100,6 +3101,148 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
+     * Gives two empty box barcodes different generated numbers, keeps them on the next save, and replaces only a cleared one.
+     */
+    public function testShopItemFormGeneratesEmptyBoxBarcodes(): void
+    {
+        $box_model = new Item_box();
+        $row       = static fn (string $kind, string $pieces, string $barcode = ''): array => [
+            'box_kind'     => $kind,
+            'quantity'     => $pieces,
+            'cost_lbp'     => '120000',
+            'price_lbp'    => '540000',
+            'offer_number' => $barcode,
+        ];
+        $empty_row = ['box_kind' => '', 'quantity' => '', 'cost_lbp' => '', 'price_lbp' => '', 'offer_number' => ''];
+        $notice    = static fn (array $box): string => lang('Items.box_barcode_created_automatically', [lang('Items.box_kind_' . $box['box_kind']), (string) (int) $box['quantity'], $box['offer_number']]);
+
+        $main     = $this->trackBarcode('generated-box-main');
+        $queries  = [];
+        $listener = static function (object $query) use (&$queries): void {
+            $queries[] = $query->getQuery();
+        };
+        // Without a main barcode or automatic main barcodes, only the empty boxes need the ownership lock.
+        $settings                                                   = config(OSPOS::class)->settings;
+        config(OSPOS::class)->settings['barcode_generate_if_empty'] = '0';
+        Events::on('DBQuery', $listener);
+
+        try {
+            $created = $this->saveItemThroughController($this->itemSavePost([
+                'name'  => 'Generated box barcodes',
+                'boxes' => [$row('olba', '6'), $row('box', '12')],
+            ]));
+        } finally {
+            Events::removeListener('DBQuery', $listener);
+            config(OSPOS::class)->settings = $settings;
+        }
+        $this->assertTrue($created['success'], $created['message'] ?? 'Boxes without barcodes should save.');
+        $item_id               = (int) $created['id'];
+        $this->test_item_ids[] = $item_id;
+        $boxes                 = $box_model->get_for_item($item_id);
+        $numbers               = array_column($boxes, 'offer_number');
+        array_push($this->test_barcodes, ...$numbers);
+        $this->assertCount(2, array_unique($numbers));
+
+        foreach ($numbers as $number) {
+            $this->assertStringContainsString($number, $created['barcode_notice']);
+            $this->assertMatchesRegularExpression('/^22\d{11}$/', $number);
+        }
+        $this->assertSame(implode("\n", array_map($notice, $boxes)), $created['barcode_notice']);
+        $this->assertNotSame([], array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'barcode_generate_if_empty') && str_contains($sql, 'FOR UPDATE')), 'An empty box barcode must take the barcode ownership lock.');
+
+        $saved_row = static fn (array $box, string $barcode): array => ['offer_id' => (string) $box['offer_id']] + $row($box['box_kind'], (string) (int) $box['quantity'], $barcode);
+        $unchanged = $this->saveItemThroughController($this->itemSavePost(['item_number' => $main, 'boxes' => [$saved_row($boxes[0], $numbers[0]), $saved_row($boxes[1], $numbers[1]), $empty_row]]), $item_id);
+        $this->assertTrue($unchanged['success'], $unchanged['message'] ?? 'The unchanged boxes should save.');
+        $this->assertArrayNotHasKey('barcode_notice', $unchanged);
+        $this->assertSame($numbers, array_column($box_model->get_for_item($item_id), 'offer_number'));
+
+        $taken_barcode = $this->trackBarcode('generated-box-taken');
+        $this->database->table('items')->where('item_id', $this->createPlainItem('Generated box taken owner'))->update(['item_number' => $taken_barcode]);
+        // $1.00 shows as 90,000 LL, which would convert back to $1.01 if the saved cost were not kept.
+        $this->database->table('item_offers')->where('offer_number', $numbers[0])->update(['box_cost' => '1.00']);
+        $before  = $box_model->get_for_item($item_id);
+        $refused = $this->saveItemThroughController($this->itemSavePost(['item_number' => $main, 'boxes' => [$saved_row($before[0], ''), $saved_row($before[1], $taken_barcode)]]), $item_id);
+        $this->assertFalse($refused['success']);
+        $this->assertSame($before, $box_model->get_for_item($item_id));
+
+        $cleared = $this->saveItemThroughController($this->itemSavePost(['item_number' => $main, 'boxes' => [['cost_lbp' => '90000'] + $saved_row($before[0], ''), $saved_row($before[1], $numbers[1])]]), $item_id);
+        $this->assertTrue($cleared['success'], $cleared['message'] ?? 'A cleared box barcode should be replaced.');
+        $after                 = $box_model->get_for_item($item_id);
+        $this->test_barcodes[] = $after[0]['offer_number'];
+        $this->assertNotContains($after[0]['offer_number'], $numbers);
+        $this->assertSame($numbers[1], $after[1]['offer_number']);
+        $this->assertSame([$before[0]['box_cost'], $before[0]['price']], [$after[0]['box_cost'], $after[0]['price']]);
+        $this->assertSame($notice($after[0]), $cleared['barcode_notice']);
+        $this->assertNull($box_model->get_by_number($numbers[0]));
+    }
+
+    /**
+     * Finds a box by its generated number at the till and in Receivings, and refuses that number for another item.
+     */
+    public function testGeneratedBoxBarcodeIsFoundAndReserved(): void
+    {
+        $box     = ['box_kind' => 'olba', 'quantity' => '6', 'cost_lbp' => '120000', 'price_lbp' => '540000', 'offer_number' => ''];
+        $name    = 'Generated search ' . bin2hex(random_bytes(6));
+        $created = $this->saveItemThroughController($this->itemSavePost(['name' => $name, 'boxes' => [$box]]));
+        $this->assertTrue($created['success'], $created['message'] ?? 'The box should save.');
+        $item_id               = (int) $created['id'];
+        $this->test_item_ids[] = $item_id;
+        $barcode               = (string) (new Item_box())->get_for_item($item_id)[0]['offer_number'];
+        $this->test_barcodes[] = $barcode;
+
+        // The till and Receivings both scan with get_by_number and search with get_search_suggestions.
+        $this->assertSame($item_id, (int) (new Item_box())->get_by_number($barcode)['item_id']);
+        $this->assertSame([$barcode], array_column((new Item_box())->get_search_suggestions($name), 'value'));
+        $this->assertSame([$barcode], array_column((new Item_box())->get_search_suggestions($barcode), 'value'));
+
+        foreach ([['item_number' => $barcode], ['boxes' => [['offer_number' => $barcode] + $box]]] as $clash) {
+            $refused = $this->saveItemThroughController($this->itemSavePost(['name' => 'Generated barcode clash'] + $clash));
+            $this->assertFalse($refused['success']);
+        }
+    }
+
+    /**
+     * Still asks where a scanned unknown barcode belongs when a box barcode is empty, and uses it as typed on a box.
+     */
+    public function testReceivingScanIsNotReplacedByAGeneratedBoxBarcode(): void
+    {
+        $scan    = $this->trackBarcode('receiving-box-scan');
+        $main    = $this->trackBarcode('receiving-box-main');
+        $item_id = $this->createPlainItem('Receiving scan with empty box barcode');
+        $post    = fn (string $barcode): array => $this->itemSavePost([
+            'item_number'               => $main,
+            'receiving_scanned_barcode' => $scan,
+            'boxes'                     => [['box_kind' => 'box', 'quantity' => '12', 'cost_lbp' => '120000', 'price_lbp' => '', 'offer_number' => $barcode]],
+        ]);
+
+        $refused = $this->saveItemThroughController($post(''), $item_id);
+        $this->assertFalse($refused['success']);
+        $this->assertSame(lang('Items.extra_barcode_receiving_choose'), $refused['message']);
+        $this->assertSame([], (new Item_box())->get_for_item($item_id));
+
+        $placed = $this->saveItemThroughController($post($scan), $item_id);
+        $this->assertTrue($placed['success'], $placed['message'] ?? 'The scanned barcode should be saved on the box.');
+        $this->assertArrayNotHasKey('barcode_notice', $placed);
+        $this->assertSame([$scan], array_column((new Item_box())->get_for_item($item_id), 'offer_number'));
+    }
+
+    /**
+     * Creates no box and no box notice from an empty box barcode in the restaurant layout.
+     */
+    public function testRestaurantIgnoresABoxWithAnEmptyBarcode(): void
+    {
+        $response = $this->saveItemThroughController($this->itemSavePost([
+            'name'        => 'Restaurant empty box barcode',
+            'item_number' => $this->trackBarcode('restaurant-empty-box'),
+            'boxes'       => [['box_kind' => 'olba', 'quantity' => '6', 'cost_lbp' => '120000', 'price_lbp' => '', 'offer_number' => '']],
+        ]), NEW_ENTRY, 'restaurant');
+        $this->assertTrue($response['success'], $response['message'] ?? 'The restaurant item should save.');
+        $this->test_item_ids[] = (int) $response['id'];
+        $this->assertArrayNotHasKey('barcode_notice', $response);
+        $this->assertSame([], (new Item_box())->get_for_item((int) $response['id']));
+    }
+
+    /**
      * Applies barcode changes before box saves so one removed extra barcode can become the item's box barcode.
      */
     public function testItemsPostSaveMovesExtraBarcodeToOwnBoxAtomically(): void
@@ -3299,7 +3442,7 @@ final class ItemOfferTest extends CIUnitTestCase
     }
 
     /**
-     * Refuses invalid box counts, duplicate names, fractional pieces, missing barcodes, negative cost, and zero selling price.
+     * Refuses invalid box counts, duplicate names, fractional pieces, negative cost, and zero selling price.
      */
     public function testBoxFormValidationRejectsInvalidRowsOnTheServer(): void
     {
@@ -3308,14 +3451,14 @@ final class ItemOfferTest extends CIUnitTestCase
             'quantity'     => $pieces,
             'cost_lbp'     => $cost,
             'price_lbp'    => $price,
-            'offer_number' => $suffix === '' ? '' : $this->trackBarcode($suffix),
+            'offer_number' => $this->trackBarcode($suffix),
         ];
         $cases = [
             'three rows'        => [$row('three-a'), $row('three-b', 'box'), $row('three-c', 'olba')],
             'duplicate name'    => [$row('duplicate-a'), $row('duplicate-b')],
             'invalid name'      => [$row('invalid-name', 'crate')],
             'fractional pieces' => [$row('fractional', 'olba', '12.5')],
-            'missing barcode'   => [$row('', 'olba')],
+            'short barcode'     => [['offer_number' => '1234567'] + $row('short-barcode')],
             'missing cost'      => [$row('missing-cost', 'olba', '12', '')],
             'negative cost'     => [$row('negative-cost', 'olba', '12', '-1')],
             'negative price'    => [$row('negative-price', 'olba', '12', '120000', '-1')],

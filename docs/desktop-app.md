@@ -1,6 +1,6 @@
-# Windows desktop app
+# Desktop app
 
-The OSPOS Till app opens the shop in one desktop window. The shop and restaurant layouts use the same printer setup.
+The OSPOS Till app opens the shop in one desktop window. The shop and restaurant layouts use the same printer setup. It is made for Windows. There is also a Linux version, see [Use it on Linux](#use-it-on-linux).
 
 ## Install and set up
 
@@ -18,6 +18,27 @@ Use Printer settings in the app menu to change the address or printers. If a sav
 Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0` (reset), with Ctrl and the mouse wheel, or from the OSPOS Till menu: 10% a step, from 50% to 200%. The number pad works too. The app keeps the zoom after it is closed.
 
 Right-click a text box for Cut, Copy and Paste, or selected text for Copy. After a right-click on the page, the scanner still types into the scan box.
+
+## Use it on Linux
+
+The Linux version is one AppImage file for 64-bit Intel and AMD computers. It runs without installing.
+
+1. On the repository's **Actions** page, choose **Desktop app**, open the newest successful run, and download `ospos-till-linux-appimage`. You must be signed in to GitHub. Unzip it.
+2. Allow the file to run and start it, with the version you downloaded:
+
+   ```bash
+   chmod +x OSPOS-Till-1.1.0.AppImage
+   ./OSPOS-Till-1.1.0.AppImage
+   ```
+
+3. Set the shop address and printers as in [Install and set up](#install-and-set-up), steps 3 to 5 and 8.
+
+- Printing goes through CUPS, the Linux print system. Add the printers there first, and set the paper size in each printer's CUPS options. The app lists the CUPS queue names.
+- Receipt printers, label printers, paper cutting and cash drawers are **expected** to work on Linux, not verified: none was tested on a real device.
+- An `https://` shop address with the shop's own certificate was not tested on Linux.
+- The app needs FUSE (`fusermount3`), which most desktop systems have. Without it, start the file with `--appimage-extract-and-run`.
+- The app keeps Chromium's sandbox on, which needs unprivileged user namespaces. On a system that blocks them, such as Ubuntu 24.04 with its default settings, the app shows a message and closes.
+- Settings and login are kept in `~/.config/ospos-till-desktop`. To update, close the app and replace the file. To remove the app, delete the file.
 
 ## What prints where
 

@@ -72,7 +72,7 @@ function resolvePrintJob(kind, settings, printers) {
  * A second request from the same page while one is open joins the first, so one action never prints twice.
  * A failed job is sent again only when the person asks for it.
  *
- * getSettings() returns the saved settings, getPrinters(page) the Windows printers,
+ * getSettings() returns the saved settings, getPrinters(page) the printers installed on the computer,
  * send(page, job) resolves once the job was sent, and askRetry(page, message) says whether to try again.
  */
 function createPrinter({ getSettings, getPrinters, send, askRetry }) {
@@ -133,6 +133,14 @@ function zoomKeyAction(input) {
   return null;
 }
 
+/**
+ * Says whether the app was started on Linux with Chromium's sandbox turned off.
+ * The AppImage start script turns it off by itself on computers that block user namespaces.
+ */
+function runsWithoutSandbox(platform, noSandboxSwitch) {
+  return platform === 'linux' && noSandboxSwitch;
+}
+
 module.exports = {
   DEFAULT_SETTINGS,
   PRINT_KINDS,
@@ -141,6 +149,7 @@ module.exports = {
   nextZoom,
   normalizeSettings,
   resolvePrintJob,
+  runsWithoutSandbox,
   sameOrigin,
   validateShopAddress,
   zoomKeyAction

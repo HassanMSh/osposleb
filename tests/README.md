@@ -130,3 +130,7 @@ See the [CodeIgniter database testing guide](https://codeigniter.com/user_guide/
 ## Shop test run
 
 [`tests/qa-shop`](qa-shop/README.md) tests a published shop image through the browser with the shop's settings, a checklist and screenshots.
+
+## Audit of a whole month
+
+[`audit-shop/`](audit-shop/README.md) runs a simulated month through a published image and compares every report with separate books.

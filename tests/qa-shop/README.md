@@ -6,7 +6,7 @@ It finds problems and never fixes them.
 
 Use it before a new version goes to a shop, or after a group of features is merged.
 For one small fix, run only the area it touches.
-For a long simulation of many days, use the financial audit in `tests/audit-shop` when it is there.
+For a long simulation of many days, use the financial audit in [`tests/audit-shop`](../audit-shop/README.md).
 
 ## The method
 

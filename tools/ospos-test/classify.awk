@@ -1,49 +1,41 @@
-BEGIN { announced=0; finished=0; skipped=0; reasons=0; ended=0; reported="missing" }
-# Emits one test outcome and any separate risky or warning records.
-function emit() {
-    if (id == "") return
-    if (outcome != "") {
-        finished++
-        if (outcome == "skipped") skipped++
-        if (outcome == "failed" || outcome == "errored" || outcome == "incomplete") {
-            print outcome "\t" id "\t" first "\t" message
-            reasons++
-        }
-        if (outcome == "skipped") print "skipped\t" id "\t" first "\t" message
-    }
-    if (risky || warning) {
-        print (warning ? "warning" : "risky") "\t" id "\t" first "\t" message
-        reasons++
-    }
-    id=""; outcome=""; first=""; message=""; risky=0; warning=0
+# Reads a PHPUnit 11.5 --log-events-text file. Prints one tab separated row per problem or skip
+# (kind, test id, first message line, whole message), then one @summary row with the counts.
+BEGIN { announced=0; finished=0; skipped=0; reasons=0; ended=0; reported="missing"; kind="" }
+# Prints the open record. Every event keeps its own message, so a known one never covers another one.
+function flush_record() {
+    if (kind != "") print kind "\t" id "\t" first "\t" message
+    kind=""; id=""; first=""; message=""
 }
-# Stores message text until the next event line.
-function append_message(line) {
-    if (first == "") first=line
-    gsub(/\t/, " ", line); gsub(/\r/, "", line)
-    if (message == "") message=line; else message=message "\\n" line
+# Opens a record for the event on this line; its message is on the lines up to the next event.
+function open_record(new_kind) {
+    kind=new_kind
+    id=$0; sub(/^[^(]*\(/, "", id); sub(/\) in [^ ]+:[0-9]+$/, "", id); sub(/\)[[:space:]]*$/, "", id)
+    sub(/, (issue triggered by|suppressed using operator|ignored by).*$/, "", id)
+    if (new_kind == "skipped") skipped++; else reasons++
 }
-/^Test (Suite Loaded|Runner Execution Started) \([0-9]+ tests?\)/ {
-    n=$0; sub(/^.*\(/,"",n); sub(/ tests?\).*$/,"",n); announced=n+0
+# Tells whether the line starts a new event and is not part of a message.
+function is_event(line) {
+    return line ~ /^((Before First Test|Before Test|After Test|After Last Test|Pre Condition|Post Condition|Data Provider) Method (Called|Errored|Finished)|Test (Considered Risky|Errored|Failed|Finished|Marked Incomplete|Passed|Prepared|Skipped|Proxy Created|Stub Created) ?\(|Test Preparation (Started|Failed) \(|Test Printed Unexpected Output|Test Runner |Test Suite |Test Triggered |(Partial )?Mock Object Created|PHPUnit (Finished|Started) \(|Comparator Registered|Bootstrap Finished|Child Process (Started|Finished)|Extension (Loaded|Bootstrapped)|Event Facade Sealed)/
 }
-/^Test Preparation Started \(/ {
-    emit(); id=$0; sub(/^Test Preparation Started \(/,"",id); sub(/\)[[:space:]]*$/,"",id); next
-}
-/^Test (Passed|Failed|Errored|Skipped|Marked Incomplete|Considered Risky|Triggered Warning|Triggered PHP Warning|Triggered PHPUnit Warning|Triggered Error|Triggered PHP Notice|Triggered Notice|Triggered Deprecation|Triggered PHP Deprecation|Triggered PHPUnit Deprecation) \(/ {
-    testid=$0; sub(/^[^(]*\(/,"",testid); sub(/\)[[:space:]]*$/,"",testid)
-    if (id == "") id=testid
-    if ($0 ~ /^Test Passed/) outcome="passed"
-    else if ($0 ~ /^Test Failed/) outcome="failed"
-    else if ($0 ~ /^Test Errored/) outcome="errored"
-    else if ($0 ~ /^Test Skipped/) outcome="skipped"
-    else if ($0 ~ /^Test Marked Incomplete/) outcome="incomplete"
-    else if ($0 ~ /^Test Considered Risky/) risky=1
-    else if ($0 ~ /Triggered (PHPUnit )?Warning/ || $0 ~ /Triggered PHP Warning/) { warning=1; append_message($0); next }
+is_event($0) {
+    flush_record()
+    if ($0 ~ /^Test (Suite Loaded|Runner Execution Started) \([0-9]+ tests?\)/) { announced=$0; sub(/^[^(]*\(/, "", announced); announced+=0 }
+    else if ($0 ~ /^Test Passed \(/) finished++
+    else if ($0 ~ /^Test Failed \(/) { finished++; open_record("failed") }
+    else if ($0 ~ /^Test Errored \(/) { finished++; open_record("errored") }
+    else if ($0 ~ /^Test Marked Incomplete \(/) { finished++; open_record("incomplete") }
+    else if ($0 ~ /^Test Skipped \(/) { finished++; open_record("skipped") }
+    else if ($0 ~ /^Test Considered Risky \(/) open_record("risky")
+    else if ($0 ~ /^Test Triggered .*(Warning|Error) \(/ && $0 !~ /suppressed using operator|ignored by (baseline|test)/) open_record("warning")
+    else if ($0 ~ /^(Before First|After Last) Test Method Errored/) open_record("errored")
+    else if ($0 ~ /^Test (Preparation Failed|Suite Skipped|Runner Triggered Warning|Runner Execution Aborted)/) { open_record("runner"); first=$0; message=$0 }
+    else if ($0 ~ /^Test Runner Execution Finished/) ended=1
+    else if ($0 ~ /^PHPUnit Finished \(Shell Exit Code: [0-9]+\)/) { reported=$0; sub(/^.*Code: /, "", reported); sub(/\).*$/, "", reported) }
     next
 }
-/^Test Runner Execution Finished/ { emit(); ended=1; next }
-/^PHPUnit Finished \(Shell Exit Code: [0-9]+\)/ { reported=$0; sub(/^.*Code: /,"",reported); sub(/\).*$/,"",reported); next }
-/^(Test Runner Triggered Warning|PHPUnit Warning|Before First Test Method Errored|Test Suite Skipped)/ { print "warning\t<runner>\t" $0 "\t" $0; reasons++; next }
-/^[A-Za-z][A-Za-z ]* \(/ { emit(); next }
-id != "" { append_message($0) }
-END { emit(); printf "@summary\t%d\t%d\t%d\t%d\t%d\t%s\n", announced, finished, skipped, reasons, ended, reported }
+kind != "" {
+    gsub(/\t/, " "); gsub(/\r/, "")
+    if (first == "") first=$0
+    message=(message == "") ? $0 : message "\\n" $0
+}
+END { flush_record(); printf "@summary\t%d\t%d\t%d\t%d\t%d\t%s\n", announced, finished, skipped, reasons, ended, reported }

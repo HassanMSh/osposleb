@@ -51,7 +51,7 @@ INSERT INTO ospos_items(name,category,supplier_id,item_number,description,cost_p
  ('زيت زيتون','بقالة',@supplier1,'6291041500251','',4.00,6.00,1,1,0,0,0,0,0,1,'',1,'',0),
  ('شوكولاتة','حلويات',@supplier2,'6291041500268','',0.40,1.00,2,1,0,0,0,0,0,1,'',1,'',0),
  ('مناديل ورقية','منزلية',@supplier2,'6291041500275','',0.60,1.25,2,1,0,0,0,0,0,1,'',1,'',0),
- ('ماء معفى من الضريبة','مشروبات',@supplier2,'6291041500282','',0.20,0.50,4,1,0,0,0,0,0,0,'سبب الإعفاء',1,'',0),
+ ('ماء معفى من الضريبة','مشروبات',@supplier2,'6291041500282','',0.20,0.50,4,1,0,0,0,0,0,0,'exempt',1,'',0),
  ('قهوة عربية','بقالة',@supplier1,'6291041500299','',2.00,3.50,1,1,0,0,0,0,0,1,'',1,'',0);
 SET @milk=(SELECT item_id FROM ospos_items WHERE item_number='0123456789012');
 SET @bread=(SELECT item_id FROM ospos_items WHERE item_number='6291041500213');
@@ -101,11 +101,12 @@ INSERT INTO ospos_sales_items(sale_id,item_id,line,quantity_purchased,item_cost_
  VALUES (@sale1,@milk,1,2,1,2,0,0,0,1,0),(@sale2,@bread,1,2,0.50,1,0.25,1,0,1,0),
         (@sale3,@rice,1,1,3,5,0,0,0,1,0),(@sale4,@exempt,1,2,0.20,0.50,0,0,0,1,0);
 INSERT INTO ospos_sales_items_taxes(sale_id,item_id,line,name,percent,tax_type,rounding_code,cascade_sequence,item_tax_amount)
- VALUES (@sale1,@milk,1,'VAT',11,0,0,0,0.4400),(@sale2,@bread,1,'VAT',11,0,0,0,0.1650),
-        (@sale3,@rice,1,'VAT',11,0,0,0,0.5500);
+ VALUES (@sale1,@milk,1,'VAT',11,1,0,0,0.4400),(@sale2,@bread,1,'VAT',11,1,0,0,0.1650),
+        (@sale3,@rice,1,'VAT',11,1,0,0,0.5500),(@sale4,@exempt,1,'exempt',0,1,0,0,0.0000);
 INSERT INTO ospos_sales_taxes(sale_id,tax_type,tax_group,sale_tax_basis,sale_tax_amount,name,tax_rate,print_sequence,rounding_code)
- VALUES (@sale1,0,'VAT',4.0000,0.4400,'VAT',11,1,0),(@sale2,0,'VAT',1.5000,0.1650,'VAT',11,1,0),
-        (@sale3,0,'VAT',5.0000,0.5500,'VAT',11,1,0);
+ VALUES (@sale1,1,'VAT',4.0000,0.4400,'VAT',11,1,0),(@sale2,1,'VAT',1.5000,0.1700,'VAT',11,1,0),
+        (@sale3,1,'VAT',5.0000,0.5500,'VAT',11,1,0),
+        (@sale4,1,'exempt',1.0000,0.0000,'exempt',0,1,0);
 INSERT INTO ospos_sales_payments(sale_id,payment_type,payment_amount,employee_id,payment_time)
  VALUES (@sale1,'Cash',4.44,@cashier1,NOW()-INTERVAL 5 DAY),(@sale2,'Cash',1.67,@cashier2,NOW()-INTERVAL 4 DAY),
         (@sale3,'Cash',5.55,@cashier1,NOW()-INTERVAL 3 DAY),(@sale4,'Cash',1.00,@cashier2,NOW()-INTERVAL 2 DAY);
@@ -122,11 +123,11 @@ SET @return=(SELECT sale_id FROM ospos_sales WHERE invoice_number='SEED-RETURN')
 INSERT INTO ospos_sales_items(sale_id,item_id,line,return_sale_id,return_line,quantity_purchased,item_cost_price,item_unit_price,discount,discount_type,item_location,print_option)
  VALUES (@return,@bread,1,@sale2,1,-1,0.50,1,0.25,1,1,0);
 INSERT INTO ospos_sales_items_taxes(sale_id,item_id,line,name,percent,tax_type,rounding_code,cascade_sequence,item_tax_amount)
- VALUES (@return,@bread,1,'VAT',11,0,0,0,-0.0825);
+ VALUES (@return,@bread,1,'VAT',11,1,0,0,-0.0825);
 INSERT INTO ospos_sales_taxes(sale_id,tax_type,tax_group,sale_tax_basis,sale_tax_amount,name,tax_rate,print_sequence,rounding_code)
- VALUES (@return,0,'VAT',-0.7500,-0.0825,'VAT',11,1,0);
-INSERT INTO ospos_sales_payments(sale_id,payment_type,payment_amount,employee_id,payment_time)
- VALUES (@return,'Cash',-0.83,@cashier2,NOW()-INTERVAL 1 DAY);
+ VALUES (@return,1,'VAT',-0.7500,-0.0800,'VAT',11,1,0);
+INSERT INTO ospos_sales_payments(sale_id,payment_type,payment_amount,cash_refund,employee_id,payment_time)
+ VALUES (@return,'Cash',0,0.83,@cashier2,NOW()-INTERVAL 1 DAY);
 INSERT INTO ospos_inventory(trans_items,trans_user,trans_date,trans_comment,trans_location,trans_inventory)
  VALUES (@bread,@cashier2,NOW()-INTERVAL 1 DAY,CONCAT('POS ',@return),1,1);
 
@@ -155,6 +156,6 @@ INSERT INTO seed_assert_not_null(value_not_null)
  JOIN (SELECT sale_id,SUM(payment_amount-cash_refund) paid FROM ospos_sales_payments GROUP BY sale_id) p ON p.sale_id=s.sale_id
  JOIN (SELECT sale_id,SUM(quantity_purchased*(item_unit_price-discount)+sale_discount_share) goods FROM ospos_sales_items GROUP BY sale_id) l ON l.sale_id=s.sale_id
  LEFT JOIN (SELECT sale_id,SUM(sale_tax_amount) tax FROM ospos_sales_taxes GROUP BY sale_id) t ON t.sale_id=s.sale_id
- WHERE s.sale_status=0 AND ABS(p.paid-(l.goods+COALESCE(t.tax,0)))>0.01;
+ WHERE s.sale_status=0 AND ABS(p.paid-(l.goods+COALESCE(t.tax,0)))>0.005;
 DROP TEMPORARY TABLE seed_assert_not_null;
 COMMIT;

@@ -56,8 +56,14 @@ Exit codes are 0 for pass, 1 for new failures, 2 for incomplete runs, 3 for setu
 The script checks `tests/known-failures.tsv` against the exact mode, full test id, and failure message.
 Add an entry only after proving the same failure occurs on an unchanged base worktree, and include the reason and issue number.
 The seeded database comes from `tests/_support/used-shop.sql` and includes the `admin`, `manager1`, `cashier1`, `cashier2`, and `stock1` accounts with password `pointofsale`.
-The shared cache lives beside the Git common directory in `ospos-test-cache`.
-A full run without a database must use an address that refuses immediately, because hundreds of tests may otherwise wait through database connection timeouts.
+The built image packages, Node packages and assets are shared by all worktrees in `ospos-test-cache` inside the common Git folder, and are built again when their lock or source files change.
+A project name belongs to one worktree until `down` is run for it.
+Run `up` again to copy the current code into the running shop: it keeps the database and the port, and it always sets the till layout (shop, or restaurant with `--restaurant`).
+`up --empty` makes a shop with only the `admin` account, as `tests/qa-e2e/cashier-day` needs.
+Each account can be signed in from one browser only, so use a different account for each browser.
+At most three PHPUnit runs work at the same time on the laptop, over all projects; others wait.
+Run `bash tests/ospos-test-script-test.sh` after changing the script.
+A full run without a database must use an address that refuses at once: with a host name that does not exist, each of about 600 tests waited for the name lookup and the run took 29 minutes instead of 4 seconds.
 
 Run the shop-command tests from the project root with `bash tests/shop-command-test.sh`.
 They use a throwaway local Git origin and stub Docker, curl, backup, and restore commands; they do not use a real shop or Docker stack.

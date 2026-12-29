@@ -94,7 +94,8 @@ bash tools/ospos-test.sh <issue> test --mode clean --filter '<text>'
 bash tools/ospos-test.sh <issue> style
 # Add a false failure only after it also fails in an unchanged base worktree.
 # Record its exact mode, full test id, literal message, and cause in tests/known-failures.tsv.
-# To prove it is a false failure, run the same command in `git worktree add --detach <folder> origin/mislmani`, then use `<issue>-base` as the project name.
+# To prove it: `git worktree add --detach <folder> origin/mislmani`, then run the script of that folder with `<issue>-base`.
+# That branch has the script once #495 is merged into it.
 
 # Normal pull request against develop, after merging develop into the branch
 git merge origin/develop && git push -u origin <branch>

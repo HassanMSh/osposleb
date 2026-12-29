@@ -23,7 +23,10 @@ docker_cmd() {
         rm) printf '%s\n' "${*: -1}" >> "$tmp/removed"; return 0 ;;
         container)
             case "${2:-}" in
-                ls) printf '%s\n' "${*: -1}" >> "$tmp/filters"; [[ ${*: -1} == *osposleb.test-project=ospos495 && ! -f $tmp/down-removed ]] && printf 'container495\n'; return 0 ;;
+                ls)
+                    # The cleanup check asks by name: something is left only when removal is stuck.
+                    if [[ " $* " == *" name="* ]]; then [[ $behavior == stuck ]] && printf 'left495\n'; return 0; fi
+                    printf '%s\n' "${*: -1}" >> "$tmp/filters"; [[ ${*: -1} == *osposleb.test-project=ospos495 && ! -f $tmp/down-removed ]] && printf 'container495\n'; return 0 ;;
                 inspect)
                     if [[ $behavior == foreign ]]; then printf 'osposother|%s\n' "$tmp/foreign"
                     elif [[ ${*: -1} == container495 ]]; then
@@ -69,6 +72,7 @@ run_mode() {
         active=$(cat "$tmp/active"); printf '%s\n' "$((active - 1))" > "$tmp/active"
         flock -u "$count_fd"; exec {count_fd}>&-
     fi
+    if [[ $behavior == crash ]]; then printf '%s|PASS|1|0|0|0|1|done\n' "$mode" > "$current_log/$mode.result"; return 9; fi
     if [[ $behavior == failure ]]; then printf '%s|FAIL|1|0|0|1|1|done\n' "$mode" > "$current_log/$mode.result"; printf '%s\tTests\\NewTest::testNew\tNew problem\n' "$mode" >> "$current_log/new.tsv"
     else printf '%s|PASS|1|0|0|0|1|done\n' "$mode" > "$current_log/$mode.result"; fi
 }
@@ -127,6 +131,35 @@ PHPUnit Finished (Shell Exit Code: 2)
 EVENTS
 other=$(classify none "$tmp/other-test.events" 2)
 assert '[[ "$other" == *"|FAIL|"* ]]' 'another test in same file is new'
+
+cat > "$tmp/masked.events" <<'EVENTS'
+Test Runner Execution Started (1 test)
+Test Preparation Started (Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData)
+Test Errored (Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData)
+A completely new error
+Test Considered Risky (Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData)
+Test code or tested code did not close its own output buffers
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 2)
+EVENTS
+masked=$(classify none "$tmp/masked.events" 2)
+assert '[[ "$masked" == *"|FAIL|1|0|1|1|"* ]]' 'known risky message does not hide a new error of the same test'
+
+cat > "$tmp/class-error.events" <<'EVENTS'
+Test Runner Execution Started (2 tests)
+Test Errored (Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData)
+Unable to connect to the database.
+Test Passed (Tests\ExampleTest::testOne)
+Test Triggered PHP Warning (Tests\ExampleTest::testOne) in /app/app/Example.php:12
+Undefined variable $x
+After Last Test Method Errored (Tests\ExampleTest::tearDownAfterClass)
+Could not clean up
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 2)
+EVENTS
+class_error=$(classify none "$tmp/class-error.events" 2)
+assert '[[ "$class_error" == *"|FAIL|2|0|1|2|"* ]]' 'class errors and PHP warnings are new beside a known failure'
+assert 'awk -f "$root/tools/ospos-test/classify.awk" "$tmp/class-error.events" | grep -Fq $'"'"'warning\tTests\\ExampleTest::testOne\tUndefined variable $x'"'"'' 'warning keeps the plain test id'
 
 cat > "$tmp/skips.events" <<'EVENTS'
 Test Runner Execution Started (1 test)
@@ -187,6 +220,12 @@ assert '[[ $status == 2 && "$output" == *INCOMPLETE* ]]' 'lost mode result is in
 behavior=malformed
 if output=$(test_command --mode none); then status=0; else status=$?; fi
 assert '[[ $status == 2 && "$output" == *INCOMPLETE* ]]' 'malformed mode result is incomplete'
+behavior=crash
+if output=$(test_command --mode none 2>&1); then status=0; else status=$?; fi
+assert '[[ $status == 2 && "$output" == *INCOMPLETE* && "$output" != *PASS* ]]' 'worker that dies after writing PASS is incomplete'
+behavior=stuck
+if output=$(sleep() { :; }; test_command --mode none 2>&1); then status=0; else status=$?; fi
+assert '[[ $status == 3 && "$output" != *PASS* ]]' 'failed cleanup is not a pass'
 behavior=setup
 if test_command --mode clean >/dev/null 2>&1; then status=0; else status=$?; fi
 assert "[[ $status == 3 ]]" 'setup failure exits 3'
@@ -220,12 +259,16 @@ assert '[[ "$hash_menubar" == "$hash_menubar_other" ]]' 'generated menubar does 
 # Confirms down uses the exact project label and the worktree recorded on its resources.
 original="$tmp/original/build/ospos-test/ospos495"
 mkdir -p "$original/copies"; touch "$original/copies/source.php" "$original/encryption.key" "$original/port"
-worktree="$tmp/other-worktree"
+worktree="$tmp/other-worktree"; record="$tmp/record"; printf '%s\n' "$tmp/original" > "$record"
 down_output=$(down_command)
 assert '[[ "$down_output" == *"Removed container ospos495_test_clean_1"* ]]' 'down removes exact project label'
 assert '[[ -f $tmp/removed-network && -f $tmp/removed-volume ]]' 'down removes networks and volumes'
 assert 'grep -Fq "label=osposleb.test-project=ospos495" "$tmp/filters"' 'down filters the exact project label'
 assert "[[ ! -e $original/copies && ! -e $original/encryption.key && ! -e $original/port ]]" 'down cleans state from another worktree'
+assert '[[ ! -e $record ]]' 'down frees the project name'
+printf '%s\n' "$tmp" > "$record"
+if (claim_project >/dev/null 2>&1); then status=0; else status=$?; fi
+assert "[[ $status == 3 ]]" 'project of another worktree is refused'
 
 # Checks malformed known records and path validation.
 if bash "$root/tools/ospos-test.sh" invalid test >/dev/null 2>&1; then status=0; else status=$?; fi

@@ -7,7 +7,9 @@ project=''
 state=''
 cache=''
 run_id=''
-declare -a test_containers=() mode_results=() mode_pids=() mode_names=()
+source_copy=''
+record=''
+declare -a mode_results=() mode_pids=() mode_names=()
 
 # Prints the supported commands and exits successfully.
 help() {
@@ -35,8 +37,26 @@ init_project() {
     common=$(CDPATH='' cd -- "$common" && pwd -P)
     state="$worktree/build/ospos-test/$project"
     cache="$common/ospos-test-cache"
+    source_copy="$state/copies/source"
+    record="$cache/projects/$project"
     run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-    [[ ${command_name:-} == down ]] || mkdir -p -- "$state/logs" "$cache"
+    mkdir -p -- "$cache/projects" || exit 3
+}
+
+# Takes the project for this command and records its worktree. Both live in the shared Git folder, so all worktrees see them.
+claim_project() {
+    local owner
+    exec 9>"$record.lock" || exit 3
+    if ! flock -n 9; then
+        printf 'Another command of %s is running; waiting for it.\n' "$project" >&2
+        flock -x 9 || exit 3
+    fi
+    owner=$(cat "$record" 2>/dev/null || true)
+    if [[ -n $owner && $owner != "$worktree" && -d $owner ]]; then
+        printf 'Project %s belongs to the worktree %s. Use another suffix, or run "down" first.\n' "$project" "$owner" >&2
+        exit 3
+    fi
+    mkdir -p -- "$state/logs" && printf '%s\n' "$worktree" > "$record" || exit 3
 }
 
 # Runs Docker quietly so Podman's compatibility notice cannot enter parsed output.
@@ -81,100 +101,145 @@ hash_inputs() {
             printf 'file:%s ' "${file##*/}"
             sha256sum < "$file" | cut -d ' ' -f1
         else
+            [[ $file != /* ]] || { printf 'Missing input %s\n' "$file" >&2; return 1; }
             printf 'value:%s\n' "$file"
         fi
     done | sha256sum | cut -c1-16
 }
 
-# Creates the small PHP runtime image used by tests and style checks.
+# Creates the small PHP runtime image used by the shop, the tests and the style checks.
 build_runtime() {
     local php_base composer_base
-    php_base=$(sed -n 's/^FROM \(php:[^ ]*\) AS ospos$/\1/p' "$worktree/Dockerfile")
-    composer_base=$(sed -n 's/^FROM \(composer:[^ ]*\) AS php-dependencies$/\1/p' "$worktree/Dockerfile")
+    php_base=$(sed -n 's/^FROM \(php:[^ ]*\) AS ospos$/\1/p' "$source_copy/Dockerfile")
+    composer_base=$(sed -n 's/^FROM \(composer:[^ ]*\) AS php-dependencies$/\1/p' "$source_copy/Dockerfile")
     [[ -n $php_base && -n $composer_base ]] || { printf 'Could not read pinned PHP and Composer images.\n' >&2; return 1; }
-    docker_cmd build -t "localhost/ospos-testkit:$runtime_hash" --build-arg "PHP_BASE=$php_base" --build-arg "COMPOSER_BASE=$composer_base" -f "$worktree/tools/ospos-test/Dockerfile" "$worktree" >&2
+    docker_cmd build -t "localhost/ospos-testkit:$runtime_hash" --build-arg "PHP_BASE=$php_base" --build-arg "COMPOSER_BASE=$composer_base" -f "$source_copy/tools/ospos-test/Dockerfile" "$source_copy"
 }
 
-# Builds or reuses the runtime, Composer, Node and asset caches.
+# Copies the files Git knows or would add into one folder. Hashes, builds and tests all read this copy,
+# so an edit during the run cannot mix two versions.
+copy_source() {
+    local list="$state/source-files" file
+    rm -rf -- "${source_copy:?}" && mkdir -p -- "$source_copy" || return 1
+    git -C "$worktree" ls-files -co --exclude-standard -z > "$list.all" || return 1
+    while IFS= read -r -d '' file; do
+        if [[ $file != build/* && $file != .env && ( -e $worktree/$file || -L $worktree/$file ) ]]; then printf '%s\0' "$file"; fi
+    done < "$list.all" > "$list" || return 1
+    rsync -a --from0 --files-from="$list" "$worktree/" "$source_copy/" || return 1
+    rm -f -- "$list" "$list.all"
+}
+
+# Runs one build step in a labelled container and shows the end of its log when it fails.
+build_step() {
+    local kind=$1 log=$2; shift 2
+    docker_cmd run --rm --label "osposleb.test-build=$kind" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" "$@" > "$log" 2>&1 || { tail -n 30 "$log" >&2; return 1; }
+}
+
+# Makes one shared cache folder with the given build function, unless it is there. Only one worker builds a kind at a time.
+cache_folder() {
+    local kind=$1 target="$cache/$1-$2" builder=$3 temp lock running rc=0
+    if [[ -d $target ]]; then printf '%s reused ' "$kind"; return 0; fi
+    exec {lock}>"$cache/.$kind.lock" || return 1
+    flock -x "$lock" || return 1
+    if [[ -d $target ]]; then printf '%s reused ' "$kind"; exec {lock}>&-; return 0; fi
+    # Old half-built folders go only when no build container, which can outlive a killed script, still writes to one.
+    running=$(docker_cmd container ls -q --filter "label=osposleb.test-build=$kind") || rc=1
+    [[ -n $running || $rc != 0 ]] || rm -rf -- "${cache:?}/${kind:?}-"*.tmp.*
+    temp="$target.tmp.$$.$RANDOM"
+    if [[ $rc == 0 ]] && mkdir -p -- "$temp/work" && "$builder" "$temp/work" "$target.build.log" && mv -- "$temp/work" "$target"; then printf '%s built ' "$kind"; else rc=1; fi
+    rm -rf -- "${temp:?}"
+    exec {lock}>&-
+    return "$rc"
+}
+
+# Installs the PHP packages, test tools included, into the given folder.
+build_vendor() {
+    cp -- "$source_copy/composer.json" "$source_copy/composer.lock" "$1/" || return 1
+    build_step vendor "$2" -v "$1:/cache" "localhost/ospos-testkit:$runtime_hash" composer install --working-dir=/cache --no-interaction --no-progress
+}
+
+# Installs the Node packages into the given folder.
+build_node_modules() {
+    cp -- "$source_copy/package.json" "$source_copy/package-lock.json" "$1/" || return 1
+    build_step node_modules "$2" -v "$1:/cache" -w /cache "$node_image" npm ci
+}
+
+# Builds the runtime image, PHP packages, Node packages and assets, or reuses them while their inputs are the same.
 prepare_caches() {
-    local base_lines
-    base_lines=$(sed -n '/^FROM .* AS php-dependencies$/p;/^FROM .* AS ospos$/p' "$worktree/Dockerfile")
-    runtime_hash=$( { hash_inputs "$worktree/tools/ospos-test/Dockerfile" "$worktree/docker/asset-cache.conf" "$worktree/docker/entrypoint.sh"; printf '%s\n' "$base_lines"; } | sha256sum | cut -c1-16)
-    node_image=$(sed -n 's/^FROM \(node:[^ ]*\) AS frontend-build$/\1/p' "$worktree/Dockerfile")
-    [[ -n $node_image ]] || { printf 'Could not read pinned Node image.\n' >&2; exit 3; }
-    vendor_hash=$(hash_inputs "$worktree/composer.json" "$worktree/composer.lock" "$runtime_hash")
-    node_hash=$(hash_inputs "$worktree/package.json" "$worktree/package-lock.json" "$node_image")
-    asset_hash=$(hash_inputs "$node_hash" "$worktree/gulpfile.js" "$worktree/public/css" "$worktree/public/js" "$worktree/app/Views/partial/header_assets.template.php")
+    local base_lines runtime_lock
+    copy_source || { printf 'Could not copy the worktree files.\n' >&2; return 1; }
+    base_lines=$(sed -n '/^FROM .* AS php-dependencies$/p;/^FROM .* AS ospos$/p' "$source_copy/Dockerfile")
+    node_image=$(sed -n 's/^FROM \(node:[^ ]*\) AS frontend-build$/\1/p' "$source_copy/Dockerfile")
+    [[ -n $node_image && -n $base_lines ]] || { printf 'Could not read the pinned images.\n' >&2; return 1; }
+    runtime_hash=$(hash_inputs "$source_copy/tools/ospos-test/Dockerfile" "$source_copy/docker/asset-cache.conf" "$source_copy/docker/entrypoint.sh" "$base_lines") || return 1
+    vendor_hash=$(hash_inputs "$source_copy/composer.json" "$source_copy/composer.lock" "$runtime_hash") || return 1
+    node_hash=$(hash_inputs "$source_copy/package.json" "$source_copy/package-lock.json" "$node_image") || return 1
+    asset_hash=$(hash_inputs "$node_hash" "$source_copy/gulpfile.js" "$source_copy/public/css" "$source_copy/public/js" "$source_copy/app/Views/partial/header_assets.template.php") || return 1
+    exec {runtime_lock}>"$cache/.runtime.lock" && flock -x "$runtime_lock" || return 1
     if docker_cmd image inspect "localhost/ospos-testkit:$runtime_hash" >/dev/null 2>&1; then printf 'runtime reused '; else
-        exec {runtime_lock}>"$cache/.runtime.lock"; flock -x "$runtime_lock"
-        if ! docker_cmd image inspect "localhost/ospos-testkit:$runtime_hash" >/dev/null 2>&1; then build_runtime >"$cache/runtime-$runtime_hash.build.log" 2>&1 || { tail -30 "$cache/runtime-$runtime_hash.build.log" >&2; return 1; }; fi
-        exec {runtime_lock}>&-; printf 'runtime built '
+        build_runtime > "$cache/runtime-$runtime_hash.build.log" 2>&1 || { tail -n 30 "$cache/runtime-$runtime_hash.build.log" >&2; exec {runtime_lock}>&-; return 1; }
+        printf 'runtime built '
     fi
-    if [[ -d $cache/vendor-$vendor_hash ]]; then printf 'vendor reused '; else
-        exec {vendor_lock}>"$cache/.vendor.lock"; flock -x "$vendor_lock"
-        if [[ ! -d $cache/vendor-$vendor_hash ]]; then
-            temp="$cache/vendor-$vendor_hash.tmp.$$.$RANDOM"; rm -rf -- "$cache/vendor-"*.tmp.*
-            if ! mkdir -p "$temp"; then exec {vendor_lock}>&-; return 1; fi
-            if ! docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" -v "$worktree:/src:ro" -v "$temp:/cache" "localhost/ospos-testkit:$runtime_hash" sh -c 'cp /src/composer.json /src/composer.lock /cache/ && composer install --working-dir=/cache --no-interaction --no-progress' >"$cache/vendor-$vendor_hash.build.log" 2>&1; then tail -30 "$cache/vendor-$vendor_hash.build.log" >&2; rm -rf "$temp"; exec {vendor_lock}>&-; return 1; fi
-            if ! mv "$temp" "$cache/vendor-$vendor_hash"; then rm -rf "$temp"; exec {vendor_lock}>&-; return 1; fi
-        fi
-        exec {vendor_lock}>&-; printf 'vendor built '
-    fi
-    if [[ -d $cache/node_modules-$node_hash ]]; then printf 'node_modules reused '; else
-        exec {node_lock}>"$cache/.node_modules.lock"; flock -x "$node_lock"
-        if [[ ! -d $cache/node_modules-$node_hash ]]; then
-            temp="$cache/node_modules-$node_hash.tmp.$$.$RANDOM"; rm -rf -- "$cache/node_modules-"*.tmp.*
-            if ! mkdir -p "$temp"; then exec {node_lock}>&-; return 1; fi
-            if ! docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" -v "$worktree:/src:ro" -v "$temp:/cache" "$node_image" sh -c 'cp /src/package.json /src/package-lock.json /cache/ && cd /cache && npm ci' >"$cache/node_modules-$node_hash.build.log" 2>&1; then tail -30 "$cache/node_modules-$node_hash.build.log" >&2; rm -rf "$temp"; exec {node_lock}>&-; return 1; fi
-            if ! mv "$temp" "$cache/node_modules-$node_hash"; then rm -rf "$temp"; exec {node_lock}>&-; return 1; fi
-        fi
-        exec {node_lock}>&-; printf 'node_modules built '
-    fi
-    exec {asset_lock}>"$cache/.assets.lock"; flock -x "$asset_lock"
-    if [[ -d $cache/assets-$asset_hash ]]; then printf 'assets reused\n'; else
-        if ! build_assets "$node_image" "$node_hash" "$asset_hash"; then exec {asset_lock}>&-; return 1; fi
-        printf 'assets built\n'
-    fi
-    exec {asset_lock}>&-
+    exec {runtime_lock}>&-
+    cache_folder vendor "$vendor_hash" build_vendor && cache_folder node_modules "$node_hash" build_node_modules && cache_folder assets "$asset_hash" build_assets || return 1
+    printf '\n'
 }
 
-# Builds assets from tracked files with the cached Node modules mounted read-only.
+# Builds the assets from the source copy and leaves the built files in the given folder.
 build_assets() {
-    local node_image=$1 node_hash=$2 asset_hash=$3 file temp
-    temp="$cache/assets-$asset_hash.tmp.$$.$RANDOM"
-    rm -rf -- "$cache/assets-"*.tmp.* && mkdir -p -- "$temp/src" || return 1
-    git -C "$worktree" ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ $file != build && $file != build/* && $file != .env && -f $worktree/$file ]] && printf '%s\0' "$file"; done | rsync -a --from0 --files-from=- "$worktree/" "$temp/src/" || { rm -rf -- "$temp"; return 1; }
-    docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" -v "$temp/src:/app" -v "$cache/node_modules-$node_hash/node_modules:/app/node_modules:ro" -w /app "$node_image" npm run build >"$cache/assets-$asset_hash.build.log" 2>&1 || { tail -30 "$cache/assets-$asset_hash.build.log" >&2; rm -rf -- "$temp"; return 1; }
-    [[ -d $temp/src/public/resources && -d $temp/src/public/images/menubar && -s $temp/src/app/Views/partial/header_assets.php ]] || { printf 'Asset build did not produce required outputs.\n' >&2; rm -rf -- "$temp"; return 1; }
-    while IFS= read -r icon; do [[ -n $icon ]] || continue; [[ -f $temp/src/public/images/menubar/$icon ]] || { printf 'Missing built menubar icon: %s\n' "$icon" >&2; rm -rf -- "$temp"; return 1; }; done < <(sed -n '/gulp.task('\''copy-menubar'\''/,/gulp.task/p' "$worktree/gulpfile.js" | sed -n 's/.*rename("\([^"]*\.svg\)").*/\1/p')
-    if ! mkdir -p -- "$temp/output"; then rm -rf -- "$temp"; return 1; fi
-    if ! cp -a "$temp/src/public/resources" "$temp/src/public/images/menubar" "$temp/src/app/Views/partial/header_assets.php" "$temp/output/"; then rm -rf -- "$temp"; return 1; fi
-    if ! mv -- "$temp/output" "$cache/assets-$asset_hash"; then rm -rf -- "$temp"; return 1; fi
-    rm -rf -- "$temp" || return 1
+    local target=$1 log=$2 src="${1%/work}/src" icon icons
+    cp -a --reflink=auto -- "$source_copy" "$src" || return 1
+    build_step assets "$log" -v "$src:/app" -v "$cache/node_modules-$node_hash/node_modules:/app/node_modules:ro" -w /app "$node_image" npm run build || return 1
+    [[ -d $src/public/resources && -s $src/app/Views/partial/header_assets.php ]] || { printf 'Asset build did not produce required outputs.\n' >&2; return 1; }
+    icons=$(sed -n '/copy-menubar/,/^});/s/.*rename("\([^"]*\.svg\)").*/\1/p' "$source_copy/gulpfile.js")
+    [[ -n $icons ]] || { printf 'Could not read the menu icon names from gulpfile.js.\n' >&2; return 1; }
+    while IFS= read -r icon; do
+        [[ -s $src/public/images/menubar/$icon ]] || { printf 'Missing built menu icon: %s\n' "$icon" >&2; return 1; }
+    done <<< "$icons"
+    cp -a "$src/public/resources" "$src/public/images/menubar" "$src/app/Views/partial/header_assets.php" "$target/"
 }
 
-# Copies tracked and untracked nonignored worktree files plus built assets into a mode-specific snapshot.
+# Makes the code copy of one use (shop, style or a test mode) from the source copy plus the built assets.
 make_copy() {
     local mode=$1
-    local destination="$state/copies/$mode" stage="$state/copies/$mode.stage.$$.$RANDOM" file
-    mkdir -p -- "$state/copies" && rm -rf -- "$stage" && mkdir -p -- "$stage" || return 1
-    git -C "$worktree" ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ $file != build && $file != build/* && $file != .env && -e $worktree/$file ]] && printf '%s\0' "$file"; done | rsync -a --from0 --files-from=- "$worktree/" "$stage/" || { rm -rf -- "$stage"; return 1; }
-    if ! rm -f -- "$stage/.env" || ! rm -rf -- "$stage/public/resources" "$stage/public/images/menubar" "$stage/app/Views/partial/header_assets.php"; then rm -rf -- "$stage"; return 1; fi
-    if ! cp -a "$cache/assets-$asset_hash/resources" "$stage/public/" || ! cp -a "$cache/assets-$asset_hash/menubar" "$stage/public/images/menubar" || ! cp -a "$cache/assets-$asset_hash/header_assets.php" "$stage/app/Views/partial/header_assets.php"; then rm -rf -- "$stage"; return 1; fi
+    local destination="${state:?}/copies/$mode" stage="${state:?}/copies/$mode.stage" assets="$cache/assets-$asset_hash"
+    rm -rf -- "${stage:?}" && cp -a --reflink=auto -- "$source_copy" "$stage" || return 1
+    rm -rf -- "${stage:?}/public/resources" "${stage:?}/public/images/menubar" "${stage:?}/app/Views/partial/header_assets.php" || return 1
+    cp -a -- "$assets/resources" "$stage/public/" && cp -a -- "$assets/menubar" "$stage/public/images/" && cp -a -- "$assets/header_assets.php" "$stage/app/Views/partial/" || return 1
+    mkdir -p -- "$stage/vendor" || return 1
     if [[ $mode == shop && -d $destination ]]; then
-        if ! rsync -a --delete "$stage/" "$destination/"; then rm -rf -- "$stage"; return 1; fi
-        rm -rf -- "$stage" || return 1
+        # The running shop has this folder mounted, so change its content and keep the folder itself.
+        rsync -a --delete "$stage/" "$destination/" && rm -rf -- "${stage:?}"
     else
-        if ! rm -rf -- "$destination" || ! mv -- "$stage" "$destination"; then rm -rf -- "$stage"; return 1; fi
+        rm -rf -- "${destination:?}" && mv -- "$stage" "$destination"
     fi
 }
 
-# Stops this run's test containers and child jobs when interrupted.
+# Removes this run's PHPUnit containers and test database, and fails if one is still there.
+remove_test_containers() {
+    local left='' name attempt
+    for ((attempt = 0; attempt < 5; attempt++)); do
+        # PHPUnit containers use the network of the database, so they go first.
+        for name in "${project}_test_none_1" "${project}_test_clean_1" "${project}_test_seeded_1" "${project}_testdb_1"; do docker_cmd rm -f "$name" >/dev/null 2>&1 || true; done
+        left=$(docker_cmd container ls -aq --filter "name=${project}_test" --filter "label=osposleb.test-project=$project") || return 1
+        [[ -n $left ]] || return 0
+        sleep 1
+    done
+    printf 'Test containers of %s could not be removed; run "down".\n' "$project" >&2
+    return 1
+}
+
+# Stops the workers, removes this run's containers and reports that the run is not a pass.
 stop_run() {
-    local container pid
-    trap - INT TERM
-    for container in "${test_containers[@]}"; do docker_cmd rm -f "$container" 9>&- >/dev/null 2>&1 || true; done
-    if ((${#mode_pids[@]})); then for pid in "${mode_pids[@]}"; do wait "$pid" 2>/dev/null || true; done; fi
+    local pid
+    trap '' INT TERM
+    trap - EXIT
+    for pid in "${mode_pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
+    for pid in "${mode_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+    remove_test_containers || true
+    # A Docker client of a stopped worker can still have been creating its container.
+    sleep 1
+    remove_test_containers || true
     printf 'Run stopped; this is not a pass.\n' >&2
     exit 130
 }
@@ -183,7 +248,6 @@ stop_run() {
 start_test_db() {
     local copy=$1 db_log=$2 name="${project}_testdb_1" attempt
     docker_cmd run -d --name "$name" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --cpus 2 --memory 2g --tmpfs /var/lib/mysql --env MYSQL_ROOT_PASSWORD=pointofsale --env MYSQL_DATABASE=clean --env MYSQL_USER=admin --env MYSQL_PASSWORD=pointofsale docker.io/library/mariadb:10.5 > "$db_log" 2>&1 || database_failure "$name" "$db_log" 'database container failed to start'
-    test_containers+=("$name")
     for ((attempt=0; attempt<90; attempt++)); do docker_cmd exec "$name" mariadb-admin ping --silent --host=127.0.0.1 --user=root --password=pointofsale >/dev/null 2>&1 && break; [[ $(docker_cmd container inspect --format "{{.State.Running}}" "$name" 2>/dev/null) == true ]] || database_failure "$name" "$db_log" 'database stopped while starting'; sleep 1; done
     (( attempt < 90 )) || database_failure "$name" "$db_log" 'database did not become ready'
     cat "$copy/app/Database/tables.sql" "$copy/app/Database/constraints.sql" | docker_cmd exec -i "$name" mariadb -uadmin -ppointofsale clean || database_failure "$name" "$db_log" 'schema load failed'
@@ -229,7 +293,6 @@ run_mode() {
         run+=(--network "container:${project}_testdb_1" --env MYSQL_HOST_NAME=127.0.0.1)
     fi
     run+=("localhost/ospos-testkit:$runtime_hash" vendor/bin/phpunit "${args[@]}")
-    test_containers+=("${project}_test_${mode}_1")
     timeout --signal=TERM --kill-after=5 "$seconds" "${run[@]}" 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&- 16>&- 17>&- 18>&- 19>&- 20>&- > "$current_log/$mode.screen.log" 2> >(sed '/Emulate Docker CLI using podman/d' >&2) || rc=$?
     ended=$(date +%s); local duration=$((ended - started))
     if (( rc == 124 || rc == 137 )); then printf '%s|INCOMPLETE|0|0|0|0|%s|timeout\n' "$mode" "$duration" > "$current_log/$mode.result"; docker_cmd rm -f "${project}_test_${mode}_1" 9>&- >/dev/null 2>&1 || true; return; fi
@@ -303,19 +366,12 @@ test_command() {
     if ((${#requested_files[@]})); then mapfile -t requested_files < <(printf '%s\n' "${requested_files[@]}" | LC_ALL=C sort -u); fi
     if [[ $mode == all ]]; then modes=(none clean seeded); else modes=("$mode"); fi
     check_names || { printf 'Project name conflicts with an unowned resource.\n' >&2; return 3; }
+    trap stop_run INT TERM
     load_known; prepare_caches || { printf 'Test setup failed while preparing caches.\n' >&2; return 3; }
     current_log="$state/logs/$run_id"
+    trap 'remove_test_containers || true' EXIT
     if ! mkdir -p -- "$current_log" || ! : > "$current_log/new.tsv" || ! : > "$current_log/known.tsv"; then printf 'Could not create the test log folder.\n' >&2; return 3; fi
-    for mode in none clean seeded; do docker_cmd rm -f "${project}_test_${mode}_1" 9>&- >/dev/null 2>&1 || true; done
-    docker_cmd rm -f "${project}_testdb_1" 9>&- >/dev/null 2>&1 || true
-    test_containers=("${project}_test_none_1" "${project}_test_clean_1" "${project}_test_seeded_1")
-    # Removes only the temporary test resources created by this invocation.
-    cleanup_test() {
-        local container
-        for container in "${test_containers[@]}" "${project}_testdb_1"; do docker_cmd rm -f "$container" >/dev/null 2>&1 || true; done
-    }
-    trap cleanup_test EXIT
-    trap stop_run INT TERM
+    remove_test_containers || return 3
     local needs_db=no
     if [[ " ${modes[*]} " == *' clean '* || " ${modes[*]} " == *' seeded '* ]]; then
         needs_db=yes
@@ -341,11 +397,14 @@ test_command() {
                 [[ -n $local_slot ]] || { printf 'Waiting for a PHPUnit slot.\n' >&2; sleep 2; }
             done
             if ((${#requested_files[@]})); then run_mode "$mode" "$filter" "${requested_files[@]}"; else run_mode "$mode" "$filter"; fi
+            worker_status=$?
             exec {lock_fd}>&-
+            exit "$worker_status"
         ) &
         pid=$!; mode_pids+=("$pid"); mode_names+=("$mode")
     done
-    for pid in "${mode_pids[@]}"; do wait "$pid" || true; done
+    # A worker that ends with an error has no valid result, even if it wrote one before.
+    for slot in "${!mode_pids[@]}"; do wait "${mode_pids[slot]}" || rm -f -- "${current_log:?}/${mode_names[slot]}.result"; done
     mode_results=()
     for mode in "${modes[@]}"; do
         result_file="$current_log/$mode.result"
@@ -359,7 +418,11 @@ test_command() {
             mode_results+=("$mode|INCOMPLETE|0|0|0|0|0|missing-result")
         fi
     done
-    trap - INT TERM
+    if ! remove_test_containers; then
+        printf 'Cleanup failed, so this run is not a pass. Logs: %s\n' "$current_log" >&2
+        return 3
+    fi
+    trap - INT TERM EXIT
     print_test_summary
     for row in "${mode_results[@]}"; do [[ $row == *'|SETUP|'* ]] && return 3; done
     for row in "${mode_results[@]}"; do [[ $row == *'|INCOMPLETE|'* ]] && return 2; done
@@ -379,8 +442,9 @@ style_command() {
     local merge_base
     merge_base=$(git -C "$worktree" merge-base "$base" HEAD 2>/dev/null) || usage_error "cannot find merge base for $base and HEAD"
     printf 'Style base: %s\n' "$base"
-    while IFS= read -r -d '' file; do [[ -f $worktree/$file ]] && files+=("$file"); done < <(git -C "$worktree" diff --name-only -z --diff-filter=ACMRT "$merge_base")
-    while IFS= read -r -d '' file; do [[ -f $worktree/$file ]] && files+=("$file"); done < <(git -C "$worktree" ls-files --others --exclude-standard -z)
+    local list="$state/style-files"
+    { git -C "$worktree" diff --name-only -z --diff-filter=ACMRT "$merge_base" && git -C "$worktree" ls-files --others --exclude-standard -z; } > "$list" || { printf 'Could not list the changed files.\n' >&2; return 3; }
+    while IFS= read -r -d '' file; do if [[ -f $worktree/$file ]]; then files+=("$file"); fi; done < "$list"
     for file in "${files[@]}"; do [[ $file == *.php ]] || continue; changed=$((changed + 1)); done
     (( changed > 0 )) || { printf 'No changed PHP files.\n'; return 0; }
     prepare_caches || { printf 'Style setup failed while preparing caches.\n' >&2; return 3; }
@@ -395,14 +459,13 @@ style_command() {
 
 # Starts or refreshes the persistent shop database and application containers.
 up_command() {
-    local layout=shop empty=no port='' key_file="$state/encryption.key" env_file="$state/app.env" copy="$state/copies/shop" db="${project}_mysql_1" app="${project}_ospos_1" marker="$state/seed-kind" found=0 attempt volume_seed response actual migrated
+    local layout=shop empty=no port='' key_file="$state/encryption.key" env_file="$state/app.env" copy="$state/copies/shop" db="${project}_mysql_1" app="${project}_ospos_1" attempt volume_seed response actual migrated
     while (($#)); do case $1 in --restaurant) layout=restaurant; shift ;; --empty) empty=yes; shift ;; --help) help; return 0 ;; *) usage_error "unknown up option $1" ;; esac; done
     check_names; prepare_caches || { printf 'Shop setup failed while preparing caches.\n' >&2; return 3; }
-    if [[ ! -f $key_file ]]; then
-        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$key_file" || { printf 'Could not create the encryption key.\n' >&2; return 3; }
-        chmod 600 "$key_file" || { printf 'Could not protect the encryption key.\n' >&2; return 3; }
+    if [[ ! $(cat "$key_file" 2>/dev/null) =~ ^[0-9a-f]{64}$ ]]; then
+        if ! (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$key_file.new") || ! mv -f -- "$key_file.new" "$key_file"; then printf 'Could not create the encryption key.\n' >&2; return 3; fi
     fi
-    if ! printf "CI_ENVIRONMENT = production\nFORCE_HTTPS = false\nencryption.key = '%s'\n" "$(<"$key_file")" > "$env_file" || ! chmod 600 "$env_file"; then printf 'Could not stage the app environment file.\n' >&2; return 3; fi
+    if ! (umask 077; printf "CI_ENVIRONMENT = production\nFORCE_HTTPS = false\nencryption.key = '%s'\n" "$(<"$key_file")" > "$env_file.new") || ! mv -f -- "$env_file.new" "$env_file"; then printf 'Could not write the app environment file.\n' >&2; return 3; fi
     make_copy shop || { printf 'Could not create the shop code copy.\n' >&2; return 3; }
     if ! docker_cmd container inspect "$db" >/dev/null 2>&1; then
         docker_cmd network create --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" "${project}_default" >/dev/null 2>&1 || docker_cmd network inspect "${project}_default" >/dev/null 2>&1 || { printf 'Could not create the shop network.\n' >&2; return 3; }
@@ -413,27 +476,23 @@ up_command() {
         volume_seed=$(docker_cmd volume inspect --format '{{ index .Labels "osposleb.test-seed" }}' "${project}_mysql")
         [[ $volume_seed == "$([[ $empty == yes ]] && echo empty || echo seeded)" ]] || { printf 'Database seed state differs; run down first.\n' >&2; return 64; }
         docker_cmd run -d --name "$db" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --network "${project}_default" --network-alias mysql --restart unless-stopped --cpus 2 --memory 2g -v "${project}_mysql:/var/lib/mysql" -e MYSQL_ROOT_PASSWORD=pointofsale -e MYSQL_DATABASE=ospos -e MYSQL_USER=admin -e MYSQL_PASSWORD=pointofsale docker.io/library/mariadb:10.5 >/dev/null || { printf 'Could not start the shop database.\n' >&2; return 3; }
-        found=1
     else
         volume_seed=$(docker_cmd volume inspect --format '{{ index .Labels "osposleb.test-seed" }}' "${project}_mysql")
         if [[ $empty == yes && $volume_seed == seeded || $empty == no && $volume_seed == empty ]]; then printf 'Database seed state differs; run down first.\n' >&2; return 64; fi
     fi
-    if [[ ! -f $marker ]]; then
-        local db_log="$state/logs/$run_id.up-db.log"; mkdir -p "$state/logs"
-        for ((attempt=0; attempt<90; attempt++)); do docker_cmd exec "$db" mariadb-admin ping --silent -h127.0.0.1 -uroot -ppointofsale >/dev/null 2>&1 && break; sleep 1; done
-        (( attempt < 90 )) || database_failure "$db" "$db_log" 'database did not become ready'
-        migrated=$(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse 'SELECT COUNT(*) FROM ospos_migrations' 2>/dev/null || true)
-        volume_seed=$(docker_cmd volume inspect --format '{{ index .Labels "osposleb.test-seed" }}' "${project}_mysql" 2>/dev/null || true)
-        if [[ $migrated =~ ^[1-9][0-9]*$ ]]; then
-            [[ $volume_seed == "$([[ $empty == yes ]] && echo empty || echo seeded)" ]] || { printf 'Database seed state differs; run down first.\n' >&2; return 64; }
-            if [[ $volume_seed == seeded && $(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse "SELECT COUNT(*) FROM ospos_employees WHERE username='manager1'") != 1 ]]; then printf 'An earlier start stopped before the shop data was loaded; run down first.\n' >&2; return 3; fi
-            printf '%s\n' "$volume_seed" > "$marker"
-        else
-            cat "$copy/app/Database/tables.sql" "$copy/app/Database/constraints.sql" | docker_cmd exec -i "$db" mariadb -uadmin -ppointofsale ospos || database_failure "$db" "$db_log" 'schema load failed'
-            docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --network "${project}_default" -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -w /app -e CI_ENVIRONMENT=production -e MYSQL_HOST_NAME=mysql -e MYSQL_DB_NAME=ospos -e MYSQL_USERNAME=admin -e MYSQL_PASSWORD=pointofsale -e PHP_TIMEZONE=UTC "localhost/ospos-testkit:$runtime_hash" php docker/migrations.php migrate >"$db_log" 2>&1 || database_failure "$db" "$db_log" 'migration failed'
-            if [[ $empty == no ]]; then docker_cmd exec -i "$db" mariadb -uroot -ppointofsale --default-character-set=utf8mb4 ospos < "$copy/tests/_support/used-shop.sql" || database_failure "$db" "$db_log" 'seed load failed'; fi
-            printf '%s\n' "$([[ $empty == yes ]] && echo empty || echo seeded)" > "$marker"
-        fi
+    local db_log="$state/logs/$run_id.up-db.log"
+    docker_cmd start "$db" >/dev/null || { printf 'Could not start the shop database.\n' >&2; return 3; }
+    for ((attempt=0; attempt<90; attempt++)); do docker_cmd exec "$db" mariadb-admin ping --silent -h127.0.0.1 -uroot -ppointofsale >/dev/null 2>&1 && break; sleep 1; done
+    (( attempt < 90 )) || database_failure "$db" "$db_log" 'database did not become ready'
+    migrated=$(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse 'SELECT COUNT(*) FROM ospos_migrations' 2>/dev/null || true)
+    volume_seed=$(docker_cmd volume inspect --format '{{ index .Labels "osposleb.test-seed" }}' "${project}_mysql" 2>/dev/null || true)
+    if [[ $migrated =~ ^[1-9][0-9]*$ ]]; then
+        [[ $volume_seed == "$([[ $empty == yes ]] && echo empty || echo seeded)" ]] || { printf 'Database seed state differs; run down first.\n' >&2; return 64; }
+        if [[ $volume_seed == seeded && $(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse "SELECT COUNT(*) FROM ospos_employees WHERE username='manager1'") != 1 ]]; then printf 'An earlier start stopped before the shop data was loaded; run down first.\n' >&2; return 3; fi
+    else
+        cat "$copy/app/Database/tables.sql" "$copy/app/Database/constraints.sql" | docker_cmd exec -i "$db" mariadb -uadmin -ppointofsale ospos || database_failure "$db" "$db_log" 'schema load failed'
+        docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --network "${project}_default" -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -w /app -e CI_ENVIRONMENT=production -e MYSQL_HOST_NAME=mysql -e MYSQL_DB_NAME=ospos -e MYSQL_USERNAME=admin -e MYSQL_PASSWORD=pointofsale -e PHP_TIMEZONE=UTC "localhost/ospos-testkit:$runtime_hash" php docker/migrations.php migrate >"$db_log" 2>&1 || database_failure "$db" "$db_log" 'migration failed'
+        if [[ $empty == no ]]; then docker_cmd exec -i "$db" mariadb -uroot -ppointofsale --default-character-set=utf8mb4 ospos < "$copy/tests/_support/used-shop.sql" || database_failure "$db" "$db_log" 'seed load failed'; fi
     fi
     docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -e "INSERT INTO ospos_app_config (\`key\`, value) VALUES ('till_layout', '$layout') ON DUPLICATE KEY UPDATE value=VALUES(value)" || { printf 'Could not set till layout.\n' >&2; return 3; }
     actual=$(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse "SELECT value FROM ospos_app_config WHERE \`key\`='till_layout'") || return 3
@@ -461,57 +520,66 @@ up_command() {
     done
     [[ $moved == yes ]] && printf 'Saved port was taken; moved the shop to port %s.\n' "$port"
     rm -f "$tried"; printf '%s\n' "$port" > "$state/port"
-    for ((attempt=0; attempt<90; attempt++)); do
-        response=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login" 2>/dev/null || true)
-        [[ $response == 200 ]] && break
+    local deadline=$((SECONDS + 120))
+    while :; do
+        response=$(curl -sf --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login" 2>/dev/null) || response=''
+        if [[ $response == 200 ]] || (( SECONDS >= deadline )); then break; fi
         sleep 1
     done
-    if (( attempt >= 90 )); then docker_cmd logs --tail 40 "$app" > "$state/logs/$run_id.up-app.log" 2>&1 || true; printf 'Shop did not become ready; app logs: %s\n' "$state/logs/$run_id.up-app.log" >&2; tail -40 "$state/logs/$run_id.up-app.log" >&2; return 3; fi
+    if [[ $response != 200 ]]; then docker_cmd logs --tail 40 "$app" > "$state/logs/$run_id.up-app.log" 2>&1 || true; printf 'Shop did not become ready; app logs: %s\n' "$state/logs/$run_id.up-app.log" >&2; tail -40 "$state/logs/$run_id.up-app.log" >&2; return 3; fi
     [[ $empty == yes ]] && printf 'http://127.0.0.1:%s/login\nLayout: %s\nAccounts: admin (password pointofsale)\nDatabase: %s\nEach account can be signed in from one browser only; use a different account per browser.\n' "$port" "$actual" "$db" || printf 'http://127.0.0.1:%s/login\nLayout: %s\nAccounts: admin, manager1, cashier1, cashier2, stock1 (password pointofsale)\nDatabase: %s\nEach account can be signed in from one browser only; use a different account per browser.\n' "$port" "$actual" "$db"
 }
 
 # Prints the ids of this project's containers, networks or volumes, stopped containers included.
+# PHPUnit containers come first: they use the network of the test database, so it cannot be removed before them.
 list_owned() {
     local -a flags=(-q)
-    [[ $1 == container ]] && flags=(-aq)
-    docker_cmd "$1" ls "${flags[@]}" --filter "label=osposleb.test-project=$project"
+    local tests='' all
+    if [[ $1 == container ]]; then
+        flags=(-aq)
+        tests=$(docker_cmd container ls -aq --filter "name=${project}_test_" --filter "label=osposleb.test-project=$project") || return 1
+    fi
+    all=$(docker_cmd "$1" ls "${flags[@]}" --filter "label=osposleb.test-project=$project") || return 1
+    printf '%s\n%s\n' "$tests" "$all" | awk 'NF && !seen[$0]++'
 }
 
-# Removes only resources carrying this exact project label, then local code copies.
+# Removes every container, network and volume with this exact project label, and fails if one cannot be removed.
+remove_owned() {
+    local type item name listed
+    for type in container network volume; do
+        listed=$(list_owned "$type") || { printf 'Could not list %s objects.\n' "$type" >&2; return 1; }
+        while IFS= read -r item; do
+            [[ -n $item ]] || continue
+            name=$(docker_cmd "$type" inspect --format '{{.Name}}' "$item" 2>/dev/null) || continue
+            if [[ $type == container ]]; then docker_cmd container rm -f "$item" >/dev/null || return 1
+            else docker_cmd "$type" rm "$item" >/dev/null || return 1; fi
+            printf 'Removed %s %s\n' "$type" "${name#/}"; removed=1
+        done <<< "$listed"
+    done
+}
+
+# Removes only what carries this exact project label, then the code copies and local state of its worktree. Logs stay.
 down_command() {
-    local item type name found=0 down_state="$worktree/build/ospos-test/$project" label_path listed
-    for type in container network volume; do
-        listed=$(list_owned "$type") || { printf 'Could not list %s objects.\n' "$type" >&2; return 3; }
-        while IFS= read -r item; do
-            [[ -n $item ]] || continue
-            if [[ $type == container ]]; then label_path=$(docker_cmd container inspect --format '{{ index .Config.Labels "osposleb.test-worktree" }}' "$item" 2>/dev/null || true)
-            else label_path=$(docker_cmd "$type" inspect --format '{{ index .Labels "osposleb.test-worktree" }}' "$item" 2>/dev/null || true); fi
-            if [[ -n $label_path ]]; then down_state="$label_path/build/ospos-test/$project"; break 2; fi
-        done <<< "$listed"
-    done
-    mkdir -p -- "$down_state" || { printf 'Could not access project state folder %s.\n' "$down_state" >&2; return 3; }
-    for type in container network volume; do
-        listed=$(list_owned "$type") || { printf 'Could not list %s objects.\n' "$type" >&2; return 3; }
-        while IFS= read -r item; do
-            [[ -n $item ]] || continue
-            name=$(docker_cmd "$type" inspect --format '{{.Name}}' "$item" 2>/dev/null || true); name=${name#/}
-            if [[ $type == container ]]; then
-                if ! docker_cmd container rm -f "$item" 9>&- >/dev/null 2>"$down_state/down-error.log"; then cat "$down_state/down-error.log" >&2; return 3; fi
-            elif ! docker_cmd "$type" rm "$item" 9>&- >/dev/null 2>"$down_state/down-error.log"; then cat "$down_state/down-error.log" >&2; return 3; fi
-            printf 'Removed %s %s\n' "$type" "$name"; found=1
-        done <<< "$listed"
-    done
+    local type listed owner down_state removed=0
+    exec 9>"$record.lock" || return 3
+    if ! flock -n 9; then
+        printf 'A command of %s is still running; removing its containers stops it.\n' "$project" >&2
+        remove_owned || return 3
+        flock -w 60 9 || { printf 'A command of %s is still running. Stop it and run "down" again.\n' "$project" >&2; return 3; }
+    fi
+    remove_owned || return 3
     for type in container network volume; do
         listed=$(list_owned "$type") || { printf 'Could not list %s objects; cleanup is not proven.\n' "$type" >&2; return 3; }
-        if [[ -n $listed ]]; then
-            printf 'Resources with project label %s remain; cleanup failed.\n' "$project" >&2
-            return 3
-        fi
+        [[ -z $listed ]] || { printf 'Objects of %s remain; cleanup failed.\n' "$project" >&2; return 3; }
     done
-    state=$down_state
-    if [[ -d $state/copies ]]; then rm -rf -- "$state/copies" || { printf 'Could not remove code copies: %s\n' "$state/copies" >&2; return 3; }; printf 'Removed code copies from %s\n' "$state/copies"; found=1; fi
-    rm -f -- "$state/seed-kind" "$state/encryption.key" "$state/app.env" "$state/port" "$state/down-error.log" || { printf 'Could not remove local state in %s\n' "$state" >&2; return 3; }
-    if (( found == 0 )); then printf 'Nothing to remove for %s.\n' "$project"; fi
+    owner=$(cat "$record" 2>/dev/null || true)
+    down_state="${owner:-$worktree}/build/ospos-test/${project:?}"
+    if [[ -d $down_state/copies ]]; then
+        rm -rf -- "${down_state:?}/copies" || return 3
+        printf 'Removed code copies from %s\n' "$down_state/copies"; removed=1
+    fi
+    rm -f -- "$down_state/encryption.key" "$down_state/app.env" "$down_state/port" "$down_state/up-run.log" "$record" || return 3
+    if (( removed == 0 )); then printf 'Nothing to remove for %s.\n' "$project"; fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
@@ -519,6 +587,6 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     (($# >= 2)) || usage_error 'issue and command are required'
     command_name=$2
     init_project "$1"; shift 2
-    if [[ $command_name != down ]]; then exec 9>"$state/project.lock"; flock -x 9; fi
+    case $command_name in test|style|up) claim_project ;; esac
     case $command_name in test) test_command "$@" ;; style) style_command "$@" ;; up) up_command "$@" ;; down) (($# == 0)) || usage_error 'down takes no options'; down_command ;; --help|-h) help ;; *) usage_error "unknown command '$command_name'" ;; esac
 fi

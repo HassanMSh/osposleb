@@ -1,6 +1,5 @@
 # Columns: mode (none, clean, seeded, or files); exact PHPUnit test id; literal first-message text; cause with issue number.
 files	Tests\ReceiptLayoutTest::testReceiptOmitsEmptyDetailAndSpacerRows	Call to undefined function sale_line_display_price()	Issue #334: this test loads only two helpers and depends on suite order.
-files	Tests\PrintSlipsTest::testDailySalesTotalsIncludeReturnsAndDetectMissingPounds	payment type	Issue #334: payment type is returned in Arabic.
 none	Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData	Unable to connect to the database.	Issue #334: the database-only test does not skip when no database is available.
 none	Tests\PrintSlipsTest::testPeriodFiguresAndSlipUseTheSameReportData	Test code or tested code did not close its own output buffers	Issue #334: the database-only test leaves an output buffer open after its connection error.
 none	Tests\PrintSlipsTest::testPeriodFiguresOmitProtectedAmountsWithoutReceivingGrant	Unable to connect to the database.	Issue #334: the database-only test does not skip when no database is available.
@@ -11,3 +10,4 @@ seeded	Tests\ItemOfferTest::testQuickOffersMigrationAddsDefaultColumnAndCanRunUp
 seeded	Tests\ItemOfferTest::testMigrationCanRunTwiceAndRollBackOnlyWhenNoOfferDataExists	Rolling back would remove saved offer data from the test database.	Issue #334: the used shop has offers, so the test skips instead of rolling back real data.
 seeded	Tests\ItemOfferTest::testBoxMigrationRunsUpDownAndUpWithoutTurningBoxesIntoOffers	Rolling back would change unrelated offer data in the test database.	Issue #334: the used shop has offers and boxes, so the test skips instead of rolling back real data.
 seeded	Tests\SaleLbpTotalDatabaseTest::testMigrationAddsAndRemovesColumns	Rolling back would erase saved pound totals in this database.	Issue #334: the used shop has a sale with a pound total, so the test skips instead of rolling back real data.
+files	Tests\ReceiptLayoutTest::testReceiptOmitsEmptyDetailAndSpacerRows	Test code or tested code did not close its own output buffers	Issue #334: the same missing helper stops the view half way and leaves its output buffer open.

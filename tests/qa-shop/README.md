@@ -33,7 +33,7 @@ To read the real values, use `server-settings-prompt.md` on the server. It is re
 ## Set the version
 
 `config.env` is the one place for the image tag, the commit, the container names, the ports and the settings file.
-Any value can also be given for one shell, for example `export QA_IMAGE=docker.io/hassanshamseddine/osposlb:mislmani-<sha> QA_PROJECT=ospos-qa2 QA_PORT=18431`.
+Any value can also be given for one shell, for example `export QA_IMAGE=docker.io/hassanshamseddine/osposlb:mislmani-<sha> QA_PROJECT=ospos-qa2 QA_PORT=18451`. The financial audit uses ports 18430 and 18431.
 Use the checkout of the same commit as the image, because `shop.sh` loads the database tables from it.
 The expected amounts are for a rate of 90,000, 11% VAT included in the price and a maximum discount of 20%. `build-checklist.mjs` stops when the settings file says something else. Change `build/` first.
 

@@ -13,6 +13,7 @@ cache="$tmp/cache"
 current_log="$tmp/log"
 mkdir -p "$state/logs" "$cache" "$current_log"
 requested_files=()
+known_list="$root/tests/known-failures.tsv"
 filter=''
 passed=0
 behavior=normal
@@ -24,8 +25,8 @@ docker_cmd() {
         container)
             case "${2:-}" in
                 ls)
-                    # The cleanup check asks by name: something is left only when removal is stuck.
-                    if [[ " $* " == *" name="* ]]; then [[ $behavior == stuck ]] && printf 'left495\n'; return 0; fi
+                    # The cleanup check asks by role: something is left only when removal is stuck.
+                    if [[ " $* " == *"test-role=run"* ]]; then [[ $behavior == stuck ]] && printf 'left495\n'; return 0; fi
                     printf '%s\n' "${*: -1}" >> "$tmp/filters"; [[ ${*: -1} == *osposleb.test-project=ospos495 && ! -f $tmp/down-removed ]] && printf 'container495\n'; return 0 ;;
                 inspect)
                     if [[ $behavior == foreign ]]; then printf 'osposother|%s\n' "$tmp/foreign"
@@ -184,6 +185,18 @@ assert '[[ "$cut_summary" == *missing ]]' 'cut off log'
 cut_result=$(classify clean "$tmp/cut.events" 0)
 assert '[[ "$cut_result" == *"|INCOMPLETE|"* ]]' 'cut off log exits incomplete'
 
+cat > "$tmp/twice.events" <<'EVENTS'
+Test Runner Execution Started (2 tests)
+Test Failed (Tests\ExampleTest::testOne)
+Wrong value
+Test Failed (Tests\ExampleTest::testOne)
+Wrong value in tearDown
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 1)
+EVENTS
+twice=$(classify clean "$tmp/twice.events" 1)
+assert '[[ "$twice" == *"|INCOMPLETE|"* ]]' 'two outcomes of one test do not cover a missing test'
+
 cat > "$tmp/mismatch.events" <<'EVENTS'
 Test Runner Execution Started (1 test)
 Test Preparation Started (Tests\ExampleTest::testOne)
@@ -278,12 +291,12 @@ assert "[[ $status == 64 ]]" 'paths outside tests are rejected'
 if (source "$root/tools/ospos-test.sh"; worktree="$root"; test_command --mode clean tests/../tools/ospos-test.sh >/dev/null 2>&1); then status=0; else status=$?; fi
 assert "[[ $status == 64 ]]" 'test path traversal outside tests is rejected'
 mkdir -p "$tmp/bad/tests"; printf 'clean\tbad\n' > "$tmp/bad/tests/known-failures.tsv"
-if (worktree="$tmp/bad"; load_known >/dev/null 2>&1); then status=0; else status=$?; fi
+if (known_list="$tmp/bad/tests/known-failures.tsv"; load_known >/dev/null 2>&1); then status=0; else status=$?; fi
 assert "[[ $status == 64 ]]" 'malformed known failure list is rejected'
 behavior=foreign
 if (check_named_object container ospos495_ospos_1 >/dev/null 2>&1); then status=0; else status=$?; fi
 assert "[[ $status == 3 ]]" 'foreign container with project name is refused'
-known_valid=$(awk -F '\t' '$0 !~ /^#/ && NF != 4 { bad=1 } END { print bad ? "no" : "yes" }' "$root/tests/known-failures.tsv")
-assert '[[ "$known_valid" == yes ]]' 'known failure list has four columns'
+known_valid=$(awk -F '\t' '$0 !~ /^#/ && NF != 5 { bad=1 } END { print bad ? "no" : "yes" }' "$root/tests/known-failures.tsv")
+assert '[[ "$known_valid" == yes ]]' 'known failure list has five columns'
 
 printf 'Passed %s ospos-test script checks.\n' "$passed"

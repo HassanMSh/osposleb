@@ -9,6 +9,7 @@ cache=''
 run_id=''
 source_copy=''
 record=''
+known_list=''
 declare -a mode_results=() mode_pids=() mode_names=()
 
 # Prints the supported commands and exits successfully.
@@ -121,7 +122,7 @@ build_runtime() {
 copy_source() {
     local list="$state/source-files" file
     rm -rf -- "${source_copy:?}" && mkdir -p -- "$source_copy" || return 1
-    git -C "$worktree" ls-files -co --exclude-standard -z > "$list.all" || return 1
+    { git -C "$worktree" ls-files -z && git -C "$worktree" ls-files -o --exclude-standard -z -- . ':(exclude)writable' ':(exclude)public/uploads'; } > "$list.all" || return 1
     while IFS= read -r -d '' file; do
         if [[ $file != build/* && $file != .env && ( -e $worktree/$file || -L $worktree/$file ) ]]; then printf '%s\0' "$file"; fi
     done < "$list.all" > "$list" || return 1
@@ -143,7 +144,7 @@ cache_folder() {
     flock -x "$lock" || return 1
     if [[ -d $target ]]; then printf '%s reused ' "$kind"; exec {lock}>&-; return 0; fi
     # Old half-built folders go only when no build container, which can outlive a killed script, still writes to one.
-    running=$(docker_cmd container ls -q --filter "label=osposleb.test-build=$kind") || rc=1
+    running=$(docker_cmd container ls -aq --filter "label=osposleb.test-build=$kind") || rc=1
     [[ -n $running || $rc != 0 ]] || rm -rf -- "${cache:?}/${kind:?}-"*.tmp.*
     temp="$target.tmp.$$.$RANDOM"
     if [[ $rc == 0 ]] && mkdir -p -- "$temp/work" && "$builder" "$temp/work" "$target.build.log" && mv -- "$temp/work" "$target"; then printf '%s built ' "$kind"; else rc=1; fi
@@ -209,21 +210,21 @@ make_copy() {
     mkdir -p -- "$stage/vendor" || return 1
     if [[ $mode == shop && -d $destination ]]; then
         # The running shop has this folder mounted, so change its content and keep the folder itself.
-        rsync -a --delete "$stage/" "$destination/" && rm -rf -- "${stage:?}"
+        rsync -a --delete --exclude=/.env "$stage/" "$destination/" && rm -rf -- "${stage:?}"
     else
         rm -rf -- "${destination:?}" && mv -- "$stage" "$destination"
     fi
 }
 
-# Removes this run's PHPUnit containers and test database, and fails if one is still there.
+# Removes this project's PHPUnit, migration and test database containers, and fails if one is still there.
 remove_test_containers() {
-    local left='' name attempt
-    for ((attempt = 0; attempt < 5; attempt++)); do
-        # PHPUnit containers use the network of the database, so they go first.
-        for name in "${project}_test_none_1" "${project}_test_clean_1" "${project}_test_seeded_1" "${project}_testdb_1"; do docker_cmd rm -f "$name" >/dev/null 2>&1 || true; done
-        left=$(docker_cmd container ls -aq --filter "name=${project}_test" --filter "label=osposleb.test-project=$project") || return 1
+    local left item attempt
+    for ((attempt = 0; attempt < 6; attempt++)); do
+        left=$(docker_cmd container ls -aq --filter "label=osposleb.test-role=run" --filter "label=osposleb.test-project=$project") || return 1
         [[ -n $left ]] || return 0
-        sleep 1
+        (( attempt < 2 )) || sleep 1
+        # The database goes only after the containers that use its network, so a second pass can be needed.
+        while IFS= read -r item; do docker_cmd container rm -f "$item" >/dev/null 2>&1 || true; done <<< "$left"
     done
     printf 'Test containers of %s could not be removed; run "down".\n' "$project" >&2
     return 1
@@ -234,8 +235,9 @@ stop_run() {
     local pid
     trap '' INT TERM
     trap - EXIT
-    for pid in "${mode_pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
-    for pid in "${mode_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+    # Ask Bash for its jobs: a worker started a moment ago can be missing from mode_pids.
+    for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
     remove_test_containers || true
     # A Docker client of a stopped worker can still have been creating its container.
     sleep 1
@@ -247,11 +249,11 @@ stop_run() {
 # Creates a fresh database container with schema, migrations, and optional seed.
 start_test_db() {
     local copy=$1 db_log=$2 name="${project}_testdb_1" attempt
-    docker_cmd run -d --name "$name" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --cpus 2 --memory 2g --tmpfs /var/lib/mysql --env MYSQL_ROOT_PASSWORD=pointofsale --env MYSQL_DATABASE=clean --env MYSQL_USER=admin --env MYSQL_PASSWORD=pointofsale docker.io/library/mariadb:10.5 > "$db_log" 2>&1 || database_failure "$name" "$db_log" 'database container failed to start'
+    docker_cmd run -d --name "$name" --label "osposleb.test-role=run" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --cpus 2 --memory 2g --tmpfs /var/lib/mysql --env MYSQL_ROOT_PASSWORD=pointofsale --env MYSQL_DATABASE=clean --env MYSQL_USER=admin --env MYSQL_PASSWORD=pointofsale docker.io/library/mariadb:10.5 > "$db_log" 2>&1 || database_failure "$name" "$db_log" 'database container failed to start'
     for ((attempt=0; attempt<90; attempt++)); do docker_cmd exec "$name" mariadb-admin ping --silent --host=127.0.0.1 --user=root --password=pointofsale >/dev/null 2>&1 && break; [[ $(docker_cmd container inspect --format "{{.State.Running}}" "$name" 2>/dev/null) == true ]] || database_failure "$name" "$db_log" 'database stopped while starting'; sleep 1; done
     (( attempt < 90 )) || database_failure "$name" "$db_log" 'database did not become ready'
     cat "$copy/app/Database/tables.sql" "$copy/app/Database/constraints.sql" | docker_cmd exec -i "$name" mariadb -uadmin -ppointofsale clean || database_failure "$name" "$db_log" 'schema load failed'
-    docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --network "container:$name" -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -w /app --env CI_ENVIRONMENT=production --env MYSQL_HOST_NAME=127.0.0.1 --env MYSQL_DB_NAME=clean --env MYSQL_USERNAME=admin --env MYSQL_PASSWORD=pointofsale --env PHP_TIMEZONE=UTC "localhost/ospos-testkit:$runtime_hash" php docker/migrations.php migrate >"$db_log" 2>&1 || database_failure "$name" "$db_log" 'migration failed'
+    docker_cmd run --rm --label "osposleb.test-role=run" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --network "container:$name" -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -w /app --env CI_ENVIRONMENT=production --env MYSQL_HOST_NAME=127.0.0.1 --env MYSQL_DB_NAME=clean --env MYSQL_USERNAME=admin --env MYSQL_PASSWORD=pointofsale --env PHP_TIMEZONE=UTC "localhost/ospos-testkit:$runtime_hash" php docker/migrations.php migrate >"$db_log" 2>&1 || database_failure "$name" "$db_log" 'migration failed'
     docker_cmd exec "$name" mariadb -uroot -ppointofsale clean -Nse 'SELECT COUNT(*) FROM ospos_migrations' | awk '$1 > 0 { ok=1 } END { exit !ok }' || database_failure "$name" "$db_log" 'migrations table has no rows'
     docker_cmd exec "$name" sh -c 'mysqldump -uroot -ppointofsale --routines --triggers clean > /tmp/clean.sql && mysql -uroot -ppointofsale -e "CREATE DATABASE seeded; GRANT ALL ON seeded.* TO admin@\"%\"" && mysql -uroot -ppointofsale seeded < /tmp/clean.sql' || database_failure "$name" "$db_log" 'database clone failed'
     docker_cmd exec -i "$name" mariadb -uroot -ppointofsale --default-character-set=utf8mb4 seeded < "$copy/tests/_support/used-shop.sql" || database_failure "$name" "$db_log" 'seed load failed'
@@ -268,11 +270,11 @@ database_failure() {
 
 # Loads and validates the known-failure records.
 load_known() {
-    local path="$worktree/tests/known-failures.tsv" line number=0
+    local path=$known_list line number=0
     [[ -f $path ]] || { printf 'Missing %s\n' "$path" >&2; exit 3; }
     while IFS= read -r line || [[ -n $line ]]; do
         number=$((number + 1)); [[ -z $line || $line == \#* ]] && continue
-        awk -F '\t' 'NF != 4 || $1 !~ /^(none|clean|seeded|files)$/ || $2 == "" || $3 == "" || $4 == "" { exit 1 }' <<< "$line" || usage_error "malformed known-failures.tsv line $number"
+        awk -F '\t' 'NF != 5 || $1 !~ /^(none|clean|seeded|files)$/ || $2 !~ /^(errored|failed|risky|warning|skipped|incomplete)$/ || $3 == "" || $4 == "" || $5 == "" { exit 1 }' <<< "$line" || usage_error "malformed known-failures.tsv line $number"
     done < "$path"
 }
 
@@ -285,7 +287,7 @@ run_mode() {
     if [[ -n $filter ]]; then args+=(--filter "$filter"); fi
     if (($#)); then args+=("$@"); fi
     started=$(date +%s)
-    local -a run=(docker run --name "${project}_test_${mode}_1" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --cpus 2 --memory 3g -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -v "$current_log:/app/logs" -w /app --env CI_ENVIRONMENT=testing --env MYSQL_DB_NAME="$mode" --env MYSQL_USERNAME=admin --env MYSQL_PASSWORD=pointofsale --env PHP_TIMEZONE=UTC)
+    local -a run=(docker run --name "${project}_test_${mode}_1" --stop-signal KILL --label "osposleb.test-role=run" --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" --cpus 2 --memory 3g -v "$copy:/app" -v "$cache/vendor-$vendor_hash/vendor:/app/vendor:ro" -v "$current_log:/app/logs" -w /app --env CI_ENVIRONMENT=testing --env MYSQL_DB_NAME="$mode" --env MYSQL_USERNAME=admin --env MYSQL_PASSWORD=pointofsale --env PHP_TIMEZONE=UTC)
     if [[ $mode == none ]]; then
         # Refusing localhost gives the no-database suite an immediate connection failure instead of a slow DNS timeout.
         run+=(--network none --env MYSQL_HOST_NAME=127.0.0.1)
@@ -304,7 +306,7 @@ run_mode() {
 
 # Applies expected-count, warning, skip and exact-known-failure checks to one event log.
 classify_result() {
-    local mode=$1 summary=$2 rc=$3 duration=$4 events=$5 announced finished skipped reasons ended reported known=0 fresh=0 test_id message outcome first known_mode known_test known_message known_cause status=PASS expected_mode effective_reasons
+    local mode=$1 summary=$2 rc=$3 duration=$4 events=$5 announced finished skipped reasons ended reported known=0 fresh=0 test_id message outcome first known_mode known_kind known_test known_message known_cause status=PASS expected_mode effective_reasons
     expected_mode=$mode
     IFS=$'\t' read -r _ announced finished skipped reasons ended reported < <([[ -s $summary ]] && tail -n 1 "$summary" || printf '@summary\t0\t0\t0\t0\t0\tmissing\n')
     [[ -n $filter || ${#requested_files[@]} -gt 0 ]] && expected_mode=files
@@ -312,11 +314,11 @@ classify_result() {
         [[ $outcome == @summary || -z $test_id ]] && continue
         [[ $mode == none && $outcome == skipped && $first == 'The test database is unavailable'* ]] && continue
         local matched=no
-        while IFS=$'\t' read -r known_mode known_test known_message known_cause; do
+        while IFS=$'\t' read -r known_mode known_kind known_test known_message known_cause; do
             [[ $known_mode == "$mode" || $known_mode == files && $expected_mode == files ]] || continue
-            if [[ $test_id == "$known_test" && $message == *"$known_message"* ]]; then matched=yes; break; fi
-        done < "$worktree/tests/known-failures.tsv"
-        if [[ $matched == yes ]]; then known=$((known + 1)); printf '%s\t%s\t%s\t%s\t%s\n' "$mode" "$test_id" "$first" "$known_cause" "$message" >> "$current_log/known.tsv"; else fresh=$((fresh + 1)); printf '%s\t%s\t%s\n' "$mode" "$test_id" "$first" >> "$current_log/new.tsv"; fi
+            if [[ $outcome == "$known_kind" && $test_id == "$known_test" && $message == *"$known_message"* ]]; then matched=yes; break; fi
+        done < "$known_list"
+        if [[ $matched == yes ]]; then known=$((known + 1)); printf '%s\t%s\t%s\t%s\n' "$mode" "$test_id" "$outcome" "$message" >> "$current_log/known.tsv"; else fresh=$((fresh + 1)); printf '%s\t%s\t%s\n' "$mode" "$test_id" "$first" >> "$current_log/new.tsv"; fi
     done < "$summary"
     if [[ $reported == missing || $ended != 1 || $reported != "$rc" || $finished != "$announced" || $announced -eq 0 ]]; then status=INCOMPLETE; fi
     effective_reasons=$reasons; [[ $mode == none ]] || effective_reasons=$((effective_reasons + skipped))
@@ -328,20 +330,20 @@ classify_result() {
 
 # Prints mode summaries, individual new failures, known counts, and stale known entries.
 print_test_summary() {
-    local row mode status tests skipped known fresh duration reason name known_mode known_test known_message known_cause present full_message
+    local row mode status tests skipped known fresh duration reason name known_mode known_kind known_test known_message known_cause present kind full_message
     for row in "${mode_results[@]}"; do IFS='|' read -r mode status tests skipped known fresh duration reason <<< "$row"; printf '%-7s %s tests=%s skipped=%s known=%s new=%s time=%ss\n' "$mode" "$status" "$tests" "$skipped" "$known" "$fresh" "$duration"; done
     if [[ -s $current_log/new.tsv ]]; then while IFS=$'\t' read -r mode name reason; do printf 'NEW %s %s: %s\n' "$mode" "$name" "$reason"; done < "$current_log/new.tsv"; fi
     if [[ -s $current_log/known.tsv ]]; then printf 'Known failures: %s\n' "$(wc -l < "$current_log/known.tsv" | tr -d ' ')"; awk -F '\t' '{print "  " $1 " " $2}' "$current_log/known.tsv"; fi
     if [[ -z $filter && ${#requested_files[@]} -eq 0 && " ${modes[*]} " == ' none clean seeded ' ]]; then
-        while IFS=$'\t' read -r known_mode known_test known_message known_cause; do
+        while IFS=$'\t' read -r known_mode known_kind known_test known_message known_cause; do
             [[ -z $known_mode || $known_mode == \#* || $known_mode == files ]] && continue
             [[ " ${mode_results[*]}" == *" $known_mode|INCOMPLETE|"* || " ${mode_results[*]}" == *" $known_mode|SETUP|"* ]] && continue
             present=no
-            while IFS=$'\t' read -r mode name reason _ full_message; do
-                [[ $mode == "$known_mode" && $name == "$known_test" && $full_message == *"$known_message"* ]] && present=yes
+            while IFS=$'\t' read -r mode name kind full_message; do
+                [[ $mode == "$known_mode" && $kind == "$known_kind" && $name == "$known_test" && $full_message == *"$known_message"* ]] && present=yes
             done < "$current_log/known.tsv"
             [[ $present == yes ]] || printf 'No longer failing: %s %s (%s)\n' "$known_mode" "$known_test" "$known_cause"
-        done < "$worktree/tests/known-failures.tsv"
+        done < "$known_list"
     fi
     printf 'Logs: %s\n' "$current_log"
 }
@@ -367,10 +369,14 @@ test_command() {
     if [[ $mode == all ]]; then modes=(none clean seeded); else modes=("$mode"); fi
     check_names || { printf 'Project name conflicts with an unowned resource.\n' >&2; return 3; }
     trap stop_run INT TERM
-    load_known; prepare_caches || { printf 'Test setup failed while preparing caches.\n' >&2; return 3; }
+    prepare_caches || { printf 'Test setup failed while preparing caches.\n' >&2; return 3; }
     current_log="$state/logs/$run_id"
     trap 'remove_test_containers || true' EXIT
     if ! mkdir -p -- "$current_log" || ! : > "$current_log/new.tsv" || ! : > "$current_log/known.tsv"; then printf 'Could not create the test log folder.\n' >&2; return 3; fi
+    # The run judges against this checked copy, so an edit of the list cannot change the verdict half way.
+    known_list="$current_log/known-failures.tsv"
+    cp -- "$worktree/tests/known-failures.tsv" "$known_list" || return 3
+    load_known
     remove_test_containers || return 3
     local needs_db=no
     if [[ " ${modes[*]} " == *' clean '* || " ${modes[*]} " == *' seeded '* ]]; then
@@ -461,7 +467,10 @@ style_command() {
 up_command() {
     local layout=shop empty=no port='' key_file="$state/encryption.key" env_file="$state/app.env" copy="$state/copies/shop" db="${project}_mysql_1" app="${project}_ospos_1" attempt volume_seed response actual migrated
     while (($#)); do case $1 in --restaurant) layout=restaurant; shift ;; --empty) empty=yes; shift ;; --help) help; return 0 ;; *) usage_error "unknown up option $1" ;; esac; done
-    check_names; prepare_caches || { printf 'Shop setup failed while preparing caches.\n' >&2; return 3; }
+    check_names
+    volume_seed=$(docker_cmd volume inspect --format '{{ index .Labels "osposleb.test-seed" }}' "${project}_mysql" 2>/dev/null || true)
+    if [[ -n $volume_seed && $volume_seed != "$([[ $empty == yes ]] && echo empty || echo seeded)" ]]; then printf 'Database seed state differs; run down first.\n' >&2; return 64; fi
+    prepare_caches || { printf 'Shop setup failed while preparing caches.\n' >&2; return 3; }
     if [[ ! $(cat "$key_file" 2>/dev/null) =~ ^[0-9a-f]{64}$ ]]; then
         if ! (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$key_file.new") || ! mv -f -- "$key_file.new" "$key_file"; then printf 'Could not create the encryption key.\n' >&2; return 3; fi
     fi
@@ -497,7 +506,7 @@ up_command() {
     docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -e "INSERT INTO ospos_app_config (\`key\`, value) VALUES ('till_layout', '$layout') ON DUPLICATE KEY UPDATE value=VALUES(value)" || { printf 'Could not set till layout.\n' >&2; return 3; }
     actual=$(docker_cmd exec "$db" mariadb -uroot -ppointofsale ospos -Nse "SELECT value FROM ospos_app_config WHERE \`key\`='till_layout'") || return 3
     [[ $actual == "$layout" ]] || { printf 'Till layout read back as %s; expected %s.\n' "$actual" "$layout" >&2; return 3; }
-    docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" -v "$copy:/source:ro" -v "${project}_writable:/app/writable" -v "${project}_uploads:/app/public/uploads" "localhost/ospos-testkit:$runtime_hash" sh -c 'mkdir -p /app/writable; cp -an /source/writable/. /app/writable/; mkdir -p /app/writable/cache /app/public/uploads; find /app/writable/cache -mindepth 1 -delete; chown -R www-data:www-data /app/writable /app/public/uploads' || { printf 'Could not initialize writable volumes.\n' >&2; return 3; }
+    docker_cmd run --rm 9>&- --label "osposleb.test-project=$project" --label "osposleb.test-worktree=$worktree" --label "com.docker.compose.project=$project" -v "$copy:/source:ro" -v "${project}_writable:/app/writable" -v "${project}_uploads:/app/public/uploads" "localhost/ospos-testkit:$runtime_hash" sh -ec 'mkdir -p /app/writable; cp -an /source/writable/. /app/writable/; mkdir -p /app/writable/cache /app/public/uploads; find /app/writable/cache -mindepth 1 -delete; chown -R www-data:www-data /app/writable /app/public/uploads' || { printf 'Could not initialize writable volumes.\n' >&2; return 3; }
     port=$(docker_cmd container inspect --format '{{ index .Config.Labels "osposleb.test-port" }}' "$app" 2>/dev/null || true)
     [[ $port =~ ^18[3][3-9][0-9]$ ]] || port=$(cat "$state/port" 2>/dev/null || true)
     [[ $port =~ ^18[3][3-9][0-9]$ ]] || port=''
@@ -578,7 +587,7 @@ down_command() {
         rm -rf -- "${down_state:?}/copies" || return 3
         printf 'Removed code copies from %s\n' "$down_state/copies"; removed=1
     fi
-    rm -f -- "$down_state/encryption.key" "$down_state/app.env" "$down_state/port" "$down_state/up-run.log" "$record" || return 3
+    rm -f -- "$down_state/encryption.key" "$down_state/app.env" "$down_state/app.env.new" "$down_state/encryption.key.new" "$down_state/port" "$down_state/up-run.log" "$record" || return 3
     if (( removed == 0 )); then printf 'Nothing to remove for %s.\n' "$project"; fi
 }
 

@@ -93,7 +93,7 @@ bash tools/ospos-test.sh <issue> test --mode clean --filter '<text>'
 # The CI PHP syntax and coding-standards gate runs in the same runtime image.
 bash tools/ospos-test.sh <issue> style
 # Add a false failure only after it also fails in an unchanged base worktree.
-# Record its exact mode, full test id, literal message, and cause in tests/known-failures.tsv.
+# Record its exact mode, kind, full test id, literal message, and cause in tests/known-failures.tsv.
 # To prove it: `git worktree add --detach <folder> origin/mislmani`, then run the script of that folder with `<issue>-base`.
 # That branch has the script once #495 is merged into it.
 

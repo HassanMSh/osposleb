@@ -53,11 +53,12 @@ The issue can include a lowercase suffix, such as `495-base`, to keep separate s
 The script snapshots the worktree before each run, so PHPUnit cannot write into the worktree and edits during a run do not change its copy.
 Each result line is `PASS`, `FAIL`, or `INCOMPLETE` with test, skip, known failure, new failure, and time counts.
 Exit codes are 0 for pass, 1 for new failures, 2 for incomplete runs, 3 for setup failures, 64 for invalid use, and 130 for a stopped run.
-The script checks `tests/known-failures.tsv` against the exact mode, full test id, and failure message.
+The script checks `tests/known-failures.tsv` against the exact mode, kind, full test id and message, so another failure of the same test is still new.
 Add an entry only after proving the same failure occurs on an unchanged base worktree, and include the reason and issue number.
 The seeded database comes from `tests/_support/used-shop.sql` and includes the `admin`, `manager1`, `cashier1`, `cashier2`, and `stock1` accounts with password `pointofsale`.
 The built image packages, Node packages and assets are shared by all worktrees in `ospos-test-cache` inside the common Git folder, and are built again when their lock or source files change.
 A project name belongs to one worktree until `down` is run for it.
+`down` also works during a run of the same project: that run then ends as `INCOMPLETE`.
 Run `up` again to copy the current code into the running shop: it keeps the database and the port, and it always sets the till layout (shop, or restaurant with `--restaurant`).
 `up --empty` makes a shop with only the `admin` account, as `tests/qa-e2e/cashier-day` needs.
 Each account can be signed in from one browser only, so use a different account for each browser.

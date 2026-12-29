@@ -13,6 +13,11 @@ function open_record(new_kind) {
     sub(/, (issue triggered by|suppressed using operator|ignored by).*$/, "", id)
     if (new_kind == "skipped") skipped++; else reasons++
 }
+# Counts a test once, by its id, however many outcomes PHPUnit reports for it.
+function count_outcome(    test) {
+    test=$0; sub(/^[^(]*\(/, "", test); sub(/\)[[:space:]]*$/, "", test)
+    if (!(test in counted)) { counted[test]=1; finished++ }
+}
 # Tells whether the line starts a new event and is not part of a message.
 function is_event(line) {
     return line ~ /^((Before First Test|Before Test|After Test|After Last Test|Pre Condition|Post Condition|Data Provider) Method (Called|Errored|Finished)|Test (Considered Risky|Errored|Failed|Finished|Marked Incomplete|Passed|Prepared|Skipped|Proxy Created|Stub Created) ?\(|Test Preparation (Started|Failed) \(|Test Printed Unexpected Output|Test Runner |Test Suite |Test Triggered |(Partial )?Mock Object Created|PHPUnit (Finished|Started) \(|Comparator Registered|Bootstrap Finished|Child Process (Started|Finished)|Extension (Loaded|Bootstrapped)|Event Facade Sealed)/
@@ -20,11 +25,11 @@ function is_event(line) {
 is_event($0) {
     flush_record()
     if ($0 ~ /^Test (Suite Loaded|Runner Execution Started) \([0-9]+ tests?\)/) { announced=$0; sub(/^[^(]*\(/, "", announced); announced+=0 }
-    else if ($0 ~ /^Test Passed \(/) finished++
-    else if ($0 ~ /^Test Failed \(/) { finished++; open_record("failed") }
-    else if ($0 ~ /^Test Errored \(/) { finished++; open_record("errored") }
-    else if ($0 ~ /^Test Marked Incomplete \(/) { finished++; open_record("incomplete") }
-    else if ($0 ~ /^Test Skipped \(/) { finished++; open_record("skipped") }
+    else if ($0 ~ /^Test Passed \(/) count_outcome()
+    else if ($0 ~ /^Test Failed \(/) { count_outcome(); open_record("failed") }
+    else if ($0 ~ /^Test Errored \(/) { count_outcome(); open_record("errored") }
+    else if ($0 ~ /^Test Marked Incomplete \(/) { count_outcome(); open_record("incomplete") }
+    else if ($0 ~ /^Test Skipped \(/) { count_outcome(); open_record("skipped") }
     else if ($0 ~ /^Test Considered Risky \(/) open_record("risky")
     else if ($0 ~ /^Test Triggered .*(Warning|Error) \(/ && $0 !~ /suppressed using operator|ignored by (baseline|test)/) open_record("warning")
     else if ($0 ~ /^(Before First|After Last) Test Method Errored/) open_record("errored")

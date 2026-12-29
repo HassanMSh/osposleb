@@ -170,14 +170,13 @@ class Return_settlement
      */
     private static function finishesReceipt(array $cart, array $keys): bool
     {
-        $left = $cart[$keys[0]]['return_settlement']['receipt_remaining_quantities'];
+        $quantity = '0';
 
         foreach ($keys as $key) {
-            $line        = (int) $cart[$key]['return_line'];
-            $left[$line] = bcsub((string) ($left[$line] ?? '0'), self::absolute((string) $cart[$key]['quantity'], 8), 8);
+            $quantity = bcadd($quantity, self::absolute((string) $cart[$key]['quantity'], 8), 8);
         }
 
-        return array_filter($left, static fn (string $quantity): bool => bccomp($quantity, '0', 8) !== 0) === [];
+        return bccomp($quantity, (string) $cart[$keys[0]]['return_settlement']['receipt_remaining_quantity'], 8) === 0;
     }
 
     /**

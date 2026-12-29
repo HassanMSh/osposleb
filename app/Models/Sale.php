@@ -590,14 +590,16 @@ class Sale extends Model
             ->get()
             ->getResultArray();
 
-        $shop_layout          = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
-        $remaining_quantities = [];
-        $remaining_net        = '0';
+        $shop_layout        = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
+        $returnable_lines   = [];
+        $remaining_quantity = '0';
+        $remaining_net      = '0';
 
         foreach ($lines as $row) {
             if ($row['offer_id'] === null || ($shop_layout && $row['box_kind'] !== null)) {
-                $remaining_quantities[(int) $row['line']] = (string) $row['quantity_purchased'];
-                $remaining_net                            = bcadd($remaining_net, (string) $row['line_amount'], 8);
+                $returnable_lines[(int) $row['line']] = true;
+                $remaining_quantity                   = bcadd($remaining_quantity, (string) $row['quantity_purchased'], 8);
+                $remaining_net                        = bcadd($remaining_net, (string) $row['line_amount'], 8);
             }
         }
         $remaining_net = Return_settlement::round($remaining_net, 2);
@@ -605,8 +607,8 @@ class Sale extends Model
 
         foreach ($returns as $row) {
             $return_nets[$row['sale_id']] = bcadd($return_nets[$row['sale_id']] ?? '0', (string) $row['line_amount'], 8);
-            if (isset($remaining_quantities[(int) $row['return_line']])) {
-                $remaining_quantities[(int) $row['return_line']] = bcadd($remaining_quantities[(int) $row['return_line']], (string) $row['quantity_purchased'], 8);
+            if (isset($returnable_lines[(int) $row['return_line']])) {
+                $remaining_quantity = bcadd($remaining_quantity, (string) $row['quantity_purchased'], 8);
             }
         }
 
@@ -615,13 +617,13 @@ class Sale extends Model
         }
 
         return [
-            'lines'                        => array_column($lines, null, 'line'),
-            'receipt_returns'              => $returns,
-            'taxes'                        => $taxes,
-            'return_sale_line_counts'      => $line_counts,
-            'receipt_remaining_net'        => bccomp($remaining_net, '0', 2) < 0 ? '0.00' : $remaining_net,
-            'receipt_remaining_quantities' => $remaining_quantities,
-            'fingerprint'                  => $fingerprint,
+            'lines'                      => array_column($lines, null, 'line'),
+            'receipt_returns'            => $returns,
+            'taxes'                      => $taxes,
+            'return_sale_line_counts'    => $line_counts,
+            'receipt_remaining_net'      => bccomp($remaining_net, '0', 2) < 0 ? '0.00' : $remaining_net,
+            'receipt_remaining_quantity' => $remaining_quantity,
+            'fingerprint'                => $fingerprint,
         ];
     }
 

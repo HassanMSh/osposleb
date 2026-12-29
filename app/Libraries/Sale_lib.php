@@ -298,12 +298,12 @@ class Sale_lib
     private function settlement_metadata(array $snapshot): array
     {
         $metadata = [
-            'remaining_quantity'           => (string) $snapshot['remaining_quantity'],
-            'remaining_net'                => (string) $snapshot['remaining_net'],
-            'remaining_taxes'              => $snapshot['remaining_taxes'],
-            'fingerprint'                  => (string) $snapshot['fingerprint'],
-            'receipt_remaining_net'        => (string) $snapshot['receipt_remaining_net'],
-            'receipt_remaining_quantities' => $snapshot['receipt_remaining_quantities'],
+            'remaining_quantity'         => (string) $snapshot['remaining_quantity'],
+            'remaining_net'              => (string) $snapshot['remaining_net'],
+            'remaining_taxes'            => $snapshot['remaining_taxes'],
+            'fingerprint'                => (string) $snapshot['fingerprint'],
+            'receipt_remaining_net'      => (string) $snapshot['receipt_remaining_net'],
+            'receipt_remaining_quantity' => (string) $snapshot['receipt_remaining_quantity'],
         ];
 
         $source_id = (int) $snapshot['original']['sale_id'];

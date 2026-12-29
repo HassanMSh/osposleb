@@ -19,6 +19,8 @@ require_once APPPATH . 'Database/Migrations/20261230000000_sessions_medium_data.
  */
 final class LongCartSessionDatabaseTest extends CIUnitTestCase
 {
+    private const OLD_PREFIX = 'longcart_';
+
     private ?BaseConnection $database = null;
     private array $session_ids        = [];
 
@@ -40,7 +42,7 @@ final class LongCartSessionDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Removes the test sessions and leaves the column wide.
+     * Removes the test session and the separate test table.
      */
     protected function tearDown(): void
     {
@@ -48,7 +50,7 @@ final class LongCartSessionDatabaseTest extends CIUnitTestCase
             foreach ($this->session_ids as $session_id) {
                 $this->database->table('sessions')->like('id', $session_id, 'before')->delete();
             }
-            (new Migration_sessions_medium_data(Database::forge('tests')))->up();
+            $this->database->query('DROP TABLE IF EXISTS `' . self::OLD_PREFIX . 'sessions`');
         }
 
         parent::tearDown();
@@ -69,34 +71,34 @@ final class LongCartSessionDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Widens the old column twice, keeps an open cart, and never narrows it again.
+     * Widens the old column twice on a separate table, keeps its rows, and never narrows it again.
      */
     public function testMigrationKeepsOpenCartsAndCanRunAgain(): void
     {
-        if ((int) $this->database->query('SELECT COUNT(*) AS n FROM `' . $this->database->prefixTable('sessions') . '` WHERE LENGTH(`data`) > 65535')->getRow()->n > 0) {
-            $this->markTestSkipped('The test database holds a long session that the old column would cut.');
-        }
+        $table = self::OLD_PREFIX . 'sessions';
+        $this->database->query('DROP TABLE IF EXISTS `' . $table . '`');
+        $this->database->query('CREATE TABLE `' . $table . '` LIKE `' . $this->database->prefixTable('sessions') . '`');
+        $this->database->query('ALTER TABLE `' . $table . '` MODIFY `data` BLOB NOT NULL');
+        $old             = config(Database::class)->tests;
+        $old['DBPrefix'] = self::OLD_PREFIX;
+        $connection      = Database::connect($old, false);
+        $connection->query('INSERT INTO `' . $table . '` (`id`, `ip_address`, `timestamp`, `data`) VALUES (?, ?, ?, ?)', ['open', '127.0.0.1', '2026-12-29 10:00:00', $this->cart(30)]);
+        $before = $connection->table('sessions')->get()->getResultArray();
+        $this->assertSame('blob', $this->column_type($connection));
 
-        $session_id = bin2hex(random_bytes(16));
-        $cart       = $this->cart(30);
-        $this->database->query('ALTER TABLE `' . $this->database->prefixTable('sessions') . '` MODIFY `data` BLOB NOT NULL');
-        $this->write_session($session_id, $cart);
-        $before = $this->database->table('sessions')->like('id', $session_id, 'before')->get()->getRowArray();
-
-        $migration = new Migration_sessions_medium_data(Database::forge('tests'));
+        $migration = new Migration_sessions_medium_data(Database::forge($connection));
         $migration->up();
         $migration->up();
 
-        $this->assertSame('mediumblob', $this->column_type());
-        $this->assertSame($before, $this->database->table('sessions')->like('id', $session_id, 'before')->get()->getRowArray());
-        $this->assertSame($cart, $this->read_session($session_id));
+        $this->assertSame('mediumblob', $this->column_type($connection));
+        $this->assertSame($before, $connection->table('sessions')->get()->getResultArray());
 
         $long_cart = $this->cart(500);
-        $this->write_session($session_id, $long_cart);
+        $connection->table('sessions')->where('id', 'open')->update(['data' => $long_cart]);
         $migration->down();
 
-        $this->assertSame('mediumblob', $this->column_type());
-        $this->assertSame($long_cart, $this->read_session($session_id));
+        $this->assertSame($long_cart, $connection->table('sessions')->get()->getRow()->data);
+        $connection->close();
     }
 
     /**
@@ -153,8 +155,8 @@ final class LongCartSessionDatabaseTest extends CIUnitTestCase
     /**
      * Returns the current type of the session data column.
      */
-    private function column_type(): string
+    private function column_type(BaseConnection $connection): string
     {
-        return strtolower($this->database->query('SHOW COLUMNS FROM `' . $this->database->prefixTable('sessions') . "` LIKE 'data'")->getRowArray()['Type']);
+        return strtolower($connection->query('SHOW COLUMNS FROM `' . $connection->prefixTable('sessions') . "` LIKE 'data'")->getRowArray()['Type']);
     }
 }

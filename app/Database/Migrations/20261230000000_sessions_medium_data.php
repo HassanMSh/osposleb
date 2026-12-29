@@ -12,13 +12,14 @@ class Migration_sessions_medium_data extends Migration
      */
     public function up(): void
     {
-        if (! $this->db->tableExists('sessions')) {
-            return;
+        $table  = $this->db->prefixTable('sessions');
+        $query  = $this->db->query('SHOW COLUMNS FROM `' . $table . "` LIKE 'data'");
+        $column = $query === false ? null : $query->getRowArray();
+        if ($column === null) {
+            throw new RuntimeException('The sessions data column could not be read.');
         }
 
-        $table  = $this->db->prefixTable('sessions');
-        $column = $this->db->query('SHOW COLUMNS FROM `' . $table . "` LIKE 'data'")->getRowArray();
-        if (in_array(strtolower((string) ($column['Type'] ?? '')), ['mediumblob', 'longblob'], true)) {
+        if (in_array(strtolower($column['Type']), ['mediumblob', 'longblob'], true)) {
             return;
         }
 

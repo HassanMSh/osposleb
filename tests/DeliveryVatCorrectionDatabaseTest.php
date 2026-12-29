@@ -225,7 +225,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
 
         $this->assertSame(0, $show['exit_code']);
         $this->assertStringContainsString('Delivery ' . $piece_id . ' |', implode("\n", $show['lines']));
-        $this->assertContains('Delivery ' . $mixed_id . ', line 2 (Mixed exempt): item is exempt now, left as saved.', $show['lines']);
+        $this->assertContains('Delivery ' . $mixed_id . ', line 2 (Mixed exempt): the item is exempt from VAT now, so this line stays as it was saved, with the VAT added. Compare it with the invoice.', $show['lines']);
         $this->assertStringContainsString('saved $12.32 / LL 1,109,000 | correct $11.10 / LL 999,000', implode("\n", $show['lines']));
         $this->assertStringContainsString('saved $11.99 / LL 1,078,920 | correct $10.80 / LL 972,000', implode("\n", $show['lines']));
         $this->assertStringContainsString('saved $55.50 / LL 4,995,000 | correct $50.00 / LL 4,500,000', implode("\n", $show['lines']));
@@ -347,7 +347,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $open_cart = $this->correction()->run(true);
         $this->database->table('sessions')->where('id', $session_id)->delete();
         $this->assertSame(1, $open_cart['exit_code']);
-        $this->assertStringContainsString('return of a saved delivery open', $open_cart['lines'][0]);
+        $this->assertStringContainsString('return of a saved delivery is open', $open_cart['lines'][0]);
         $this->assertSame($before, $this->complete_state());
 
         $this->database->table('sessions')->insert([

@@ -2253,7 +2253,7 @@ class Items extends Secure_Controller
                             $item_data = array_merge($item_data, $stock_tax_data);
                         }
 
-                        $supplier_id = $this->validateCsvSupplierId($row['Supplier ID'] ?? '', $known_suppliers);
+                        $supplier_id = $this->validateCsvSupplierId($row['Supplier ID'], $known_suppliers);
                         if (isset($supplier_id['supplier_id'])) {
                             $item_data['supplier_id'] = $supplier_id['supplier_id'];
                         } elseif (isset($supplier_id['error'])) {
@@ -2275,7 +2275,7 @@ class Items extends Secure_Controller
                             $is_failed_row            = $is_failed_row || $duplicate_item !== null;
                             $duplicate_offer          = model(Item_offer::class)->get_live_extra_barcode((string) $item_data['item_number']);
                             if ($duplicate_offer !== null) {
-                                $row_error ??= $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
+                                $row_error = $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
                                     ? lang('Items.barcode_owner_taken', [(string) $item_data['item_number'], (string) $duplicate_offer->name])
                                     : lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                                 $is_failed_row = true;
@@ -2318,7 +2318,7 @@ class Items extends Secure_Controller
 
                             $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_extra_barcode((string) $duplicate_number);
                             if ($duplicate_offer !== null) {
-                                $row_error ??= $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
+                                $row_error = $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
                                     ? lang('Items.barcode_owner_taken', [(string) $duplicate_number, (string) $duplicate_offer->name])
                                     : lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                             }

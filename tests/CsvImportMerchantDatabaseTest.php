@@ -99,6 +99,12 @@ final class CsvImportMerchantDatabaseTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         if ($this->database !== null) {
+            if ($this->supplierIds !== []) {
+                // An import that wrongly succeeds leaves items a failed assertion never recorded.
+                $importedIds   = array_column($this->database->table('items')->select('item_id')->whereIn('supplier_id', $this->supplierIds)->get()->getResultArray(), 'item_id');
+                $this->itemIds = array_values(array_unique(array_map('intval', [...$this->itemIds, ...$importedIds])));
+            }
+
             if ($this->itemIds !== [] && $this->database->tableExists('audit_log')) {
                 $this->database->table('audit_log')->where('record_type', 'item')->whereIn('record_id', $this->itemIds)->delete();
             }

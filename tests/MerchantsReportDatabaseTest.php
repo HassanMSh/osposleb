@@ -202,7 +202,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
     {
         $activeSupplier  = $this->createSupplier('Alpha &amp; Goods', 'Alice', 'Smith');
         $deletedSupplier = $this->createSupplier('Zulu Deleted', 'Zed', 'Person', GOODS_SUPPLIER, 1);
-        $costSupplier    = $this->createSupplier('Cost Merchant', 'Cost', 'Person', COST_SUPPLIER);
+        $costSupplier    = $this->createSupplier('Cost Merchant', 'Cost', 'O&#039;Neil', COST_SUPPLIER);
         $activeItem      = $this->createItem('Active report item', $activeSupplier);
         $noMerchantItem  = $this->createItem('Unassigned report item', null);
         $sourceSale      = $this->saveSale(self::REPORT_DATE . ' 09:00:00', [
@@ -266,6 +266,7 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
         $this->assertArrayHasKey($costSupplier, $options);
         $this->assertStringContainsString('Alpha &amp; Goods (Alice Smith)', $pickerHtml);
         $this->assertStringNotContainsString('&amp;amp;', $pickerHtml);
+        $this->assertStringContainsString('Cost Merchant (Cost O&#039;Neil)', $pickerHtml);
         $this->assertStringContainsString('Zulu Deleted (Zed Person) (' . lang('Reports.deleted') . ')', $pickerHtml);
     }
 

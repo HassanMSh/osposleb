@@ -2045,7 +2045,7 @@ class Reports extends Secure_Controller
         $options = ['none' => esc(lang('Receivings.no_merchant'))];
 
         foreach ($this->supplier->get_all_merchants(true)->getResult() as $supplier) {
-            $name = html_entity_decode((string) $supplier->company_name, ENT_QUOTES | ENT_HTML5) . ' (' . $supplier->first_name . ' ' . $supplier->last_name . ')';
+            $name = html_entity_decode($supplier->company_name . ' (' . $supplier->first_name . ' ' . $supplier->last_name . ')', ENT_QUOTES | ENT_HTML5);
             if ((int) $supplier->deleted !== 0) {
                 $name .= ' (' . lang('Reports.deleted') . ')';
             }

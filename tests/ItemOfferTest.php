@@ -59,6 +59,7 @@ use Config\Database;
 use Config\OSPOS;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Picqer\Barcode\BarcodeGeneratorSVG;
 use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
@@ -994,6 +995,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString(".attr('for', 'offer_label_copies')", $html);
         $this->assertStringContainsString("toggleClass('has-error', !valid)", $html);
         $this->assertStringContainsString("addClass('alert alert-danger')", $html);
+        $this->assertStringContainsString("$('#item_form').on('click', '[data-print-offer-label]'", $html);
         $this->assertMatchesRegularExpression('/on\(.keyup., .\[data-print-offer-label\]., function\(event\) \{\s+if \(event\.which === 13\) \{\s+event\.stopPropagation/', $html);
     }
 
@@ -4119,6 +4121,187 @@ final class ItemOfferTest extends CIUnitTestCase
 
         try {
             $controller->getPrintOfferLabel($offer_id);
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    /**
+     * Prints a saved box label and checks its till price, type, barcode, and copy count.
+     */
+    public function testBoxLabelUsesTillPriceAndRejectsWrongRowsAndInvalidRequests(): void
+    {
+        $item_id = $this->createPlainItem('Box label fixture');
+        $this->database->table('items')->where('item_id', $item_id)->update(['unit_price' => '0.50']);
+        $barcode = $this->trackBarcode('box-label');
+        $this->assertNull((new Item_box())->save_for_item($item_id, [[
+            'box_kind' => 'box', 'quantity' => '12', 'box_cost' => '0', 'price' => null, 'offer_number' => $barcode,
+        ]], 89500));
+        $box = $this->database->table('item_offers')->where('offer_number', $barcode)->get()->getRowArray();
+        $this->assertIsArray($box);
+
+        $markup = $this->renderItemLabelAction('getPrintBoxLabel', (int) $box['offer_id'], '2');
+        $this->assertSame(2, substr_count($markup, '<table>'));
+        $this->assertStringContainsString(lang('Items.box_kind_box') . ' × 12 · <span dir="ltr">540,000 LL</span>', $markup);
+        $this->assertStringContainsString('<desc>' . esc($barcode) . '</desc>', $markup);
+        $this->assertStringContainsString('<bdi dir="ltr">' . esc($barcode) . '</bdi>', $markup);
+        $this->assertStringContainsString('<bdi dir="auto">Box label fixture</bdi>', $markup);
+
+        $this->assertSame((int) $box['offer_id'], (int) (new Item_box())->get_by_number($barcode)['offer_id']);
+        $this->assertStringContainsString(lang('Items.offer_copies_invalid'), $this->renderItemLabelAction('getPrintBoxLabel', (int) $box['offer_id'], '501'));
+        $this->assertStringContainsString(lang('Common.lbp_rate_missing'), $this->renderItemLabelAction('getPrintBoxLabel', (int) $box['offer_id'], null, ['lbp_exchange_rate' => '0']));
+
+        // At this rate one cent is more than 1,000 LL, so the till charges 0.15 dollars, not 2 x 8,000 LL.
+        $this->database->table('items')->where('item_id', $item_id)->update(['unit_price' => '0.07']);
+        $this->database->table('item_offers')->where('offer_id', $box['offer_id'])->update(['quantity' => 2]);
+        $this->assertStringContainsString('17,000 LL', $this->renderItemLabelAction('getPrintBoxLabel', (int) $box['offer_id'], null, ['lbp_exchange_rate' => '110000']));
+
+        // Bars stay Code 128 when the settings say EAN 13.
+        config(OSPOS::class)->settings = array_replace(config(OSPOS::class)->settings, ['barcode_type' => 'EAN13']);
+        $this->assertStringContainsString($this->code128Bars($barcode), $this->renderItemLabelAction('getPrintBoxLabel', (int) $box['offer_id']));
+
+        $own_price_barcode = $this->trackBarcode('box-own-price-label');
+        $this->assertNull((new Item_box())->save_for_item($item_id, [[
+            'box_kind' => 'olba', 'quantity' => '6', 'box_cost' => '0', 'price' => '250000', 'offer_number' => $own_price_barcode,
+        ]], 89500));
+        $own_box = $this->database->table('item_offers')->where('offer_number', $own_price_barcode)->get()->getRowArray();
+        $this->assertIsArray($own_box);
+        $own_markup = $this->renderItemLabelAction('getPrintBoxLabel', (int) $own_box['offer_id']);
+        $this->assertStringContainsString(lang('Items.box_kind_olba') . ' × 6 · <span dir="ltr">250,000 LL</span>', $own_markup);
+
+        $generated_item_id = $this->createPlainItem('Generated box barcode fixture');
+        $generated_boxes   = [];
+        $this->assertNull((new Item_box())->save_for_item($generated_item_id, [[
+            'box_kind' => 'box', 'quantity' => '12', 'box_cost' => '0', 'price' => null, 'offer_number' => '',
+        ]], 89500, $generated_boxes));
+        $generated_box = $this->database->table('item_offers')->where('offer_number', $generated_boxes[0]['barcode'])->get()->getRowArray();
+        $this->assertIsArray($generated_box);
+        $this->assertStringContainsString('<desc>' . esc($generated_boxes[0]['barcode']) . '</desc>', $this->renderItemLabelAction('getPrintBoxLabel', (int) $generated_box['offer_id']));
+
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->renderItemLabelAction('getPrintOfferLabel', (int) $own_box['offer_id']);
+    }
+
+    /**
+     * Rejects an offer ID, a removed box, and an unknown ID on the box label route.
+     */
+    public function testBoxLabelRouteRejectsOfferRemovedBoxAndUnknownIds(): void
+    {
+        [$offer_id] = $this->createOfferLabelFixture();
+
+        try {
+            $this->renderItemLabelAction('getPrintBoxLabel', $offer_id);
+            $this->fail('An offer ID must not print through the box route.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            $this->assertTrue(true);
+        }
+
+        $item_id = $this->createPlainItem('Removed box label fixture');
+        $barcode = $this->trackBarcode('removed-box-label');
+        $this->assertNull((new Item_box())->save_for_item($item_id, [[
+            'box_kind' => 'box', 'quantity' => '12', 'box_cost' => '0', 'price' => null, 'offer_number' => $barcode,
+        ]], 89500));
+        $box = $this->database->table('item_offers')->where('offer_number', $barcode)->get()->getRowArray();
+        $this->assertIsArray($box);
+        $this->database->table('item_offers')->where('offer_id', $box['offer_id'])->update(['deleted' => 1]);
+
+        foreach ([(int) $box['offer_id'], PHP_INT_MAX] as $missing_id) {
+            try {
+                $this->renderItemLabelAction('getPrintBoxLabel', $missing_id);
+                $this->fail('Removed and unknown box IDs must not print.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
+    /**
+     * Prints saved extra barcode IDs as Code 128 with the item's regular configured label rows.
+     */
+    public function testExtraBarcodeLabelUsesSavedBarcodeWithoutChangingItemData(): void
+    {
+        $item_id = $this->createPlainItem('Extra barcode label fixture');
+        $barcode = 'extra/+?label';
+        $this->database->table('item_barcodes')->insert(['item_id' => $item_id, 'barcode' => $barcode]);
+        $barcode_id                    = (int) $this->database->insertID();
+        $before                        = $this->database->table('items')->where('item_id', $item_id)->get()->getRowArray();
+        config(OSPOS::class)->settings = array_replace(config(OSPOS::class)->settings, [
+            'barcode_content'    => 'id', 'barcode_type' => 'EAN13', 'barcode_first_row' => 'name',
+            'barcode_second_row' => 'unit_price', 'barcode_third_row' => 'item_code',
+        ]);
+
+        $markup = $this->renderItemLabelAction('getPrintExtraBarcodeLabel', $barcode_id, '2');
+        $this->assertSame(2, substr_count($markup, '<table>'));
+        $this->assertStringContainsString('<desc>' . esc($barcode) . '</desc>', $markup);
+        $this->assertStringContainsString('<bdi dir="ltr">' . esc($barcode) . '</bdi>', $markup);
+        $this->assertStringContainsString('Extra barcode label fixture', $markup);
+        $this->assertStringContainsString($this->code128Bars($barcode), $markup);
+        $this->assertStringContainsString(to_currency($before['unit_price']), $markup);
+        $this->assertStringContainsString(lang('Items.offer_copies_invalid'), $this->renderItemLabelAction('getPrintExtraBarcodeLabel', $barcode_id, '0'));
+        $this->assertSame($item_id, (int) (new Item_barcode())->get_owner($barcode)->item_id);
+        $this->assertSame($before, $this->database->table('items')->where('item_id', $item_id)->get()->getRowArray());
+
+        try {
+            $this->renderItemLabelAction('getPrintExtraBarcodeLabel', PHP_INT_MAX);
+            $this->fail('An unknown additional barcode ID must not print.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            $this->assertTrue(true);
+        }
+    }
+
+    /**
+     * Shows label buttons on saved boxes and extra barcodes only, not on rows added before saving.
+     */
+    public function testLabelButtonsShowOnlyOnSavedBoxesAndExtraBarcodes(): void
+    {
+        $shared = ['receiving_scanned_barcode' => '', 'receiving_box_full_code' => '', 'receiving_scan_requires_choice' => false];
+        $boxes  = view('items/boxes_fields', $shared + [
+            'box_rows' => [
+                ['offer_id' => 7, 'box_kind' => 'box', 'quantity' => '12.000', 'price' => null, 'box_cost' => '1.00', 'offer_number' => 'BOX-7'],
+                ['box_kind' => 'olba', 'offer_number' => 'BOX-NEW'],
+            ],
+            'lbp_rate' => 89500.0, 'show_boxes' => true, 'is_new_item' => false,
+        ]);
+        $this->assertSame(1, substr_count($boxes, ' data-print-offer-label>'));
+        $this->assertStringContainsString('items/printBoxLabel/7', html_entity_decode($boxes, ENT_QUOTES | ENT_HTML5));
+
+        $extra = view('items/barcodes_fields', $shared + [
+            'extra_barcodes' => [22 => 'EXTRA-2', 11 => 'EXTRA-1'], 'show_extra_barcodes' => true,
+            'item_info'      => (object) ['item_id' => 1],
+        ]);
+        $this->assertSame(2, substr_count($extra, ' data-print-offer-label>'));
+        $this->assertMatchesRegularExpression('/data-barcode="EXTRA-2".*?printExtraBarcodeLabel\/22.*?data-barcode="EXTRA-1".*?printExtraBarcodeLabel\/11/s', html_entity_decode($extra, ENT_QUOTES | ENT_HTML5));
+    }
+
+    /**
+     * Returns the Code 128 bars of a barcode at the label height in the settings.
+     */
+    private function code128Bars(string $barcode): string
+    {
+        return (new BarcodeGeneratorSVG())->getBarcode($barcode, BarcodeGeneratorSVG::TYPE_CODE_128, 2, (new Barcode_lib())->get_barcode_config()['barcode_height']);
+    }
+
+    /**
+     * Renders one item label endpoint with an isolated request and configuration override.
+     *
+     * @param array<string, mixed> $config_overrides
+     */
+    private function renderItemLabelAction(string $method, int $id, ?string $copies = null, array $config_overrides = []): string
+    {
+        $get     = $copies === null ? [] : ['copies' => $copies];
+        $request = new IncomingRequest(new App(), new URI('/items/label-test/' . $id), null, new UserAgent());
+        $request->setGlobal('get', $get);
+        $request->setGlobal('request', $get);
+        $controller = $this->makeItemsController([]);
+        $this->setControllerProperty($controller, 'request', $request);
+        $this->setControllerProperty($controller, 'barcode_lib', new Barcode_lib());
+        $this->setControllerProperty($controller, 'config', array_replace(config(OSPOS::class)->settings, $config_overrides));
+        ob_start();
+
+        try {
+            $controller->{$method}($id);
 
             return (string) ob_get_contents();
         } finally {

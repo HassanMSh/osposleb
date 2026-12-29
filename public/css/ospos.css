@@ -237,6 +237,10 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
     margin: 8px 0;
 }
 
+.item-offer-actions.item-box-actions {
+    justify-content: flex-start;
+}
+
 .item-barcodes .checkbox-inline {
     margin: 0;
     padding-top: 0;
@@ -278,10 +282,23 @@ html[dir="rtl"] #receipt_items tr > td:first-child:not([colspan]) {
 
 .item-barcodes-list li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     padding: 5px 0;
+}
+
+/* The buttons move below a barcode that does not fit beside them. */
+.item-barcodes-list li > bdi {
+    flex: 1 0 auto;
+    max-width: 100%;
+}
+
+.item-extra-barcode-actions {
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 6px;
 }
 
 .item-barcodes-list li + li {

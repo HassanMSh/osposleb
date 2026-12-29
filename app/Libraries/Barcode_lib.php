@@ -128,13 +128,15 @@ class Barcode_lib
     }
 
     /**
-     * Returns barcode-sheet markup for one item.
+     * Returns barcode-sheet markup for one item, offer, or box label.
      */
     public function display_barcode(array $item, array $barcode_config): string
     {
         if (isset($item['offer_number'])) {
-            $barcode     = $this->generate_barcode($item, $barcode_config);
-            $offer_text  = lang('Items.offer_line', [to_quantity_decimals($item['quantity']), '@@price@@']);
+            $barcode    = $this->generate_barcode($item, $barcode_config);
+            $offer_text = isset($item['box_kind'])
+                ? lang('Items.box_label_line', [lang('Items.box_kind_' . $item['box_kind']), (string) (int) $item['quantity'], '@@price@@'])
+                : lang('Items.offer_line', [to_quantity_decimals($item['quantity']), '@@price@@']);
             $offer_parts = explode('@@price@@', $offer_text, 2);
 
             return '<table><tr><td style="text-align: center;"><bdi dir="auto">' . esc((string) $item['name']) . '</bdi></td></tr>'

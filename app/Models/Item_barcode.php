@@ -30,6 +30,30 @@ class Item_barcode extends Model
     }
 
     /**
+     * Returns the item of a saved extra barcode with that barcode as its number, ready for the normal label rows.
+     */
+    public function get_label_info(int $barcode_id): ?array
+    {
+        return $this->db->table('item_barcodes AS extra')
+            ->select('items.item_id, items.name, items.category, items.cost_price, items.unit_price, extra.barcode AS item_number')
+            ->join('items', 'items.item_id = extra.item_id', 'inner')
+            ->where('extra.barcode_id', $barcode_id)
+            ->get()->getRowArray();
+    }
+
+    /**
+     * Returns an item's extra barcodes by their IDs, in the same order as get_for_item().
+     *
+     * @return array<int, string>
+     */
+    public function get_with_ids_for_item(int $item_id): array
+    {
+        $rows = $this->db->table('item_barcodes')->select('barcode_id, barcode')->where('item_id', $item_id)->orderBy('barcode_id', 'DESC')->get()->getResultArray();
+
+        return array_column($rows, 'barcode', 'barcode_id');
+    }
+
+    /**
      * Returns the item that owns an extra barcode, including deleted items.
      */
     public function get_owner(string $barcode): ?object

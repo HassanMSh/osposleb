@@ -22,6 +22,7 @@ use CodeIgniter\Images\Handlers\BaseHandler;
 use Config\OSPOS;
 use Config\Services;
 use DateTimeImmutable;
+use Picqer\Barcode\BarcodeGenerator;
 use ReflectionException;
 use Throwable;
 
@@ -354,7 +355,7 @@ class Items extends Secure_Controller
         $data['show_boxes']          = $data['show_offers'];
         $data['show_extra_barcodes'] = $data['show_offers'];
         $data['extra_barcodes']      = $data['show_extra_barcodes'] && $item_id !== NEW_ENTRY
-            ? model(Item_barcode::class)->get_for_item((int) $item_id)
+            ? model(Item_barcode::class)->get_with_ids_for_item((int) $item_id)
             : [];
         $data['offer_rows'] = $data['show_offers'] && $item_id !== NEW_ENTRY
             ? model(Item_offer::class)->get_for_item($item_id)
@@ -625,6 +626,68 @@ class Items extends Secure_Controller
         $offer['offer_number']    = (string) $offer['offer_number'];
         $data['items']            = array_fill(0, $copies[0], $offer);
         $data['barcode_config']   = $this->barcode_lib->get_barcode_config();
+
+        echo view('barcodes/barcode_sheet', $data);
+    }
+
+    /**
+     * Prints copies of one saved box label with its till price and barcode.
+     */
+    public function getPrintBoxLabel(int $offer_id): void
+    {
+        $box = model(Item_box::class)->get_label_info($offer_id);
+        if ($box === null) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Box not found');
+        }
+
+        $copies_query = $this->request->getGet('copies');
+        $copies       = self::parseBarcodeCopies(is_string($copies_query) ? $copies_query : ($copies_query === null ? null : ''), 1);
+        if ($copies === false) {
+            echo view('barcodes/barcode_error', ['message' => lang('Items.offer_copies_invalid')]);
+
+            return;
+        }
+
+        $rate = $this->config['lbp_exchange_rate'] ?? null;
+        if (! is_numeric($rate) || (float) $rate <= 0) {
+            echo view('barcodes/barcode_error', ['message' => lang('Common.lbp_rate_missing')]);
+
+            return;
+        }
+
+        // A box without its own price goes through whole cents like on the till, so the label shows the price that is charged.
+        $piece_total_lbp        = round_lbp_to_thousand((float) $box['unit_price'] * (float) $rate) * (int) $box['quantity'];
+        $box_price              = $box['price'] ?? lbp_to_dollar_string($piece_total_lbp, $rate, null, true, (int) ($this->config['currency_decimals'] ?? 2));
+        $box['offer_price_lbp'] = round_lbp_to_thousand((float) $box_price * (float) $rate);
+        $box['offer_number']    = (string) $box['offer_number'];
+        $data['items']          = array_fill(0, $copies[0], $box);
+        $data['barcode_config'] = $this->barcode_lib->get_barcode_config();
+
+        echo view('barcodes/barcode_sheet', $data);
+    }
+
+    /**
+     * Prints copies of one saved extra barcode using the item's normal label rows.
+     */
+    public function getPrintExtraBarcodeLabel(int $barcode_id): void
+    {
+        $item = model(Item_barcode::class)->get_label_info($barcode_id);
+        if ($item === null) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Barcode not found');
+        }
+
+        $copies_query = $this->request->getGet('copies');
+        $copies       = self::parseBarcodeCopies(is_string($copies_query) ? $copies_query : ($copies_query === null ? null : ''), 1);
+        if ($copies === false) {
+            echo view('barcodes/barcode_error', ['message' => lang('Items.offer_copies_invalid')]);
+
+            return;
+        }
+
+        $data['items']                             = array_fill(0, $copies[0], $item);
+        $data['barcode_config']                    = $this->barcode_lib->get_barcode_config();
+        $data['barcode_config']['barcode_content'] = 'number';
+        $data['barcode_config']['barcode_type']    = BarcodeGenerator::TYPE_CODE_128;
 
         echo view('barcodes/barcode_sheet', $data);
     }

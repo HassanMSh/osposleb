@@ -7,9 +7,9 @@
 /** @var string $receiving_box_full_code */
 
 /**
- * Renders one saved-box form row with all values escaped for their output context.
+ * Renders one box row, adding label controls only when the caller passes saved data.
  */
-$box_input_row = static function (array $box, int|string $index, float $rate): string {
+$box_input_row = static function (array $box, int|string $index, float $rate, bool $saved = false): string {
     $offer_id = (int) ($box['offer_id'] ?? 0);
     $kind     = (string) ($box['box_kind'] ?? '');
     $quantity = isset($box['quantity']) ? (string) (int) $box['quantity'] : '';
@@ -41,7 +41,9 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         . '<label for="box_price_' . $index . '">' . esc(lang('Items.box_selling_price')) . '</label>'
         . '<input class="form-control input-sm" type="text" inputmode="numeric" dir="ltr" id="box_price_' . $index . '" name="' . $name . '[price_lbp]" value="' . esc($price, 'attr') . '">'
         . '<div class="help-block" data-box-price-hint>' . esc(lang('Items.box_selling_price_hint')) . '</div>'
-        . '<div class="btn-toolbar item-offer-actions"><button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' style="display:none"') . '>' . esc(lang('Items.offer_remove')) . '</button></div>'
+        . '<div class="btn-toolbar item-offer-actions item-box-actions">'
+        . ($saved && $offer_id > 0 ? '<a class="btn btn-default btn-sm" target="_blank" rel="noopener" href="' . esc(site_url('items/printBoxLabel/' . $offer_id), 'attr') . '" data-print-offer-label>' . esc(lang('Items.offer_label')) . '</a>' : '')
+        . '<button type="button" class="btn btn-default btn-sm" data-remove-item-box' . ($offer_id > 0 || $barcode !== '' ? '' : ' style="display:none"') . '>' . esc(lang('Items.offer_remove')) . '</button></div>'
         . '</div>';
 };
 ?>
@@ -60,7 +62,7 @@ $box_input_row = static function (array $box, int|string $index, float $rate): s
         <?php } ?>
         <div id="item_box_rows">
             <?php foreach ($box_rows as $index => $box) { ?>
-                <?= $box_input_row($box, (int) $index, $lbp_rate) ?>
+                <?= $box_input_row($box, (int) $index, $lbp_rate, (int) ($box['offer_id'] ?? 0) > 0) ?>
             <?php } ?>
         </div>
         <button type="button" class="btn btn-default btn-sm" id="add_item_box_row"><span class="glyphicon glyphicon-plus" aria-hidden="true"></span> <?= esc(lang('Items.box_add')) ?></button>

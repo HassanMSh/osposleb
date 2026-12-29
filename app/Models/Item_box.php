@@ -30,6 +30,20 @@ class Item_box extends Model
     }
 
     /**
+     * Returns label details only for a live saved box.
+     */
+    public function get_label_info(int $offer_id): ?array
+    {
+        return $this->db->table('item_offers AS boxes')
+            ->select('boxes.offer_id, boxes.item_id, boxes.box_kind, boxes.quantity, boxes.price, boxes.offer_number, items.name, items.unit_price')
+            ->join('items', 'items.item_id = boxes.item_id', 'inner')
+            ->where('boxes.offer_id', $offer_id)
+            ->where('boxes.box_kind IS NOT NULL', null, false)
+            ->where('boxes.deleted', 0)
+            ->get()->getRowArray();
+    }
+
+    /**
      * Returns a mark that changes whenever these saved boxes change.
      *
      * @param list<array<string, mixed>> $boxes Rows from get_for_item().

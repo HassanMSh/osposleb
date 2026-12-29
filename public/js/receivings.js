@@ -246,6 +246,13 @@
             });
         };
 
+        /** Returns the newest queued save of a field, also while it is being sent. */
+        var newestQueuedSmall = function(field) {
+            return queue.filter(function(job) {
+                return job.type === 'small' && job.field === field;
+            }).pop();
+        };
+
         var syncFinishSupplier = function(value) {
             $('#finish_supplier_id').val(value || '');
         };
@@ -890,6 +897,11 @@
                 currentPrint.checked = serverPrint.defaultChecked;
                 smallServerValues.print = currentPrint.checked;
             }
+            var serverPaymentType = $partial.find('#payment_types')[0];
+            var currentPaymentType = document.getElementById('payment_types');
+            if (serverPaymentType && currentPaymentType) {
+                showPaymentType(serverPaymentType.value);
+            }
             if (serverRoot) {
                 var serverMode = serverRoot.getAttribute('data-mode') || 'receive';
                 if (lastModeValues.mode !== undefined) {
@@ -1114,6 +1126,16 @@
             return snapshot;
         };
 
+        /** Shows the saved payment type, or a newer choice that is still being saved. */
+        var showPaymentType = function(savedType) {
+            var unsaved = newestQueuedSmall('paymentType') || (failedSmall.paymentType && failedSmall.paymentType.job);
+            var shown = unsaved ? unsaved.value : savedType;
+            smallServerValues.paymentType = savedType;
+            if ($('#payment_types').val() !== shown) {
+                $('#payment_types').val(shown).selectpicker('refresh');
+            }
+        };
+
         var syncSmallField = function(job, $partial) {
             delete failedSmall[job.field];
             if (job.field === 'supplier') {
@@ -1130,6 +1152,8 @@
                 smallServerValues[job.field] = job.value;
             } else if (job.field === 'print') {
                 smallServerValues.print = !!job.value;
+            } else if (job.field === 'paymentType') {
+                smallServerValues.paymentType = job.value;
             }
         };
 
@@ -1162,11 +1186,8 @@
                     // Use the prior URL and message table if parsing fails.
                 }
             }
-            if (state.paymentType !== undefined && $('#payment_types').length) {
-                $('#payment_types').val(state.paymentType);
-                if ($('#payment_types').hasClass('selectpicker')) {
-                    $('#payment_types').selectpicker('refresh');
-                }
+            if ($('#payment_types').length) {
+                showPaymentType($('#payment_types').val());
             }
             if (state.itemValue !== undefined) {
                 $('#item').val(state.itemValue);
@@ -1419,6 +1440,8 @@
                     data = { recv_reference: job.value };
                 } else if (job.field === 'print') {
                     data = job.value ? { recv_print_after_sale: 1 } : {};
+                } else if (job.field === 'paymentType') {
+                    data = { payment_type: job.value };
                 }
             }
             return { url: url, method: method, data: data };
@@ -1599,10 +1622,13 @@
                 value = $('#receiving_supplier_id').val() || '';
             } else if (field === 'print') {
                 value = $('#recv_print_after_sale').is(':checked');
+            } else if (field === 'paymentType' && $('#payment_types').length) {
+                value = $('#payment_types').val();
             } else {
                 return;
             }
-            if (String(value) === String(smallServerValues[field])) {
+            var queued = newestQueuedSmall(field);
+            if (String(value) === String(queued ? queued.value : smallServerValues[field])) {
                 return;
             }
             enqueueSmall(field, value);
@@ -1612,6 +1638,7 @@
             flushSmallField('reference');
             flushSmallField('supplier');
             flushSmallField('print');
+            flushSmallField('paymentType');
         };
 
         var enqueueScan = function(item) {
@@ -1766,7 +1793,7 @@
             if (!cancelRequested) {
                 return;
             }
-            var form = document.getElementById('finish_receiving_form');
+            var form = document.getElementById('finish_receiving_form') || document.getElementById('mode_form');
             if (!form) {
                 return;
             }
@@ -2317,6 +2344,9 @@
             $('#recv_print_after_sale').off('change.receiving').on('change.receiving', function() {
                 enqueueSmall('print', $(this).is(':checked'));
             });
+            $('#payment_types').off('change.receiving').on('change.receiving', function() {
+                enqueueSmall('paymentType', $(this).val());
+            });
             $('#amount_tendered').off('input.receiving change.receiving').on('input.receiving change.receiving', function() {
                 if (inFlight && currentJob && currentJob.type === 'currency') {
                     currentJob.paymentChangedAfterSend = true;
@@ -2537,12 +2567,7 @@
 
         window.table_support = window.table_support || {};
         /** Adds or refreshes a receiving line after an item form saves successfully. */
-        table_support.handle_submit = function(resource, response, stay_open) {
-            if (!response || !response.success) {
-                $.notify($('<div>').text((response && response.message) || message('notSaved')).html(), { type: 'danger', z_index: 2000 });
-                $('#submit').prop('disabled', false).css('opacity', '');
-                return 'keep_open';
-            }
+        table_support.handle_submit = function(resource, response) {
             var action = pendingDialogAction;
             pendingDialogAction = { type: 'add' };
             if (action.type === 'refresh') {
@@ -2560,6 +2585,7 @@
         smallServerValues.reference = bootstrapReference;
         smallServerValues.supplier = $('#receiving_supplier_id').val() || '';
         smallServerValues.print = $('#recv_print_after_sale').is(':checked');
+        smallServerValues.paymentType = $('#payment_types').val() || '';
         readServerOp(root);
         lastModeValues = readModeValues();
         showRecoveryNotice();

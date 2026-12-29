@@ -679,21 +679,27 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
         var init_validation = function() {
             $('#item_form').validate($.extend({
                 submitHandler: function(form, event) { // Event is not used as a parameter here
+                    // One save at a time, and only a refusal allows another try from this form.
+                    if ($(form).data('saving')) {
+                        return;
+                    }
+                    $(form).data('saving', true);
+                    const stay_open = dialog_support.clicked_id() != 'submit';
                     $(form).ajaxSubmit({
                         success: function(response) {
-                            let stay_open = dialog_support.clicked_id() != 'submit';
+                            if (! response || ! response.success) {
+                                $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
+                                $(form).removeData('saving');
+                                $('#submit').prop('disabled', false).css('opacity', '');
+
+                                return;
+                            }
                             if (response.success && response.barcode_notice) {
                                 var notice_html = '<bdi dir="auto">' + $('<div>').text(response.barcode_notice).html().replace(/\d[\d.,]*/g, '<bdi dir="ltr">$&</bdi>') + '</bdi>';
                                 $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
                             }
-                            // A page can keep the form open, so its entries are not lost after a refused save.
-                            if (table_support.handle_submit('<?= 'items' ?>', response, stay_open) === 'keep_open') {
-                                return;
-                            }
+                            table_support.handle_submit('<?= 'items' ?>', response);
                             if (stay_open) {
-                                if (! response.success) {
-                                    return;
-                                }
                                 var $form_container = $('#item_form').closest('.bootstrap-dialog-message');
                                 if ($form_container.length === 0) {
                                     $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
@@ -706,11 +712,21 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                         dialog_support.hide();
                                         return;
                                     }
+                                    $('#submit').prop('disabled', false).css('opacity', '');
                                     $('#item_number').trigger('focus');
                                 });
                             } else {
                                 dialog_support.hide();
                             }
+                        },
+                        error: function(xhr) {
+                            // Without an answer from the app itself the item may be saved already, and saving again could count its stock twice.
+                            if (xhr.status < 400 || xhr.status > 500) {
+                                return;
+                            }
+                            $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
+                            $(form).removeData('saving');
+                            $('#submit').prop('disabled', false).css('opacity', '');
                         },
                         dataType: 'json'
                     });

@@ -238,7 +238,7 @@ use App\Libraries\Till_layout;
                         'name'    => 'receiving_cost_includes_vat',
                         'id'      => 'receiving_cost_includes_vat',
                         'value'   => 'receiving_cost_includes_vat',
-                        'checked' => $config['receiving_cost_includes_vat'] ?? false,
+                        'checked' => ($config['receiving_cost_includes_vat'] ?? 0) == 1,
                     ]) ?>
                 </div>
             </div>

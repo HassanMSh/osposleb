@@ -363,6 +363,30 @@ class Receivings extends Secure_Controller
     }
 
     /**
+     * Stores the chosen payment type for the open receiving.
+     *
+     * @noinspection PhpUnused
+     */
+    public function postSetPaymentType(): void
+    {
+        $this->keepPostedPaymentType();
+        if ($this->request->isAJAX()) {
+            $this->_reload();
+        }
+    }
+
+    /**
+     * Keeps a posted payment type for the open receiving when it is one of the offered types.
+     */
+    private function keepPostedPaymentType(): void
+    {
+        $payment_type = $this->request->getPost('payment_type');
+        if (is_string($payment_type) && array_key_exists($payment_type, $this->receiving->get_payment_options())) {
+            $this->receiving_lib->set_payment_type($payment_type);
+        }
+    }
+
+    /**
      * Stores a requested merchant only when it is active or already selected in this receiving.
      *
      * @noinspection PhpUnused
@@ -885,6 +909,8 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $this->keepPostedPaymentType();
+
         $mode = $this->receiving_lib->get_mode();
         $cart = $this->receiving_lib->get_cart();
 
@@ -1144,6 +1170,7 @@ class Receivings extends Secure_Controller
         $data['vat_total']            = array_reduce($data['cart'], static fn (float $sum, array $line): float => $sum + (float) ($line['vat'] ?? 0), 0.0);
         $data['items_module_allowed'] = $this->employee->has_grant('items', $this->employee->get_logged_in_employee_info()->person_id);
         $data['reference']            = $this->receiving_lib->get_reference();
+        $data['payment_type']         = $this->receiving_lib->get_payment_type();
         $data['supplier_id']          = $this->receiving_lib->get_supplier_id();
         $data['print_after_sale']     = $this->receiving_lib->is_print_after_sale();
         $data['merchants']            = [];

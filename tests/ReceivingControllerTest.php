@@ -176,6 +176,43 @@ final class ReceivingControllerTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps a stored payment choice selected in both shop and restaurant receiving layouts.
+     */
+    public function testRegisterSelectsStoredPaymentTypeForBothTillLayouts(): void
+    {
+        $selected_payment_type = 'Debit';
+        $data                  = [
+            'controller_name'      => 'receivings',
+            'modes'                => ['receive' => 'Receive'],
+            'mode'                 => 'receive',
+            'show_stock_locations' => false,
+            'stock_locations'      => [],
+            'cart'                 => [1 => ['item_id' => 1, 'name' => 'Test', 'line' => 1, 'attribute_values' => '', 'attribute_dtvalues' => '', 'description' => '', 'serialnumber' => '', 'allow_alt_description' => 0, 'is_serialized' => 0, 'item_number' => '1', 'in_stock' => 0, 'stock_name' => '', 'receiving_quantity_choices' => [1 => '1'], 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 1, 'total' => 1, 'vat' => 0, 'discount' => 0, 'discount_type' => FIXED, 'item_location' => 1]],
+            'items_module_allowed' => false,
+            'total'                => 1,
+            'reference'            => '',
+            'payment_type'         => $selected_payment_type,
+            'payment_options'      => ['Cash' => 'Cash', $selected_payment_type => $selected_payment_type],
+            'config'               => ['number_locale' => 'en_US'],
+            'lbp_totals'           => ['lines' => [], 'subtotal' => 1, 'vat' => 0, 'total' => 1],
+            'lbp_total'            => 90000,
+            'lbp_rate'             => 90000,
+            'currency'             => 'USD',
+            'supplier_id'          => null,
+            'subtotal'             => 1,
+            'vat_total'            => 0,
+            'print_after_sale'     => false,
+        ];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $data['config']['till_layout'] = $layout;
+            $html                          = view('receivings/register_content', $data, ['saveData' => false]);
+
+            $this->assertMatchesRegularExpression('/<option value="Debit" selected="selected">Debit<\/option>/', $html, $layout);
+        }
+    }
+
+    /**
      * Rejects every pack size representation except a plain whole number greater than one.
      */
     public function testPackPiecesRequirePlainWholeNumbersGreaterThanOne(): void

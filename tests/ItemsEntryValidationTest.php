@@ -507,6 +507,28 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
     }
 
     /**
+     * A refused or lost save shows the error over the open form, enables Save again, and touches nothing else.
+     */
+    public function testRefusedSaveKeepsTheItemFormOpen(): void
+    {
+        $view = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $this->assertSame(1, preg_match('/if \(! response \|\| ! response\.success\) \{(.*?return;)\s+\}/s', $view, $refused, PREG_OFFSET_CAPTURE));
+        $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $lost));
+        $this->assertLessThan(strpos($view, 'table_support.handle_submit('), $refused[0][1]);
+
+        foreach ([$refused[1][0], $lost[1]] as $handler) {
+            $this->assertStringContainsString('z_index: 2000', $handler);
+            $this->assertStringContainsString("$(form).removeData('saving')", $handler);
+            $this->assertStringContainsString("$('#submit').prop('disabled', false)", $handler);
+            $this->assertStringNotContainsString('hide()', $handler);
+            $this->assertStringNotContainsString('load(', $handler);
+        }
+        $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only a refusal may allow another save.');
+        // Without an answer the item may be saved already, so Save must not be offered again.
+        $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400 || xhr.status > 500'));
+    }
+
+    /**
      * Supplies rate values that must stop item saves before any item data is written.
      */
     public static function invalidExchangeRateProvider(): array

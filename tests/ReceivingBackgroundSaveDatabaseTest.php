@@ -73,7 +73,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         config(OSPOS::class)->settings['lbp_exchange_rate']                 = '90000';
         config(OSPOS::class)->settings['currency_decimals']                 = '2';
 
-        $session_keys = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_supplier_id', 'recv_currency', 'recv_exchange_rate', 'recv_print_after_sale', 'recv_processed_ops'];
+        $session_keys = ['person_id', 'recv_cart', 'recv_stock_source', 'recv_stock_destination', 'recv_mode', 'recv_comment', 'recv_reference', 'recv_supplier_id', 'recv_currency', 'recv_exchange_rate', 'recv_print_after_sale', 'recv_payment_type', 'recv_processed_ops'];
 
         foreach ($session_keys as $key) {
             $this->saved_session[$key] = session()->has($key)
@@ -547,6 +547,51 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $this->assertSame(['1.000', '-1.000'], array_column($rows, 'quantity_purchased'));
         $this->assertSame(['1.000', '1.000'], array_column($rows, 'receiving_quantity'));
         $library->clear_all();
+    }
+
+    /**
+     * Keeps a valid payment selection on refusals, saves it, and clears it after finish or cancel.
+     */
+    public function testReceivingPaymentTypePersistsUntilFinishOrCancel(): void
+    {
+        $payment_options = (new Receiving())->get_payment_options();
+        $payment_type    = array_keys($payment_options)[1];
+        $this->assertArrayHasKey($payment_type, $payment_options);
+
+        $item_id = $this->createItem(1, 0);
+        $library = new Receiving_lib();
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $cart                = $library->get_cart();
+        $cart[1]['quantity'] = 0;
+        $library->set_cart($cart);
+
+        $refused = $this->captureAction($this->makeController($library, ['payment_type' => $payment_type]), 'postComplete');
+        $this->assertStringContainsString(lang('Receivings.quantity_zero'), $refused);
+        $this->assertStringContainsString('value="' . esc($payment_type, 'attr') . '" selected="selected"', $refused);
+        $this->assertSame($payment_type, $library->get_payment_type());
+
+        $this->captureAction($this->makeController($library, ['payment_type' => 'not-an-option']), 'postSetPaymentType');
+        $this->assertSame($payment_type, $library->get_payment_type());
+
+        $other_type = array_keys($payment_options)[5];
+        $this->captureAction($this->makeController($library, ['payment_type' => $other_type]), 'postSetPaymentType');
+        $reloaded = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getIndex');
+        $this->assertStringContainsString('value="' . esc($other_type, 'attr') . '" selected="selected"', $reloaded);
+
+        $library->clear_all();
+        $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
+        $reference = 'payment-type-' . bin2hex(random_bytes(4));
+        $library->set_reference($reference);
+        $this->captureAction($this->makeController($library, ['payment_type' => $payment_type, 'recv_reference' => $reference]), 'postComplete');
+        $saved = $this->database->table('receivings')->where('reference', $reference)->get()->getRow();
+        $this->assertNotNull($saved);
+        $this->receiving_ids[] = (int) $saved->receiving_id;
+        $this->assertSame($payment_type, $saved->payment_type);
+        $this->assertNull($library->get_payment_type());
+
+        $library->set_payment_type($payment_type);
+        $this->captureAction($this->makeController($library, []), 'postCancelReceiving');
+        $this->assertNull($library->get_payment_type());
     }
 
     /**

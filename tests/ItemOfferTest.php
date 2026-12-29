@@ -997,6 +997,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertStringContainsString("addClass('alert alert-danger')", $html);
         $this->assertStringContainsString("$('#item_form').on('click', '[data-print-offer-label]'", $html);
         $this->assertMatchesRegularExpression('/on\(.keyup., .\[data-print-offer-label\]., function\(event\) \{\s+if \(event\.which === 13\) \{\s+event\.stopPropagation/', $html);
+        $this->assertMatchesRegularExpression('/getModal\(\)\.get\(0\)\.addEventListener\(.keydown.,.*?addEventListener\(.keyup., stopEnterRelease, true\)/s', $html);
     }
 
     public function testPrintOfferLabelDefaultsToOneCopyAndPrintsRequestedCount(): void

@@ -3,6 +3,7 @@
 namespace App\Models\Reports;
 
 use App\Models\Sale;
+use CodeIgniter\Database\BaseBuilder;
 
 /**
  *
@@ -77,7 +78,7 @@ class Specific_supplier extends Report
             MAX(discount_type) AS discount_type,
             MAX(discount) AS discount');
 
-        $builder->where('supplier_id', $inputs['supplier_id']);    // TODO: Duplicated code
+        $this->whereSupplierId($builder, $inputs['supplier_id']);
 
         switch ($inputs['sale_type']) {
             case 'complete':
@@ -131,7 +132,7 @@ class Specific_supplier extends Report
     {
         $builder = $this->db->table('sales_items_temp');
         $builder->select('SUM(subtotal) AS subtotal, SUM(tax) AS tax, SUM(total) AS total, SUM(cost) AS cost, SUM(profit) AS profit');
-        $builder->where('supplier_id', $inputs['supplier_id']);
+        $this->whereSupplierId($builder, $inputs['supplier_id']);
 
         switch ($inputs['sale_type']) {
             case 'complete':
@@ -172,5 +173,19 @@ class Specific_supplier extends Report
         }
 
         return $builder->get()->getRowArray();
+    }
+
+    /**
+     * Applies the selected merchant filter, including items without a merchant.
+     */
+    private function whereSupplierId(BaseBuilder $builder, string|int $supplier_id): void
+    {
+        if ($supplier_id === 'none') {
+            $builder->where('supplier_id', null);
+
+            return;
+        }
+
+        $builder->where('supplier_id', $supplier_id);
     }
 }

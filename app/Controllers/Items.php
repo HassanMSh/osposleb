@@ -2205,6 +2205,7 @@ class Items extends Secure_Controller
                     }
 
                     $known_quantities = [];
+                    $known_suppliers  = [];
                     if ($csv_item_ids !== [] && $allowed_stock_locations !== []) {
                         $quantity_rows = $db->table('item_quantities')
                             ->select('item_id, location_id, quantity')
@@ -2252,8 +2253,12 @@ class Items extends Secure_Controller
                             $item_data = array_merge($item_data, $stock_tax_data);
                         }
 
-                        if (! empty($row['supplier ID'])) {
-                            $item_data['supplier_id'] = $this->supplier->exists($row['Supplier ID']) ? $row['Supplier ID'] : null;
+                        $supplier_id = $this->validateCsvSupplierId($row['Supplier ID'] ?? '', $known_suppliers);
+                        if (isset($supplier_id['supplier_id'])) {
+                            $item_data['supplier_id'] = $supplier_id['supplier_id'];
+                        } elseif (isset($supplier_id['error'])) {
+                            $row_error     ??= $supplier_id['error'];
+                            $is_failed_row = true;
                         }
 
                         if ($is_update) {
@@ -2270,7 +2275,7 @@ class Items extends Secure_Controller
                             $is_failed_row            = $is_failed_row || $duplicate_item !== null;
                             $duplicate_offer          = model(Item_offer::class)->get_live_extra_barcode((string) $item_data['item_number']);
                             if ($duplicate_offer !== null) {
-                                $row_error = $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
+                                $row_error ??= $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
                                     ? lang('Items.barcode_owner_taken', [(string) $item_data['item_number'], (string) $duplicate_offer->name])
                                     : lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                                 $is_failed_row = true;
@@ -2313,7 +2318,7 @@ class Items extends Secure_Controller
 
                             $duplicate_offer = $duplicate_number === null || $duplicate_number === '' ? null : model(Item_offer::class)->get_live_extra_barcode((string) $duplicate_number);
                             if ($duplicate_offer !== null) {
-                                $row_error = $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
+                                $row_error ??= $duplicate_offer->offer_id === null && $duplicate_offer->box_kind === null
                                     ? lang('Items.barcode_owner_taken', [(string) $duplicate_number, (string) $duplicate_offer->name])
                                     : lang('Items.offer_barcode_taken', [$duplicate_offer->name]);
                             }
@@ -2375,6 +2380,45 @@ class Items extends Secure_Controller
                 echo json_encode(['success' => false, 'message' => lang('Items.csv_import_nodata_wrongformat')]);
             }
         }
+    }
+
+    /**
+     * Validates a CSV Supplier ID and caches whether each active merchant exists.
+     *
+     * @param array<int, bool> $known_suppliers
+     * @return array{supplier_id?: int|null, error?: string}
+     */
+    private function validateCsvSupplierId(mixed $supplier_id, array &$known_suppliers): array
+    {
+        if (! is_scalar($supplier_id)) {
+            return ['error' => lang('Items.csv_import_supplier_invalid', [''])];
+        }
+
+        $supplier_id = trim((string) $supplier_id);
+        if ($supplier_id === '') {
+            return ['supplier_id' => null];
+        }
+
+        if (! ctype_digit($supplier_id)) {
+            return ['error' => lang('Items.csv_import_supplier_invalid', [$supplier_id])];
+        }
+
+        $supplier_number = filter_var(ltrim($supplier_id, '0'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($supplier_number === false) {
+            return ['error' => lang('Items.csv_import_supplier_invalid', [$supplier_id])];
+        }
+
+        $supplier_number = (int) $supplier_number;
+        if (! array_key_exists($supplier_number, $known_suppliers)) {
+            $supplier = $this->supplier->get_info($supplier_number);
+            $known_suppliers[$supplier_number] = (int) ($supplier->person_id ?? 0) === $supplier_number && (int) ($supplier->deleted ?? 1) === 0;
+        }
+
+        if (! $known_suppliers[$supplier_number]) {
+            return ['error' => lang('Items.csv_import_supplier_invalid', [$supplier_id])];
+        }
+
+        return ['supplier_id' => $supplier_number];
     }
 
     /**

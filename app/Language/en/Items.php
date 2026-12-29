@@ -28,6 +28,7 @@ return [
     'count'                                   => 'Update Inventory',
     'csv_import_failed'                       => 'CSV import failed',
     'csv_import_nodata_wrongformat'           => 'The uploaded CSV file has no data or is formatted incorrectly.',
+    'csv_import_supplier_invalid'             => 'No active merchant has the Supplier ID "{0}". Use the ID shown on the Merchant page, or leave the cell empty.',
     'csv_import_barcode_duplicate'            => 'Barcode {1} on line {0} is already used by item #{3}: {2}. If this product really has this barcode, open item #{3}, empty its barcode box and save to give it a new barcode, then reprint its labels.',
     'csv_import_barcode_duplicate_deleted'    => 'Barcode {1} on line {0} is already used by item #{3}: {2}. Item #{3} is deleted. In Items, choose the "Deleted" filter first, then open it, empty its barcode box and save to give it a new barcode, then reprint its labels.',
     'csv_import_partially_failed'             => 'There were {0} item import failure(s) on line(s): {1}. No rows were imported.',

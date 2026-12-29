@@ -30,7 +30,10 @@ class Summary_suppliers extends Summary_report
         parent::_select($inputs, $builder);    // TODO: hungarian notation
 
         $builder->select('
-                MAX(CONCAT(supplier_c.company_name, " (", supplier_p.first_name, " ", supplier_p.last_name, ")")) AS supplier,
+                MAX(CASE
+                    WHEN items.supplier_id IS NULL THEN ' . $this->db->escape(lang('Receivings.no_merchant')) . '
+                    ELSE CONCAT(supplier_c.company_name, " (", supplier_p.first_name, " ", supplier_p.last_name, ")")
+                END) AS supplier,
                 SUM(sales_items.quantity_purchased) AS quantity_purchased
         ');
     }
@@ -44,8 +47,8 @@ class Summary_suppliers extends Summary_report
         parent::_from($builder);    // TODO: hungarian notation
 
         $builder->join('items AS items', 'sales_items.item_id = items.item_id');
-        $builder->join('suppliers AS supplier_c', 'items.supplier_id = supplier_c.person_id ');
-        $builder->join('people AS supplier_p', 'items.supplier_id = supplier_p.person_id');
+        $builder->join('suppliers AS supplier_c', 'items.supplier_id = supplier_c.person_id ', 'left');
+        $builder->join('people AS supplier_p', 'items.supplier_id = supplier_p.person_id', 'left');
     }
 
     /**
@@ -55,6 +58,7 @@ class Summary_suppliers extends Summary_report
     protected function _group_order(object &$builder): void    // TODO: hungarian notation
     {
         $builder->groupBy('items.supplier_id');
-        $builder->orderBy('MAX(CONCAT(supplier_c.company_name, " (", supplier_p.first_name, " ", supplier_p.last_name, ")"))');
+        $builder->orderBy('items.supplier_id IS NULL', 'ASC', false);
+        $builder->orderBy('MAX(CONCAT(supplier_c.company_name, " (", supplier_p.first_name, " ", supplier_p.last_name, ")"))', 'ASC', false);
     }
 }

@@ -63,7 +63,7 @@ class Delivery_vat_correction
                 throw new DomainException('The price_includes_vat column is missing; run ./shop update first.');
             }
             if ($apply) {
-                $this->require_no_open_receiving_cart();
+                $this->require_no_open_delivery_return();
             }
 
             $receiving_ids = $this->candidate_receiving_ids($apply);
@@ -191,9 +191,9 @@ class Delivery_vat_correction
                 $this->db->transRollback();
             }
             if ($transaction_committed) {
-                return ['exit_code' => 1, 'lines' => ['The correction committed, but the final read-back failed. Restore the backup before using these deliveries.']];
+                return ['exit_code' => 1, 'lines' => ['The correction was saved, but the last check could not run. Run the command again without --apply; it must list no deliveries.']];
             }
-            log_message('error', 'Delivery VAT correction failed.');
+            log_message('error', 'Delivery VAT correction failed: ' . $exception->getMessage());
 
             return ['exit_code' => 1, 'lines' => ['The correction failed; no changes were made.']];
         }
@@ -223,19 +223,20 @@ class Delivery_vat_correction
     }
 
     /**
-     * Refuses an apply while a register has a non-empty receiving cart saved in the last two hours.
+     * Refuses an apply while a register has a return loaded from a saved delivery open in the last two hours.
+     * Such a return keeps the old VAT rule until it is finished; any other open cart follows the setting.
      */
-    private function require_no_open_receiving_cart(): void
+    private function require_no_open_delivery_return(): void
     {
         $query = $this->db->query(
-            'SELECT * FROM `' . $this->db->prefixTable('sessions') . '` WHERE `timestamp` > NOW() - INTERVAL 2 HOUR AND CAST(`data` AS CHAR) REGEXP ? LIMIT 1 FOR UPDATE',
-            ['recv_cart\\|a:[1-9]'],
+            'SELECT * FROM `' . $this->db->prefixTable('sessions') . '` WHERE `timestamp` > NOW() - INTERVAL 2 HOUR AND CAST(`data` AS CHAR) REGEXP ? LIMIT 1',
+            ['(?s)recv_cart\\|a:[1-9].*"saved_receiving";b:1;'],
         );
         if ($query === false) {
-            throw new RuntimeException('Could not check for open receiving carts.');
+            throw new RuntimeException('Could not check for open delivery returns.');
         }
         if ($query->getRowArray() !== null) {
-            throw new DomainException('A register has a receiving cart open. Finish or cancel it on every register, then try again.');
+            throw new DomainException('A register has a return of a saved delivery open. Finish or cancel it, then try again.');
         }
     }
 
@@ -249,16 +250,22 @@ class Delivery_vat_correction
         $sql = 'SELECT r.`receiving_id` FROM `' . $this->db->prefixTable('receivings') . '` AS r WHERE EXISTS '
             . '(SELECT 1 FROM `' . $this->db->prefixTable('receivings_items') . '` AS ri WHERE ri.`receiving_id` = r.`receiving_id` '
             . 'AND ri.`price_includes_vat` = 0 AND ri.`vat_rate` > 0) ORDER BY r.`receiving_id` ASC';
-        if ($lock) {
-            $sql .= ' FOR UPDATE';
-        }
 
         $query = $this->db->query($sql);
         if ($query === false) {
             throw new RuntimeException('Could not read candidate deliveries.');
         }
 
-        return array_values(array_map(static fn (array $row): int => (int) $row['receiving_id'], $query->getResultArray()));
+        $receiving_ids = array_values(array_map(static fn (array $row): int => (int) $row['receiving_id'], $query->getResultArray()));
+        if ($lock && $receiving_ids !== []) {
+            // Lock only these rows, so other registers can still save new deliveries.
+            $locked = $this->db->query('SELECT `receiving_id` FROM `' . $this->db->prefixTable('receivings') . '` WHERE `receiving_id` IN (' . implode(',', $receiving_ids) . ') ORDER BY `receiving_id` ASC FOR UPDATE');
+            if ($locked === false || $locked->getNumRows() !== count($receiving_ids)) {
+                throw new RuntimeException('Could not lock the deliveries.');
+            }
+        }
+
+        return $receiving_ids;
     }
 
     /**
@@ -354,12 +361,10 @@ class Delivery_vat_correction
 
         foreach ($lines_by_key as $line_number => $line) {
             $old_amounts = $this->line_amounts($line, ! empty($line['price_includes_vat']));
-            if ((int) ($line['price_includes_vat'] ?? 0) === 0 && bccomp((string) ($line['vat_rate'] ?? '0'), '0', 8) > 0) {
-                if (bccomp($old_amounts['vat'], (string) ($line['vat_amount'] ?? '0'), 2) !== 0) {
-                    throw new DomainException(
-                        'Delivery ' . $receiving_id . ': line ' . $line_number . ' saved VAT is ' . $line['vat_amount'] . '; expected ' . $old_amounts['vat'] . '.',
-                    );
-                }
+            if (bccomp($old_amounts['vat'], (string) ($line['vat_amount'] ?? '0'), 2) !== 0) {
+                throw new DomainException(
+                    'Delivery ' . $receiving_id . ': line ' . $line_number . ' saved VAT is ' . $line['vat_amount'] . '; expected ' . $old_amounts['vat'] . '.',
+                );
             }
 
             $old_cart[$line_number]       = $this->cart_line($line, $old_amounts);

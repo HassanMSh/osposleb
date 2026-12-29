@@ -81,11 +81,12 @@ The app records who finished, edited, or deleted each receiving, with the receiv
 ## Correct older deliveries with VAT added twice
 
 1. Run `./shop update`, then open Settings and turn on `Wholesale prices include VAT (items and deliveries)`.
-2. Close work on every register: finish or cancel receiving carts and sign out; leave the shop app running.
+2. Finish or cancel any merchant return that is open in Receivings; leave the shop app running. The command refuses while such a return is open.
 3. Run `./shop correct-delivery-vat` to see the deliveries and totals that would change; this check does not change data.
 4. Run `./shop correct-delivery-vat --apply`; it takes a full backup automatically before it corrects any delivery.
-5. Open one corrected delivery and compare its VAT and the corrected merchant total with the invoice.
-6. To go back, run `./shop restore ARCHIVE=<backup name>` using the backup name printed by the command; this restores the full backup.
+5. Run `./shop correct-delivery-vat` once more; it must say that no deliveries need correction. If it lists a delivery, repeat step 4.
+6. Open one corrected delivery and compare its VAT and the corrected merchant total with the invoice.
+7. To go back, run `./shop restore ARCHIVE=<backup name>` using the backup name printed by the command; this restores the full backup, so sales and deliveries saved after it are lost.
 
 `./shop update` never runs this correction. Use the hand-run command only after checking the deliveries and the saved setting.
 

@@ -8,6 +8,7 @@ use App\Models\Item;
 use App\Models\Item_quantity;
 use App\Models\Receiving;
 use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Database\RawSql;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
 use Config\OSPOS;
@@ -104,6 +105,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
                 $this->database->query('DROP TRIGGER IF EXISTS `' . $trigger_name . '`');
             }
             $this->database->transRollback();
+            $this->database->resetTransStatus();
             $this->remove_test_receivings();
 
             if ($this->database->tableExists('audit_log') && $this->item_ids !== []) {
@@ -222,7 +224,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $show             = $this->correction()->run();
 
         $this->assertSame(0, $show['exit_code']);
-        $this->assertContains('Delivery ' . $piece_id . ' |', $show['lines']);
+        $this->assertStringContainsString('Delivery ' . $piece_id . ' |', implode("\n", $show['lines']));
         $this->assertContains('Delivery ' . $mixed_id . ', line 2 (Mixed exempt): item is exempt now, left as saved.', $show['lines']);
         $this->assertStringContainsString('saved $12.32 / LL 1,109,000 | correct $11.10 / LL 999,000', implode("\n", $show['lines']));
         $this->assertStringContainsString('saved $11.99 / LL 1,078,920 | correct $10.80 / LL 972,000', implode("\n", $show['lines']));
@@ -291,15 +293,15 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $this->assertSame(10, $this->receiving_audit_count() - $audit_before);
 
         $formatted = \App\Libraries\Audit_log_format::describe($old_values, $new_values);
-        $this->assertContains('VAT recalculated: price includes VAT', $formatted);
-        $this->assertStringContainsString('VAT', implode("\n", $formatted));
+        $this->assertContains(lang('Audit_logs.field_vat_recalculated'), $formatted);
+        $this->assertStringContainsString(lang('Audit_logs.field_vat_amount'), implode("\n", $formatted));
         $this->assertSame('VAT recalculated: price includes VAT', lang('Audit_logs.field_vat_recalculated', [], 'en'));
         $this->assertSame('أُعيد احتساب الضريبة لأن السعر يشمل ضريبة القيمة المضافة', lang('Audit_logs.field_vat_recalculated', [], 'ar-LB'));
         $this->assertSame('أُعيد احتساب الضريبة لأن السعر يشمل ضريبة القيمة المضافة', lang('Audit_logs.field_vat_recalculated', [], 'ar-EG'));
 
         $return_lib = new Receiving_lib();
         $return_lib->clear_all();
-        $this->assertTrue($return_lib->return_entire_receiving($piece_id));
+        $this->assertTrue($return_lib->return_entire_receiving('RECV ' . $piece_id));
         $returned_line = array_values($return_lib->get_cart())[0];
         $this->assertTrue($returned_line['price_includes_vat']);
         $this->assertSame('-1.10', $returned_line['vat']);
@@ -336,14 +338,26 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $this->database->table('sessions')->insert([
             'id'         => $session_id,
             'ip_address' => '127.0.0.1',
-            'timestamp'  => time(),
-            'data'       => 'recv_cart|a:1:{i:1;a:1:{s:4:"line";i:1;}}',
+            'timestamp'  => new RawSql('NOW()'),
+            'data'       => 'recv_cart|a:1:{i:1;a:2:{s:4:"line";i:1;s:15:"saved_receiving";b:1;}}',
         ]);
         $open_cart = $this->correction()->run(true);
         $this->database->table('sessions')->where('id', $session_id)->delete();
         $this->assertSame(1, $open_cart['exit_code']);
-        $this->assertStringContainsString('receiving cart open', $open_cart['lines'][0]);
+        $this->assertStringContainsString('return of a saved delivery open', $open_cart['lines'][0]);
         $this->assertSame($before, $this->complete_state());
+
+        $this->database->table('sessions')->insert([
+            'id'         => $session_id,
+            'ip_address' => '127.0.0.1',
+            'timestamp'  => new RawSql('NOW()'),
+            'data'       => 'recv_cart|a:1:{i:1;a:2:{s:4:"line";i:1;s:15:"saved_receiving";b:0;}}',
+        ]);
+        $ordinary_cart = $this->correction()->run(true);
+        $this->database->table('sessions')->where('id', $session_id)->delete();
+        $this->assertSame(0, $ordinary_cart['exit_code'], 'An ordinary open delivery does not stop the correction.');
+        $this->database->table('receivings_items')->where(['receiving_id' => $receiving_id, 'line' => 1])->update(['vat_amount' => '1.22', 'price_includes_vat' => 0]);
+        $this->database->table('receivings')->where('receiving_id', $receiving_id)->update(['lbp_total' => 1109000]);
 
         $this->database->table('receivings_items')->where(['receiving_id' => $receiving_id, 'line' => 1])->update(['vat_amount' => '9.99']);
         $wrong_before = $this->complete_state();

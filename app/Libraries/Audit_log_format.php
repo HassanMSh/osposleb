@@ -108,7 +108,7 @@ class Audit_log_format
     {
         $text = self::number($item['quantity'] ?? '0', false) . ' × ' . ($item['name'] ?? ('#' . ($item['item_id'] ?? '?')));
 
-        if (isset($item['line'])) {
+        if (isset($item['line']) && array_key_exists('vat_amount', $item)) {
             $text = '#' . self::number($item['line'], false) . ' ' . $text;
         }
 

@@ -2243,7 +2243,8 @@ run_correct_delivery_vat() {
         [[ -z $check_output ]] || printf '%s\n' "$check_output"
         return "$status"
     fi
-    [[ $check_output != *'No deliveries need correction.'* ]] || return 0
+    # Only a line that starts with this text counts; a merchant name inside a delivery line does not.
+    [[ $'\n'$check_output != *$'\n''No deliveries need correction.'* ]] || return 0
 
     take_update_backup manual
     archive_path="$backup_destination/$backup_archive"

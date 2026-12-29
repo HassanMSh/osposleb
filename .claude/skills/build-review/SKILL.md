@@ -25,7 +25,7 @@ Below, `$LUNA` and `$SOL` are those names. Name the model that actually ran in e
 
 ## Agent roles
 
-- In a Claude session, hand implementation work to Luna (`$LUNA`), run through the Codex command line: `codex exec -m "$LUNA" -c model_reasoning_effort="xhigh"`.
+- In a Claude session, hand implementation work to Luna (`$LUNA`), run through the Codex command line: `codex exec -m "$LUNA" -c model_reasoning_effort="high"`. Changed 2026-12-29: use `xhigh` only when the change touches money, stock, permissions or the database. For the first two tasks at `high`, report the build time and the number of review findings, so the owner can compare.
 - Hand review work to Sol (`$SOL`): `codex exec -m "$SOL" -c model_reasoning_effort="high"`.
 - Pass `-m` and the reasoning effort every time. The local Codex default model and medium effort are used otherwise, so leaving them out silently runs the wrong model or a weaker setting.
 - Close standard input (`< /dev/null`) or `codex exec` waits forever.
@@ -79,7 +79,8 @@ git fetch origin && git worktree add -b feat/<topic> <worktrees folder>/wt-<topi
 git fetch origin && git worktree add -b feat/<topic> <worktrees folder>/wt-<topic> origin/mislmani
 
 # Implementer and reviewer runs (see "Agent roles"); stdin must be closed
-codex exec -m "$LUNA" -c model_reasoning_effort="xhigh" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
+# Luna: "high", or "xhigh" for money, stock, permissions or the database
+codex exec -m "$LUNA" -c model_reasoning_effort="high" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
 codex exec -m "$SOL" -c model_reasoning_effort="high" -s read-only -C <worktree> "<prompt>" < /dev/null
 
 # PHPUnit and the style gate from a worktree (no PHP on the host).

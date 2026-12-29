@@ -197,6 +197,27 @@ EVENTS
 twice=$(classify clean "$tmp/twice.events" 1)
 assert '[[ "$twice" == *"|INCOMPLETE|"* ]]' 'two outcomes of one test do not cover a missing test'
 
+cat > "$tmp/price.events" <<'EVENTS'
+Test Runner Execution Started (1 test)
+Test Preparation Started (Tests\ShopMergeLineDatabaseTest::testScanAfterPriceEditStartsNewLine)
+Test Failed (Tests\ShopMergeLineDatabaseTest::testScanAfterPriceEditStartsNewLine)
+Failed asserting that 131.08 is identical to 28.0.
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 1)
+EVENTS
+price=$(classify seeded "$tmp/price.events" 1)
+assert '[[ "$price" == *"|FAIL|"* ]]' 'another wrong price is not the known one'
+
+cat > "$tmp/other-id.events" <<'EVENTS'
+Test Runner Execution Started (1 test)
+Test Preparation Started (Tests\ExampleTest::testTwo)
+Test Passed (Tests\ExampleTest::testThree)
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 0)
+EVENTS
+other_id=$(classify clean "$tmp/other-id.events" 0)
+assert '[[ "$other_id" == *"|INCOMPLETE|"* ]]' 'started test without a result is missing'
+
 cat > "$tmp/mismatch.events" <<'EVENTS'
 Test Runner Execution Started (1 test)
 Test Preparation Started (Tests\ExampleTest::testOne)

@@ -297,11 +297,10 @@ run_mode() {
     run+=("localhost/ospos-testkit:$runtime_hash" vendor/bin/phpunit "${args[@]}")
     timeout --signal=TERM --kill-after=5 "$seconds" "${run[@]}" 9>&- 10>&- 11>&- 12>&- 13>&- 14>&- 15>&- 16>&- 17>&- 18>&- 19>&- 20>&- > "$current_log/$mode.screen.log" 2> >(sed '/Emulate Docker CLI using podman/d' >&2) || rc=$?
     ended=$(date +%s); local duration=$((ended - started))
-    if (( rc == 124 || rc == 137 )); then printf '%s|INCOMPLETE|0|0|0|0|%s|timeout\n' "$mode" "$duration" > "$current_log/$mode.result"; docker_cmd rm -f "${project}_test_${mode}_1" 9>&- >/dev/null 2>&1 || true; return; fi
-    if [[ ! -s $events ]]; then printf '%s|SETUP|0|0|0|0|%s|no-event-log\n' "$mode" "$duration" > "$current_log/$mode.result"; docker_cmd rm -f "${project}_test_${mode}_1" 9>&- >/dev/null 2>&1 || true; return; fi
+    if (( rc == 124 || rc == 137 )); then printf '%s|INCOMPLETE|0|0|0|0|%s|timeout\n' "$mode" "$duration" > "$current_log/$mode.result"; return; fi
+    if [[ ! -s $events ]]; then printf '%s|SETUP|0|0|0|0|%s|no-event-log\n' "$mode" "$duration" > "$current_log/$mode.result"; return; fi
     awk -f "$script_dir/ospos-test/classify.awk" "$events" > "$summary" || printf 'Could not read the %s event log.\n' "$mode" >&2
     classify_result "$mode" "$summary" "$rc" "$duration" "$events"
-    docker_cmd rm -f "${project}_test_${mode}_1" 9>&- >/dev/null 2>&1 || true
 }
 
 # Applies expected-count, warning, skip and exact-known-failure checks to one event log.
@@ -576,12 +575,20 @@ down_command() {
         remove_owned || return 3
         flock -w 60 9 || { printf 'A command of %s is still running. Stop it and run "down" again.\n' "$project" >&2; return 3; }
     fi
+    # Without a record, the labels still name the worktree that holds the code copies and the key.
+    owner=$(cat "$record" 2>/dev/null || true)
+    for type in container network volume; do
+        [[ -z $owner ]] || break
+        listed=$(list_owned "$type") || return 3
+        [[ -n $listed ]] || continue
+        if [[ $type == container ]]; then owner=$(docker_cmd container inspect --format '{{ index .Config.Labels "osposleb.test-worktree" }}' "${listed%%$'\n'*}") || return 3
+        else owner=$(docker_cmd "$type" inspect --format '{{ index .Labels "osposleb.test-worktree" }}' "${listed%%$'\n'*}") || return 3; fi
+    done
     remove_owned || return 3
     for type in container network volume; do
         listed=$(list_owned "$type") || { printf 'Could not list %s objects; cleanup is not proven.\n' "$type" >&2; return 3; }
         [[ -z $listed ]] || { printf 'Objects of %s remain; cleanup failed.\n' "$project" >&2; return 3; }
     done
-    owner=$(cat "$record" 2>/dev/null || true)
     down_state="${owner:-$worktree}/build/ospos-test/${project:?}"
     if [[ -d $down_state/copies ]]; then
         rm -rf -- "${down_state:?}/copies" || return 3

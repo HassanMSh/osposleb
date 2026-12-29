@@ -25,6 +25,7 @@ function is_event(line) {
 is_event($0) {
     flush_record()
     if ($0 ~ /^Test (Suite Loaded|Runner Execution Started) \([0-9]+ tests?\)/) { announced=$0; sub(/^[^(]*\(/, "", announced); announced+=0 }
+    else if ($0 ~ /^Test Preparation Started \(/) { test=$0; sub(/^[^(]*\(/, "", test); sub(/\)[[:space:]]*$/, "", test); prepared[test]=1 }
     else if ($0 ~ /^Test Passed \(/) count_outcome()
     else if ($0 ~ /^Test Failed \(/) { count_outcome(); open_record("failed") }
     else if ($0 ~ /^Test Errored \(/) { count_outcome(); open_record("errored") }
@@ -35,7 +36,7 @@ is_event($0) {
     else if ($0 ~ /^(Before First|After Last) Test Method Errored/) open_record("errored")
     else if ($0 ~ /^Test (Preparation Failed|Suite Skipped|Runner Triggered Warning|Runner Execution Aborted)/) { open_record("runner"); first=$0; message=$0 }
     else if ($0 ~ /^Test Runner Execution Finished/) ended=1
-    else if ($0 ~ /^PHPUnit Finished \(Shell Exit Code: [0-9]+\)/) { reported=$0; sub(/^.*Code: /, "", reported); sub(/\).*$/, "", reported) }
+    else if (ended && $0 ~ /^PHPUnit Finished \(Shell Exit Code: [0-9]+\)/) { reported=$0; sub(/^.*Code: /, "", reported); sub(/\).*$/, "", reported) }
     next
 }
 kind != "" {
@@ -43,4 +44,5 @@ kind != "" {
     if (first == "") first=$0
     message=(message == "") ? $0 : message "\\n" $0
 }
-END { flush_record(); printf "@summary\t%d\t%d\t%d\t%d\t%d\t%s\n", announced, finished, skipped, reasons, ended, reported }
+# A test that was started and has no result counts as missing, whatever the other tests reported.
+END { flush_record(); for (test in prepared) if (!(test in counted)) finished--; printf "@summary\t%d\t%d\t%d\t%d\t%d\t%s\n", announced, finished, skipped, reasons, ended, reported }

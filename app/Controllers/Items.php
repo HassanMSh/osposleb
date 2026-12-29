@@ -1136,10 +1136,7 @@ class Items extends Secure_Controller
         $main_barcode_is_set        = $item_data['item_number'] !== null && $item_data['item_number'] !== '';
         $main_barcode_will_generate = ($this->config['barcode_generate_if_empty'] ?? '0') == '1'
             && ($item_data['item_number'] === null || $item_data['item_number'] === '');
-        $offer_or_box_barcodes = $shop_layout && (
-            $offers_to_save !== []
-            || array_filter($box_values, static fn (array $box): bool => trim((string) ($box['offer_number'] ?? '')) !== '') !== []
-        );
+        $offer_or_box_barcodes  = $shop_layout && ($offers_to_save !== [] || $box_values !== []);
         $lock_barcode_ownership = $has_extra_changes || $main_barcode_is_set || $main_barcode_will_generate || $offer_or_box_barcodes;
 
         $receiving_scan = $this->request->getPost('receiving_scanned_barcode');
@@ -1338,6 +1335,7 @@ class Items extends Secure_Controller
             }
 
             $generated_offers = [];
+            $generated_boxes  = [];
             if ($shop_layout) {
                 $offer_error = $offer_model->save_for_item((int) $item_data['item_id'], $offers_to_save, $generated_offers);
                 if ($offer_error !== null) {
@@ -1350,7 +1348,7 @@ class Items extends Secure_Controller
                 $boxes_version = $this->request->getPost('boxes_version');
                 $box_error     = is_string($boxes_version) && $boxes_version !== '' && $boxes_version !== $box_model->get_version($box_model->get_for_item((int) $item_data['item_id']))
                     ? lang('Items.boxes_changed_elsewhere')
-                    : $box_model->save_for_item((int) $item_data['item_id'], $box_values, (float) $lbp_rate);
+                    : $box_model->save_for_item((int) $item_data['item_id'], $box_values, (float) $lbp_rate, $generated_boxes);
                 if ($box_error !== null) {
                     $db->transRollback();
                     echo json_encode(['success' => false, 'message' => $box_error, 'id' => $item_id]);
@@ -1447,6 +1445,14 @@ class Items extends Secure_Controller
                         (string) (int) $offer['quantity'],
                         format_lbp_input($price_lbp),
                         (string) $offer['barcode'],
+                    ]);
+                }
+
+                foreach ($generated_boxes as $box) {
+                    $barcode_notices[] = lang('Items.box_barcode_created_automatically', [
+                        lang('Items.box_kind_' . $box['box_kind']),
+                        (string) (int) $box['quantity'],
+                        (string) $box['barcode'],
                     ]);
                 }
 

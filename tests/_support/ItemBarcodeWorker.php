@@ -19,7 +19,7 @@ if (! is_array($task)) {
 
 config(OSPOS::class)->settings['barcode_generate_if_empty'] = '0';
 config(OSPOS::class)->settings['till_layout']               = 'shop';
-$db = Database::connect('tests');
+$db                                                         = Database::connect('tests');
 $db->initialize();
 session();
 
@@ -40,6 +40,7 @@ try {
     if ((bool) ($task['wait_for_claim'] ?? false)) {
         $claim_lock = (string) ($task['claim_lock'] ?? '');
         $deadline   = microtime(true) + 20;
+
         do {
             $claimed = $claim_lock !== '' && $db->query('SELECT IS_USED_LOCK(?) AS owner', [$claim_lock])->getRow()->owner !== null;
             if ($claimed) {
@@ -69,7 +70,7 @@ try {
             return (new Item())->save_value($item_data, (int) $task['item_id'], true);
         })(),
         'extra' => ($message = (new Item_barcode())->save_changes_for_item((int) $task['item_id'], [$barcode], [])) === null,
-        'kit' => (static function () use ($task, $barcode): bool {
+        'kit'   => (static function () use ($task, $barcode): bool {
             $kit_data = ['item_kit_number' => $barcode];
 
             return (new Item_kit())->save_value($kit_data, (int) $task['item_kit_id']);
@@ -86,6 +87,7 @@ try {
         flush();
         // Finish only after the other connection is seen waiting for the shared ownership row.
         $deadline = microtime(true) + 15;
+
         do {
             usleep(20_000);
             $waiting = (int) $db->query("SELECT COUNT(*) AS waiting FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND DB = DATABASE() AND INFO LIKE 'SELECT%barcode_generate_if_empty%FOR UPDATE'")->getRow()->waiting;

@@ -378,7 +378,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $barcode = 'receiving-extra-' . bin2hex(random_bytes(5));
         $this->database->table('item_barcodes')->insert(['item_id' => $item_id, 'barcode' => $barcode]);
 
-        $library = $this->prepareReceiving('receive', 'USD', 'shop');
+        $library  = $this->prepareReceiving('receive', 'USD', 'shop');
         $resolved = $this->captureAction($this->makeController($library, ['lookup' => $barcode]), 'postResolveMissingItem');
         $this->assertSame(['item_id' => $item_id, 'kind' => 'piece'], json_decode($resolved, true));
 

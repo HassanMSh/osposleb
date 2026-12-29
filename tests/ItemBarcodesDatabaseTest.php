@@ -110,7 +110,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             session()->set('person_id', $this->saved_person_id);
         }
 
-        $this->database    = null;
+        $this->database     = null;
         $this->item_ids     = [];
         $this->item_kit_ids = [];
         parent::tearDown();
@@ -121,8 +121,8 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
      */
     public function testShopLookupFindsExtrasAfterExistingMatchesAndHonorsDeletedItems(): void
     {
-        $item_id = $this->createItem('MAIN-' . $this->suffix());
-        $barcode = 'EXTRA-' . $this->suffix();
+        $item_id              = $this->createItem('MAIN-' . $this->suffix());
+        $barcode              = 'EXTRA-' . $this->suffix();
         $leading_zero_barcode = '0012345678901';
         $this->assertNull($this->barcodes()->save_changes_for_item($item_id, [$barcode, $leading_zero_barcode], []));
 
@@ -187,6 +187,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
     {
         $item_id  = $this->createItem('MAIN-' . $this->suffix());
         $barcodes = [];
+
         for ($index = 1; $index <= 200; $index++) {
             $barcodes[] = 'BULK-' . $this->suffix() . '-' . str_pad((string) $index, 3, '0', STR_PAD_LEFT);
         }
@@ -197,7 +198,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $this->assertSame($barcodes[199], $saved[0]);
         $this->assertSame($barcodes[0], $saved[199]);
 
-        $snapshot = $this->items()->get_item_audit_snapshot($item_id);
+        $snapshot        = $this->items()->get_item_audit_snapshot($item_id);
         $sorted_barcodes = $barcodes;
         $sorted_snapshot = $snapshot['extra_barcodes'];
         sort($sorted_barcodes, SORT_STRING);
@@ -266,7 +267,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $this->assertSame([], $this->barcodes()->get_for_item($item_id));
 
         $this->assertNull($this->barcodes()->save_changes_for_item($item_id, [$item_candidate, $offer_candidate], []));
-        $item_generated = $this->offers()->generate_free_barcode('20', 0);
+        $item_generated  = $this->offers()->generate_free_barcode('20', 0);
         $offer_generated = $this->offers()->generate_free_barcode('22', 0);
         $this->assertNotNull($item_generated);
         $this->assertNotNull($offer_generated);
@@ -320,10 +321,10 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
      */
     public function testExtraBarcodeCannotTakeAnyExistingOwner(): void
     {
-        $main_owner_id = $this->createItem('MAIN-OWNER-' . $this->suffix(), 'Main owner ' . $this->suffix());
+        $main_owner_id  = $this->createItem('MAIN-OWNER-' . $this->suffix(), 'Main owner ' . $this->suffix());
         $offer_owner_id = $this->createItem('OFFER-OWNER-' . $this->suffix(), 'Offer owner ' . $this->suffix());
-        $box_owner_id = $this->createItem('BOX-OWNER-' . $this->suffix(), 'Box owner ' . $this->suffix());
-        $target_id = $this->createItem('EXTRA-TARGET-' . $this->suffix(), 'Extra target ' . $this->suffix());
+        $box_owner_id   = $this->createItem('BOX-OWNER-' . $this->suffix(), 'Box owner ' . $this->suffix());
+        $target_id      = $this->createItem('EXTRA-TARGET-' . $this->suffix(), 'Extra target ' . $this->suffix());
 
         $offer_code = 'OFFER-CODE-' . $this->suffix();
         $this->assertNull($this->offers()->save_for_item($offer_owner_id, [[
@@ -341,20 +342,21 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             'offer_number' => $box_code,
         ]], 89500));
 
-        $kit_id = $this->createKit();
+        $kit_id   = $this->createKit();
         $kit_code = 'KIT-CODE-' . $this->suffix();
         $kit_data = ['name' => 'Extra barcode kit owner', 'description' => '', 'item_kit_number' => $kit_code];
         $this->assertTrue((new Item_kit())->save_value($kit_data, $kit_id));
 
         $conflicts = [
             (string) $this->database->table('items')->select('item_number')->where('item_id', $main_owner_id)->get()->getRow('item_number') => 'Main owner',
-            str_pad((string) $main_owner_id, 8, '0', STR_PAD_LEFT) => 'Main owner',
-            $offer_code => (string) $this->database->table('items')->select('name')->where('item_id', $offer_owner_id)->get()->getRow('name'),
-            $box_code => (string) $this->database->table('items')->select('name')->where('item_id', $box_owner_id)->get()->getRow('name'),
-            $kit_code => 'Extra barcode kit owner',
+            str_pad((string) $main_owner_id, 8, '0', STR_PAD_LEFT)                                                                          => 'Main owner',
+            $offer_code                                                                                                                     => (string) $this->database->table('items')->select('name')->where('item_id', $offer_owner_id)->get()->getRow('name'),
+            $box_code                                                                                                                       => (string) $this->database->table('items')->select('name')->where('item_id', $box_owner_id)->get()->getRow('name'),
+            $kit_code                                                                                                                       => 'Extra barcode kit owner',
         ];
+
         foreach ($conflicts as $barcode => $owner_name) {
-            $error      = $this->barcodes()->save_changes_for_item($target_id, [$barcode], []);
+            $error = $this->barcodes()->save_changes_for_item($target_id, [$barcode], []);
 
             $this->assertNotNull($error, $barcode);
             $this->assertStringContainsString($barcode, $error);
@@ -378,7 +380,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
 
         $winner = (string) $this->database->table('items')->select('name')->where('item_id', $main_item_id)->get()->getRow('name');
         $this->assertStringContainsString($winner, $results[1]['message']);
-        $this->assertSame(1, count(array_filter($results, static fn (array $result): bool => $result['success'] === true)));
+        $this->assertCount(1, array_filter($results, static fn (array $result): bool => $result['success'] === true));
         $this->assertNotNull($this->offers()->get_barcode_owner($barcode));
     }
 
@@ -395,7 +397,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             ['operation' => 'kit', 'item_kit_id' => $kit_id, 'barcode' => $barcode, 'wait_for_claim' => true],
         ]);
 
-        $this->assertSame(1, count(array_filter($results, static fn (array $result): bool => $result['success'] === true)));
+        $this->assertCount(1, array_filter($results, static fn (array $result): bool => $result['success'] === true));
         $this->assertNotNull($this->offers()->get_barcode_owner($barcode));
     }
 
@@ -414,7 +416,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
 
         $winner = (string) $this->database->table('items')->select('name')->where('item_id', $first)->get()->getRow('name');
         $this->assertStringContainsString($winner, $results[1]['message']);
-        $this->assertSame(1, count(array_filter($results, static fn (array $result): bool => $result['success'] === true)));
+        $this->assertCount(1, array_filter($results, static fn (array $result): bool => $result['success'] === true));
     }
 
     /**
@@ -469,6 +471,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $stock       = $this->items()->get_stock_search_suggestions($barcode, ['is_deleted' => false, 'search_custom' => false], true);
         $receiving   = $this->items()->get_receiving_box_item_suggestions($barcode);
         $boxes       = (new Item_box())->get_search_suggestions($barcode);
+
         foreach ([$suggestions, $stock, $receiving] as $list) {
             $matches = array_values(array_filter($list, static fn (array $row): bool => (int) ($row['value'] ?? 0) === $item_id));
             $this->assertCount(1, $matches);
@@ -478,8 +481,8 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $this->assertSame('box', $boxes[0]['kind']);
 
         $name_match_id = $this->createItem('MAIN-' . $this->suffix(), 'Name includes ' . $barcode, HAS_STOCK);
-        $name_matches = $this->items()->get_search_suggestions($barcode);
-        $name_rows = array_values(array_filter($name_matches, static fn (array $row): bool => (int) ($row['value'] ?? 0) === $name_match_id));
+        $name_matches  = $this->items()->get_search_suggestions($barcode);
+        $name_rows     = array_values(array_filter($name_matches, static fn (array $row): bool => (int) ($row['value'] ?? 0) === $name_match_id));
         $this->assertCount(1, $name_rows);
     }
 
@@ -535,23 +538,23 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $barcode = 'MIGRATION-' . $this->suffix();
         $this->assertNull($this->barcodes()->save_changes_for_item($item_id, [$barcode], []));
         $this->database->table('sales')->insert(['employee_id' => $this->employee_id, 'comment' => 'Barcode migration preservation test']);
-        $sale_id = (int) $this->database->insertID();
+        $sale_id          = (int) $this->database->insertID();
         $this->sale_ids[] = $sale_id;
         $this->database->table('sales_items')->insert([
-            'sale_id'           => $sale_id,
-            'item_id'           => $item_id,
-            'line'              => 1,
+            'sale_id'            => $sale_id,
+            'item_id'            => $item_id,
+            'line'               => 1,
             'quantity_purchased' => '1.000',
-            'item_cost_price'   => '1.00',
-            'item_unit_price'   => '2.00',
-            'item_location'     => 1,
+            'item_cost_price'    => '1.00',
+            'item_unit_price'    => '2.00',
+            'item_location'      => 1,
         ]);
         $sale_lines_before = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getResultArray();
-        $saved_barcodes = $this->database->table('item_barcodes')->orderBy('barcode_id')->get()->getResultArray();
-        $item_count     = $this->database->table('items')->countAllResults();
-        $sale_count     = $this->database->table('sales')->countAllResults();
-        $items_before   = $this->database->table('items')->orderBy('item_id')->get()->getResultArray();
-        $sales_before   = $this->database->table('sales')->orderBy('sale_id')->get()->getResultArray();
+        $saved_barcodes    = $this->database->table('item_barcodes')->orderBy('barcode_id')->get()->getResultArray();
+        $item_count        = $this->database->table('items')->countAllResults();
+        $sale_count        = $this->database->table('sales')->countAllResults();
+        $items_before      = $this->database->table('items')->orderBy('item_id')->get()->getResultArray();
+        $sales_before      = $this->database->table('sales')->orderBy('sale_id')->get()->getResultArray();
 
         try {
             $this->migration()->down();
@@ -611,7 +614,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $cart = $sale->get_cart();
         $this->assertCount(1, $cart);
         $this->assertSame($item_id, (int) reset($cart)['item_id']);
-        $this->assertEquals(2.0, (float) reset($cart)['quantity']);
+        $this->assertSame(2.0, (float) reset($cart)['quantity']);
         $this->assertSame($main_barcode, (string) reset($cart)['item_number']);
         $this->database->table('item_quantities')->insert([
             'item_id'     => $item_id,
@@ -680,7 +683,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
             throw new RuntimeException('Unable to create an item barcode fixture.');
         }
 
-        $item_id         = (int) $item_data['item_id'];
+        $item_id          = (int) $item_data['item_id'];
         $this->item_ids[] = $item_id;
 
         return $item_id;
@@ -692,7 +695,7 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
     private function createKit(): int
     {
         $this->database->table('item_kits')->insert(['name' => 'Barcode test kit ' . $this->suffix(), 'description' => '', 'item_kit_number' => null]);
-        $kit_id              = (int) $this->database->insertID();
+        $kit_id               = (int) $this->database->insertID();
         $this->item_kit_ids[] = $kit_id;
 
         return $kit_id;
@@ -701,7 +704,8 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
     /**
      * Starts independent worker connections together and returns their saved ownership results.
      *
-     * @param list<array<string, int|string|bool>> $tasks
+     * @param list<array<string, bool|int|string>> $tasks
+     *
      * @return list<array{success: bool}>
      */
     private function runConcurrentBarcodeSaves(array $tasks): array
@@ -713,14 +717,14 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         $this->assertSame(1, (int) $this->database->query('SELECT GET_LOCK(?, 0) AS acquired', [$launch_lock])->getRow()->acquired);
 
         foreach ($tasks as $index => $task) {
-            $ready_lock            = $launch_lock . '_r' . $index;
-            $ready_locks[$index]   = $ready_lock;
-            $task['launch_lock']   = $launch_lock;
-            $task['ready_lock']    = $ready_lock;
-            $task['claim_lock']    = $claim_lock;
-            $command               = [PHP_BINARY, TESTPATH . '_support/ItemBarcodeWorker.php', base64_encode(json_encode($task, JSON_THROW_ON_ERROR))];
-            $pipes                 = [];
-            $process               = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, ROOTPATH);
+            $ready_lock          = $launch_lock . '_r' . $index;
+            $ready_locks[$index] = $ready_lock;
+            $task['launch_lock'] = $launch_lock;
+            $task['ready_lock']  = $ready_lock;
+            $task['claim_lock']  = $claim_lock;
+            $command             = [PHP_BINARY, TESTPATH . '_support/ItemBarcodeWorker.php', base64_encode(json_encode($task, JSON_THROW_ON_ERROR))];
+            $pipes               = [];
+            $process             = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, ROOTPATH);
             if (! is_resource($process)) {
                 throw new RuntimeException('Unable to start an item barcode worker.');
             }
@@ -731,8 +735,10 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         }
 
         $deadline = microtime(true) + 20;
+
         do {
             $ready_count = 0;
+
             foreach ($ready_locks as $ready_lock) {
                 $ready_count += $this->database->query('SELECT IS_USED_LOCK(?) AS owner', [$ready_lock])->getRow()->owner === null ? 0 : 1;
             }
@@ -744,14 +750,16 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
 
         $this->database->query('SELECT RELEASE_LOCK(?)', [$launch_lock]);
         $all_workers_ready = $ready_count === count($tasks);
-        $deadline = microtime(true) + 30;
+        $deadline          = microtime(true) + 30;
+
         do {
             $remaining = 0;
+
             foreach ($processes as &$entry) {
                 $entry['stdout'] .= stream_get_contents($entry['pipes'][1]);
                 $entry['stderr'] .= stream_get_contents($entry['pipes'][2]);
                 if (! $entry['done']) {
-                    $status = proc_get_status($entry['process']);
+                    $status        = proc_get_status($entry['process']);
                     $entry['done'] = ! $status['running'];
                 }
                 $remaining += $entry['done'] ? 0 : 1;
@@ -764,8 +772,10 @@ final class ItemBarcodesDatabaseTest extends CIUnitTestCase
         } while (microtime(true) < $deadline);
 
         $results = [];
+
         foreach ($processes as $entry) {
             $entry['stdout'] .= stream_get_contents($entry['pipes'][1]);
+
             foreach ([1, 2] as $pipe_id) {
                 fclose($entry['pipes'][$pipe_id]);
             }

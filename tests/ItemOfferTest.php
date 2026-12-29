@@ -5,8 +5,8 @@ namespace Tests;
 use App\Controllers\Item_kits as ItemKitsController;
 use App\Controllers\Items as ItemsController;
 use App\Controllers\Sales as SalesController;
-use App\Database\Migrations\Migration_item_boxes;
 use App\Database\Migrations\Migration_item_barcodes;
+use App\Database\Migrations\Migration_item_boxes;
 use App\Database\Migrations\Migration_item_offers;
 use App\Database\Migrations\Migration_item_offers_show_in_quick;
 use App\Database\Migrations\Migration_sales_item_boxes;
@@ -425,8 +425,9 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertTrue($response['success'], $response['message'] ?? 'The generated offer barcode should save.');
         $item_id               = (int) $response['id'];
         $this->test_item_ids[] = $item_id;
-        $offer = $this->offer_model->get_for_item($item_id)[0] ?? null;
+        $offer                 = $this->offer_model->get_for_item($item_id)[0] ?? null;
         $this->assertIsArray($offer);
+        $this->test_barcodes[] = (string) $offer['offer_number'];
         $this->assertMatchesRegularExpression('/^22\d{11}$/', (string) $offer['offer_number']);
         $this->assertSame('offer', $this->offer_model->get_barcode_owner((string) $offer['offer_number'])['kind']);
     }
@@ -436,7 +437,7 @@ final class ItemOfferTest extends CIUnitTestCase
      */
     public function testExtraBarcodeCheckUrlResolvesThroughPostAutoRoute(): void
     {
-        $routes = service('routes');
+        $routes        = service('routes');
         $previous_verb = $routes->getHTTPVerb();
 
         try {
@@ -1387,7 +1388,7 @@ final class ItemOfferTest extends CIUnitTestCase
     public function testExtraBarcodeSalesAndReceiptAndLooseReturnsMoveOneItemsStock(): void
     {
         [$item_id, $location_id, $employee_id] = $this->createStockItem();
-        $barcode = $this->trackBarcode('sales-and-returns');
+        $barcode                               = $this->trackBarcode('sales-and-returns');
         $this->assertNull((new Item_barcode())->save_changes_for_item($item_id, [$barcode], []));
 
         [$sale_lib, $reload_exception] = $this->makeSaleLibraryStoppingAtReload();
@@ -1421,7 +1422,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $report_inputs = ['start_date' => $report_day, 'end_date' => $report_day, 'sale_type' => 'complete', 'location_id' => 'all'];
         $this->database->table('items')->where('item_id', $new_owner_id)->update(['name' => 'New barcode owner fixture']);
         $summary_rows = (new Summary_items())->getData($report_inputs);
-        $item_name = (string) $this->database->table('items')->select('name')->where('item_id', $item_id)->get()->getRow('name');
+        $item_name    = (string) $this->database->table('items')->select('name')->where('item_id', $item_id)->get()->getRow('name');
         $this->assertNotSame('New barcode owner fixture', $item_name);
         $this->assertSame([$item_name], array_column($summary_rows, 'name'));
         $detailed = new Detailed_sales();
@@ -1465,7 +1466,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $receipt_return_cart = $receipt_return->get_cart();
         $this->assertCount(1, $receipt_return_cart);
         $this->assertSame($item_id, (int) $receipt_return_cart[1]['item_id']);
-        $this->assertEquals(-1.0, (float) $receipt_return_cart[1]['quantity']);
+        $this->assertSame(-1.0, (float) $receipt_return_cart[1]['quantity']);
         $this->saveBarcodeReturn($receipt_return_cart, $employee_id);
         $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $item_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
         $this->assertSame('19.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $new_owner_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
@@ -1487,7 +1488,7 @@ final class ItemOfferTest extends CIUnitTestCase
         $loose_cart = $loose_return->get_cart();
         $this->assertCount(1, $loose_cart);
         $this->assertSame($new_owner_id, (int) $loose_cart[1]['item_id']);
-        $this->assertEquals(-1.0, (float) $loose_cart[1]['quantity']);
+        $this->assertSame(-1.0, (float) $loose_cart[1]['quantity']);
         $this->saveBarcodeReturn($loose_cart, $employee_id);
         $this->assertSame('20.000', number_format((float) $this->database->table('item_quantities')->where('item_id', $new_owner_id)->where('location_id', $location_id)->get()->getRow()->quantity, 3, '.', ''));
     }
@@ -3103,10 +3104,10 @@ final class ItemOfferTest extends CIUnitTestCase
      */
     public function testItemsPostSaveMovesExtraBarcodeToOwnBoxAtomically(): void
     {
-        $barcode  = $this->trackBarcode('extra-to-own-box');
-        $created  = $this->saveItemThroughController($this->itemSavePost([
-            'name'                  => 'Extra barcode box move fixture',
-            'extra_barcodes_added'  => [$barcode],
+        $barcode = $this->trackBarcode('extra-to-own-box');
+        $created = $this->saveItemThroughController($this->itemSavePost([
+            'name'                 => 'Extra barcode box move fixture',
+            'extra_barcodes_added' => [$barcode],
         ]));
         $this->assertTrue($created['success'], $created['message'] ?? 'The item with an extra barcode should save.');
         $item_id               = (int) $created['id'];
@@ -3114,9 +3115,9 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertSame([$barcode], (new Item_barcode())->get_for_item($item_id));
 
         $moved = $this->saveItemThroughController($this->itemSavePost([
-            'name'                  => 'Extra barcode moved to box',
+            'name'                   => 'Extra barcode moved to box',
             'extra_barcodes_removed' => [$barcode],
-            'boxes'                 => [[
+            'boxes'                  => [[
                 'box_kind'     => 'box',
                 'quantity'     => '12',
                 'cost_lbp'     => '120000',

@@ -846,13 +846,15 @@ class Reports extends Secure_Controller
 
         $report_data = $this->summary_suppliers->getData($inputs);
         $summary     = $this->summary_suppliers->getSummaryData($inputs);
+        $total       = (float) ($summary['total'] ?? 0);
 
         $labels = [];
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['supplier'];
-            $series[] = ['meta' => $row['supplier'] . ' ' . round($row['total'] / $summary['total'] * 100, 2) . '%', 'value' => $row['total']];
+            $labels[]   = $row['supplier'];
+            $percentage = $total == 0.0 ? 0 : round($row['total'] / $total * 100, 2);
+            $series[]   = ['meta' => $row['supplier'] . ' ' . $percentage . '%', 'value' => $row['total']];
         }
 
         $data = [
@@ -1562,12 +1564,7 @@ class Reports extends Secure_Controller
         $data                        = [];
         $data['specific_input_name'] = lang('Reports.supplier');
 
-        $suppliers = [];
-
-        foreach ($this->supplier->get_all()->getResult() as $supplier) {
-            $suppliers[$supplier->person_id] = $supplier->company_name . ' (' . $supplier->first_name . ' ' . $supplier->last_name . ')';
-        }
-        $data['specific_input_data'] = $suppliers;
+        $data['specific_input_data'] = $this->specificSupplierOptions();
         $data['sale_type_options']   = $this->get_sale_type_options();
 
         echo view('reports/specific_input', $data);
@@ -1611,9 +1608,14 @@ class Reports extends Secure_Controller
             ];
         }
 
-        $supplier_info = $this->supplier->get_info($supplier_id);
-        $data          = [
-            'title'        => $supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ') ' . lang('Reports.report'),
+        if ($supplier_id === 'none') {
+            $supplier_title = lang('Receivings.no_merchant');
+        } else {
+            $supplier_info  = $this->supplier->get_info(ctype_digit($supplier_id) ? (int) $supplier_id : null);
+            $supplier_title = $supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ')';
+        }
+        $data = [
+            'title'        => $supplier_title . ' ' . lang('Reports.report'),
             'subtitle'     => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
             'headers'      => $specific_supplier->getDataColumns(),
             'data'         => $tabular_data,
@@ -2026,6 +2028,24 @@ class Reports extends Secure_Controller
 
         foreach ($this->supplier->get_all_merchants(true)->getResult() as $supplier) {
             $name = html_entity_decode((string) $supplier->company_name, ENT_QUOTES | ENT_HTML5);
+            if ((int) $supplier->deleted !== 0) {
+                $name .= ' (' . lang('Reports.deleted') . ')';
+            }
+            $options[(int) $supplier->person_id] = esc($name);
+        }
+
+        return $options;
+    }
+
+    /**
+     * Returns all merchants for the detailed supplier report, with no merchant first.
+     */
+    private function specificSupplierOptions(): array
+    {
+        $options = ['none' => esc(lang('Receivings.no_merchant'))];
+
+        foreach ($this->supplier->get_all_merchants(true)->getResult() as $supplier) {
+            $name = html_entity_decode($supplier->company_name . ' (' . $supplier->first_name . ' ' . $supplier->last_name . ')', ENT_QUOTES | ENT_HTML5);
             if ((int) $supplier->deleted !== 0) {
                 $name .= ' (' . lang('Reports.deleted') . ')';
             }

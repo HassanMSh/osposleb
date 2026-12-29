@@ -78,6 +78,17 @@ The app records who finished, edited, or deleted each receiving, with the receiv
 2. If the shop wants a new selling price, open Items and change only the retail price.
 3. Earlier sales keep their old prices.
 
+## Correct older deliveries with VAT added twice
+
+1. Run `./shop update`, then open Settings and turn on `Wholesale prices include VAT (items and deliveries)`.
+2. Close work on every register: finish or cancel receiving carts and sign out; leave the shop app running.
+3. Run `./shop correct-delivery-vat` to see the deliveries and totals that would change; this check does not change data.
+4. Run `./shop correct-delivery-vat --apply`; it takes a full backup automatically before it corrects any delivery.
+5. Open one corrected delivery and compare its VAT and the corrected merchant total with the invoice.
+6. To go back, run `./shop restore ARCHIVE=<backup name>` using the backup name printed by the command; this restores the full backup.
+
+`./shop update` never runs this correction. Use the hand-run command only after checking the deliveries and the saved setting.
+
 ## Return goods to the merchant
 
 1. Open Receivings and set `Receiving Mode` to `Return` (`إرجاع للتاجر`).

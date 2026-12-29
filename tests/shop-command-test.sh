@@ -258,6 +258,23 @@ if [[ $1 == tag ]]; then
 fi
 if [[ $1 == compose ]]; then
     printf 'COMPOSE_IMAGE_TAG=%s\n' "${OSPOS_IMAGE_TAG:-unset}" >> "$DOCKER_LOG"
+    if [[ " $* " == *' exec -T --user www-data ospos php spark receivings:correct-vat '* ]]; then
+        if [[ ${VAT_OLD_IMAGE:-0} == 1 ]]; then
+            printf 'Command "receivings:correct-vat" not found.\n'
+            exit 1
+        fi
+        if [[ " $* " == *' receivings:correct-vat --apply '* ]]; then
+            printf 'VAT_APPLY\n' >> "$EVENTS"
+            printf '%s\n' "${VAT_APPLY_OUTPUT:-Totals: deliveries 1 | saved \$12.32 / LL 1,109,000 | correct \$11.10 / LL 999,000 | difference -\$1.22 / LL -110,000
+Corrected 1 deliveries. Read back: all match.}"
+            exit "${VAT_APPLY_STATUS:-0}"
+        fi
+        printf 'VAT_CHECK\n' >> "$EVENTS"
+        printf '%s\n' "${VAT_SHOW_OUTPUT:-Delivery 2 | 2026-12-01 10:30:00 | Test merchant | saved \$12.32 / LL 1,109,000 | correct \$11.10 / LL 999,000
+Totals: deliveries 1 | saved \$12.32 / LL 1,109,000 | correct \$11.10 / LL 999,000 | difference -\$1.22 / LL -110,000
+Nothing was changed.}"
+        exit "${VAT_SHOW_STATUS:-0}"
+    fi
     if [[ " $* " == *' exec -T mysql sh -c '* ]]; then
         sql_input=$(cat)
         case $sql_input in
@@ -3508,6 +3525,147 @@ test_handover_reset_failure_and_late_cart() {
     assert_contains "$output_file" 'Recovery command: ./shop start'
 }
 
+# Show the correction without a backup, then back up before the apply command.
+test_correct_delivery_vat_show_and_apply_order() {
+    make_case correct-delivery-vat-order
+    if ! run_shop correct-delivery-vat; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$event_file" 'VAT_CHECK'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_contains "$docker_log" 'exec -T --user www-data ospos php spark receivings:correct-vat'
+    assert_contains "$output_file" 'Nothing was changed.'
+
+    : > "$event_file"
+    if ! run_shop correct-delivery-vat --apply; then cat "$output_file" >&2; exit 1; fi
+    local check backup apply
+    check=$(event_line VAT_CHECK)
+    backup=$(event_line BACKUP)
+    apply=$(event_line VAT_APPLY)
+    [[ -n $check && -n $backup && -n $apply ]] && (( check < backup && backup < apply )) \
+        || { printf 'Unexpected delivery VAT correction order:\n' >&2; cat "$event_file" >&2; exit 1; }
+    assert_contains "$event_file" 'BACKUP_KIND=manual'
+    assert_contains "$output_file" "Backup taken: $data_dir/backups/ospos-backup-20260924-010101.tar.gz"
+    assert_contains "$output_file" 'Restore it with: ./shop restore ARCHIVE=ospos-backup-20260924-010101.tar.gz'
+    assert_contains "$output_file" 'Corrected 1 deliveries. Read back: all match.'
+}
+
+# Refuse before a backup when the check fails or finds no work; explain an old app image.
+test_correct_delivery_vat_refusals_and_old_image() {
+    make_case correct-delivery-vat-refusals
+    if ! VAT_SHOW_OUTPUT=$'No deliveries need correction.\nNothing was changed.' run_shop correct-delivery-vat --apply; then
+        printf 'A no-work VAT correction returned an error.\n' >&2
+        exit 1
+    fi
+    assert_contains "$event_file" 'VAT_CHECK'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_not_contains "$event_file" 'VAT_APPLY'
+
+    : > "$event_file"
+    if VAT_SHOW_STATUS=1 VAT_SHOW_OUTPUT='The receiving_cost_includes_vat setting is off.' run_shop correct-delivery-vat --apply; then
+        printf 'The shop applied after the VAT check refused.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'setting is off'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_not_contains "$event_file" 'VAT_APPLY'
+
+    : > "$event_file"
+    if VAT_OLD_IMAGE=1 run_shop correct-delivery-vat; then
+        printf 'An old app image ran the VAT correction command.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'Run ./shop update first.'
+    assert_not_contains "$event_file" 'BACKUP'
+    assert_not_contains "$event_file" 'VAT_APPLY'
+
+    : > "$event_file"
+    : > "$data_dir/restore.unfinished"
+    if run_shop correct-delivery-vat; then
+        printf 'The delivery VAT correction ran with an unfinished restore.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'A restore did not finish'
+    assert_not_contains "$event_file" 'VAT_CHECK'
+    rm -f -- "$data_dir/restore.unfinished"
+
+    : > "$data_dir/rollback.unfinished"
+    if run_shop correct-delivery-vat; then
+        printf 'The delivery VAT correction ran with an unfinished rollback.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'A rollback did not finish'
+    assert_not_contains "$event_file" 'VAT_CHECK'
+    rm -f -- "$data_dir/rollback.unfinished"
+
+    printf 'UPDATE_SOURCE_IMAGE_ID=%s\n' "$old_image_id" > "$data_dir/update.in-progress"
+    if run_shop correct-delivery-vat; then
+        printf 'The delivery VAT correction ran during an update.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'An update did not finish'
+    assert_not_contains "$event_file" 'VAT_CHECK'
+    rm -f -- "$data_dir/update.in-progress"
+
+    set_shop_branch mislmani
+    set_wanted_branch develop
+    if run_shop correct-delivery-vat; then
+        printf 'The delivery VAT correction ran with a branch mismatch.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'OSPOS_BRANCH changed from mislmani to develop'
+    assert_not_contains "$event_file" 'VAT_CHECK'
+
+    set_shop_branch develop
+    : > "$event_file"
+    write_old_lock
+    if run_shop correct-delivery-vat; then
+        printf 'The delivery VAT correction ran while the shop lock was held.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'Another shop command or backup is running'
+    assert_not_contains "$event_file" 'VAT_CHECK'
+}
+
+# Leave data unchanged if the automatic backup fails.
+test_correct_delivery_vat_backup_failure() {
+    make_case correct-delivery-vat-backup-failure
+    if BACKUP_FAIL=1 run_shop correct-delivery-vat --apply; then
+        printf 'The delivery VAT correction applied after the backup failed.\n' >&2
+        exit 1
+    fi
+    assert_contains "$event_file" 'VAT_CHECK'
+    assert_contains "$event_file" 'BACKUP_KIND=manual'
+    assert_not_contains "$event_file" 'VAT_APPLY'
+    assert_contains "$output_file" 'The backup launcher failed.'
+}
+
+# Use the same non-interactive app command and accepted backup kind from Windows mode.
+test_windows_correct_delivery_vat() {
+    make_case windows-correct-delivery-vat
+    prepare_windows_client
+    cat > "$bin_dir/powershell.exe" <<'POWERSHELL'
+#!/usr/bin/env bash
+if [[ $* == *backup.ps1* ]]; then
+    printf 'BACKUP\nBACKUP_KIND=manual\n' >> "$EVENTS"
+    mkdir -p -- "$OSPOS_DATA_DIR/backups"
+    : > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz"
+    printf 'manual\n' > "$OSPOS_DATA_DIR/backups/ospos-backup-20261214-101010.tar.gz.kind"
+    printf '2026-12-14T10:10:10Z result=ok archive=ospos-backup-20261214-101010.tar.gz size=1 deleted=0 copy=none copy_deleted=0 message=ok\n' \
+        >> "$OSPOS_DATA_DIR/backups/backup.log"
+fi
+POWERSHELL
+    chmod +x "$bin_dir/powershell.exe"
+    if ! WINDOWS_MODE=1 run_shop correct-delivery-vat --apply; then cat "$output_file" >&2; exit 1; fi
+    local check backup apply
+    check=$(event_line VAT_CHECK)
+    backup=$(event_line BACKUP)
+    apply=$(event_line VAT_APPLY)
+    [[ -n $check && -n $backup && -n $apply ]] && (( check < backup && backup < apply )) \
+        || { printf 'Unexpected Windows delivery VAT correction order:\n' >&2; cat "$event_file" >&2; exit 1; }
+    assert_contains "$event_file" 'BACKUP_KIND=manual'
+    assert_contains "$output_file" 'Backup taken: C:/OSPOS/Client/backups/ospos-backup-20261214-101010.tar.gz'
+    assert_contains "$docker_log" 'exec -T --user www-data ospos php spark receivings:correct-vat'
+}
+
 # Run the handover reset with the fixed Windows client folder and the PowerShell backup launcher.
 test_windows_handover_reset() {
     make_case windows-handover-reset
@@ -3633,6 +3791,10 @@ run_all_tests() {
     test_handover_reset_success_order
     test_handover_reset_failure_and_late_cart
     test_windows_handover_reset
+    test_correct_delivery_vat_show_and_apply_order
+    test_correct_delivery_vat_refusals_and_old_image
+    test_correct_delivery_vat_backup_failure
+    test_windows_correct_delivery_vat
     printf 'shop command tests passed\n'
 }
 

@@ -131,12 +131,7 @@ class Employee extends Person
     }
 
     /**
-     * Inserts or updates an employee while applying the permission ceiling.
-     *
-     * Existing administrators receive the selected grants posted by the
-     * employee form, except for removed modules. New and existing
-     * non-administrators cannot receive administrative grants. A new employee
-     * with no posted grants receives the standard cashier grants.
+     * Saves employee details and the administrative grants allowed for the actor.
      *
      * @param array<string, mixed>             $person_data   Person fields to save.
      * @param array<string, mixed>             $employee_data Employee fields to save.
@@ -180,14 +175,18 @@ class Employee extends Person
             return false;
         }
 
-        // Administrative grants (Settings, Employees and the rest) are kept only for an administrator who stays one;
-        // they are stripped from everyone else, so nobody can give them through this form (shop lockdown).
-        $is_admin = $current_is_admin && $requested_is_admin;
+        $resolved_grants = $this->resolve_administrative_grants($grants_data, $employee_id, $current_is_admin && $requested_is_admin);
+        if ($resolved_grants === null) {
+            $this->save_failure_reason = 'cannot_give_permission';
+
+            return false;
+        }
+        $grants_data = $resolved_grants;
 
         if ($employee_id === NEW_ENTRY && $grants_data === []) {
             $grants_data = $this->standard_cashier_grants();
         } else {
-            $grants_data = $this->prepare_grants($grants_data, $is_admin);
+            $grants_data = $this->prepare_grants($grants_data);
         }
 
         $success = false;
@@ -245,6 +244,64 @@ class Employee extends Person
         }
 
         return $success;
+    }
+
+    /**
+     * Returns the administrative grants the active actor can give to a target.
+     *
+     * @return list<string>
+     */
+    public function grantable_administrative_permissions(int $target_id): array
+    {
+        $actor_id = (int) ($this->session->get('person_id') ?? 0);
+        if ($actor_id < 1 || ! $this->has_administrator_capability($actor_id)) {
+            return [];
+        }
+
+        if ($target_id > 0 && $this->has_administrator_capability($target_id)) {
+            return ShopLockdown::ADMINISTRATIVE_GRANTS;
+        }
+
+        return ['employees'];
+    }
+
+    /**
+     * Returns the requested grants with the implied administrative ones added, or null when one of them may not be given.
+     *
+     * Outside an administrator account, Office comes and goes with Employees, and an Employees grant
+     * survives a save by someone who cannot give it.
+     *
+     * @param array<int, array<string, mixed>> $grants_data         Requested grant rows.
+     * @param bool                             $stays_administrator Whether the target is an administrator and keeps Settings.
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function resolve_administrative_grants(array $grants_data, int $employee_id, bool $stays_administrator): ?array
+    {
+        $allowed = $this->grantable_administrative_permissions($employee_id);
+
+        if (! $stays_administrator) {
+            $allowed = array_intersect($allowed, ['employees']);
+
+            if ($allowed === [] && $this->has_capability('employees', $employee_id)) {
+                $allowed[]     = 'employees';
+                $grants_data[] = ['permission_id' => 'employees'];
+            }
+
+            if ($this->requested_grant($grants_data, 'employees')) {
+                $allowed[]     = 'office';
+                $grants_data[] = ['permission_id' => 'office'];
+            }
+        }
+
+        foreach ($grants_data as $grant) {
+            $permission_id = $grant['permission_id'] ?? null;
+            if (in_array($permission_id, ShopLockdown::ADMINISTRATIVE_GRANTS, true) && ! in_array($permission_id, $allowed, true)) {
+                return null;
+            }
+        }
+
+        return $grants_data;
     }
 
     /**
@@ -477,18 +534,17 @@ class Employee extends Person
             ];
         }
 
-        return $this->prepare_grants($grants_data, false);
+        return $this->prepare_grants($grants_data);
     }
 
     /**
-     * Filters requested grants through the permission ceiling and assigns the
-     * fixed menu group for each module-level permission.
+     * Drops unknown, repeated and removed-module grants and assigns each module-level menu group.
      *
      * @param array<int, array<string, mixed>> $grants_data Requested grant rows.
      *
      * @return list<array<string, string>>
      */
-    private function prepare_grants(array $grants_data, bool $is_admin): array
+    private function prepare_grants(array $grants_data): array
     {
         $permission_rows = $this->db->table('permissions')
             ->select('permission_id, module_id')
@@ -510,7 +566,7 @@ class Employee extends Person
             }
 
             $module_id = $permissions[$permission_id];
-            if (in_array($module_id, ShopLockdown::REMOVED_MODULES, true) || (! $is_admin && in_array($permission_id, ShopLockdown::ADMINISTRATIVE_GRANTS, true))) {
+            if (in_array($module_id, ShopLockdown::REMOVED_MODULES, true)) {
                 continue;
             }
 

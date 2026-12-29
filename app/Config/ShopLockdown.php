@@ -42,11 +42,10 @@ class ShopLockdown
     ];
 
     /**
-     * Permissions that grant access to administration and must be denied to
-     * non-administrators.
+     * Permission IDs that follow administrator-aware grant rules.
      *
      * These IDs are the module-level permission rows in the approved OSPOS
-     * schema. They are kept here as a policy ceiling, not as a grant list.
+     * schema. Their grant rules depend on the actor and target account.
      *
      * @var list<string>
      */

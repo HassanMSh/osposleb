@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "build": "electron-builder --win nsis --x64"
+    "build": "electron-builder --win nsis --x64",
+    "build:linux": "electron-builder --linux AppImage --x64"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -38,6 +39,23 @@
         }
       ],
       "forceCodeSigning": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "OSPOS-Till-${version}.${ext}",
+      "category": "Office",
+      "description": "Linux desktop shell for OSPOS Till",
+      "executableArgs": []
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
     },
     "nsis": {
       "oneClick": true,

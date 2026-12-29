@@ -11,10 +11,14 @@ const {
   nextZoom,
   normalizeSettings,
   resolvePrintJob,
+  runsWithoutSandbox,
   sameOrigin,
   validateShopAddress,
   zoomKeyAction
 } = require('./lib');
+const { scripts, build } = require('./package.json');
+const fs = require('node:fs');
+const path = require('node:path');
 
 test('default settings use the local shop address and no printers', () => {
   assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
@@ -137,4 +141,21 @@ test('a failed job is sent again only after the person asks', async () => {
   attempts = 0;
   assert.equal(await printerWith({ send, askRetry: async () => true }).print({}, 'receipt'), true);
   assert.equal(attempts, 2);
+});
+
+test('Linux refuses to run without the sandbox and Windows is not checked', () => {
+  assert.equal(runsWithoutSandbox('linux', true), true);
+  assert.equal(runsWithoutSandbox('linux', false), false);
+  assert.equal(runsWithoutSandbox('win32', true), false);
+});
+
+test('the Linux build adds no launch switches and the Windows build command is unchanged', () => {
+  assert.deepEqual(build.linux.executableArgs, []);
+  assert.equal(scripts['build:linux'], 'electron-builder --linux AppImage --x64');
+  assert.equal(scripts.build, 'electron-builder --win nsis --x64');
+});
+
+test('the settings page does not name Windows, because it is also used on Linux', () => {
+  const page = fs.readFileSync(path.join(__dirname, 'settings.html'), 'utf8');
+  assert.doesNotMatch(page, /Windows/);
 });

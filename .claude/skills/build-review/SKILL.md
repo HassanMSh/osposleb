@@ -41,6 +41,9 @@ Below, `$LUNA` and `$SOL` are those names. Name the model that actually ran in e
 
 ### Containers for the implementer
 
+- Use `bash tools/ospos-test.sh <issue> test`, `style`, `up`, and `down`; do not build a separate test or style setup.
+- The shared script owns its labelled containers, networks, volumes, port, snapshots, cache, and PHPUnit concurrency limit.
+- The implementer sandbox on this laptop cannot reach Podman, so the coordinating agent runs the script and sends back the results.
 - Luna (`$LUNA`) may start Docker containers to run tests, a throwaway app stack, or browser QA, but only from inside the Codex sandbox.
 - Start it with `-s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans`. Leave out `--add-dir` on a computer without the plans folder. Files outside the worktree and the added folders stay read-only, and the network setting is what lets the Docker command reach the Docker service.
 - Never start the implementer with `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox`.
@@ -83,18 +86,16 @@ git fetch origin && git worktree add -b feat/<topic> <worktrees folder>/wt-<topi
 codex exec -m "$LUNA" -c model_reasoning_effort="high" -s workspace-write -c sandbox_workspace_write.network_access=true --add-dir ~/hassan/pos/plans -C <worktree> "<prompt>" < /dev/null
 codex exec -m "$SOL" -c model_reasoning_effort="high" -s read-only -C <worktree> "<prompt>" < /dev/null
 
-# PHPUnit and the style gate from a worktree (no PHP on the host).
-# The public and header_assets mounts must come from a checkout whose assets were built,
-# or AssetIntegrityTest fails for setup reasons only. Set BUILT to that checkout.
-BUILT="$HOME/<checkout with built assets and vendor>"
-docker run --rm -v "$PWD":/app \
-  -v "$BUILT"/vendor:/app/vendor:ro \
-  -v "$BUILT"/public:/app/public:ro \
-  -v "$BUILT"/app/Views/partial/header_assets.php:/app/app/Views/partial/header_assets.php:ro \
-  -w /app --user "$(id -u):$(id -g)" --entrypoint sh osposleb-ospos \
-  -c 'vendor/bin/phpunit --no-coverage --colors=never'
-# Style gate: same docker run with -e PHP_CS_FIXER_IGNORE_ENV=1 and
-#   vendor/bin/php-cs-fixer fix <files> --dry-run --config=.php-cs-fixer.no-header.php --using-cache=no
+# PHPUnit runs without a database, with a clean database, and with the used-shop seed.
+bash tools/ospos-test.sh <issue> test
+# Focused runs default to the clean database; select a mode when needed.
+bash tools/ospos-test.sh <issue> test --mode clean --filter '<text>'
+# The CI PHP syntax and coding-standards gate runs in the same runtime image.
+bash tools/ospos-test.sh <issue> style
+# Add a false failure only after it also fails in an unchanged base worktree.
+# Record its exact mode, kind, full test id, literal message, and cause in tests/known-failures.tsv.
+# To prove it: `git worktree add --detach <folder> origin/mislmani`, then run the script of that folder with `<issue>-base`.
+# That branch has the script once #495 is merged into it.
 
 # Normal pull request against develop, after merging develop into the branch
 git merge origin/develop && git push -u origin <branch>

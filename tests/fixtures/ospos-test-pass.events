@@ -1,0 +1,17 @@
+Test Suite Loaded (2 tests)
+Test Runner Execution Started (2 tests)
+Test Preparation Started (Tests\AssetCacheControlTest::testCacheRuleMatchesSampleNames)
+Before Test Method Called (Tests\AssetCacheControlTest::setUp)
+Before Test Method Finished:
+- Tests\AssetCacheControlTest::setUp
+Test Prepared (Tests\AssetCacheControlTest::testCacheRuleMatchesSampleNames)
+After Test Method Called (Tests\AssetCacheControlTest::tearDown)
+After Test Method Finished:
+- Tests\AssetCacheControlTest::tearDown
+Test Passed (Tests\AssetCacheControlTest::testCacheRuleMatchesSampleNames)
+Test Finished (Tests\AssetCacheControlTest::testCacheRuleMatchesSampleNames)
+Test Preparation Started (Tests\DiscountLimitTest::testValidSettings#blank)
+Test Passed (Tests\DiscountLimitTest::testValidSettings#blank)
+Test Finished (Tests\DiscountLimitTest::testValidSettings#blank)
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 0)

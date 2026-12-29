@@ -1,0 +1,11 @@
+Test Runner Execution Started (2 tests)
+Test Preparation Started (Tests\ItemOfferTest::testBarcodeOwnerChecksIncludeItemsIdsKitsAndOffers)
+Test Errored (Tests\ItemOfferTest::testBarcodeOwnerChecksIncludeItemsIdsKitsAndOffers)
+App\Models\Item::save_value(): Argument #1 ($item_data) cannot be passed by reference
+Test Finished (Tests\ItemOfferTest::testBarcodeOwnerChecksIncludeItemsIdsKitsAndOffers)
+Test Preparation Started (Tests\ShopMergeLineDatabaseTest::testScanAfterPriceEditStartsNewLine)
+Test Failed (Tests\ShopMergeLineDatabaseTest::testScanAfterPriceEditStartsNewLine)
+Failed asserting that 31.08 is identical to 28.0.
+Test Finished (Tests\ShopMergeLineDatabaseTest::testScanAfterPriceEditStartsNewLine)
+Test Runner Execution Finished
+PHPUnit Finished (Shell Exit Code: 2)

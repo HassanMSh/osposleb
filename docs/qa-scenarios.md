@@ -80,6 +80,9 @@ The cashier opens Items, clicks New Item, fills the form, and saves. Start each 
 | ITEM-38 | Ticks "deleted". | The item leaves the normal list and shows under the deleted filter. |
 | ITEM-39 | Edits one item, then bulk-edits the category of two items. | Only the chosen items change. |
 | ITEM-40 | Imports items from the CSV template. Looks for a copy item button. | The import works. There is no copy button. |
+| ITEM-41 | Imports a new item with an active goods merchant ID in `Supplier ID`, then updates an item with an active cost merchant ID. | Both items save the selected merchant ID. |
+| ITEM-42 | Updates an item with an empty or whitespace-only `Supplier ID` cell, then imports a new item with an empty cell. | The update keeps its current merchant; the new item has no merchant. |
+| ITEM-43 | Imports a file containing a valid row and a row with an unknown, deleted, text, zero, negative, or decimal `Supplier ID`. | The error names the failing line and invalid ID; no row from the file is saved. |
 
 ## Making sales
 
@@ -214,9 +217,9 @@ Run each scenario once as the Arabic cashier and once as the English admin.
 | EXP-04 | Admin using Arabic | On a new expense, open the date picker, pick a day, an hour and a minute. | The picker opens under the field at calendar size, shows Arabic month and day names, and fills in the chosen date and time. Same check in English. |
 | EXP-05 | Admin using Arabic in both till layouts | Save an External expense, switch to English and back, then filter the expense list by External. | The saved value is `External`, the screen shows External in English and خارجي in Arabic, Cash remains the default, and the filtered list and summary contain only external expenses. |
 
-## Reports overview (manual)
+## Reports (manual)
 
-These checks cover the Reports overview in both till layouts and in English and Arabic.
+These checks cover Reports in both till layouts and in English and Arabic.
 
 | ID | Who | What to do | Expected |
 | --- | --- | --- | --- |
@@ -227,6 +230,7 @@ These checks cover the Reports overview in both till layouts and in English and 
 | REPORT-05 | Admin | Add completed sales and returns on tied days, weeks, and months, then open Reports in both till layouts and both languages. | Best day, week, and month subtract returns, use Monday weeks, include the current incomplete period, choose the earliest tie, show store and saved LBP amounts, and localize dates. |
 | REPORT-06 | Admin | Open Reports at 1440, 1100, 800, 500, and 390 pixels in English LTR and Arabic RTL, with and without reports_receivings access. | The new rows (top row and best sales) do not overflow. The older panels' overflow is tracked in #222. |
 | REPORT-07 | Admin | In both till layouts, record $500 in cash sales, a $200 External receiving, and a $50 External expense. Then change the expense to Cash and back. | Drawer cash is $500, purchases are $200, expenses are $50, and net is $250. With the expense set to Cash, only drawer cash changes, to $450; the per-account table also ignores external amounts and keeps that account's cash amounts. |
+| REPORT-08 | Admin | In both till layouts, sell items from active and deleted merchants and from two items with no merchant, then return one no-merchant item. Open the Merchants Summary Report and its graph, then the detailed report for No merchant in Arabic and English and all four themes. | Each merchant keeps its own row, all no-merchant items share one final row, and its table, graph, details, and summary include the return with matching totals. The detailed picker starts with No merchant and includes deleted and cost merchants. |
 
 ## Speed and repetitive work
 

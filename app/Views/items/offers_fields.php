@@ -61,7 +61,8 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
         $(this).closest('[data-offer-row]').remove();
     });
 
-    $('#offer_rows').on('click', '[data-print-offer-label]', function(event) {
+    // The label buttons of offers, boxes, and extra barcodes all open this copies dialog.
+    $('#item_form').on('click', '[data-print-offer-label]', function(event) {
         event.preventDefault();
         var $label_button = $(this);
         var label_url = $label_button.attr('href');
@@ -127,7 +128,7 @@ $offer_input_row = static function (array $offer, int|string $index, float $rate
     });
 
     // Enter on the label button opens the copies dialog and does not save the item.
-    $('#offer_rows').on('keyup', '[data-print-offer-label]', function(event) {
+    $('#item_form').on('keyup', '[data-print-offer-label]', function(event) {
         if (event.which === 13) {
             event.stopPropagation();
         }

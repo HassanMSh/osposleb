@@ -1,5 +1,5 @@
 <?php
-/** @var list<string> $extra_barcodes */
+/** @var array<int, string> $extra_barcodes Saved barcodes by barcode ID. */
 /** @var bool $show_extra_barcodes */
 /** @var string $receiving_scanned_barcode */
 /** @var string $receiving_box_full_code */
@@ -9,6 +9,7 @@ if (! $show_extra_barcodes) {
     return;
 }
 $extra_barcode_count = count($extra_barcodes);
+$newest_barcode_ids  = array_slice(array_keys($extra_barcodes), 0, 3);
 ?>
 <div class="form-group form-group-sm item-barcodes">
     <div class="col-xs-3">&nbsp;</div>
@@ -25,10 +26,13 @@ $extra_barcode_count = count($extra_barcodes);
             <div id="extra_barcode_alert" class="text-danger item-barcodes-alert" role="alert" aria-live="assertive" hidden></div>
             <div class="item-barcodes-count" id="extra_barcode_count" aria-live="polite"<?= $extra_barcode_count === 0 ? ' hidden' : '' ?>><?= esc(lang('Items.extra_barcode_count', [$extra_barcode_count])) ?></div>
             <ul class="item-barcodes-list" id="extra_barcode_list"<?= $extra_barcode_count === 0 ? ' hidden' : '' ?>>
-                <?php foreach ($extra_barcodes as $index => $barcode) { ?>
-                    <li data-extra-barcode-row data-original="1" data-barcode="<?= esc($barcode, 'attr') ?>"<?= $index >= 3 ? ' hidden' : '' ?>>
+                <?php foreach ($extra_barcodes as $barcode_id => $barcode) { ?>
+                    <li data-extra-barcode-row data-original="1" data-barcode="<?= esc($barcode, 'attr') ?>"<?= in_array($barcode_id, $newest_barcode_ids, true) ? '' : ' hidden' ?>>
                         <bdi dir="ltr"><?= esc($barcode) ?></bdi>
-                        <button type="button" class="btn btn-default btn-xs" data-remove-extra-barcode aria-label="<?= esc(lang('Items.extra_barcode_remove_accessible', [$barcode]), 'attr') ?>"><?= esc(lang('Items.extra_barcode_remove')) ?></button>
+                        <span class="item-extra-barcode-actions">
+                            <a class="btn btn-default btn-xs" target="_blank" rel="noopener" href="<?= esc(site_url('items/printExtraBarcodeLabel/' . $barcode_id), 'attr') ?>" data-print-offer-label><?= esc(lang('Items.offer_label')) ?></a>
+                            <button type="button" class="btn btn-default btn-xs" data-remove-extra-barcode aria-label="<?= esc(lang('Items.extra_barcode_remove_accessible', [$barcode]), 'attr') ?>"><?= esc(lang('Items.extra_barcode_remove')) ?></button>
+                        </span>
                     </li>
                 <?php } ?>
             </ul>
@@ -47,10 +51,14 @@ $extra_barcode_count = count($extra_barcodes);
 
 <script type="text/javascript">
     (function() {
-        var originalBarcodes = new Set(<?= json_encode(array_map('strtolower', $extra_barcodes), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>);
+        var originalBarcodes = new Set(<?= json_encode(array_map('strtolower', array_values($extra_barcodes)), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>);
         var receivingBarcode = <?= json_encode($receiving_scan_requires_choice ? $receiving_scanned_barcode : '', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
         var form = document.getElementById('item_form');
         var list = document.getElementById('extra_barcode_list');
+        // The label button of each saved barcode, so a barcode that is removed and added again before saving gets it back.
+        var labelButtons = new Map(Array.from(list.querySelectorAll('[data-print-offer-label]')).map(function(button) {
+            return [button.closest('[data-extra-barcode-row]').getAttribute('data-barcode').toLowerCase(), button.cloneNode(true)];
+        }));
         var input = document.getElementById('extra_barcode_input');
         var checkbox = document.getElementById('extra_barcodes_enabled');
         var panel = document.getElementById('extra_barcodes_panel');
@@ -193,7 +201,12 @@ $extra_barcode_count = count($extra_barcodes);
             remove.setAttribute('aria-label', messages.remove.replace('{0}', barcode));
             remove.textContent = messages.remove_button;
             row.appendChild(code);
-            row.appendChild(remove);
+            var actions = document.createElement('span');
+            actions.className = 'item-extra-barcode-actions';
+            var labelButton = labelButtons.get(barcode.toLowerCase());
+            if (labelButton) actions.appendChild(labelButton.cloneNode(true));
+            actions.appendChild(remove);
+            row.appendChild(actions);
             list.insertBefore(row, list.firstChild);
             updateList();
             return row;

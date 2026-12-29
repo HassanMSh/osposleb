@@ -3,7 +3,8 @@
 - Extra barcodes are available in the shop item form for every item type.
 - The main barcode stays in the main barcode field, and an item can have any number of extra barcodes.
 - Scanning the main barcode or any extra barcode sells the same item on one cart line with one price and one stock count.
-- Item labels, receipts, reports, and cart lines continue to show the main barcode.
+- Labels printed from the Items page, receipts, reports, and cart lines continue to show the main barcode.
+- Use **Print label** beside a saved extra barcode in Items to print that barcode in Code 128 with the item's normal label rows and price, in 1 to 500 copies.
 - In Items, open an item, tick **This item has more barcodes**, scan a barcode, and press Enter or select **Add**.
 - Extra barcodes must use letters, digits, dot, dash, or underscore, and a numeric barcode must have at least eight digits.
 - The list starts with the three newest barcodes, and **Show all** opens the full scrollable list.

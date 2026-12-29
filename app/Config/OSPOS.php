@@ -5,6 +5,7 @@ namespace Config;
 use App\Models\Appconfig;
 use CodeIgniter\Cache\CacheInterface;
 use CodeIgniter\Config\BaseConfig;
+use Throwable;
 
 /**
  * This class holds the configuration options stored from the database so that on launch those settings can be cached
@@ -25,11 +26,21 @@ class OSPOS extends BaseConfig
     }
 
     /**
-     * @return void
+     * Loads the settings from the cache, or from the database when nothing usable is cached, and then caches them.
+     *
+     * @param bool $refresh Reads the database even when settings are cached.
      */
-    public function set_settings(): void
+    public function set_settings(bool $refresh = false): void
     {
-        $cache = $this->cache->get('settings');
+        $cache = null;
+
+        if (! $refresh) {
+            try {
+                $cache = $this->cache->get('settings');
+            } catch (Throwable $exception) {
+                // Another request can remove the file during the read, which counts as nothing cached.
+            }
+        }
 
         if ($cache) {
             $this->settings = decode_array($cache);
@@ -38,16 +49,28 @@ class OSPOS extends BaseConfig
             foreach ($appconfig->get_all()->getResult() as $app_config) {
                 $this->settings[$app_config->key] = $app_config->value;
             }
-            $this->cache->save('settings', encode_array($this->settings));
+
+            $encoded_settings = encode_array($this->settings);
+
+            try {
+                $this->cache->save('settings', $encoded_settings);
+            } catch (Throwable $exception) {
+                // The database settings are available for this request even when the cache cannot be written.
+            }
         }
     }
 
     /**
-     * @return void
+     * Reloads settings from the database and refreshes the cache.
      */
     public function update_settings(): void
     {
-        $this->cache->delete('settings');
-        $this->set_settings();
+        try {
+            $this->cache->delete('settings');
+        } catch (Throwable $exception) {
+            // The settings refresh still reads from the database when the cache cannot be deleted.
+        }
+
+        $this->set_settings(true);
     }
 }

@@ -1828,7 +1828,12 @@ class Items extends Secure_Controller
             // The main field of the open form may already hold a new barcode, which frees the old one for the list.
             $main_in_form = $this->request->getPost('main_barcode');
             $is_replaced  = is_string($main_in_form) && strtolower(trim($main_in_form)) !== strtolower($barcode);
-            echo json_encode($is_replaced ? true : lang('Items.extra_barcode_main', [$barcode]));
+            $format_error = model(Item_offer::class)->get_barcode_format_error($barcode);
+            if (! $is_replaced) {
+                echo json_encode(lang('Items.extra_barcode_main', [$barcode]));
+            } else {
+                echo json_encode($format_error === null ? true : lang('Items.extra_barcode_row_error', [$barcode, $format_error]));
+            }
 
             return;
         }

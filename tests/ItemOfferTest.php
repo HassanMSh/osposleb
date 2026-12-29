@@ -3239,6 +3239,9 @@ final class ItemOfferTest extends CIUnitTestCase
 
         $this->assertTrue($this->checkExtraBarcodeThroughController($old, $item_id, $new));
         $this->assertIsString($this->checkExtraBarcodeThroughController($old, $item_id, $old));
+        $this->database->table('items')->where('item_id', $item_id)->update(['item_number' => '1234567']);
+        $this->assertIsString($this->checkExtraBarcodeThroughController('1234567', $item_id, $new), 'A code the save refuses must be refused in the form too.');
+        $this->database->table('items')->where('item_id', $item_id)->update(['item_number' => $old]);
 
         $kept = $this->saveItemThroughController($this->itemSavePost(['name' => 'Replaced main fixture', 'item_number' => $old, 'extra_barcodes_added' => [$old]]), $item_id);
         $this->assertFalse($kept['success']);

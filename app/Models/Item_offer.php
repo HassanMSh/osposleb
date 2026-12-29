@@ -197,14 +197,9 @@ class Item_offer extends Model
     }
 
     /**
-     * Returns the shared validation error for a barcode that is invalid, duplicated, or already owned.
-     *
-     * @param array<string, bool> $seen_barcodes            Barcodes already validated in the current item form.
-     * @param bool                $barcode_required         Whether the barcode must be present rather than generated.
-     * @param int|null            $allow_item_barcode_owner Allow this item's existing extra barcode to remain.
-     * @param bool                $extra_item_context       Use item-list wording for a duplicate extra barcode.
+     * Returns the error for a barcode with refused characters, too few digits, or a price or weight format, without checking its owner.
      */
-    public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false, ?int $allow_item_barcode_owner = null, bool $extra_item_context = false): ?string
+    public function get_barcode_format_error(string $barcode, bool $barcode_required = false): ?string
     {
         if (preg_match('/^[A-Za-z0-9._-]{1,255}$/D', $barcode) !== 1) {
             return lang($barcode_required ? 'Items.box_barcode_error' : 'Items.offer_barcode_error');
@@ -214,6 +209,24 @@ class Item_offer extends Model
         }
         if (! $this->is_barcode_parse_stable($barcode)) {
             return lang('Items.offer_barcode_format');
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns the shared validation error for a barcode that is invalid, duplicated, or already owned.
+     *
+     * @param array<string, bool> $seen_barcodes            Barcodes already validated in the current item form.
+     * @param bool                $barcode_required         Whether the barcode must be present rather than generated.
+     * @param int|null            $allow_item_barcode_owner Allow this item's existing extra barcode to remain.
+     * @param bool                $extra_item_context       Use item-list wording for a duplicate extra barcode.
+     */
+    public function get_barcode_validation_error(string $barcode, array $seen_barcodes = [], bool $barcode_required = false, ?int $allow_item_barcode_owner = null, bool $extra_item_context = false): ?string
+    {
+        $format_error = $this->get_barcode_format_error($barcode, $barcode_required);
+        if ($format_error !== null) {
+            return $format_error;
         }
         if (isset($seen_barcodes[strtolower($barcode)])) {
             return lang('Items.offer_barcode_duplicate');

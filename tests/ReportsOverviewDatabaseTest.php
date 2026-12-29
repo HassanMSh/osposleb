@@ -4,7 +4,17 @@ namespace Tests;
 
 use App\Libraries\Tax_lib;
 use App\Models\Item;
+use App\Models\Reports\Detailed_sales;
+use App\Models\Reports\Specific_customer;
+use App\Models\Reports\Specific_discount;
+use App\Models\Reports\Specific_employee;
+use App\Models\Reports\Specific_supplier;
+use App\Models\Reports\Summary_categories;
+use App\Models\Reports\Summary_customers;
+use App\Models\Reports\Summary_employees;
+use App\Models\Reports\Summary_items;
 use App\Models\Reports\Summary_sales;
+use App\Models\Reports\Summary_suppliers;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use CodeIgniter\Database\BaseConnection;
@@ -27,21 +37,26 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
 {
     private const REPORT_NOW = '2031-03-03 12:30:00';
 
-    private ?BaseConnection $database    = null;
-    private ?array $fixture              = null;
-    private array $saleIds               = [];
-    private array $offerIds              = [];
-    private array $receivingIds          = [];
-    private array $expenseIds            = [];
-    private array $createdEmployeeIds    = [];
-    private bool $createdExpenseCategory = false;
-    private int $expenseCategoryId       = 0;
-    private int $employeeId              = 0;
-    private mixed $savedRate             = null;
-    private bool $hadRate                = false;
-    private mixed $savedDateMode         = null;
-    private bool $hadDateMode            = false;
-    private bool $settingsChanged        = false;
+    private ?BaseConnection $database     = null;
+    private ?array $fixture               = null;
+    private array $saleIds                = [];
+    private array $offerIds               = [];
+    private array $receivingIds           = [];
+    private array $expenseIds             = [];
+    private array $createdEmployeeIds     = [];
+    private array $createdReportPeopleIds = [];
+    private array $createdCustomerIds     = [];
+    private array $createdSupplierIds     = [];
+    private bool $createdExpenseCategory  = false;
+    private int $expenseCategoryId        = 0;
+    private int $employeeId               = 0;
+    private mixed $savedRate              = null;
+    private bool $hadRate                 = false;
+    private mixed $savedDateMode          = null;
+    private bool $hadDateMode             = false;
+    private mixed $savedVatCostSetting    = null;
+    private bool $hadVatCostSetting       = false;
+    private bool $settingsChanged         = false;
 
     /**
      * Connects to the test database and saves the settings used by these report checks.
@@ -59,14 +74,17 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
-        $settings                                             = config(OSPOS::class)->settings;
-        $this->hadRate                                        = array_key_exists('lbp_exchange_rate', $settings);
-        $this->savedRate                                      = $settings['lbp_exchange_rate'] ?? null;
-        $this->hadDateMode                                    = array_key_exists('date_or_time_format', $settings);
-        $this->savedDateMode                                  = $settings['date_or_time_format'] ?? null;
-        $this->settingsChanged                                = true;
-        config(OSPOS::class)->settings['lbp_exchange_rate']   = '90000';
-        config(OSPOS::class)->settings['date_or_time_format'] = '';
+        $settings                                                     = config(OSPOS::class)->settings;
+        $this->hadRate                                                = array_key_exists('lbp_exchange_rate', $settings);
+        $this->savedRate                                              = $settings['lbp_exchange_rate'] ?? null;
+        $this->hadDateMode                                            = array_key_exists('date_or_time_format', $settings);
+        $this->savedDateMode                                          = $settings['date_or_time_format'] ?? null;
+        $this->hadVatCostSetting                                      = array_key_exists('receiving_cost_includes_vat', $settings);
+        $this->savedVatCostSetting                                    = $settings['receiving_cost_includes_vat'] ?? null;
+        $this->settingsChanged                                        = true;
+        config(OSPOS::class)->settings['lbp_exchange_rate']           = '90000';
+        config(OSPOS::class)->settings['date_or_time_format']         = '';
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = false;
 
         (new \App\Database\Migrations\Migration_sale_lbp_total(Database::forge('tests')))->up();
 
@@ -121,6 +139,18 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
                 $this->database->table('people')->whereIn('person_id', $this->createdEmployeeIds)->delete();
             }
 
+            if ($this->createdCustomerIds !== []) {
+                $this->database->table('customers')->whereIn('person_id', $this->createdCustomerIds)->delete();
+            }
+
+            if ($this->createdSupplierIds !== []) {
+                $this->database->table('suppliers')->whereIn('person_id', $this->createdSupplierIds)->delete();
+            }
+
+            if ($this->createdReportPeopleIds !== []) {
+                $this->database->table('people')->whereIn('person_id', $this->createdReportPeopleIds)->delete();
+            }
+
             if ($this->createdExpenseCategory) {
                 $this->database->table('expense_categories')->where('expense_category_id', $this->expenseCategoryId)->delete();
             }
@@ -128,6 +158,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             foreach ([
                 'sales_items_taxes_temp',
                 'sales_payments_temp',
+                'sales_items_temp',
                 'sumpay_taxes_temp',
                 'sumpay_items_temp',
                 'sumpay_payments_temp',
@@ -148,6 +179,12 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
                 config(OSPOS::class)->settings['date_or_time_format'] = $this->savedDateMode;
             } else {
                 unset(config(OSPOS::class)->settings['date_or_time_format']);
+            }
+
+            if ($this->hadVatCostSetting) {
+                config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $this->savedVatCostSetting;
+            } else {
+                unset(config(OSPOS::class)->settings['receiving_cost_includes_vat']);
             }
         }
 
@@ -441,6 +478,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'sales_before_tax'  => 78.5,
             'sales_with_tax'    => 80.7,
             'cost'              => 46.0,
+            'cost_with_tax'     => 46.0,
             'profit_before_tax' => 32.5,
         ];
 
@@ -481,6 +519,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             'sales_before_tax'  => 0.0,
             'sales_with_tax'    => 0.0,
             'cost'              => 0.0,
+            'cost_with_tax'     => 0.0,
             'profit_before_tax' => 0.0,
             'profit_with_tax'   => 0.0,
         ], $emptyPeriod['item_profit']);
@@ -505,6 +544,251 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->assertArrayNotHasKey('subtotal', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('cost', $withoutReceivingAccess);
         $this->assertArrayNotHasKey('profit', $withoutReceivingAccess);
+    }
+
+    /**
+     * Removes the saved VAT from cost at report time for included, added, and multiple taxes without changing saved sales.
+     */
+    public function testVatInclusiveWholesaleCostUsesSavedSaleTaxRowsInReports(): void
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+        $return_source_id                                             = $this->saveProfitSale('2031-06-01 08:00:00', [[
+            'quantity'   => '1',
+            'price'      => '15.00',
+            'cost_price' => '11.10',
+            'taxes'      => [
+                ['rate' => '5', 'amount' => '0.75', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+                ['rate' => '6', 'amount' => '0.90', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+            ],
+        ]]);
+        $this->saveProfitSale('2031-06-02 08:00:00', [[
+            'quantity'   => '1',
+            'price'      => '11.10',
+            'cost_price' => '11.10',
+            'taxes'      => [['rate' => '11', 'amount' => '1.10', 'type' => Tax_lib::TAX_TYPE_INCLUDED]],
+        ]]);
+        $this->saveProfitSale('2031-06-03 08:00:00', [[
+            'quantity'   => '1',
+            'price'      => '15.00',
+            'cost_price' => '11.10',
+        ]]);
+        $this->saveProfitSale('2031-06-04 08:00:00', [[
+            'quantity'   => '-1',
+            'price'      => '15.00',
+            'cost_price' => '11.10',
+            'taxes'      => [
+                ['rate' => '5', 'amount' => '-0.75', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+                ['rate' => '6', 'amount' => '-0.90', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+            ],
+            'return_sale_id' => $return_source_id,
+            'return_line'    => 1,
+        ]], saleType: SALE_TYPE_RETURN);
+
+        $added = $this->receiptForDate('2031-06-01');
+        $this->assertSame(15.0, $added['sales_before_tax']);
+        $this->assertSame(16.65, $added['sales_with_tax']);
+        $this->assertSame(10.0, $added['cost']);
+        $this->assertSame(11.1, $added['cost_with_tax']);
+        $this->assertSame(5.0, $added['profit_before_tax']);
+        $this->assertSame(5.55, $added['profit_with_tax']);
+
+        $summary = $this->withCleanSalesReportTables(static fn (): array => (new Summary_sales())->getSummaryData([
+            'start_date'  => '2031-06-01',
+            'end_date'    => '2031-06-01',
+            'sale_type'   => 'complete',
+            'location_id' => 'all',
+        ]));
+        $this->assertSame(10.0, (float) $summary['cost']);
+        $this->assertArrayNotHasKey('cost_with_vat', $summary, 'The report footer prints every key it gets.');
+        $this->assertSame(5.0, (float) $summary['profit']);
+
+        $included = $this->receiptForDate('2031-06-02');
+        $this->assertSame(10.0, $included['sales_before_tax']);
+        $this->assertSame(11.1, $included['sales_with_tax']);
+        $this->assertSame(10.0, $included['cost']);
+        $this->assertSame(11.1, $included['cost_with_tax']);
+        $this->assertSame(0.0, $included['profit_before_tax']);
+
+        $untaxed = $this->receiptForDate('2031-06-03');
+        $this->assertSame(11.1, $untaxed['cost']);
+        $this->assertSame(11.1, $untaxed['cost_with_tax']);
+        $this->assertSame(3.9, $untaxed['profit_before_tax']);
+
+        $returned = $this->receiptForDate('2031-06-04');
+        $this->assertSame(-10.0, $returned['cost']);
+        $this->assertSame(-11.1, $returned['cost_with_tax']);
+        $this->assertSame(-5.0, $returned['profit_before_tax']);
+
+        $sale_id              = $this->saleIds[0];
+        [$sale_row, $tax_row] = $this->withCleanSalesReportTables(function () use ($sale_id): array {
+            (new Sale())->create_temp_table(['sale_id' => $sale_id]);
+
+            return [
+                $this->database->table('sales_items_temp')->where('sale_id', $sale_id)->get()->getRowArray(),
+                $this->database->table('sales_items_taxes_temp')->where('sale_id', $sale_id)->get()->getRowArray(),
+            ];
+        });
+        $this->assertSame(10.0, (float) $sale_row['cost']);
+        $this->assertSame(5.0, (float) $sale_row['profit']);
+        $this->assertSame(11.0, (float) $tax_row['percent']);
+
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = false;
+        $legacy                                                       = $this->receiptForDate('2031-06-01');
+        $this->assertSame(11.1, $legacy['cost']);
+        $this->assertSame(3.9, $legacy['profit_before_tax']);
+    }
+
+    /**
+     * Applies the saved VAT cost basis through every sales report that shows cost or profit.
+     */
+    public function testSalesCostReportsUseSavedVatForTaxedUntaxedAndReturnRows(): void
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+        $fixture                                                      = $this->getFixture();
+        $customerId                                                   = $this->createReportCustomer();
+        $supplierId                                                   = $this->createReportSupplier();
+        $this->database->table('items')->where('item_id', $fixture['item_id'])->update(['supplier_id' => $supplierId]);
+
+        $returnSourceId = $this->saveProfitSale('2031-06-30 08:00:00', [[
+            'quantity'   => '1',
+            'price'      => '15.00',
+            'cost_price' => '11.10',
+            'tax_rate'   => '11',
+            'tax_amount' => '1.65',
+        ]], customerId: $customerId);
+
+        $scenarios = [
+            'taxed' => [
+                'date'  => '2031-07-01',
+                'lines' => [[
+                    'quantity' => '1', 'price' => '15.00', 'cost_price' => '11.10',
+                    'tax_rate' => '11', 'tax_amount' => '1.65',
+                ]],
+                'cost'      => 10.00,
+                'profit'    => 5.00,
+                'sale_type' => SALE_TYPE_POS,
+            ],
+            'untaxed' => [
+                'date'  => '2031-07-02',
+                'lines' => [[
+                    'quantity' => '1', 'price' => '15.00', 'cost_price' => '11.10',
+                ]],
+                'cost'      => 11.10,
+                'profit'    => 3.90,
+                'sale_type' => SALE_TYPE_POS,
+            ],
+            'two-rate' => [
+                'date'  => '2031-07-03',
+                'lines' => [[
+                    'quantity' => '1', 'price' => '15.00', 'cost_price' => '11.10',
+                    'taxes'    => [
+                        ['rate' => '5', 'amount' => '0.75', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+                        ['rate' => '6', 'amount' => '0.90', 'type' => Tax_lib::TAX_TYPE_EXCLUDED],
+                    ],
+                ]],
+                'cost'      => 10.00,
+                'profit'    => 5.00,
+                'sale_type' => SALE_TYPE_POS,
+            ],
+            'included' => [
+                'date'  => '2031-07-04',
+                'lines' => [[
+                    'quantity' => '1', 'price' => '11.10', 'cost_price' => '11.10',
+                    'tax_rate' => '11', 'tax_amount' => '1.10', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED,
+                ]],
+                'cost'      => 10.00,
+                'profit'    => 0.00,
+                'sale_type' => SALE_TYPE_POS,
+            ],
+            'added' => [
+                'date'  => '2031-07-05',
+                'lines' => [[
+                    'quantity' => '1', 'price' => '15.00', 'cost_price' => '11.10',
+                    'tax_rate' => '11', 'tax_amount' => '1.65', 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED,
+                ]],
+                'cost'      => 10.00,
+                'profit'    => 5.00,
+                'sale_type' => SALE_TYPE_POS,
+            ],
+            'return' => [
+                'date'  => '2031-07-06',
+                'lines' => [[
+                    'quantity'       => '-1', 'price' => '15.00', 'cost_price' => '11.10',
+                    'tax_rate'       => '11', 'tax_amount' => '-1.65',
+                    'return_sale_id' => $returnSourceId, 'return_line' => 1,
+                ]],
+                'cost'      => -10.00,
+                'profit'    => -5.00,
+                'sale_type' => SALE_TYPE_RETURN,
+            ],
+        ];
+
+        $reports = [
+            'Summary Sales'      => static fn (array $inputs): array => (new Summary_sales())->getSummaryData($inputs),
+            'Summary Items'      => static fn (array $inputs): array => (new Summary_items())->getData($inputs)[0] ?? [],
+            'Summary Categories' => static fn (array $inputs): array => (new Summary_categories())->getData($inputs)[0] ?? [],
+            'Summary Customers'  => static fn (array $inputs): array => (new Summary_customers())->getData($inputs)[0] ?? [],
+            'Summary Suppliers'  => static fn (array $inputs): array => (new Summary_suppliers())->getData($inputs)[0] ?? [],
+            'Summary Employees'  => static fn (array $inputs): array => (new Summary_employees())->getData($inputs)[0] ?? [],
+            'Detailed Sales'     => static function (array $inputs): array {
+                $report = new Detailed_sales();
+                $report->create($inputs);
+
+                return $report->getData($inputs)['summary'][0] ?? [];
+            },
+            'Specific Customer' => static function (array $inputs): array {
+                $report = new Specific_customer();
+                $report->create($inputs);
+
+                return $report->getData($inputs)['summary'][0] ?? [];
+            },
+            'Specific Employee' => static function (array $inputs): array {
+                $report = new Specific_employee();
+                $report->create($inputs);
+
+                return $report->getData($inputs)['summary'][0] ?? [];
+            },
+            'Specific Discount' => static function (array $inputs): array {
+                $report = new Specific_discount();
+                $report->create($inputs);
+
+                return $report->getData($inputs)['summary'][0] ?? [];
+            },
+            'Specific Supplier' => static function (array $inputs): array {
+                $report = new Specific_supplier();
+                $report->create($inputs);
+
+                return $report->getData($inputs)[0] ?? [];
+            },
+        ];
+
+        foreach ($scenarios as $scenarioName => $scenario) {
+            $this->saveProfitSale(
+                $scenario['date'] . ' 08:00:00',
+                $scenario['lines'],
+                $scenario['sale_type'],
+                customerId: $customerId,
+            );
+            $inputs = [
+                'start_date'     => $scenario['date'],
+                'end_date'       => $scenario['date'],
+                'sale_type'      => 'complete',
+                'location_id'    => 'all',
+                'customer_id'    => $customerId,
+                'employee_id'    => $this->employeeId,
+                'payment_type'   => 'all',
+                'discount'       => 0,
+                'discount_type'  => PERCENT,
+                'supplier_id'    => $supplierId,
+                'definition_ids' => [],
+            ];
+
+            foreach ($reports as $reportName => $report) {
+                $row = $this->withCleanSalesReportTables(static fn (): array => $report($inputs));
+                $this->assertEqualsWithDelta($scenario['cost'], (float) ($row['cost'] ?? 0), 0.000001, $scenarioName . ' / ' . $reportName . ' cost');
+                $this->assertEqualsWithDelta($scenario['profit'], (float) ($row['profit'] ?? 0), 0.000001, $scenarioName . ' / ' . $reportName . ' profit');
+            }
+        }
     }
 
     /**
@@ -1061,6 +1345,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         int $saleType = SALE_TYPE_POS,
         ?string $saleDiscount = null,
         ?int $saleDiscountType = null,
+        int $customerId = NEW_ENTRY,
     ): int {
         $fixture     = $this->getFixture();
         $items       = [];
@@ -1091,42 +1376,51 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
                 'box_kind'            => $line['box_kind'] ?? null,
             ];
 
-            if (! isset($line['tax_rate'])) {
+            if (! isset($line['tax_rate']) && ! isset($line['taxes'])) {
                 continue;
             }
 
-            $rate          = (string) $line['tax_rate'];
-            $taxAmount     = (string) $line['tax_amount'];
-            $itemTaxRows[] = [
-                'item_id'           => $fixture['item_id'],
-                'line'              => $lineNumber,
-                'name'              => 'TVA',
-                'percent'           => $rate,
-                'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
-                'rounding_code'     => 1,
-                'cascade_sequence'  => 0,
-                'item_tax_amount'   => $taxAmount,
-                'sales_tax_code_id' => null,
-                'tax_category_id'   => null,
-                'jurisdiction_id'   => null,
-            ];
+            $taxes = $line['taxes'] ?? [[
+                'rate'   => $line['tax_rate'],
+                'amount' => $line['tax_amount'],
+                'type'   => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
+            ]];
 
-            if (! isset($taxByRate[$rate])) {
-                $taxByRate[$rate] = [
-                    'jurisdiction_id'   => null,
-                    'tax_category_id'   => null,
-                    'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
-                    'tax_group'         => 'TVA',
-                    'sale_tax_basis'    => '0.0000',
-                    'sale_tax_amount'   => '0.00',
-                    'print_sequence'    => count($taxByRate) + 1,
+            foreach ($taxes as $tax) {
+                $rate          = (string) $tax['rate'];
+                $taxAmount     = (string) $tax['amount'];
+                $taxType       = $tax['type'] ?? Tax_lib::TAX_TYPE_EXCLUDED;
+                $itemTaxRows[] = [
+                    'item_id'           => $fixture['item_id'],
+                    'line'              => $lineNumber,
                     'name'              => 'TVA',
-                    'tax_rate'          => $rate,
-                    'sales_tax_code_id' => null,
+                    'percent'           => $rate,
+                    'tax_type'          => $taxType,
                     'rounding_code'     => 1,
+                    'cascade_sequence'  => 0,
+                    'item_tax_amount'   => $taxAmount,
+                    'sales_tax_code_id' => null,
+                    'tax_category_id'   => null,
+                    'jurisdiction_id'   => null,
                 ];
+
+                if (! isset($taxByRate[$rate])) {
+                    $taxByRate[$rate] = [
+                        'jurisdiction_id'   => null,
+                        'tax_category_id'   => null,
+                        'tax_type'          => $taxType,
+                        'tax_group'         => 'TVA',
+                        'sale_tax_basis'    => '0.0000',
+                        'sale_tax_amount'   => '0.00',
+                        'print_sequence'    => count($taxByRate) + 1,
+                        'name'              => 'TVA',
+                        'tax_rate'          => $rate,
+                        'sales_tax_code_id' => null,
+                        'rounding_code'     => 1,
+                    ];
+                }
+                $taxByRate[$rate]['sale_tax_amount'] = number_format((float) $taxByRate[$rate]['sale_tax_amount'] + (float) $taxAmount, 2, '.', '');
             }
-            $taxByRate[$rate]['sale_tax_amount'] = number_format((float) $taxByRate[$rate]['sale_tax_amount'] + (float) $taxAmount, 2, '.', '');
         }
 
         $salesTaxes = [array_values($taxByRate), $itemTaxRows];
@@ -1141,7 +1435,7 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
             NEW_ENTRY,
             $saleStatus,
             $items,
-            NEW_ENTRY,
+            $customerId,
             $this->employeeId,
             'Reports overview profit fixture',
             null,
@@ -1165,6 +1459,23 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
         $this->database->table('sales')->where('sale_id', $saleId)->update(['sale_time' => $saleTime]);
 
         return $saleId;
+    }
+
+    /**
+     * Returns permission-gated item profit for one full test date.
+     *
+     * @return array<string, float> Item profit values for the selected date.
+     */
+    private function receiptForDate(string $date): array
+    {
+        $timezone = new DateTimeZone(date_default_timezone_get());
+        $figures  = $this->withCleanSalesReportTables(static fn (): array => (new ReportsOverview())->getReceiptData(
+            new DateTimeImmutable($date . ' 00:00:00', $timezone),
+            new DateTimeImmutable($date . ' 23:59:59', $timezone),
+            true,
+        ));
+
+        return $figures['item_profit'];
     }
 
     /**
@@ -1299,18 +1610,105 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
      */
     private function summarySalesTotal(string $start, string $end): float
     {
-        foreach (['sales_items_taxes_temp', 'sales_payments_temp'] as $tableName) {
-            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($tableName));
-        }
-
-        $summary = (new Summary_sales())->getSummaryData([
+        $summary = $this->withCleanSalesReportTables(static fn (): array => (new Summary_sales())->getSummaryData([
             'start_date'  => $start,
             'end_date'    => $end,
             'sale_type'   => 'complete',
             'location_id' => 'all',
-        ]);
+        ]));
 
         return (float) ($summary['total'] ?? 0);
+    }
+
+    /**
+     * Runs one sales report with new temporary tables and drops them when the query ends.
+     *
+     * @param callable(): array $report Report query for one fixture.
+     *
+     * @return array<string, mixed> The report row returned by the query.
+     */
+    private function withCleanSalesReportTables(callable $report): array
+    {
+        $this->dropSalesReportTables();
+
+        try {
+            return $report();
+        } finally {
+            $this->dropSalesReportTables();
+        }
+    }
+
+    /**
+     * Drops the temporary tables created by sales report models.
+     */
+    private function dropSalesReportTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $tableName) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($tableName));
+        }
+    }
+
+    /**
+     * Creates a temporary customer with a people row for summary and specific customer reports.
+     */
+    private function createReportCustomer(): int
+    {
+        $personId = $this->createReportPerson('VAT', 'Customer');
+        $this->database->table('customers')->insert([
+            'person_id'      => $personId,
+            'company_name'   => 'VAT report customer',
+            'account_number' => 'vat-customer-' . bin2hex(random_bytes(4)),
+            'taxable'        => 1,
+            'tax_id'         => '',
+            'deleted'        => 0,
+        ]);
+        $this->createdCustomerIds[] = $personId;
+
+        return $personId;
+    }
+
+    /**
+     * Creates a temporary supplier with a people row for summary and specific supplier reports.
+     */
+    private function createReportSupplier(): int
+    {
+        $personId = $this->createReportPerson('VAT', 'Supplier');
+        $this->database->table('suppliers')->insert([
+            'person_id'      => $personId,
+            'company_name'   => 'VAT report supplier',
+            'agency_name'    => '',
+            'account_number' => 'vat-supplier-' . bin2hex(random_bytes(4)),
+            'category'       => 0,
+            'tax_id'         => '',
+            'deleted'        => 0,
+        ]);
+        $this->createdSupplierIds[] = $personId;
+
+        return $personId;
+    }
+
+    /**
+     * Creates a people row used by a temporary customer or supplier fixture.
+     */
+    private function createReportPerson(string $firstName, string $lastName): int
+    {
+        $this->database->table('people')->insert([
+            'first_name'   => $firstName,
+            'last_name'    => $lastName,
+            'phone_number' => '',
+            'email'        => '',
+            'address_1'    => '',
+            'address_2'    => '',
+            'city'         => '',
+            'state'        => '',
+            'zip'          => '',
+            'country'      => '',
+            'comments'     => '',
+        ]);
+        $personId                       = (int) $this->database->insertID();
+        $this->createdReportPeopleIds[] = $personId;
+
+        return $personId;
     }
 
     /**

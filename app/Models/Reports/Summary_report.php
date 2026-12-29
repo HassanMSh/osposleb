@@ -29,7 +29,7 @@ abstract class Summary_report extends Report
 
         $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
 
-        $sale_cost    = 'SUM(sales_items.item_cost_price * sales_items.quantity_purchased)';
+        $sale_cost    = Sale_line::sql_cost_expression(! empty($config['receiving_cost_includes_vat'] ?? false));
         $tax          = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
         $sales_tax    = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $internal_tax = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
@@ -58,6 +58,7 @@ abstract class Summary_report extends Report
                     allocated.item_id AS item_id,
                     allocated.line AS line,
                     SUM(allocated.tax_amount) AS tax,
+                    SUM(allocated.percent) AS percent,
                     SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
                     SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
                 FROM (' . $tax_allocation . ') AS allocated
@@ -89,6 +90,11 @@ abstract class Summary_report extends Report
                 {$sale_cost} AS cost,
                 (IFNULL({$sale_subtotal}, {$sale_total}) - {$sale_cost}) AS profit
         ");
+
+        // Report pages print every returned total, so the cost with VAT is added only for a caller that asks for it.
+        if (! empty($inputs['include_cost_with_vat'])) {
+            $builder->select(Sale_line::sql_cost_expression(false) . ' AS cost_with_vat');
+        }
     }
 
     private function __common_from(BaseBuilder &$builder): void    // TODO: hungarian notation

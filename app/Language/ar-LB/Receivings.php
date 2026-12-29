@@ -86,6 +86,7 @@ return [
     'no_merchant'                   => 'بدون تاجر',
     'invalid_merchant'              => 'التاجر المحدد غير متاح.',
     'cost_per_piece'                => 'تكلفة القطعة',
+    'cost_with_vat'                 => 'التكلفة مع الضريبة',
     'unit'                          => 'الوحدة',
     'pieces_heading'                => 'عدد القطع',
     'unit_piece'                    => 'قطعة',

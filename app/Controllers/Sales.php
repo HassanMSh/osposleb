@@ -117,11 +117,12 @@ class Sales extends Secure_Controller
             $data['customer_selected'] = false;
             $selected_filters          = [];
         }
-        $data['selected_filters']    = $selected_filters;
-        [$periodStart, $periodEnd]   = $this->getPeriodDateBounds('today', '', '');
-        $data['period_start']        = $this->formatPeriodBoundary($periodStart);
-        $data['period_end']          = $this->formatPeriodBoundary($periodEnd);
-        $data['can_view_receivings'] = $this->hasSalesPermission('reports_receivings');
+        $data['selected_filters']            = $selected_filters;
+        [$periodStart, $periodEnd]           = $this->getPeriodDateBounds('today', '', '');
+        $data['period_start']                = $this->formatPeriodBoundary($periodStart);
+        $data['period_end']                  = $this->formatPeriodBoundary($periodEnd);
+        $data['can_view_receivings']         = $this->hasSalesPermission('reports_receivings');
+        $data['receiving_cost_includes_vat'] = ! empty($this->config['receiving_cost_includes_vat'] ?? false);
 
         echo view('sales/manage', $data);
 
@@ -219,6 +220,7 @@ class Sales extends Secure_Controller
                     'sales_before_tax'  => to_currency($figures['item_profit']['sales_before_tax']),
                     'sales_with_tax'    => to_currency($figures['item_profit']['sales_with_tax']),
                     'cost'              => to_currency($figures['item_profit']['cost']),
+                    'cost_with_tax'     => to_currency($figures['item_profit']['cost_with_tax']),
                     'profit_before_tax' => to_currency($figures['item_profit']['profit_before_tax']),
                     'profit_with_tax'   => to_currency($figures['item_profit']['profit_with_tax']),
                 ],
@@ -271,9 +273,10 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']              = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
-        $data['include_receiving_lines'] = $includeCosts;
+        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['include_receiving_lines']     = $includeCosts;
+        $data['receiving_cost_includes_vat'] = ! empty($this->config['receiving_cost_includes_vat'] ?? false);
 
         return $this->response->setBody($this->renderPeriodSalesSlip($data));
     }

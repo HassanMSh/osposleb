@@ -22,19 +22,23 @@
  * @var float      $subtotal
  * @var float      $vat_total
  */
-$op_status     = $op_status ?? (isset($error) ? 'error' : 'ok');
-$message       = $error ?? '';
-$pieces        = 0.0;
-$shop_layout   = App\Libraries\Till_layout::get_layout($config) === 'shop';
-$has_pack_line = false;
+$op_status            = $op_status ?? (isset($error) ? 'error' : 'ok');
+$message              = $error ?? '';
+$pieces               = 0.0;
+$shop_layout          = App\Libraries\Till_layout::get_layout($config) === 'shop';
+$has_pack_line        = false;
+$has_price_before_vat = false;
 
 foreach ($cart as $cart_line) {
     if (! empty($cart_line['pack_unit'])) {
         $has_pack_line = true;
-        break;
+    }
+    if ((float) ($cart_line['vat_rate'] ?? 0) > 0 && empty($cart_line['price_includes_vat'])) {
+        $has_price_before_vat = true;
     }
 }
-$show_pack_columns = $shop_layout && ($mode === 'receive' || ($mode === 'return' && $has_pack_line));
+$show_pack_columns  = $shop_layout && ($mode === 'receive' || ($mode === 'return' && $has_pack_line));
+$show_cost_with_vat = ! empty($config['receiving_cost_includes_vat'] ?? false) && ! $has_price_before_vat;
 
 foreach ($cart as $cart_line) {
     $pieces += abs((float) ($cart_line['quantity'] ?? 0)) * (float) ($cart_line['receiving_quantity'] ?? 1);
@@ -94,7 +98,7 @@ $client_config = [
         'items'                  => lang('Receivings.items_count'),
         'pieces'                 => lang('Receivings.pieces_count'),
         'stock'                  => lang('Receivings.in_stock'),
-        'cost'                   => lang($show_pack_columns ? 'Receivings.cost' : 'Receivings.cost_per_piece'),
+        'cost'                   => lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : ($show_pack_columns ? 'Receivings.cost' : 'Receivings.cost_per_piece')),
         'qty'                    => lang('Receivings.quantity'),
         'free'                   => lang('Receivings.free'),
     ],
@@ -213,9 +217,9 @@ $client_config = [
                         <?php if ($show_pack_columns) { ?>
                             <th><?= lang('Receivings.unit') ?></th>
                             <th><?= lang('Receivings.pieces_heading') ?></th>
-                            <th><?= lang('Receivings.cost') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
+                            <th><?= lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
                         <?php } else { ?>
-                            <th><?= lang('Receivings.cost_per_piece') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
+                            <th><?= lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost_per_piece') ?><?= $currency === 'LBP' ? ' (LL)' : '' ?></th>
                         <?php } ?>
                         <?php if ($mode !== 'requisition') { ?>
                             <th><?= lang('Receivings.free') ?></th>
@@ -330,12 +334,12 @@ $client_config = [
                                 <?php if ($show_pack_columns) { ?>
                                     <td class="receiving-cost-cell">
                                         <?php $box_price_label = $pack_unit === 'olba' ? 'Receivings.price_per_olba' : 'Receivings.price_per_big_box'; ?>
-                                        <span class="receiving-mobile-label" data-live="cost-label"><?= esc($is_pack_line ? lang($box_price_label) : lang('Receivings.cost')) ?></span>
+                                        <span class="receiving-mobile-label" data-live="cost-label"><?= esc($is_pack_line ? lang($box_price_label) : lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost')) ?></span>
                                         <?php if ($is_editable && ! ($mode === 'return' && $is_pack_line && ! empty($item['saved_receiving']))) { ?>
                                             <?= form_input([
                                                 'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
                                                 'value' => $price_input,
-                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => ($is_pack_line ? lang($box_price_label) : lang('Receivings.cost')) . ' - ' . $line_name,
+                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => ($is_pack_line ? lang($box_price_label) : lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost')) . ' - ' . $line_name,
                                                 'form'  => 'cart_' . $line,
                                             ]) ?>
                                         <?php } else { ?>
@@ -347,12 +351,12 @@ $client_config = [
                                     </td>
                                 <?php } else { ?>
                                     <td class="receiving-cost-cell">
-                                        <span class="receiving-mobile-label"><?= lang('Receivings.cost_per_piece') ?></span>
+                                        <span class="receiving-mobile-label"><?= lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost_per_piece') ?></span>
                                         <?php if ($is_editable) { ?>
                                             <?= form_input([
                                                 'name'  => 'price', 'class' => 'form-control input-sm receiving-number-input',
                                                 'value' => $currency === 'LBP' ? format_lbp_input($lbp_line['price_lbp']) : to_currency_no_money((string) $item['price']),
-                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => lang('Receivings.cost_per_piece') . ' - ' . $line_name,
+                                                'dir'   => 'ltr', 'inputmode' => 'decimal', 'aria-label' => lang($show_cost_with_vat ? 'Receivings.cost_with_vat' : 'Receivings.cost_per_piece') . ' - ' . $line_name,
                                                 'form'  => 'cart_' . $line,
                                             ]) ?>
                                         <?php } else { ?>

@@ -38,6 +38,18 @@ class Sale_line
     }
 
     /**
+     * Returns saved line cost on the before-VAT basis when wholesale prices include VAT.
+     */
+    public static function sql_cost_expression(bool $costIncludesVat): string
+    {
+        $cost = 'sales_items.item_cost_price * sales_items.quantity_purchased';
+
+        return $costIncludesVat
+            ? 'SUM(' . $cost . ' / (1 + IFNULL(sales_items_taxes.percent, 0) / 100))'
+            : 'SUM(' . $cost . ')';
+    }
+
+    /**
      * Returns saved sale TVA allocated to item lines using running currency rounding.
      *
      * The allocation is calculated for every line in the matching sale before callers apply stock-location

@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Controllers\Expenses as ExpensesController;
 use App\Controllers\Sales as SalesController;
+use App\Libraries\Sale_lib;
 use App\Models\Employee;
 use App\Models\Expense;
 use App\Models\ReportsOverview;
@@ -20,6 +21,7 @@ use Config\OSPOS;
 use DateTimeImmutable;
 use DateTimeZone;
 use ReflectionClass;
+use Throwable;
 
 /**
  * Covers period summary and selected receipt printing, plus the Expenses print flow.
@@ -127,6 +129,7 @@ final class PrintSlipsTest extends CIUnitTestCase
             'sales_before_tax'  => '$6.00',
             'sales_with_tax'    => '$7.00',
             'cost'              => '$2.00',
+            'cost_with_tax'     => '$2.00',
             'profit_before_tax' => '$4.00',
             'profit_with_tax'   => '$5.00',
         ], $json['item_profit']);
@@ -142,6 +145,112 @@ final class PrintSlipsTest extends CIUnitTestCase
 
         foreach (['sales_before_vat' => '$6.00', 'sales_with_vat' => '$7.00', 'cost_of_items_sold' => '$2.00', 'profit_before_vat' => '$4.00', 'profit_with_vat' => '$5.00'] as $label => $amount) {
             $this->assertMatchesRegularExpression('~>' . preg_quote(lang('Reports.' . $label), '~') . '</bdi></td>\s*<td class="total-value"><span dir="ltr">' . preg_quote($amount, '~') . '<~', $slipResponse->getBody());
+        }
+    }
+
+    /**
+     * Shows the cost amounts beside their labels for each setting state and hides them without receiving access.
+     */
+    public function testWholesalePriceSettingAndReceivingPermissionControlSlipCosts(): void
+    {
+        try {
+            \Config\Database::connect('tests')->initialize();
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
+        $settings = config(OSPOS::class)->settings;
+
+        try {
+            foreach ([false, true] as $priceIncludesVat) {
+                foreach ([false, true] as $canViewReceivings) {
+                    config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $priceIncludesVat;
+                    $receiptData                                                  = $this->periodReceiptData();
+                    $receiptData['item_profit']['cost_with_tax']                  = 2.2;
+                    $overview                                                     = $this->createMock(ReportsOverview::class);
+                    $overview->method('getReceiptData')->willReturn($receiptData);
+                    $controller = $this->makeSalesController([
+                        'reports_sales'      => true,
+                        'reports_receivings' => $canViewReceivings,
+                    ], $this->createMock(Sale::class));
+                    $this->setProperty($controller, 'periodReports', $overview);
+                    $this->setSalesRequestValues($controller, [
+                        'period'     => 'range',
+                        'start_date' => '2026-12-01',
+                        'end_date'   => '2026-12-13',
+                    ]);
+
+                    $slip = $controller->getPrintSummary()->getBody();
+
+                    if (! $canViewReceivings) {
+                        foreach (['cost_before_vat', 'cost_with_vat', 'cost_of_items_sold', 'item_profit'] as $label) {
+                            $this->assertStringNotContainsString(lang('Reports.' . $label), $slip);
+                        }
+
+                        continue;
+                    }
+
+                    $costLines = $priceIncludesVat
+                        ? ['cost_before_vat' => '$2.00', 'cost_with_vat' => '$2.20']
+                        : ['cost_of_items_sold' => '$2.00'];
+
+                    foreach ($costLines as $label => $amount) {
+                        $this->assertMatchesRegularExpression(
+                            '~>' . preg_quote(lang('Reports.' . $label), '~') . '</bdi></td>\\s*<td class="total-value"><span dir="ltr">' . preg_quote($amount, '~') . '<~',
+                            $slip,
+                        );
+                    }
+                    $this->assertStringNotContainsString(lang($priceIncludesVat ? 'Reports.cost_of_items_sold' : 'Reports.cost_with_vat'), $slip);
+                }
+            }
+        } finally {
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
+     * Keeps the sales page cost lines behind the existing permission and VAT-setting conditions.
+     */
+    public function testSalesManagePageHasConditionalCostLinesBehindReceivingPermission(): void
+    {
+        try {
+            \Config\Database::connect('tests')->initialize();
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
+        $settings = config(OSPOS::class)->settings;
+
+        try {
+            foreach ([false, true] as $priceIncludesVat) {
+                foreach ([false, true] as $canViewReceivings) {
+                    $html = $this->renderSalesManagePage($priceIncludesVat, $canViewReceivings);
+
+                    if (! $canViewReceivings) {
+                        foreach (['item_profit', 'cost_before_vat', 'cost_with_vat', 'cost_of_items_sold'] as $label) {
+                            $this->assertStringNotContainsString(lang('Reports.' . $label), $html);
+                        }
+
+                        continue;
+                    }
+
+                    if ($priceIncludesVat) {
+                        $this->assertStringContainsString(lang('Reports.cost_before_vat'), $html);
+                        $this->assertStringContainsString('id="sales-period-item-cost-before-vat"', $html);
+                        $this->assertStringContainsString(lang('Reports.cost_with_vat'), $html);
+                        $this->assertStringContainsString('id="sales-period-item-cost-with-vat"', $html);
+                        $this->assertStringNotContainsString('id="sales-period-item-cost"', $html);
+                    } else {
+                        $this->assertStringContainsString(lang('Reports.cost_of_items_sold'), $html);
+                        $this->assertStringContainsString('id="sales-period-item-cost"', $html);
+                        $this->assertStringNotContainsString('id="sales-period-item-cost-before-vat"', $html);
+                        $this->assertStringNotContainsString('id="sales-period-item-cost-with-vat"', $html);
+                    }
+                }
+            }
+        } finally {
+            config(OSPOS::class)->settings = $settings;
+            Factories::reset('models');
         }
     }
 
@@ -550,6 +659,43 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
+     * Renders the Daily Sales page with its receiving permission and VAT-price setting.
+     */
+    private function renderSalesManagePage(bool $priceIncludesVat, bool $canViewReceivings): string
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $priceIncludesVat;
+        config(OSPOS::class)->settings['financial_year'] ??= '1';
+        config(OSPOS::class)->settings['lines_per_page'] ??= 10;
+        helper('tabular');
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(static fn (string $grant): bool => match ($grant) {
+            'reports_sales'      => true,
+            'reports_receivings' => $canViewReceivings,
+            default              => false,
+        });
+        Factories::injectMock('models', Employee::class, $employee);
+        $controller = $this->makeSalesController([
+            'reports_sales'      => true,
+            'reports_receivings' => $canViewReceivings,
+        ], $this->createMock(Sale::class));
+        $this->setProperty($controller, 'config', array_replace(config(OSPOS::class)->settings, ['lines_per_page' => 10]));
+        $saleLibrary = $this->createMock(Sale_lib::class);
+        $saleLibrary->method('get_customer')->willReturn(-1);
+        $this->setProperty($controller, 'sale_lib', $saleLibrary);
+
+        service('renderer')->setVar('controller_name', 'sales');
+        ob_start();
+
+        try {
+            $controller->getManage();
+
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    /**
      * Supplies query parameters to a Sales action without calling the secure controller constructor.
      *
      * @param array<string, mixed> $get Query values sent by the Daily Sales page.
@@ -577,6 +723,7 @@ final class PrintSlipsTest extends CIUnitTestCase
                 'sales_before_tax'  => 6.0,
                 'sales_with_tax'    => 7.0,
                 'cost'              => 2.0,
+                'cost_with_tax'     => 2.0,
                 'profit_before_tax' => 4.0,
                 'profit_with_tax'   => 5.0,
             ],

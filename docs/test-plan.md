@@ -14,6 +14,7 @@ The Linux results for ADR 0009 are listed below and recorded in the local eviden
 | Create and complete a sale | Manual | verified | Sell an item for cash and confirm it appears in sales history. |
 | F12 completes a sale | Automated browser check and manual | verified | Scan an item and press F12: it adds the cash payment, or completes when Complete is shown; a double press sends one request, and F12 does nothing with an empty cart, an open dialog, or in quote mode. |
 | VAT and rounding | Automated PHPUnit and manual | verified | Set an item VAT rate and compare sale and receipt totals with the expected rounded amount. |
+| Receiving prices with VAT included | Automated PHPUnit and manual | expected | With the setting on and off in shop and restaurant layouts, check piece and box prices, discounts, free units, saved delivery totals, and exact returns; compare subtotal and VAT with the merchant invoice. |
 | Returns, voids, and discounts | Manual | expected | Return, void, and discount a test sale and compare the totals and reports. |
 | Arabic and English screens | Manual | verified | Sign in with each language and complete a sale in both. |
 | RTL and mixed-direction text | Manual | verified | Open Arabic screens in Chrome and check names, numbers, and barcodes. |

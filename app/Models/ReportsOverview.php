@@ -200,7 +200,7 @@ class ReportsOverview extends Model
     {
         return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer): array {
             $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end));
+            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer]);
             $salesSummary = [
                 'total'     => (float) ($summary['total'] ?? 0),
                 'lbp_total' => $summary['lbp_total'] ?? null,
@@ -216,6 +216,7 @@ class ReportsOverview extends Model
 
             if ($includeDrawer) {
                 $cost                = (float) ($summary['cost'] ?? 0);
+                $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
                 $bought              = $this->getReceivingTotal($start, $end);
                 $expenses            = $this->getExpenseTotal($start, $end);
                 $drawer              = $this->getDrawerFigures($start, $end);
@@ -223,8 +224,9 @@ class ReportsOverview extends Model
                     'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
                     'sales_with_tax'    => (float) ($summary['total'] ?? 0),
                     'cost'              => $cost,
+                    'cost_with_tax'     => $costWithTax,
                     'profit_before_tax' => (float) ($summary['profit'] ?? 0),
-                    'profit_with_tax'   => round((float) ($summary['total'] ?? 0) - $cost, 8),
+                    'profit_with_tax'   => round((float) ($summary['total'] ?? 0) - $costWithTax, 8),
                 ];
                 $data['bought_total']    = $bought;
                 $data['expenses_total']  = $expenses;

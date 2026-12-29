@@ -47,7 +47,7 @@ class Receiving_lib
     }
 
     /**
-     * Returns the session cart with defaults for older sessions and fresh line totals.
+     * Refreshes unsaved lines with the current VAT-price setting and saved lines with their stored rule.
      */
     public function get_cart(): array
     {
@@ -55,13 +55,17 @@ class Receiving_lib
             $this->set_cart([]);
         }
 
-        $cart = $this->session->get('recv_cart');
+        $cart             = $this->session->get('recv_cart');
+        $priceIncludesVat = ! empty(config(OSPOS::class)->settings['receiving_cost_includes_vat'] ?? false);
 
         foreach ($cart as &$line) {
             $line['free_quantity'] ??= 0;
             $line['vat_rate'] ??= 0;
             $line['price_manually_edited'] ??= false;
             $line['saved_receiving'] ??= false;
+            $line['price_includes_vat'] = ! empty($line['saved_receiving'])
+                ? ! empty($line['price_includes_vat'])
+                : $priceIncludesVat;
             $amounts = $this->get_item_amounts(
                 (float) ($line['quantity'] ?? 0),
                 (float) ($line['price'] ?? 0),
@@ -71,6 +75,7 @@ class Receiving_lib
                 (float) $line['free_quantity'],
                 (float) $line['vat_rate'],
                 isset($line['pack_price']) ? (float) $line['pack_price'] : null,
+                $line['price_includes_vat'],
             );
             $line['net']   = $amounts['net'];
             $line['vat']   = $amounts['vat'];
@@ -348,11 +353,12 @@ class Receiving_lib
     /**
      * Adds or merges a receiving line with its piece or saved-box unit and cost.
      *
-     * @param float|null $freeQuantity Units given free in the same unit as quantity.
-     * @param float|null $vatRate      Saved line VAT rate, or null to resolve it from the item and settings.
-     * @param bool       $addById      Whether itemId is surely an item ID, never another item's barcode.
+     * @param float|null $freeQuantity     Units given free in the same unit as quantity.
+     * @param float|null $vatRate          Saved line VAT rate, or null to resolve it from the item and settings.
+     * @param bool       $addById          Whether itemId is surely an item ID, never another item's barcode.
+     * @param bool       $priceIncludesVat Saved VAT-price rule for a receiving loaded from storage.
      */
-    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null, bool $addById = false): bool
+    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null, bool $addById = false, bool $priceIncludesVat = false): bool
     {
         $config   = config(OSPOS::class)->settings;
         $itemInfo = $addById ? $this->item->get_info((int) $itemId) : $this->item->get_info_by_id_or_number($itemId, $includeDeleted);
@@ -372,6 +378,9 @@ class Receiving_lib
 
         $itemInfo = $this->item->get_info((int) $itemId);
         $price ??= $itemInfo->cost_price;
+        $priceIncludesVat = $receivingId === null
+            ? ! empty($config['receiving_cost_includes_vat'] ?? false)
+            : $priceIncludesVat;
         $receivingBoxes = model(Item_box::class)->get_for_item((int) $itemId);
         if ($unitBarcode === null && $packUnit !== null) {
             foreach ($receivingBoxes as $box) {
@@ -393,7 +402,10 @@ class Receiving_lib
 
             $same_unit = ($item['pack_unit'] ?? null) === $packUnit
                 && (float) ($item['receiving_quantity'] ?? 1) === (float) ($receivingQuantity ?? 1);
-            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit) {
+            // A returned line saved with VAT in its price keeps its own VAT rate, so a new scan never joins it.
+            $same_vat_rule = (bool) ($item['price_includes_vat'] ?? false) === $priceIncludesVat
+                && ! ($priceIncludesVat && ! empty($item['saved_receiving']));
+            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit && $same_vat_rule) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }
@@ -465,6 +477,7 @@ class Receiving_lib
                 'receiving_quantity_choices' => $receivingQuantityChoices,
                 'free_quantity'              => $freeQuantity,
                 'vat_rate'                   => $vatRate,
+                'price_includes_vat'         => $priceIncludesVat,
                 'vat'                        => '0.00',
                 'net'                        => '0.00',
                 'price_manually_edited'      => false,
@@ -472,15 +485,15 @@ class Receiving_lib
                 'total'                      => '0.00',
             ],
         ];
-        $item[$insertKey] = array_merge($item[$insertKey], $this->get_item_amounts($quantity, $price, $discount, $discountType, $receivingQuantity, $freeQuantity, $vatRate, $packPrice));
+        $item[$insertKey] = array_merge($item[$insertKey], $this->get_item_amounts($quantity, $price, $discount, $discountType, $receivingQuantity, $freeQuantity, $vatRate, $packPrice, $priceIncludesVat));
 
         if ($itemAlreadyInSale) {
             $items[$updateKey]['unit_barcode'] = $unitBarcode ?? $itemInfo->item_number;
             $items[$updateKey]['item_number']  = $unitBarcode ?? $itemInfo->item_number;
             $items[$updateKey]['quantity'] += $quantity;
             $items[$updateKey]['free_quantity'] = ($items[$updateKey]['free_quantity'] ?? 0) + $freeQuantity;
-            $items[$updateKey]['total']         = $this->get_item_total($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null);
-            $amounts                            = $this->get_item_amounts($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null);
+            $items[$updateKey]['total']         = $this->get_item_total($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null, ! empty($items[$updateKey]['price_includes_vat']));
+            $amounts                            = $this->get_item_amounts($items[$updateKey]['quantity'], $items[$updateKey]['price'], $items[$updateKey]['discount'], $items[$updateKey]['discount_type'], $items[$updateKey]['receiving_quantity'], $items[$updateKey]['free_quantity'], $items[$updateKey]['vat_rate'] ?? 0, $items[$updateKey]['pack_price'] ?? null, ! empty($items[$updateKey]['price_includes_vat']));
             $items[$updateKey]['net']           = $amounts['net'];
             $items[$updateKey]['vat']           = $amounts['vat'];
         } else {
@@ -609,7 +622,7 @@ class Receiving_lib
             } elseif ($old_pack_unit === null && $packUnit === null && round($old_price, 2, PHP_ROUND_HALF_UP) != round($price, 2, PHP_ROUND_HALF_UP)) {
                 $line['price_manually_edited'] = true;
             }
-            $amounts       = $this->get_item_amounts($quantity, $price, $line['discount'], $line['discount_type'], $receiving_quantity, $line['free_quantity'], $line['vat_rate'] ?? 0, $line['pack_price'] ?? null);
+            $amounts       = $this->get_item_amounts($quantity, $price, $line['discount'], $line['discount_type'], $receiving_quantity, $line['free_quantity'], $line['vat_rate'] ?? 0, $line['pack_price'] ?? null, ! empty($line['price_includes_vat']));
             $line['net']   = $amounts['net'];
             $line['vat']   = $amounts['vat'];
             $line['total'] = $amounts['total'];
@@ -807,7 +820,7 @@ class Receiving_lib
 
         foreach ($receiving_items as $row) {
             $discount = $row->discount_type == FIXED ? -$row->discount : $row->discount;
-            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null)) {
+            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null, null, false, ! empty($row->price_includes_vat))) {
                 $this->set_cart($original_cart);
 
                 return false;
@@ -848,7 +861,7 @@ class Receiving_lib
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
 
         foreach ($this->receiving->get_receiving_items($receiving_id)->getResult() as $row) {
-            $this->add_item($row->item_id, $row->quantity_purchased, $row->item_location, $row->discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, (float) ($row->free_quantity ?? 0), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null);
+            $this->add_item($row->item_id, $row->quantity_purchased, $row->item_location, $row->discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, (float) ($row->free_quantity ?? 0), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null, null, false, ! empty($row->price_includes_vat));
         }
     }
 
@@ -868,12 +881,12 @@ class Receiving_lib
     }
 
     /**
-     * Returns the amount due for a line, preserving the former calculation for callers without free units or VAT.
+     * Returns the amount due for a line using the selected VAT-price rule.
      */
-    public function get_item_total(float $quantity, float $price, float $discount, ?int $discount_type, float $receiving_quantity, ?float $freeQuantity = null, ?float $vatRate = null, ?float $packPrice = null): string
+    public function get_item_total(float $quantity, float $price, float $discount, ?int $discount_type, float $receiving_quantity, ?float $freeQuantity = null, ?float $vatRate = null, ?float $packPrice = null, bool $priceIncludesVat = false): string
     {
         if ($packPrice !== null || $freeQuantity !== null || $vatRate !== null) {
-            return $this->get_item_amounts($quantity, $price, $discount, $discount_type, $receiving_quantity, $freeQuantity ?? 0, $vatRate ?? 0, $packPrice)['total'];
+            return $this->get_item_amounts($quantity, $price, $discount, $discount_type, $receiving_quantity, $freeQuantity ?? 0, $vatRate ?? 0, $packPrice, $priceIncludesVat)['total'];
         }
 
         $extended_quantity = bcmul($quantity, $receiving_quantity);
@@ -889,12 +902,14 @@ class Receiving_lib
     }
 
     /**
-     * Calculates receiving net, rounded VAT, and amount due using fixed decimal precision.
-     * A fixed discount is taken with its stored sign, so it must be negative on a return line.
+     * Calculates net, rounded VAT, and amount due after free units and discounts using fixed decimal precision.
+     * An inclusive price extracts VAT from the discounted total; a fixed return discount uses its stored negative sign.
+     *
+     * @param bool $priceIncludesVat Whether the typed piece or pack price already contains VAT.
      *
      * @return array{net: string, vat: string, total: string}
      */
-    public function get_item_amounts(float $quantity, float $price, float $discount, ?int $discountType, float $receivingQuantity, float $freeQuantity = 0, float $vatRate = 0, ?float $packPrice = null): array
+    public function get_item_amounts(float $quantity, float $price, float $discount, ?int $discountType, float $receivingQuantity, float $freeQuantity = 0, float $vatRate = 0, ?float $packPrice = null, bool $priceIncludesVat = false): array
     {
         $scale = 16;
         $pack  = $receivingQuantity == 0 ? '0' : $this->decimal($receivingQuantity, 3);
@@ -909,6 +924,14 @@ class Receiving_lib
         }
 
         $net = bcsub($gross, $discountAmount, $scale);
+        if ($priceIncludesVat) {
+            $total = $net;
+            $vat   = $this->round_money(bcdiv(bcmul($total, $this->decimal($vatRate, 3), $scale), bcadd('100', $this->decimal($vatRate, 3), $scale), $scale));
+            $net   = bcsub($total, $vat, $scale);
+
+            return ['net' => $net, 'vat' => $vat, 'total' => $total];
+        }
+
         $vat = $this->round_money(bcdiv(bcmul($net, $this->decimal($vatRate, 3), $scale), '100', $scale));
 
         return [
@@ -973,7 +996,7 @@ class Receiving_lib
         $total = 0;
 
         foreach ($this->get_cart() as $item) {
-            $amount = $this->get_item_amounts($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $item['receiving_quantity'], $item['free_quantity'] ?? 0, $item['vat_rate'] ?? 0, isset($item['pack_price']) ? (float) $item['pack_price'] : null);
+            $amount = $this->get_item_amounts($item['quantity'], $item['price'], $item['discount'], $item['discount_type'], $item['receiving_quantity'], $item['free_quantity'] ?? 0, $item['vat_rate'] ?? 0, isset($item['pack_price']) ? (float) $item['pack_price'] : null, ! empty($item['price_includes_vat']));
             $total  = bcadd($total, $amount['total'], 8);
         }
 

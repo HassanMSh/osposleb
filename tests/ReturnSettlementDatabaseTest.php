@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Database\Migrations\Migration_return_link;
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Inventory;
@@ -807,6 +808,94 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             $this->assertSame(['11.0000', '5.0000'], $source_rates);
             $this->assertSame(['11.0000', '5.0000'], $return_rates);
         }
+    }
+
+    /**
+     * Clears a refund typed before the hold when the other returns leave less than that amount.
+     */
+    public function testHeldReturnDropsAPaymentThatIsNowTooHigh(): void
+    {
+        $item_id = $this->createItem('20', '2.83', '1.20');
+        $sale_id = $this->createSale($item_id, '3.000', '2.83', '10.00', PERCENT, 687000, 90000.0);
+        $held    = [];
+
+        foreach ([1, 2] as $attempt) {
+            $library  = $this->returnOneItem($sale_id);
+            $cart     = $library->get_cart();
+            $taxes    = (new Tax_lib())->get_taxes($cart);
+            $status   = (string) SUSPENDED;
+            $payments = [['payment_type' => lang('Sales.cash'), 'payment_amount' => '-2.55', 'cash_refund' => '0.00', 'cash_adjustment' => 0]];
+            $held_id  = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Held paid return ' . $attempt, null, null, null, SALE_TYPE_RETURN, $payments, null, $taxes);
+            $this->assertGreaterThan(0, $held_id);
+            $this->sale_ids[] = $held_id;
+            $held[]           = $held_id;
+        }
+
+        $resumed = new Sale_lib();
+        $resumed->copy_entire_sale($held[0]);
+        $this->assertCount(1, $resumed->get_payments());
+
+        for ($part = 0; $part < 2; $part++) {
+            $library = $this->returnOneItem($sale_id);
+            $cart    = $library->get_cart();
+            $taxes   = (new Tax_lib())->get_taxes($cart);
+            $this->saveReturn($library, $cart, $taxes, get_lbp_cart_totals($cart, $taxes[1], '90000'), true);
+        }
+
+        $resumed = new Sale_lib();
+        $resumed->copy_entire_sale($held[1]);
+        $this->assertSame([], $resumed->get_payments());
+        $this->assertSame(-227000, get_lbp_cart_totals($resumed->get_cart(), [], '90000')['total']);
+    }
+
+    /**
+     * Four weighed lines of $0.006 cost $0.02 together, so returning them one at a time never gives back a third cent.
+     */
+    public function testLinesThatRoundUpAloneNeverPassTheReceiptTotal(): void
+    {
+        $lines = [];
+
+        for ($line = 1; $line <= 4; $line++) {
+            $lines[] = $this->saleLine($this->createItem('20', '0.06', '0.01'), $line, '0.100', '0.06', '0.00', PERCENT, '0.01');
+        }
+        $sale_id  = $this->createSaleWithLines($lines, 4000, 90000.0);
+        $returned = '0.00';
+
+        for ($line = 1; $line <= 4; $line++) {
+            $library  = $this->returnSpecificLine($sale_id, $line, '-0.100');
+            $cart     = $library->get_cart();
+            $taxes    = (new Tax_lib())->get_taxes($cart);
+            $returned = bcadd($returned, Return_settlement::round((string) $library->get_totals($taxes[0])['total'], 2), 2);
+            $this->assertLessThanOrEqual(0, bccomp('-0.02', $returned, 2));
+            $this->saveReturn($library, $cart, $taxes, get_lbp_cart_totals($cart, $taxes[1], '90000'), true);
+        }
+        $this->assertSame('-0.02', $returned);
+    }
+
+    /**
+     * Shows the last part's 1,000 LL discount row again on the reprint, even when the percent alone rounds to zero.
+     */
+    public function testReprintKeepsTheDiscountRowOfTheLastPart(): void
+    {
+        $item_id   = $this->createItem('20', '1.00', '0.40');
+        $sale_id   = $this->createSale($item_id, '2.000', '1.00', '0.00', PERCENT, 179000, 90000.0, '0.40', PERCENT, '0.01');
+        $return_id = 0;
+        $lbp       = [];
+
+        for ($part = 0; $part < 2; $part++) {
+            $library   = $this->returnOneItem($sale_id);
+            $cart      = $library->get_cart();
+            $taxes     = (new Tax_lib())->get_taxes($cart);
+            $lbp       = get_lbp_cart_totals($cart, $taxes[1], '90000');
+            $return_id = $this->saveReturn($library, $cart, $taxes, $lbp, true);
+        }
+        $this->assertSame([-89000, -1000], [$lbp['total'], $lbp['sale_discount_reduction_lbp']]);
+
+        $sale    = $this->database->table('sales')->where('sale_id', $return_id)->get()->getRowArray();
+        $reprint = new Sale_lib();
+        $reprint->copy_entire_sale($return_id);
+        $stored = get_stored_sale_lbp_totals($reprint->get_cart(), [], $sale, '90000');
+        $this->assertSame([-89000, -1000], [$stored['total'], $stored['lbp_totals']['sale_discount_reduction_lbp']]);
     }
 
     /**

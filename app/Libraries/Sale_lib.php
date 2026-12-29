@@ -37,6 +37,9 @@ class Sale_lib
     private array $config;
     private array $return_settlement_lbp_cache     = [];
     private array $return_settlement_receipt_cache = [];
+    private array $return_settlement_state_cache   = [];
+    private array $return_settlement_source_cache  = [];
+    private array $return_settlement_tax_cache     = [];
 
     public function __construct()
     {
@@ -201,9 +204,8 @@ class Sale_lib
      */
     public function refresh_return_settlement(): array
     {
-        $this->return_settlement_lbp_cache     = [];
-        $this->return_settlement_receipt_cache = [];
-        $cart                                  = $this->get_cart();
+        $this->forget_return_settlement();
+        $cart = $this->get_cart();
         if ($cart === []) {
             return ['quantity_available' => true, 'amount_changed' => false];
         }
@@ -231,7 +233,7 @@ class Sale_lib
                 continue;
             }
 
-            $snapshot = $this->sale->get_return_settlement_snapshot((int) $item['return_sale_id'], (int) $item['return_line'], $this->get_sale_id());
+            $snapshot = $this->return_line_snapshot((int) $item['return_sale_id'], (int) $item['return_line']);
             if ($snapshot === null) {
                 return ['quantity_available' => false, 'amount_changed' => false];
             }
@@ -246,6 +248,28 @@ class Sale_lib
         $this->set_cart($cart);
 
         return ['quantity_available' => true, 'amount_changed' => $before !== $this->return_amounts($this->get_cart())];
+    }
+
+    /**
+     * Drops the receipt amounts read earlier, so the next lookup reads them from the database again.
+     */
+    private function forget_return_settlement(): void
+    {
+        $this->return_settlement_lbp_cache     = [];
+        $this->return_settlement_receipt_cache = [];
+        $this->return_settlement_state_cache   = [];
+        $this->return_settlement_source_cache  = [];
+        $this->return_settlement_tax_cache     = [];
+    }
+
+    /**
+     * Returns what is left of one receipt line, reading each receipt only once until forget_return_settlement().
+     */
+    private function return_line_snapshot(int $sale_id, int $line): ?array
+    {
+        $this->return_settlement_state_cache[$sale_id] ??= $this->sale->get_return_settlement_state($sale_id);
+
+        return $this->sale->get_return_settlement_snapshot($this->return_settlement_state_cache[$sale_id], $line);
     }
 
     /**
@@ -447,6 +471,27 @@ class Sale_lib
     }
 
     /**
+     * Returns a receipt's saved whole-sale discount and the total of its line shares, reading them once.
+     *
+     * @return array{0: array<string, mixed>, 1: string}
+     */
+    private function return_source_discount(int $sale_id): array
+    {
+        if (! isset($this->return_settlement_source_cache[$sale_id])) {
+            $share_total = '0.00';
+
+            foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
+                if (bccomp((string) $row->quantity_purchased, '0', 8) > 0) {
+                    $share_total = bcadd($share_total, (string) $row->sale_discount_share, 2);
+                }
+            }
+            $this->return_settlement_source_cache[$sale_id] = [$this->sale->get_sale_discount_data($sale_id), $share_total];
+        }
+
+        return $this->return_settlement_source_cache[$sale_id];
+    }
+
+    /**
      * Rebuilds an earlier return line's LBP amount with the same cart-total helper used by the till.
      */
     private function get_saved_return_line_lbp(array $row, array $original, string $rate): int
@@ -471,15 +516,8 @@ class Sale_lib
             'offer_discount'                  => $offer['offer_discount'] ?? '0.00',
             'box_kind'                        => $offer['box_kind'] ?? null,
         ];
-        $item['discounted_total'] = $this->get_cart_item_total($item, true);
-        $source_discount          = $this->sale->get_sale_discount_data((int) $original['sale_id']);
-        $share_total              = '0.00';
-
-        foreach ($this->sale->get_sale_items_ordered((int) $original['sale_id'])->getResult() as $source_row) {
-            if (bccomp((string) $source_row->quantity_purchased, '0', 8) > 0) {
-                $share_total = bcadd($share_total, (string) $source_row->sale_discount_share, 2);
-            }
-        }
+        $item['discounted_total']        = $this->get_cart_item_total($item, true);
+        [$source_discount, $share_total] = $this->return_source_discount((int) $original['sale_id']);
         if (($source_discount['sale_discount'] ?? null) !== null && ($source_discount['sale_discount_type'] ?? null) !== null) {
             $item['sale_discount_return_value']       = (string) $source_discount['sale_discount'];
             $item['sale_discount_return_type']        = (int) $source_discount['sale_discount_type'];
@@ -487,7 +525,9 @@ class Sale_lib
             $item['sale_discount_return_saved_rate']  = (string) ($source_discount['lbp_exchange_rate'] ?? '');
         }
 
-        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->sale->get_saved_item_taxes((int) $row['sale_id']), $return_rate)['total'];
+        $this->return_settlement_tax_cache[$row['sale_id']] ??= $this->sale->get_saved_item_taxes((int) $row['sale_id']);
+
+        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate)['total'];
     }
 
     /**
@@ -2358,6 +2398,7 @@ class Sale_lib
         $this->empty_cart();
         $this->remove_customer();
         $this->clear_restaurant_target_line();
+        $this->forget_return_settlement();
 
         $discount_data = $this->set_return_sale_discount_from_receipt($sale_id);
         $return_rate   = $shop_layout ? lbp_rate_to_save($discount_data['lbp_exchange_rate'] ?? null) : null;
@@ -2381,7 +2422,7 @@ class Sale_lib
             if ($saved_offer !== null) {
                 unset($saved_offer['offer_discount']);
             }
-            $snapshot   = $this->sale->get_return_settlement_snapshot($sale_id, (int) $row->line);
+            $snapshot   = $this->return_line_snapshot($sale_id, (int) $row->line);
             $settlement = $snapshot === null ? null : $this->settlement_metadata($snapshot);
             $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer, $return_rate, (string) $row->item_cost_price, $settlement);
         }
@@ -2446,12 +2487,14 @@ class Sale_lib
     /**
      * Reopens saved sales and returns with their original pack terms and refreshes held box-return shares.
      * Held linked returns also load the current source balance, saved cost, and source exchange rate when reopened.
+     * A payment typed before the hold is cleared when it refunds more than the return is still worth.
      * Completed returns keep their saved shares and do not receive source-rate metadata.
      */
     public function copy_entire_sale(int $sale_id): void
     {
         $this->session->set('held_version', $this->sale->get_held_sale_version($sale_id));
         $this->empty_cart();
+        $this->forget_return_settlement();
         $this->remove_customer();
 
         $rows                 = $this->sale->get_sale_items_ordered($sale_id)->getResult();
@@ -2544,7 +2587,7 @@ class Sale_lib
                     : null;
                 $return_lbp_rate = $reopen_held_return && $return_sale_id !== null ? $source_rate : null;
                 $snapshot        = $settle_held_return && $return_sale_id !== null && $return_line !== null
-                    ? $this->sale->get_return_settlement_snapshot($return_sale_id, $return_line, $sale_id)
+                    ? $this->return_line_snapshot($return_sale_id, $return_line)
                     : null;
                 $settlement = $snapshot === null ? null : $this->settlement_metadata($snapshot);
                 // A held share can already be settled, so the ordinary share is worked out again from the receipt line.
@@ -2602,6 +2645,12 @@ class Sale_lib
         $this->set_comment($this->sale->get_comment($sale_id));
         $this->set_dinner_table($this->sale->get_dinner_table($sale_id));
         $this->session->set('sale_id', $sale_id);
+
+        // Another return can lower the amount while this one is held, so a refund typed before that is asked for again.
+        if ($settle_held_return && $this->get_payments() !== [] && array_filter(array_column($this->get_cart(), 'return_settlement')) !== []
+            && bccomp($this->get_payments_total(), $this->return_amounts($this->get_cart())[0], 2) < 0) {
+            $this->empty_payments();
+        }
     }
 
     /**

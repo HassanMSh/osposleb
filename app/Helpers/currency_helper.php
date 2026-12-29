@@ -464,7 +464,7 @@ function get_stored_sale_lbp_totals(array $cart, array $item_taxes, ?array $sale
     $lbp_totals  = get_lbp_cart_totals($cart, $item_taxes, $rate);
 
     // A saved receipt return can hold a settled last part, so its discount row follows the saved total.
-    if ($has_saved && $lbp_totals['sale_discount_reduction_lbp'] !== 0 && array_filter(array_column($cart, 'return_sale_id')) !== []) {
+    if ($has_saved && array_filter(array_column($cart, 'sale_discount_return_value')) !== [] && array_filter(array_column($cart, 'return_sale_id')) !== []) {
         $lbp_totals['sale_discount_reduction_lbp'] = array_sum(array_column($lbp_totals['lines'], 'line_total_lbp')) - (int) $saved_total;
     }
 

@@ -30,7 +30,8 @@ The last part of a line refunds exactly what is left, so all parts together neve
 When the source sale has a saved rate, the same limit applies to the Lebanese pound total.
 Offer lines cannot be returned.
 The customer can bring the rest back later with the same receipt.
-If another register completes a return first, the till refreshes the amounts, clears entered payments, and asks you to check the new total before completing again.
+If another register's return changes your amount, the till shows the new amount, clears entered payments, and asks you to check the new total before completing again.
+If a held return is worth less when you open it again, the till clears the payment typed before.
 
 ## When the till refuses a receipt
 

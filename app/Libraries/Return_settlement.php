@@ -10,8 +10,8 @@ class Return_settlement
     /**
      * Sets the whole-sale share of linked return lines so they refund no more dollars than their receipt lines still hold.
      *
-     * A part that finishes a line refunds exactly what is left of it, and the return that empties the receipt also ends
-     * its rounded dollar total exactly. The ordinary share is kept aside, so repeating this gives the same result.
+     * A part that finishes a line refunds exactly what is left of it. No part refunds more than the whole receipt still
+     * holds, and the return that empties the receipt ends its rounded dollar total exactly. The ordinary share is kept aside, so repeating this gives the same result.
      */
     public static function applyToCart(array $cart): array
     {
@@ -59,10 +59,6 @@ class Return_settlement
         }
 
         foreach (self::receiptGroups($cart) as $keys) {
-            if (! self::finishesReceipt($cart, $keys)) {
-                continue;
-            }
-
             $current = '0';
             $largest = $keys[0];
 
@@ -74,7 +70,7 @@ class Return_settlement
             }
 
             $difference = bcsub(self::round($current, 2), (string) $cart[$keys[0]]['return_settlement']['receipt_remaining_net'], 2);
-            if (bccomp($difference, '0', 2) !== 0) {
+            if (bccomp($difference, '0', 2) > 0 || (bccomp($difference, '0', 2) < 0 && self::finishesReceipt($cart, $keys))) {
                 $cart[$largest]['sale_discount_share'] = bcsub((string) $cart[$largest]['sale_discount_share'], $difference, 2);
             }
         }

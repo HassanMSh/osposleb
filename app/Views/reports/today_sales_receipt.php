@@ -6,6 +6,7 @@
  * @var string $printed_by
  * @var string $printed_at
  * @var bool   $include_receiving_lines
+ * @var bool   $receiving_cost_includes_vat
  */
 ?>
 
@@ -48,10 +49,21 @@
                     <td><bdi dir="auto"><?= esc(lang('Reports.sales_with_vat')) ?></bdi></td>
                     <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['sales_with_tax'])) ?></span></td>
                 </tr>
-                <tr>
-                    <td><bdi dir="auto"><?= esc(lang('Reports.cost_of_items_sold')) ?></bdi></td>
-                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
-                </tr>
+                <?php if ($receiving_cost_includes_vat) { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_before_vat')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
+                    </tr>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_with_vat')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost_with_tax'])) ?></span></td>
+                    </tr>
+                <?php } else { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_of_items_sold')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
+                    </tr>
+                <?php } ?>
                 <tr>
                     <td><bdi dir="auto"><?= esc(lang('Reports.profit_before_vat')) ?></bdi></td>
                     <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['profit_before_tax'])) ?></span></td>

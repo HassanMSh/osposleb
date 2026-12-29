@@ -46,6 +46,83 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
+     * Splits inclusive piece and box prices after free units and both discount types in either till layout.
+     */
+    public function testWholesalePriceWithVatUsesInclusivePieceBoxAndDiscountAmounts(): void
+    {
+        $library  = $this->makeReceivingLibrary();
+        $settings = config(OSPOS::class)->settings;
+
+        try {
+            foreach (['shop', 'restaurant'] as $layout) {
+                config(OSPOS::class)->settings['till_layout'] = $layout;
+
+                $piece   = $library->get_item_amounts(1, 11.10, 0, FIXED, 1, 0, 11, null, true);
+                $box     = $library->get_item_amounts(1, 11.10, 0, FIXED, 24, 0, 11, 266.40, true);
+                $free    = $library->get_item_amounts(12, 11.10, 0, FIXED, 1, 2, 11, null, true);
+                $percent = $library->get_item_amounts(10, 11.10, 10, PERCENT, 1, 0, 11, null, true);
+                $fixed   = $library->get_item_amounts(10, 11.10, 11.10, FIXED, 1, 0, 11, null, true);
+                $noVat   = $library->get_item_amounts(1, 11.10, 0, FIXED, 1, 0, 0, null, true);
+                $return  = $library->get_item_amounts(-1, 11.10, 0, FIXED, 1, 0, 11, null, true);
+
+                $this->assertSame(['10.0000000000000000', '1.10', '11.1000000000000000'], array_values($piece));
+                $this->assertSame(['240.0000000000000000', '26.40', '266.4000000000000000'], array_values($box));
+                $this->assertSame(['100.0000000000000000', '11.00', '111.0000000000000000'], array_values($free));
+                $this->assertSame(['90.0000000000000000', '9.90', '99.9000000000000000'], array_values($percent));
+                $this->assertSame($percent, $fixed);
+                $this->assertSame('11.1000000000000000', $noVat['net']);
+                $this->assertSame('0.00', $noVat['vat']);
+                $this->assertSame('-11.1000000000000000', $return['total']);
+                $this->assertSame('-1.10', $return['vat']);
+                $this->assertSame('12.3200000000000000', $library->get_item_total(1, 11.10, 0, FIXED, 1, 0, 11, null));
+                $this->assertSame('11.1000000000000000', $library->get_item_amounts(1, 11.10, 0, FIXED, 1, 0, 11)['net']);
+            }
+        } finally {
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
+     * Applies the current setting to unsaved lines and keeps the stored rule on saved deliveries.
+     */
+    public function testOpenCartLinesFollowSettingButSavedLinesKeepTheirRule(): void
+    {
+        $library  = $this->makeReceivingLibrary();
+        $session  = session();
+        $settings = config(OSPOS::class)->settings;
+        $saved    = $session->has('recv_cart') ? ['present' => true, 'value' => $session->get('recv_cart')] : ['present' => false];
+        $this->setLibraryProperty($library, 'session', $session);
+        $library->set_cart([
+            1 => ['line' => 1, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 11.10, 'discount' => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 11, 'saved_receiving' => false],
+            2 => ['line' => 2, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 11.10, 'discount' => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 11, 'saved_receiving' => true],
+            3 => ['line' => 3, 'quantity' => 1, 'receiving_quantity' => 1, 'price' => 11.10, 'discount' => 0, 'discount_type' => FIXED, 'free_quantity' => 0, 'vat_rate' => 11, 'price_includes_vat' => true, 'saved_receiving' => true],
+        ]);
+
+        try {
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+            $cart                                                         = $library->get_cart();
+            $this->assertTrue($cart[1]['price_includes_vat']);
+            $this->assertFalse($cart[2]['price_includes_vat']);
+            $this->assertTrue($cart[3]['price_includes_vat']);
+            $this->assertSame('11.1000000000000000', $cart[1]['total']);
+
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = false;
+            $cart                                                         = $library->get_cart();
+            $this->assertFalse($cart[1]['price_includes_vat']);
+            $this->assertSame('12.3200000000000000', $cart[1]['total']);
+            $this->assertSame('12.3200000000000000', $cart[2]['total']);
+            $this->assertSame('11.1000000000000000', $cart[3]['total']);
+        } finally {
+            if ($saved['present']) {
+                $session->set('recv_cart', $saved['value']);
+            } else {
+                $session->remove('recv_cart');
+            }
+            config(OSPOS::class)->settings = $settings;
+        }
+    }
+
+    /**
      * Applies percent and fixed discounts after free units, including negative return signs.
      */
     public function testDiscountsApplyAfterFreeUnitsAndReturnsReverseTheSign(): void
@@ -88,9 +165,9 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
-     * Normalises LBP percentage discounts to database precision only for pack lines.
+     * Uses saved discount precision and one whole-pound total rounding for inclusive LBP lines.
      */
-    public function testLbpPercentDiscountUsesStoredPrecisionOnlyForPackLines(): void
+    public function testLbpPercentDiscountUsesSavedPrecisionForInclusiveTotals(): void
     {
         helper('currency');
         $cart = [
@@ -102,12 +179,31 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
                 'quantity'      => 1, 'free_quantity' => 0, 'price' => 100, 'receiving_quantity' => 1,
                 'discount_type' => PERCENT, 'discount' => 12.345, 'vat_rate' => 0,
             ],
+            3 => [
+                'quantity'      => 1, 'free_quantity' => 0, 'price' => 11.10, 'receiving_quantity' => 1,
+                'discount_type' => FIXED, 'discount' => 0, 'vat_rate' => 11, 'price_includes_vat' => true,
+            ],
+            4 => [
+                'quantity'      => 1, 'free_quantity' => 0, 'price' => 100, 'receiving_quantity' => 1,
+                'discount_type' => PERCENT, 'discount' => 12.345, 'vat_rate' => 11, 'price_includes_vat' => true,
+            ],
+            5 => [
+                'quantity'      => 0.001, 'free_quantity' => 0, 'price' => 11.10, 'receiving_quantity' => 1,
+                'discount_type' => PERCENT, 'discount' => 50, 'vat_rate' => 11, 'price_includes_vat' => true,
+            ],
         ];
 
         $totals = get_receiving_lbp_totals($cart, 90_000, 'LBP');
 
         $this->assertSame(7_888_500, $totals['lines'][1]['total_lbp']);
         $this->assertSame(7_888_950, $totals['lines'][2]['total_lbp']);
+        $this->assertSame(900_000, $totals['lines'][3]['subtotal_lbp']);
+        $this->assertSame(99_000, $totals['lines'][3]['vat_lbp']);
+        $this->assertSame(999_000, $totals['lines'][3]['total_lbp']);
+        $this->assertSame(7_888_500, $totals['lines'][4]['total_lbp']);
+        $this->assertSame(781_743, $totals['lines'][4]['vat_lbp']);
+        $this->assertSame(500, $totals['lines'][5]['total_lbp']);
+        $this->assertSame(50, $totals['lines'][5]['vat_lbp']);
     }
 
     /**

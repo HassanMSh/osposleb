@@ -13,6 +13,7 @@ use App\Models\Employee;
 use App\Models\Item;
 use App\Models\Item_quantity;
 use App\Models\Receiving;
+use App\Models\Reports\Detailed_receivings;
 use App\Models\ReportsOverview;
 use App\Models\Stock_location;
 use App\Models\Supplier;
@@ -25,6 +26,7 @@ use Config\App;
 use Config\Database;
 use Config\OSPOS;
 use DateTimeImmutable;
+use DateTimeZone;
 use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
@@ -143,6 +145,9 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $this->database->table('item_quantities')->where('location_id', $this->second_location_id)->delete();
                 $this->database->table('stock_locations')->where('location_id', $this->second_location_id)->delete();
             }
+
+            $this->dropSalesReportTables();
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
         }
 
         foreach ($this->saved_session as $key => $state) {
@@ -224,6 +229,247 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->assertTrue($library->add_item((string) $item_id, 1, $this->location_id));
         $this->assertCount(1, $library->get_cart());
         $this->assertSame(2.0, (float) $library->get_cart()[1]['quantity']);
+    }
+
+    /**
+     * Keeps old and new saved delivery amounts when the wholesale price VAT setting changes before a return.
+     */
+    public function testSavedReceivingVatBasisSurvivesSettingChangesAndReturns(): void
+    {
+        $item_id = $this->createItem('0.00', 1, 11, 0, 'Saved VAT basis item');
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = false;
+            $old                                                          = $this->prepareReceiving('receive', 'USD', $layout);
+            $this->assertTrue($old->add_item((string) $item_id, 1, $this->location_id, 0, FIXED, 11.10));
+            $this->assertEqualsWithDelta(12.32, (float) $old->get_cart()[1]['total'], 0.000001, $layout);
+            $old_id = $this->complete($old);
+            $oldRow = $this->receivingRows($old_id)[0];
+            $this->assertSame('0', $oldRow['price_includes_vat'], $layout);
+            $this->assertSame('1.22', $oldRow['vat_amount'], $layout);
+
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+            $reprint                                                      = $this->prepareReceiving('receive', 'USD', $layout);
+            $reprint->copy_entire_receiving($old_id);
+            $this->assertEqualsWithDelta(12.32, (float) $reprint->get_cart()[1]['total'], 0.000001, $layout);
+            $old_receipt = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$old_id]);
+            $this->assertStringContainsString(to_currency('11.10'), $old_receipt, $layout);
+            $this->assertStringContainsString(to_currency('1.22'), $old_receipt, $layout);
+            $this->assertStringContainsString(to_currency('12.32'), $old_receipt, $layout);
+            $return_old = $this->prepareReceiving('return', 'USD', $layout);
+            $this->assertTrue($return_old->return_entire_receiving('RECV ' . $old_id));
+            $this->assertFalse($return_old->get_cart()[1]['price_includes_vat']);
+            $this->assertEqualsWithDelta(-12.32, (float) $return_old->get_cart()[1]['total'], 0.000001, $layout);
+            $return_old_id  = $this->complete($return_old);
+            $return_old_row = $this->receivingRows($return_old_id)[0];
+            $this->assertSame('0', $return_old_row['price_includes_vat'], $layout);
+            $this->assertSame('-1.22', $return_old_row['vat_amount'], $layout);
+
+            $new = $this->prepareReceiving('receive', 'USD', $layout);
+            $this->assertTrue($new->add_item((string) $item_id, 1, $this->location_id, 0, FIXED, 11.10));
+            $this->assertTrue($new->get_cart()[1]['price_includes_vat']);
+            $this->assertEqualsWithDelta(11.10, (float) $new->get_cart()[1]['total'], 0.000001, $layout);
+            $new_id = $this->complete($new);
+            $newRow = $this->receivingRows($new_id)[0];
+            $this->assertSame('1', $newRow['price_includes_vat'], $layout);
+            $this->assertSame('1.10', $newRow['vat_amount'], $layout);
+
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = false;
+            $return_new                                                   = $this->prepareReceiving('return', 'USD', $layout);
+            $new_receipt                                                  = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$new_id]);
+            $this->assertStringContainsString(to_currency('10.00'), $new_receipt, $layout);
+            $this->assertStringContainsString(to_currency('1.10'), $new_receipt, $layout);
+            $this->assertStringContainsString(to_currency('11.10'), $new_receipt, $layout);
+            $this->assertTrue($return_new->return_entire_receiving('RECV ' . $new_id));
+            $this->assertTrue($return_new->get_cart()[1]['price_includes_vat']);
+            $this->assertEqualsWithDelta(-11.10, (float) $return_new->get_cart()[1]['total'], 0.000001, $layout);
+            $return_new_id  = $this->complete($return_new);
+            $return_new_row = $this->receivingRows($return_new_id)[0];
+            $this->assertSame('1', $return_new_row['price_includes_vat'], $layout);
+            $this->assertSame('-1.10', $return_new_row['vat_amount'], $layout);
+        }
+    }
+
+    /**
+     * Runs the VAT-price setting through receiving scan, edit, finish, receipt, reports, audit, and drawer reads.
+     */
+    public function testReceivingVatBasisFlowsThroughControllerReportsAndDrawerInBothLayouts(): void
+    {
+        $overview = new ReportsOverview();
+        $today    = new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get()));
+        $start    = $today->setTime(0, 0);
+        $end      = $today->setTime(23, 59, 59);
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach ([false, true] as $priceIncludesVat) {
+                config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $priceIncludesVat;
+                $item_id                                                      = $this->createItem('11.10', 1, 11, 0, 'Controller VAT basis item');
+                $this->dropSalesReportTables();
+                $before = $overview->getReceiptData($start, $end, true);
+                $this->dropSalesReportTables();
+                $library = $this->prepareReceiving('receive', 'USD', $layout);
+                $scan    = $this->captureAction($this->makeController($library, ['item' => (string) $item_id]), 'postAdd');
+
+                $expected = $priceIncludesVat
+                    ? ['net' => 10.00, 'vat' => 1.10, 'total' => 11.10, 'flag' => '1']
+                    : ['net' => 11.10, 'vat' => 1.22, 'total' => 12.32, 'flag' => '0'];
+                $this->assertStringContainsString('data-op-status="ok"', $scan, $layout);
+                $screen = $this->edit($library, 1, $item_id, [
+                    'currency' => 'USD', 'price' => '11.10', 'quantity' => '1', 'receiving_quantity' => '1',
+                ]);
+                $cart = $library->get_cart()[1];
+                $this->assertEqualsWithDelta($expected['net'], (float) $cart['net'], 0.000001, $layout);
+                $this->assertSame(number_format($expected['vat'], 2, '.', ''), $cart['vat'], $layout);
+                $this->assertEqualsWithDelta($expected['total'], (float) $cart['total'], 0.000001, $layout);
+                $this->assertStringContainsString('data-live="subtotal-main">' . to_currency((string) $expected['net']), $screen, $layout);
+                $this->assertStringContainsString('data-live="vat-main">' . to_currency((string) $expected['vat']), $screen, $layout);
+                $this->assertStringContainsString('data-live="total-due-main">' . to_currency((string) $expected['total']), $screen, $layout);
+
+                $receiving_id = $this->complete($library);
+                $receipt      = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+                $line         = $this->receivingRows($receiving_id)[0];
+                $this->assertStringContainsString(to_currency((string) $expected['net']), $receipt, $layout);
+                $this->assertStringContainsString(to_currency((string) $expected['vat']), $receipt, $layout);
+                $this->assertStringContainsString(to_currency((string) $expected['total']), $receipt, $layout);
+                $this->assertSame($expected['flag'], $line['price_includes_vat'], $layout);
+                $this->assertSame(number_format($expected['vat'], 2, '.', ''), $line['vat_amount'], $layout);
+
+                $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+                $report = new Detailed_receivings();
+                $report->create(['receiving_id' => $receiving_id]);
+                $reportRow = $report->getDataByReceivingId((string) $receiving_id);
+                $this->assertEqualsWithDelta($expected['net'], (float) $reportRow['subtotal'], 0.000001, $layout);
+                $this->assertEqualsWithDelta($expected['vat'], (float) $reportRow['vat'], 0.000001, $layout);
+                $this->assertEqualsWithDelta($expected['total'], (float) $reportRow['total'], 0.000001, $layout);
+
+                $audit = $this->auditSnapshot($receiving_id);
+                $this->assertEqualsWithDelta($expected['net'], (float) $audit['subtotal'], 0.000001, $layout);
+                $this->assertEqualsWithDelta($expected['vat'], (float) $audit['vat'], 0.000001, $layout);
+                $this->assertEqualsWithDelta($expected['total'], (float) $audit['total'], 0.000001, $layout);
+                $this->assertSame((int) $expected['flag'], (int) $audit['lines'][0]['price_includes_vat'], $layout);
+
+                $this->dropSalesReportTables();
+                $after = $overview->getReceiptData($start, $end, true);
+                $this->dropSalesReportTables();
+                $this->assertEqualsWithDelta($expected['total'], (float) $after['bought_total'] - (float) $before['bought_total'], 0.000001, $layout);
+                $this->assertEqualsWithDelta($expected['total'], (float) $after['cash_receivings']['total'] - (float) $before['cash_receivings']['total'], 0.000001, $layout);
+                $this->assertEqualsWithDelta(-$expected['total'], (float) $after['drawer_cash']['total'] - (float) $before['drawer_cash']['total'], 0.000001, $layout);
+            }
+        }
+    }
+
+    /**
+     * Saves a typed supplier return with VAT already included in its entered piece price.
+     */
+    public function testTypedReturnKeepsInclusiveVatPriceBasis(): void
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+        $item_id                                                      = $this->createItem('11.10', 1, 11, 0, 'Typed inclusive return item');
+        $library                                                      = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($library, ['item' => (string) $item_id]), 'postAdd');
+        $screen = $this->edit($library, 1, $item_id, [
+            'currency' => 'USD', 'price' => '11.10', 'quantity' => '1', 'receiving_quantity' => '1',
+        ]);
+        $cart = $library->get_cart()[1];
+
+        $this->assertTrue($cart['price_includes_vat']);
+        $this->assertEqualsWithDelta(-10.00, (float) $cart['net'], 0.000001);
+        $this->assertSame('-1.10', $cart['vat']);
+        $this->assertEqualsWithDelta(-11.10, (float) $cart['total'], 0.000001);
+        $this->assertStringContainsString('data-live="vat-main">' . to_currency('-1.10'), $screen);
+        $this->assertStringContainsString('data-live="total-due-main">' . to_currency('-11.10'), $screen);
+
+        $receiving_id = $this->complete($library);
+        $line         = $this->receivingRows($receiving_id)[0];
+        $audit        = $this->auditSnapshot($receiving_id);
+        $this->assertSame('-1.10', $line['vat_amount']);
+        $this->assertSame('1', $line['price_includes_vat']);
+        $this->assertSame(1, (int) $audit['lines'][0]['price_includes_vat']);
+    }
+
+    /**
+     * Keeps a saved return line separate from a new scan when their saved VAT-price rules differ.
+     */
+    public function testMixedVatBasisReturnsKeepBothScannedTotalsInDetailedReport(): void
+    {
+        foreach ([false, true] as $savedPriceIncludesVat) {
+            $item_id                                                      = $this->createItem('11.10', 1, 11, 0, 'Mixed return VAT basis item');
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $savedPriceIncludesVat;
+            $source                                                       = $this->prepareReceiving('receive', 'USD', 'shop');
+            $this->captureAction($this->makeController($source, ['item' => (string) $item_id]), 'postAdd');
+            $source_id = $this->complete($source);
+
+            $currentPriceIncludesVat                                      = ! $savedPriceIncludesVat;
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $currentPriceIncludesVat;
+            $return                                                       = $this->prepareReceiving('return', 'USD', 'shop');
+            $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
+            $savedTotal = $savedPriceIncludesVat ? -11.10 : -12.32;
+            $scanTotal  = $currentPriceIncludesVat ? -11.10 : -12.32;
+            $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+            $cart = $return->get_cart();
+
+            $this->assertCount(2, $cart);
+            $this->assertSame($savedPriceIncludesVat, (bool) $cart[1]['price_includes_vat']);
+            $this->assertSame($currentPriceIncludesVat, (bool) $cart[2]['price_includes_vat']);
+            $this->assertEqualsWithDelta($savedTotal, (float) $cart[1]['total'], 0.000001);
+            $this->assertEqualsWithDelta($scanTotal, (float) $cart[2]['total'], 0.000001);
+            $this->assertEqualsWithDelta(-23.42, (float) $return->get_total(), 0.000001);
+
+            $return_id = $this->complete($return);
+            $savedRows = $this->receivingRows($return_id);
+            $this->assertCount(2, $savedRows);
+            $this->assertSame($savedPriceIncludesVat ? '1' : '0', $savedRows[0]['price_includes_vat']);
+            $this->assertSame($currentPriceIncludesVat ? '1' : '0', $savedRows[1]['price_includes_vat']);
+            $this->assertSame($savedPriceIncludesVat ? '-1.10' : '-1.22', $savedRows[0]['vat_amount']);
+            $this->assertSame($currentPriceIncludesVat ? '-1.10' : '-1.22', $savedRows[1]['vat_amount']);
+
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+            $report = new Detailed_receivings();
+            $report->create(['receiving_id' => $return_id]);
+            $reportData = $report->getData([
+                'location_id' => 'all', 'receiving_type' => 'returns', 'definition_ids' => [],
+            ]);
+            $this->assertCount(2, $reportData['details'][0]);
+            $detailTotals = array_map(static fn (array $detail): float => (float) $detail['total'], $reportData['details'][0]);
+            sort($detailTotals);
+            $this->assertEqualsWithDelta(-12.32, $detailTotals[0], 0.000001);
+            $this->assertEqualsWithDelta(-11.10, $detailTotals[1], 0.000001);
+        }
+    }
+
+    /**
+     * Keeps a returned VAT-included line apart from a new scan of the item, so each keeps its own VAT rate and detail row.
+     */
+    public function testNewScanNeverJoinsAReturnedLineSavedWithVatInItsPrice(): void
+    {
+        config(OSPOS::class)->settings['receiving_cost_includes_vat'] = true;
+        $item_id                                                      = $this->createItem('11.10', 1, 5, 0, 'Returned line with an older VAT rate');
+        $source                                                       = $this->prepareReceiving('receive', 'USD', 'shop');
+        $this->captureAction($this->makeController($source, ['item' => (string) $item_id]), 'postAdd');
+        $source_id = $this->complete($source);
+        $this->database->table('items_taxes')->where('item_id', $item_id)->update(['percent' => '11.000']);
+
+        $return = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
+        $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+        $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+        $cart = $return->get_cart();
+
+        $this->assertCount(2, $cart, 'The second new scan joins the first new scan only.');
+        $this->assertSame('-0.53', $cart[1]['vat']);
+        $this->assertSame('-2.20', $cart[2]['vat']);
+
+        $return_id = $this->complete($return);
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+        $report = new Detailed_receivings();
+        $report->create(['receiving_id' => $return_id]);
+        $details = $report->getData(['location_id' => 'all', 'receiving_type' => 'returns', 'definition_ids' => []])['details'][0];
+        $totals  = array_map(static fn (array $detail): float => (float) $detail['total'], $details);
+        sort($totals);
+        $this->assertCount(2, $totals);
+        $this->assertEqualsWithDelta(-22.20, $totals[0], 0.000001);
+        $this->assertEqualsWithDelta(-11.10, $totals[1], 0.000001);
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
     }
 
     /**
@@ -1498,11 +1744,21 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     private function receivingRows(int $receiving_id): array
     {
         return $this->database->table('receivings_items')
-            ->select('item_id, line, quantity_purchased, receiving_quantity, pack_price, pack_unit, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount')
+            ->select('item_id, line, quantity_purchased, receiving_quantity, pack_price, pack_unit, free_quantity, discount, discount_type, item_unit_price, item_location, vat_rate, vat_amount, price_includes_vat')
             ->where('receiving_id', $receiving_id)
             ->orderBy('line', 'asc')
             ->get()
             ->getResultArray();
+    }
+
+    /**
+     * Drops temporary sales report tables before the next report read.
+     */
+    private function dropSalesReportTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp'] as $tableName) {
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($tableName));
+        }
     }
 
     /**

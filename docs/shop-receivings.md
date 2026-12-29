@@ -13,8 +13,11 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 - A first delivery or a delivery made while stock is at or below 0 sets the wholesale price to the price paid for that line.
 - If a delivery or merchant return leaves total stock at 0 or below, the wholesale price stays unchanged.
 - If the setting is off or the paid unit cost rounds to the current wholesale price, the wholesale price does not change.
-- The `Include VAT in the wholesale price` setting decides whether VAT paid is included in this cost calculation. It does not change the amount paid or the report total.
-- This rule changes only the cost saved by Receivings and does not change prices entered on Items or prices charged on the till.
+- The `Wholesale prices include VAT (items and deliveries)` setting decides whether the piece or box price typed in Receivings and its discounts already include VAT.
+- When that setting is on, the receiving total is the typed price after discounts, and the report separates that total into its before-VAT subtotal and saved VAT; the average wholesale price still includes VAT.
+- When that setting is off, Receivings adds VAT to the typed price after discounts, as before.
+- Sale `Tax Included` does not affect receiving prices or VAT.
+- This setting does not change prices charged on the till or saved sale history.
 - Old sales never change. Each sale keeps the wholesale and retail price it was sold at.
 
 ## The one rule
@@ -26,7 +29,7 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 ## One-time setup
 
 1. Open Settings > General and tick `Deliveries update the wholesale price (average)` (`تحدّث التوريدات سعر التكلفة بالمتوسط`). Clear it when deliveries should leave the wholesale price alone; staff can then update the price by hand in Items. Save.
-2. Leave `Include VAT in the wholesale price` clear unless the shop wants VAT paid to become part of the wholesale cost.
+2. Tick `Wholesale prices include VAT (items and deliveries)` (`أسعار التكلفة تشمل الضريبة (الأصناف واستلام البضاعة)`) when merchant piece and box prices already include VAT; leave it clear when merchant prices exclude VAT.
 3. Check that the LL exchange rate in Settings is correct. Receivings refuses to finish without a valid rate.
 4. The administrator already has Receivings. For any other employee who receives deliveries, open Employees, edit the employee, tick Receivings and the stock location, and save.
 5. A new cashier does not get Receivings unless an administrator ticks it.
@@ -54,7 +57,7 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 10. Enter costs with or without thousands separators. A box cost can be updated by typing its new cost and finishing the delivery; free units and discounts do not change the saved box cost. If the box has no saved cost, Receivings uses the piece cost multiplied by its pieces.
 11. The box barcode appears under the stock text, and the cost shows the other currency with the equivalent piece cost on one line beneath it. The unit list contains Piece and the boxes saved for that item; a box already on a line remains available if it was removed from the item meanwhile.
 12. The Total column shows both currencies and, when set, the VAT rate and amount. Receipts, reports, and returns by receiving number show the saved box name and price so the return reverses the original total. Scanning a box barcode in Return mode adds that box unit. Requisition mode continues to count pieces.
-13. VAT is added on top of the typed cost, even if the till's `Tax Included` setting is on. Receivings uses the item's VAT rates, or the default first rate when the item has none. Destination-based tax adds no VAT to a receiving. Example with LBP chosen: a pack of 24 cans for 1,440,000 LL is quantity 24 at 60,000 LL each.
+13. With `Wholesale prices include VAT (items and deliveries)` clear, VAT is added after discounts; with it on, typed piece or box prices and discounts already include VAT. Receivings splits an inclusive total into its before-VAT subtotal and VAT, rounds VAT to cents, and uses zero VAT for a zero rate. Sale `Tax Included` does not affect this rule. Receivings uses the item's VAT rates, or the default first rate when the item has none; destination-based tax adds no VAT. Example with LBP chosen and the setting on: a piece priced at 999,000 LL has a 900,000 LL subtotal and 99,000 LL VAT.
 14. Changes save by themselves. Check every line against the merchant's invoice. If a change is refused, the line says `Not saved` with the reason and a `Try again` button. If the server does not answer, the line or scan says `Not saved. No answer from the server.` Use `Try again` to resume saving; new scans and changes wait in order. A refused scan, such as a mistyped barcode, is listed under the scan box with `Try again` and `Remove` (`إزالة`). Press `Remove` to drop it; the other lines and failed scans stay, and Finish works again when nothing is left unsaved. An unknown barcode in Receive mode also has `Open` (`فتح`) in the failed scan list; only one recovery window opens at a time. A scan with no answer from the server has no `Remove`, because it may have been saved: use `Try again`. If it turns out the scan was refused, the reason and `Remove` appear. If a line you change was already deleted in another tab, the page says so once, drops the change, and Finish keeps working: check the list before you finish. Totals do not include changes that are not saved.
 15. To change an item's details, open More for its line and use the edit button. After saving, the existing line refreshes; it is not added a second time. A typed box price stays; an automatic box price follows the item's new wholesale price. The button shows only for employees who have Items. If deliveries update the wholesale price, finishing the receiving can recalculate a wholesale price that was just edited.
 16. Choose Cash when paying from the drawer, or External (`خارجي`) when the money does not come from the drawer. Cash is the default for new receivings and older receivings with no payment type. Press `Finish` (`إنهاء`). Finish waits for saves to end. If a save failed, it stays on the page and points to the problem. Submit or clear any code left in the scan box before Finish can continue.
@@ -79,7 +82,7 @@ The app records who finished, edited, or deleted each receiving, with the receiv
 
 1. Open Receivings and set `Receiving Mode` to `Return` (`إرجاع للتاجر`).
 2. Scan the products or scan a saved delivery number to return its full contents. For a typed line, enter the quantity sent back, the price that was paid, and any free units without a minus sign. Typing 2 or -2 sends 2 back; after saving the page shows -2. A price of 0 stays 0.
-3. Returning a saved receiving keeps its merchant and reverses its saved VAT rate and exchange rate, even if the item's tax settings changed later.
+3. Returning a saved receiving keeps its merchant, saved VAT rate, price-includes-VAT rule, and exchange rate, even if the setting or the item's tax settings changed later.
 4. Keep deliveries and returns in separate receivings. If products are already on the page when you change between Receive and Return, all of them turn around: 4 received becomes 4 sent back, with its free units, discount, and VAT. Check the lines after changing the mode.
 5. Only a plain delivery can be returned by number. A return, a mixed receiving, or a stock move is refused. To undo a return, record a delivery or delete the return in Reports > Detailed Reports > Receivings. To undo a stock move, move the stock back.
 6. Choose Cash if the merchant's money goes into the drawer, or External (`خارجي`) if it does not. Press `Finish`. Stock goes down and the return is recorded in the report.
@@ -91,11 +94,11 @@ The app records who finished, edited, or deleted each receiving, with the receiv
 3. Profit: Reports > Summary Reports > Items (`تقرير ملخص الأصناف`). Pick the month and read the `Wholesale` and `Profit` columns.
 4. In that report, the `Wholesale Price` and `Retail Price` columns show today's item prices, not the prices of each sale. Use the totals on the right.
 5. Stock left on the shelf: Reports > Inventory Reports > Inventory Summary (`تقرير ملخص المخزن`). It shows quantity times today's wholesale price.
-6. Money paid and cost of goods sold are different numbers. The difference is the stock still on the shelf.
+6. Read the value of the stock left from Inventory Summary. Money paid minus cost of goods sold gives another number when `Wholesale prices include VAT (items and deliveries)` is on, because profit reports take the VAT out of the cost of taxed items.
 
 ## Worked example
 
-Starting with stock 0, at 90,000 LL per dollar, enter quantity 12, free 2, price $10.00, and VAT 11%. Stock rises by 12; the merchant is paid $111.00. The wholesale price becomes $8.33 with `Include VAT in the wholesale price` clear, or $9.25 with it ticked. The receiving report shows $111.00 including $11.00 VAT.
+Starting with stock 0, at 90,000 LL per dollar, enter quantity 12, free 2, price $11.10, and VAT 11%, with `Wholesale prices include VAT (items and deliveries)` on. The ten paid units total $111.00, split into a $100.00 subtotal and $11.00 VAT; the wholesale price becomes $9.25 across all 12 received units. With the setting off, enter the VAT-exclusive price $10.00 for the same $111.00 total; the wholesale price becomes $8.33.
 
 Tested on 2026-09-29 at 90,000 LL per dollar with a Pepsi 330ml item that started with stock 0.
 
@@ -118,3 +121,4 @@ Tested on 2026-09-29 at 90,000 LL per dollar with a Pepsi 330ml item that starte
 - Stock added through Items before the shop starts using Receivings has no purchase record. The spending report starts from the first receiving.
 - If the shelf count is wrong or below zero, the average price goes wrong. Correct counts with the Items inventory button when they are found.
 - Old receivings remain without a merchant. Choose one for new deliveries when you want to report monthly totals by merchant.
+- Going back to an older app version after deliveries were saved with `Wholesale prices include VAT (items and deliveries)` on shows their VAT twice; restore a backup or keep the new version.

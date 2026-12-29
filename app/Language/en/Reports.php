@@ -105,6 +105,8 @@ return [
     'sales_before_vat'                        => 'Sales before VAT',
     'sales_with_vat'                          => 'Sales with VAT',
     'cost_of_items_sold'                      => 'Cost of the items sold',
+    'cost_before_vat'                         => 'Cost before VAT',
+    'cost_with_vat'                           => 'Cost with VAT',
     'profit_before_vat'                       => 'Profit before VAT',
     'profit_with_vat'                         => 'Profit with VAT',
     'payment_types'                           => 'Payments by type',

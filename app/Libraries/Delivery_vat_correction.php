@@ -28,6 +28,8 @@ class Delivery_vat_correction
         'sales_payments',
     ];
 
+    private const STOP_TEXT = ' No delivery was changed. Stop here and send this message to support.';
+
     private BaseConnection $db;
     private Receiving $receiving;
     private Receiving_lib $receiving_lib;
@@ -44,12 +46,14 @@ class Delivery_vat_correction
 
     /**
      * Checks the saved data and optionally applies the correction in one transaction.
+     * An apply always refuses while a return of a saved delivery is open; a check does so only when asked.
      *
      * @return array{exit_code: int, lines: list<string>}
      */
-    public function run(bool $apply = false): array
+    public function run(bool $apply = false, bool $check_open_returns = false): array
     {
         $transaction_started   = false;
+        $commit_started        = false;
         $transaction_committed = false;
 
         try {
@@ -60,9 +64,9 @@ class Delivery_vat_correction
 
             $this->require_enabled_setting($apply);
             if (! $this->db->fieldExists('price_includes_vat', 'receivings_items')) {
-                throw new DomainException('The price_includes_vat column is missing; run ./shop update first.');
+                throw new DomainException('This shop version is too old. No delivery was changed. Run ./shop update first.');
             }
-            if ($apply) {
+            if ($apply || $check_open_returns) {
                 $this->require_no_open_delivery_return();
             }
 
@@ -88,10 +92,11 @@ class Delivery_vat_correction
 
             if ($correctable === []) {
                 $lines = ['No deliveries need correction.'];
+
+                foreach ($exempt_lines as $line) {
+                    $lines[] = $this->exempt_line_text($line);
+                }
                 if (! $apply) {
-                    foreach ($exempt_lines as $line) {
-                        $lines[] = $this->exempt_line_text($line);
-                    }
                     $lines[] = $this->totals_text([]);
                     $lines[] = 'Nothing was changed.';
                 } else {
@@ -171,6 +176,7 @@ class Delivery_vat_correction
             if (! $this->db->transStatus()) {
                 throw new RuntimeException('A database query failed during correction.');
             }
+            $commit_started = true;
             if (! $this->db->transCommit()) {
                 throw new RuntimeException('Could not commit the correction transaction.');
             }
@@ -179,7 +185,7 @@ class Delivery_vat_correction
 
             $this->verify_after_commit($plans);
 
-            return ['exit_code' => 0, 'lines' => $this->apply_lines($plans)];
+            return ['exit_code' => 0, 'lines' => $this->apply_lines($plans, $exempt_lines)];
         } catch (DomainException $exception) {
             if ($transaction_started) {
                 $this->db->transRollback();
@@ -194,8 +200,11 @@ class Delivery_vat_correction
                 return ['exit_code' => 1, 'lines' => ['The correction was saved, but the last check could not run. Run the command again without --apply; it must list no deliveries.']];
             }
             log_message('error', 'Delivery VAT correction failed: ' . $exception->getMessage());
+            if ($commit_started) {
+                return ['exit_code' => 1, 'lines' => ['The database did not confirm that the correction was saved. Run the command again without --apply: it lists the deliveries that are not corrected.']];
+            }
 
-            return ['exit_code' => 1, 'lines' => ['The correction failed; no changes were made.']];
+            return ['exit_code' => 1, 'lines' => ['The correction failed.' . self::STOP_TEXT]];
         }
     }
 
@@ -218,7 +227,7 @@ class Delivery_vat_correction
 
         $value = strtolower(trim((string) ($query->getRowArray()['value'] ?? '0')));
         if (! in_array($value, ['1', 'yes', 'true', 'y'], true)) {
-            throw new DomainException('The receiving_cost_includes_vat setting is off; turn it on before correcting deliveries.');
+            throw new DomainException('The setting "' . lang('Config.receiving_cost_includes_vat', [], 'en') . '" is off. No delivery was changed. Turn it on in Settings > General, then run the command again.');
         }
     }
 
@@ -236,7 +245,7 @@ class Delivery_vat_correction
             throw new RuntimeException('Could not check for open delivery returns.');
         }
         if ($query->getRowArray() !== null) {
-            throw new DomainException('A register has a return of a saved delivery open. Finish or cancel it, then try again.');
+            throw new DomainException('A return of a saved delivery is open on a register. No delivery was changed. Finish or cancel it, or wait 2 hours if you cannot find it, then run the command again.');
         }
     }
 
@@ -363,7 +372,7 @@ class Delivery_vat_correction
             $old_amounts = $this->line_amounts($line, ! empty($line['price_includes_vat']));
             if (bccomp($old_amounts['vat'], (string) ($line['vat_amount'] ?? '0'), 2) !== 0) {
                 throw new DomainException(
-                    'Delivery ' . $receiving_id . ': line ' . $line_number . ' saved VAT is ' . $line['vat_amount'] . '; expected ' . $old_amounts['vat'] . '.',
+                    'Delivery ' . $receiving_id . ': line ' . $line_number . ' saved VAT is ' . $line['vat_amount'] . '; expected ' . $old_amounts['vat'] . '.' . self::STOP_TEXT,
                 );
             }
 
@@ -373,7 +382,7 @@ class Delivery_vat_correction
                 $new_amounts = $this->line_amounts($line, true);
                 $expected    = $this->typed_line_total($line);
                 if (bccomp($new_amounts['total'], $expected, 8) !== 0) {
-                    throw new DomainException('Delivery ' . $receiving_id . ': corrected line ' . $line_number . ' does not equal its typed price less discount.');
+                    throw new DomainException('Delivery ' . $receiving_id . ': corrected line ' . $line_number . ' does not equal its typed price less discount.' . self::STOP_TEXT);
                 }
                 $line['new_vat_amount']       = $new_amounts['vat'];
                 $corrected_cart[$line_number] = $this->cart_line($line, $new_amounts, true);
@@ -386,15 +395,15 @@ class Delivery_vat_correction
         $currency        = $header['currency'] ?? null;
         $saved_lbp_total = $header['lbp_total'] ?? null;
         if ($rate === null && $saved_lbp_total !== null) {
-            throw new DomainException('Delivery ' . $receiving_id . ': the saved LL total cannot be checked because its exchange rate is missing.');
+            throw new DomainException('Delivery ' . $receiving_id . ': the saved LL total cannot be checked because its exchange rate is missing.' . self::STOP_TEXT);
         }
         if ($saved_lbp_total !== null && $rate !== null) {
             if (! is_numeric($rate) || bccomp((string) $rate, '0', 8) <= 0) {
-                throw new DomainException('Delivery ' . $receiving_id . ': the saved exchange rate is not valid.');
+                throw new DomainException('Delivery ' . $receiving_id . ': the saved exchange rate is not valid.' . self::STOP_TEXT);
             }
             $old_lbp = get_receiving_lbp_totals($old_cart, $rate, $currency)['total'];
             if (bccomp((string) $old_lbp, (string) $saved_lbp_total, 0) !== 0) {
-                throw new DomainException('Delivery ' . $receiving_id . ': saved LL total is ' . $saved_lbp_total . '; expected ' . $old_lbp . '.');
+                throw new DomainException('Delivery ' . $receiving_id . ': saved LL total is ' . $saved_lbp_total . '; expected ' . $old_lbp . '.' . self::STOP_TEXT);
             }
         }
 
@@ -416,7 +425,7 @@ class Delivery_vat_correction
             }
         }
         if (bccomp($typed_total, $corrected_lines_total, 8) !== 0) {
-            throw new DomainException('Delivery ' . $receiving_id . ': corrected line totals do not equal the typed prices less discounts.');
+            throw new DomainException('Delivery ' . $receiving_id . ': corrected line totals do not equal the typed prices less discounts.' . self::STOP_TEXT);
         }
 
         $new_lbp_total = null;
@@ -520,7 +529,7 @@ class Delivery_vat_correction
             ['config'],
         );
         if ($fallback === false || $fallback->getRowArray() === null) {
-            throw new DomainException('No active admin or active employee with the config grant is available for the audit entry.');
+            throw new DomainException('No active admin or active employee with the config grant is available for the audit entry.' . self::STOP_TEXT);
         }
 
         return (int) $fallback->getRowArray()['person_id'];
@@ -845,9 +854,9 @@ class Delivery_vat_correction
     /**
      * Builds the apply report after the corrected rows have been read back.
      */
-    private function apply_lines(array $plans): array
+    private function apply_lines(array $plans, array $exempt_lines): array
     {
-        return [$this->totals_text($plans), 'Corrected ' . count($plans) . ' deliveries. Read back: all match.'];
+        return [...array_map(fn (array $line): string => $this->exempt_line_text($line), $exempt_lines), $this->totals_text($plans), 'Corrected ' . count($plans) . ' deliveries. Read back: all match.'];
     }
 
     /**
@@ -914,7 +923,7 @@ class Delivery_vat_correction
         }
         $name = $this->one_line($name);
 
-        return 'Delivery ' . (int) $line['receiving_id'] . ', line ' . (int) $line['line'] . ' (' . $name . '): item is exempt now, left as saved.';
+        return 'Delivery ' . (int) $line['receiving_id'] . ', line ' . (int) $line['line'] . ' (' . $name . '): the item is exempt from VAT now, so this line stays as it was saved, with the VAT added. Compare it with the invoice.';
     }
 
     /**

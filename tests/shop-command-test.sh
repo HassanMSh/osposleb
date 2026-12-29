@@ -3560,13 +3560,30 @@ test_correct_delivery_vat_refusals_and_old_image() {
     assert_not_contains "$event_file" 'VAT_APPLY'
 
     : > "$event_file"
-    if VAT_SHOW_STATUS=1 VAT_SHOW_OUTPUT='The receiving_cost_includes_vat setting is off.' run_shop correct-delivery-vat --apply; then
+    if VAT_SHOW_STATUS=1 VAT_SHOW_OUTPUT='The setting is off. No delivery was changed.' run_shop correct-delivery-vat --apply; then
         printf 'The shop applied after the VAT check refused.\n' >&2
         exit 1
     fi
     assert_contains "$output_file" 'setting is off'
+    assert_not_contains "$output_file" 'did not answer'
+    assert_contains "$docker_log" 'receivings:correct-vat --check-open-returns'
     assert_not_contains "$event_file" 'BACKUP'
     assert_not_contains "$event_file" 'VAT_APPLY'
+
+    if VAT_SHOW_STATUS=1 VAT_SHOW_OUTPUT='service "ospos" is not running' run_shop correct-delivery-vat --apply; then
+        printf 'The delivery VAT correction ran with the app stopped.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The shop app did not answer. No delivery was changed.'
+    assert_contains "$output_file" './shop start'
+    assert_not_contains "$event_file" 'BACKUP'
+
+    if VAT_APPLY_STATUS=137 VAT_APPLY_OUTPUT='Killed' run_shop correct-delivery-vat --apply; then
+        printf 'A killed delivery VAT correction returned success.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The correction stopped before it could answer.'
+    assert_not_contains "$output_file" 'No delivery was changed.'
 
     : > "$event_file"
     if VAT_OLD_IMAGE=1 run_shop correct-delivery-vat; then
@@ -3636,6 +3653,7 @@ test_correct_delivery_vat_backup_failure() {
     assert_contains "$event_file" 'BACKUP_KIND=manual'
     assert_not_contains "$event_file" 'VAT_APPLY'
     assert_contains "$output_file" 'The backup launcher failed.'
+    assert_contains "$output_file" 'No delivery was changed.'
 }
 
 # Use the same non-interactive app command and accepted backup kind from Windows mode.

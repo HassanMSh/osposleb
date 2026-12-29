@@ -14,9 +14,10 @@ class CorrectDeliveryVat extends BaseCommand
     protected $group       = 'Receivings';
     protected $name        = 'receivings:correct-vat';
     protected $description = 'Check or correct deliveries whose typed prices already included VAT.';
-    protected $usage       = 'receivings:correct-vat [--apply]';
+    protected $usage       = 'receivings:correct-vat [--apply|--check-open-returns]';
     protected $options     = [
-        '--apply' => 'Correct checked deliveries and write an audit entry.',
+        '--apply'              => 'Correct checked deliveries and write an audit entry.',
+        '--check-open-returns' => 'Refuse the check while a return of a saved delivery is open.',
     ];
 
     /**
@@ -24,7 +25,7 @@ class CorrectDeliveryVat extends BaseCommand
      */
     public function run(array $params): void
     {
-        $result = (new Delivery_vat_correction())->run(CLI::getOption('apply') !== null);
+        $result = (new Delivery_vat_correction())->run(CLI::getOption('apply') !== null, CLI::getOption('check-open-returns') !== null);
 
         foreach ($result['lines'] as $line) {
             CLI::write($line);

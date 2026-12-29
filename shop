@@ -23,6 +23,8 @@ shop_lock_dir='' shop_lock_acquired=0 update_checkout_ready=0 rollback_checkout_
 restore_marker_preexisting=0
 backup_archives_before=()
 recovery_advice_printed=0
+# Extra line that fail prints while a step runs that has not changed any data.
+fail_note=''
 # Stop after a refusal that did not change the shop and name one safe next command.
 refuse_without_changes() {
     local message=$1 command=$2
@@ -33,6 +35,7 @@ refuse_without_changes() {
 # Stop with a readable command error.
 fail() {
     printf 'Error: %s\n' "$1" >&2
+    [[ -z $fail_note ]] || printf '%s\n' "$fail_note" >&2
     recovery_advice >&2
     exit 1
 }
@@ -2216,6 +2219,15 @@ run_delivery_vat_spark() {
         refuse_without_changes 'The running app image does not know this command. Run ./shop update first.' './shop update'
     fi
     if [[ -n $output ]]; then printf '%s\n' "$output" >&2; fi
+    # The command itself says what happened. Without that text, Docker or the app stopped before it could answer.
+    if [[ $output != *'No delivery was changed.'* && $output != *'The correction was saved,'* && $output != *'did not confirm that the correction was saved'* ]]; then
+        if [[ " $* " == *' --apply '* ]]; then
+            printf 'The correction stopped before it could answer. Run ./shop status; if the app is stopped, run ./shop start. Then run ./shop correct-delivery-vat: it lists the deliveries that are not corrected.\n' >&2
+        else
+            printf 'The shop app did not answer. No delivery was changed. Run ./shop status; if the app is stopped, run ./shop start, then try again.\n' >&2
+        fi
+        recovery_advice_printed=1
+    fi
     return "$status"
 }
 # Show a VAT correction check, or back up and apply only after the read-only check finds work.
@@ -2236,7 +2248,7 @@ run_correct_delivery_vat() {
         return $?
     fi
 
-    if check_output=$(run_delivery_vat_spark); then
+    if check_output=$(run_delivery_vat_spark --check-open-returns); then
         printf '%s\n' "$check_output"
     else
         status=$?
@@ -2246,7 +2258,9 @@ run_correct_delivery_vat() {
     # Only a line that starts with this text counts; a merchant name inside a delivery line does not.
     [[ $'\n'$check_output != *$'\n''No deliveries need correction.'* ]] || return 0
 
+    fail_note='No delivery was changed. Run ./shop status, then try again.'
     take_update_backup manual
+    fail_note=''
     archive_path="$backup_destination/$backup_archive"
     printf 'Backup taken: %s\n' "$archive_path"
     printf 'Restore it with: ./shop restore ARCHIVE=%s\n' "$backup_archive"

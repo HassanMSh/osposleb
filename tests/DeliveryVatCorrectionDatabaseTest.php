@@ -330,7 +330,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $this->database->table('app_config')->where('key', 'receiving_cost_includes_vat')->update(['value' => '0']);
         $setting_off = $this->correction()->run(true);
         $this->assertSame(1, $setting_off['exit_code']);
-        $this->assertStringContainsString('setting is off', $setting_off['lines'][0]);
+        $this->assertStringContainsString('"Wholesale prices include VAT (items and deliveries)" is off. No delivery was changed.', $setting_off['lines'][0]);
         $this->assertSame($before, $this->complete_state());
         $this->database->table('app_config')->where('key', 'receiving_cost_includes_vat')->update(['value' => '1']);
 
@@ -341,6 +341,9 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
             'timestamp'  => new RawSql('NOW()'),
             'data'       => 'recv_cart|a:1:{i:1;a:2:{s:4:"line";i:1;s:15:"saved_receiving";b:1;}}',
         ]);
+        $open_check = $this->correction()->run(false, true);
+        $this->assertSame(1, $open_check['exit_code'], 'The check before the backup refuses too.');
+        $this->assertStringContainsString('wait 2 hours', $open_check['lines'][0]);
         $open_cart = $this->correction()->run(true);
         $this->database->table('sessions')->where('id', $session_id)->delete();
         $this->assertSame(1, $open_cart['exit_code']);
@@ -363,7 +366,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $wrong_before = $this->complete_state();
         $wrong        = $this->correction()->run(true);
         $this->assertSame(1, $wrong['exit_code']);
-        $this->assertStringContainsString('Delivery ' . $receiving_id . ': line 1 saved VAT is 9.99; expected 1.22.', $wrong['lines'][0]);
+        $this->assertStringContainsString('Delivery ' . $receiving_id . ': line 1 saved VAT is 9.99; expected 1.22. No delivery was changed.', $wrong['lines'][0]);
         $this->assertSame($wrong_before, $this->complete_state());
     }
 
@@ -390,7 +393,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
         $result = $this->correction()->run(true);
 
         $this->assertSame(1, $result['exit_code']);
-        $this->assertStringContainsString('The correction failed; no changes were made.', $result['lines'][0]);
+        $this->assertStringContainsString('The correction failed. No delivery was changed.', $result['lines'][0]);
         $this->assertSame($before, $this->complete_state());
         $this->assertSame('0', $this->line($first_id, 1)['price_includes_vat']);
         $this->assertSame('0', $this->line($second_id, 1)['price_includes_vat']);

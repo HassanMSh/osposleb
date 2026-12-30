@@ -696,10 +696,15 @@
             }
         };
 
+        /** Fades item names and stock lines that do not fit their column. */
         var markReceivingFades = function(scope) {
-            var container = scope || document;
-            $(container).find('.receiving-item-name, .receiving-stock-line').each(function() {
-                this.classList.toggle('mk-fade', this.scrollWidth > this.clientWidth);
+            var elements = $(scope || document).find('.receiving-item-name, .receiving-stock-line').get();
+            // Measure everything first: a change between two measurements makes the browser lay out the page again.
+            var tooWide = elements.map(function(element) {
+                return element.scrollWidth > element.clientWidth;
+            });
+            elements.forEach(function(element, index) {
+                element.classList.toggle('mk-fade', tooWide[index]);
             });
         };
 
@@ -821,7 +826,6 @@
                     currentActions[a].setAttribute('data-item-id', itemId);
                 }
             }
-            markReceivingFades(currentRow);
         };
 
         var updateGlobalDisplays = function($partial) {

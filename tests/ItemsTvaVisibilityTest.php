@@ -298,6 +298,36 @@ final class ItemsTvaVisibilityTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps the merchant an item has now chosen in the form, also when the merchant is deleted or a cost merchant (#536).
+     */
+    public function testItemFormKeepsTheMerchantTheItemHasNow(): void
+    {
+        $this->injectSettings();
+
+        foreach ([[true, 'Test Merchant 42 (' . lang('Reports.deleted') . ')'], [false, 'Test Merchant 42']] as [$deleted, $label]) {
+            $controller             = $this->makeItemsController('11', null, 42, $deleted);
+            $item_info              = $this->itemInfo(1);
+            $item_info->supplier_id = '42';
+            $item                   = $this->createMock(Item::class);
+            $item->method('get_info')->willReturn($item_info);
+            $this->setProperty($controller, 'item', $item);
+            // A cost merchant is missing from the list of goods merchants, like a deleted one.
+            $no_goods_merchants = $this->createMock(ResultInterface::class);
+            $no_goods_merchants->method('getResultArray')->willReturn([]);
+            $supplier = $this->createMock(Supplier::class);
+            $supplier->method('get_all')->willReturn($no_goods_merchants);
+            $supplier->method('exists')->willReturn(true);
+            $supplier->method('get_info')->willReturn((object) ['person_id' => 42, 'company_name' => 'Test Merchant 42', 'deleted' => $deleted ? 1 : 0]);
+            $this->setProperty($controller, 'supplier', $supplier);
+
+            $form = $this->renderItemForm($controller, 1);
+
+            $this->assertStringContainsString('<option value="42" selected="selected">' . $label . '</option>', $form);
+            $this->assertStringContainsString('<option value="">' . lang('Items.none') . '</option>', $form);
+        }
+    }
+
+    /**
      * Renders an item form while capturing its HTML output.
      */
     private function renderItemForm(Items $controller, int $item_id): string

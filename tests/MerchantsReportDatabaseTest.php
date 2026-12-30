@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Controllers\Items as ItemsController;
 use App\Controllers\Reports as ReportsController;
 use App\Database\Migrations\Migration_sale_lbp_total;
 use App\Libraries\Tax_lib;
@@ -268,6 +269,49 @@ final class MerchantsReportDatabaseTest extends CIUnitTestCase
         $this->assertStringNotContainsString('&amp;amp;', $pickerHtml);
         $this->assertStringContainsString('Cost Merchant (Cost O&#039;Neil)', $pickerHtml);
         $this->assertStringContainsString('Zulu Deleted (Zed Person) (' . lang('Reports.deleted') . ')', $pickerHtml);
+    }
+
+    /**
+     * Keeps selected cost and deleted merchants, excludes unrelated options, and escapes names once.
+     */
+    public function testItemMerchantOptionsRetainSelectionAndEscapeLabels(): void
+    {
+        $activeId   = $this->createSupplier('A &amp; B', 'A', 'B');
+        $xssId      = $this->createSupplier('Bulk <img src=x onerror=alert(1)>', 'Bulk', 'Merchant');
+        $costId     = $this->createSupplier('Cost <img src=x onerror=alert(1)>', 'Cost', 'Merchant', COST_SUPPLIER);
+        $deletedId  = $this->createSupplier('Deleted &amp; Name', 'Del', 'Eted', GOODS_SUPPLIER, 1);
+        $otherId    = $this->createSupplier('Other Deleted', 'Other', 'Deleted', GOODS_SUPPLIER, 1);
+        $controller = (new ReflectionClass(ItemsController::class))->newInstanceWithoutConstructor();
+        $this->setProperty($controller, 'supplier', new Supplier());
+        $optionsMethod = (new ReflectionClass(ItemsController::class))->getMethod('supplierOptions');
+
+        helper('form');
+        $costOptions = $optionsMethod->invoke($controller, $costId);
+        $costHtml    = form_dropdown('supplier_id', $costOptions, (string) $costId);
+        $this->assertStringContainsString('<option value="' . $costId . '" selected="selected">Cost &lt;img src=x onerror=alert(1)&gt;</option>', $costHtml);
+        $this->assertStringContainsString('A &amp; B', $costHtml);
+        $this->assertStringNotContainsString('&amp;amp;', $costHtml);
+        $this->assertStringNotContainsString('Other Deleted', $costHtml);
+
+        $activeOptions = $optionsMethod->invoke($controller, $activeId);
+        $activeHtml    = form_dropdown('supplier_id', $activeOptions, (string) $activeId);
+        $this->assertStringContainsString('<option value="' . $activeId . '" selected="selected">A &amp; B</option>', $activeHtml);
+        $noneHtml = form_dropdown('supplier_id', $activeOptions, '');
+        $this->assertStringContainsString('<option value="" selected="selected">' . lang('Items.none') . '</option>', $noneHtml);
+
+        $deletedOptions = $optionsMethod->invoke($controller, $deletedId);
+        $deletedHtml    = form_dropdown('supplier_id', $deletedOptions, (string) $deletedId);
+        $this->assertStringContainsString('<option value="' . $deletedId . '" selected="selected">Deleted &amp; Name (' . lang('Reports.deleted') . ')</option>', $deletedHtml);
+        $this->assertArrayNotHasKey($otherId, $deletedOptions);
+
+        $bulkHtml = form_dropdown('supplier_id', $optionsMethod->invoke($controller));
+        $this->assertStringContainsString('A &amp; B', $bulkHtml);
+        $this->assertStringContainsString('<option value="' . $xssId . '">Bulk &lt;img src=x onerror=alert(1)&gt;</option>', $bulkHtml);
+        $this->assertStringNotContainsString('Bulk <img', $bulkHtml);
+        $this->assertStringNotContainsString('Cost &lt;img', $bulkHtml);
+        $this->assertArrayHasKey('', $optionsMethod->invoke($controller));
+        $missingOptions = $optionsMethod->invoke($controller, 99999999);
+        $this->assertArrayNotHasKey(99999999, $missingOptions);
     }
 
     /**

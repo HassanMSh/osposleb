@@ -41,28 +41,29 @@ class Sale_line
      * Returns one line's share of the rounded receipt total, in whole cents, so the lines of a sale add to what was paid.
      *
      * A line gets the difference between the rounded total up to it and the rounded total before it. A line that is
-     * already in whole cents keeps its amount when the sale has no returned lines. Returned lines are never worth more
-     * than zero together, like at the till.
+     * already in whole cents keeps its amount when no line of the sale is returned or below zero.
      */
     public static function sql_paid_expression(string $table, string $sales_items_table, int $decimals): string
     {
         $line_total = self::sql_total_expression($table, $decimals);
         $before     = self::sql_running_total($table, $sales_items_table, $decimals, '<');
+        $below_zero = self::sql_total_expression('below_zero', $decimals);
         $through    = self::sql_running_total($table, $sales_items_table, $decimals, '<=');
 
         return "(CASE WHEN {$line_total} = ROUND({$line_total}, {$decimals})"
-            . " AND NOT EXISTS (SELECT 1 FROM {$sales_items_table} AS returned_line WHERE returned_line.sale_id = {$table}.sale_id AND returned_line.quantity_purchased < 0)"
+            . " AND NOT EXISTS (SELECT 1 FROM {$sales_items_table} AS below_zero WHERE below_zero.sale_id = {$table}.sale_id AND (below_zero.quantity_purchased < 0 OR {$below_zero} < 0))"
             . " THEN {$line_total} ELSE ROUND({$through}, {$decimals}) - ROUND({$before}, {$decimals}) END)";
     }
 
     /**
-     * Returns the exact worth of a group of sale lines, where returned lines are never worth more than zero together.
+     * Returns the exact worth of a group of sale lines, like at the till: sold lines together are never worth less than
+     * zero, and returned lines together never more.
      */
     public static function sql_goods_expression(string $table, int $decimals): string
     {
         $line_total = self::sql_total_expression($table, $decimals);
 
-        return "(COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0)"
+        return "(GREATEST(COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0), 0)"
             . " + LEAST(COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0), 0))";
     }
 

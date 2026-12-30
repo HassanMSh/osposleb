@@ -60,9 +60,9 @@ class Sale extends Model
         $decimals        = totals_decimals();
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $cash_adjustment = 'IFNULL(MAX(payments.sale_cash_adjustment), 0)';
-        $sale_price      = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_goods      = Sale_line::sql_goods_expression('sales_items', $decimals);
 
-        $sale_total = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_total = "ROUND({$sale_goods}, {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $sql = 'sales.sale_id AS sale_id,
                 MAX(DATE(sales.sale_time)) AS sale_date,
@@ -155,7 +155,7 @@ class Sale extends Model
 
         $this->create_temp_table_sales_payments_data($where);
 
-        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_goods = Sale_line::sql_goods_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(`sales_items`.`item_cost_price` * `sales_items`.`quantity_purchased`)';
 
@@ -164,8 +164,8 @@ class Sale extends Model
         $internal_tax    = 'IFNULL(SUM(`sales_items_taxes`.`internal_tax`), 0)';
         $cash_adjustment = 'IFNULL(MAX(`payments`.`sale_cash_adjustment`), 0)';
 
-        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax}";
-        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_subtotal = "ROUND({$sale_goods}, {$decimals}) - {$internal_tax}";
+        $sale_total    = "ROUND({$sale_goods}, {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $this->create_temp_table_sales_items_taxes_data($where);
 

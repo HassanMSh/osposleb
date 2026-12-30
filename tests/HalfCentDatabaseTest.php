@@ -222,7 +222,8 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     public function testLineCurrencyRoundsHalfCentValuesForDisplay(): void
     {
         $this->assertStringContainsString('0.13', to_line_currency('0.1250'));
-        $this->assertStringContainsString('0.13', to_line_currency('-0.1250'));
+        $this->assertSame(to_currency('-0.13'), to_line_currency('-0.1250'));
+        $this->assertNotSame(to_currency('0.13'), to_line_currency('-0.1250'));
         $this->assertStringContainsString('3.83', to_line_currency('3.8250'));
         $this->assertStringContainsString('0.12', to_line_currency('0.1249'));
         $this->assertStringContainsString('12.49', to_line_currency('12.4900'));
@@ -489,6 +490,40 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             $detailed = new Detailed_sales();
             $detailed->create($inputs + ['definition_ids' => []]);
             $this->assertSame((float) $expected, (float) $detailed->getData($inputs + ['definition_ids' => []])['summary'][0]['total'], 'detailed ' . $index);
+        }
+    }
+
+    /**
+     * Checks that a free or nearly free weighed sale and the last grams of a return keep the till's cent in every total.
+     */
+    public function testRestsOfHalfACentNeverPayOutOrCharge(): void
+    {
+        // Lines [quantity, price, whole-sale discount share] and the total by hand.
+        $sales = [
+            [[['0.250', '0.50', '0.13']], '0.00'],                                                    // 0.125 - 0.13 = -0.005, free
+            [[['0.500', '0.25', '0.13']], '0.00'],                                                    // the case of issue 557
+            [[['0.250', '0.50', '0.13'], ['1.000', '0.50', '0.49'], ['0.250', '0.50', '0.12']], '0.01'], // 0.75 - 0.74
+            [[['-0.010', '0.50', '-0.01']], '0.00'],                                                  // -0.005 + 0.01 = 0.005, nothing left
+        ];
+
+        foreach ($sales as $index => [$lines, $expected]) {
+            $cart = [];
+
+            foreach ($lines as $key => [$quantity, $price, $share]) {
+                $cart[$key + 1] = $this->cartLine($this->item_id, $quantity, $price, $key + 1, ['sale_discount_share' => $share]);
+            }
+            session()->set('sales_cart', $cart);
+            $this->assertSame($expected, (string) (new Sale_lib())->get_totals([])['total'], 'till ' . $index);
+
+            $day     = '2036-04-' . str_pad((string) ($index + 1), 2, '0', STR_PAD_LEFT);
+            $sale_id = $this->saveSale(array_map(static fn (array $line): array => ['quantity' => $line[0], 'price' => $line[1]], $lines), $expected, $day, null);
+
+            foreach ($lines as $key => [, , $share]) {
+                $this->database->table('sales_items')->where(['sale_id' => $sale_id, 'line' => $key + 1])->update(['sale_discount_share' => $share]);
+            }
+            $this->assertSame((float) $expected, (float) (new Sale())->get_info($sale_id)->getRowArray()['amount_due'], 'saved ' . $index);
+            $this->dropReportTables();
+            $this->assertSame((float) $expected, (float) (new Summary_sales())->getData($this->reportInputs($day))[0]['total'], 'summary ' . $index);
         }
     }
 

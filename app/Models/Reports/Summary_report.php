@@ -27,14 +27,22 @@ abstract class Summary_report extends Report
 
         $decimals = totals_decimals();
 
-        $sale_price = Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals);
+        $paid_lines = Sale_line::sql_paid_lines(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $where,
+            $decimals,
+        );
+        $builder->join('(' . $paid_lines . ') AS paid_lines', 'sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line', 'inner', false);
+
+        $sale_price = 'paid_lines.paid';
 
         $sale_cost    = Sale_line::sql_cost_expression(! empty($config['receiving_cost_includes_vat'] ?? false));
         $tax          = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
         $sales_tax    = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $internal_tax = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
 
-        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $adjustment_line = 'COALESCE(payments.sale_cash_adjustment, 0) <> 0 AND sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
         $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";

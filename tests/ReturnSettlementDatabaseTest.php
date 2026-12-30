@@ -542,10 +542,10 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         $returned_lbp = [];
 
         for ($part = 0; $part < 12; $part++) {
-            $library = $this->returnSpecificLine($source_id, 1, '-1.000');
-            $cart    = $library->get_cart();
-            $taxes   = (new Tax_lib())->get_taxes($cart);
-            $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+            $library        = $this->returnSpecificLine($source_id, 1, '-1.000');
+            $cart           = $library->get_cart();
+            $taxes          = (new Tax_lib())->get_taxes($cart);
+            $lbp            = get_lbp_cart_totals($cart, $taxes[1], '90000');
             $return_id      = $this->saveReturn($library, $cart, $taxes, $lbp, true);
             $returned_lbp[] = (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $return_id)->get()->getRow()->lbp_total;
         }

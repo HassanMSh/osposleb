@@ -236,7 +236,7 @@ class Tax_lib
                             $settled  = $settled_return_taxes[$tax_key] ?? ['quantity' => '0', 'refund' => '0'];
                             $quantity = bcsub($settled['quantity'], (string) $item['quantity'], 8);
                             $refund   = bcsub($settled['refund'], $tax_amount, $tax_precision);
-                            if (bccomp($quantity, (string) $left['quantity'], 8) === 0 || bccomp(Return_settlement::round($refund, 2), (string) $left['tax_amount'], 2) > 0) {
+                            if (bccomp((string) $left['tax_amount'], '0', 2) === 0 || bccomp($quantity, (string) $left['quantity'], 8) === 0 || bccomp(Return_settlement::round($refund, 2), (string) $left['tax_amount'], 2) > 0) {
                                 $refund = (string) $left['tax_amount'];
                             }
                             $tax_amount                     = bcsub($settled['refund'], $refund, $tax_precision);

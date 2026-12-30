@@ -292,15 +292,19 @@ class Sale_lib
      * Tells whether the entered payments refund more dollars than the open receipt return is worth.
      *
      * Returns without a receipt and tills that round cash keep their own amounts.
+     *
+     * @param string|null $total Dollar total of the cart when it is already known, otherwise it is worked out here.
      */
-    public function refund_is_too_high(): bool
+    public function refund_is_too_high(?string $total = null): bool
     {
         $cart = $this->get_cart();
         if ($this->get_payments() === [] || $this->session->get('cash_rounding') || array_filter(array_column($cart, 'return_settlement')) === []) {
             return false;
         }
 
-        return bccomp($this->get_payments_total(), $this->return_amounts($cart)[0], 2) < 0;
+        $worth = $total === null ? $this->return_amounts($cart)[0] : Return_settlement::round($total, 2);
+
+        return bccomp(Return_settlement::round($this->get_payments_total(), 2), $worth, 2) < 0;
     }
 
     /**

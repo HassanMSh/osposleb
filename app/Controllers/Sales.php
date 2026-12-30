@@ -1801,14 +1801,6 @@ class Sales extends Secure_Controller
             return;
         }
 
-        // A till page opened before the amount changed can still send the old, higher refund.
-        if ($this->sale_lib->refund_is_too_high()) {
-            $this->sale_lib->empty_payments();
-            $this->_reload(['error' => lang('Sales.return_amount_changed')]);
-
-            return;
-        }
-
         $cart                 = $this->sale_lib->get_cart();
         $sale_id              = $this->sale_lib->get_sale_id();
         $data                 = [];
@@ -1879,6 +1871,15 @@ class Sales extends Secure_Controller
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
         $totals                       = $this->sale_lib->get_totals($tax_details[0]);
+
+        // A till page opened before the amount changed can still send the old, higher refund.
+        if ($this->sale_lib->refund_is_too_high((string) $totals['total'])) {
+            $this->sale_lib->empty_payments();
+            $this->_reload(['error' => lang('Sales.return_amount_changed')]);
+
+            return;
+        }
+
         $data['subtotal']             = $totals['subtotal'];
         $data['total']                = $totals['total'];
         $data['payments_total']       = $totals['payment_total'];

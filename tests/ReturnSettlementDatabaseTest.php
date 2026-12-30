@@ -534,25 +534,23 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Returns three pieces of $0.01, each worth 1,000 LL after rounding, for the 3,000 LL that was paid.
+     * Twelve pieces of $0.05 cost 54,000 LL, and one piece alone rounds up to 5,000 LL, so the last two give less.
      */
     public function testRoundedCheapPartsNeverExceedTheSavedLbpTotal(): void
     {
-        $item_id      = $this->createItem('20', '0.01', '0.01');
-        $source_id    = $this->createSale($item_id, '3.000', '0.01', '0.00', PERCENT, 3000, 90000.0);
+        $source_id    = $this->createSale($this->createItem('20', '0.05', '0.01'), '12.000', '0.05', '0.00', PERCENT, 54000, 90000.0);
         $returned_lbp = [];
 
-        for ($part = 0; $part < 3; $part++) {
-            $library        = $this->returnSpecificLine($source_id, 1, '-1.000');
-            $cart           = $library->get_cart();
-            $taxes          = (new Tax_lib())->get_taxes($cart);
-            $lbp            = get_lbp_cart_totals($cart, $taxes[1], '90000');
-            $return_id      = $this->saveReturn($library, $cart, $taxes, $lbp, true);
-            $returned_lbp[] = (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $return_id)->get()->getRow()->lbp_total;
+        for ($part = 0; $part < 12; $part++) {
+            $library = $this->returnSpecificLine($source_id, 1, '-1.000');
+            $cart    = $library->get_cart();
+            $taxes   = (new Tax_lib())->get_taxes($cart);
+            $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+            $this->saveReturn($library, $cart, $taxes, $lbp, true);
+            $returned_lbp[] = (int) $lbp['total'];
         }
 
-        $this->assertSame([-1000, -1000, -1000], $returned_lbp);
-        $this->assertSame(-3000, array_sum($returned_lbp));
+        $this->assertSame([...array_fill(0, 10, -5000), -4000, 0], $returned_lbp);
     }
 
     /**

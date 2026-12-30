@@ -38,11 +38,11 @@ def check_month():
         diff(f"{w}: cost of goods", k, s["cogs"] * 1000, sum(cents(r[4]) * round(float(r[3])) for r in L), **more); diff(f"{w}: pieces", k, sum(x["pieces"] for x in s["lines"]), round(sum(float(r[3]) for r in L)), **more)
         diff(f"{w}: whole-sale discount", k, s["pool"] * 1000, sum(cents(r[5]) for r in L), **more); diff(f"{w}: day", k, s["day"], h[1][:10]); diff(f"{w}: minute", k, s["at"][:16], h[1][:16]); diff(f"{w}: cashier", k, s["user"], h[6])
     for i in head: D["sale in the shop but not in the books"].append(dict(key=i))
-    rec = {int(r[0]): r for r in shop.sql("SELECT r.receiving_id,r.receiving_time,IFNULL(r.lbp_total,0),r.supplier_id,r.currency,r.payment_type,SUM(IFNULL(pack_price,item_unit_price*i.receiving_quantity)*(quantity_purchased-free_quantity)*IF(discount_type=0,1-discount/100,1)-IF(discount_type=1,discount,0)),SUM(vat_amount),SUM(quantity_purchased*i.receiving_quantity) FROM ospos_receivings r JOIN ospos_receivings_items i USING(receiving_id) GROUP BY r.receiving_id")}
+    rec = {int(r[0]): r for r in shop.sql("SELECT r.receiving_id,r.receiving_time,IFNULL(r.lbp_total,0),r.supplier_id,r.currency,r.payment_type,SUM(IFNULL(pack_price,item_unit_price*i.receiving_quantity)*(quantity_purchased-free_quantity)*IF(discount_type=0,1-discount/100,1)-IF(discount_type=1,discount,0)-IF(price_includes_vat=1,vat_amount,0)),IFNULL(GROUP_CONCAT(DISTINCT IF(vat_rate>0,price_includes_vat,NULL) ORDER BY price_includes_vat),''),'-',SUM(vat_amount),SUM(quantity_purchased*i.receiving_quantity) FROM ospos_receivings r JOIN ospos_receivings_items i USING(receiving_id) GROUP BY r.receiving_id")}
     for d in B["deliveries"].values():
         r = rec.pop(d["id"], None); k = f"{d['key']} (RECV {d['id']})"; w = ("delivery " if d["type"] == "receive" else "return to merchant ") + d["cur"]
         if not r: D["delivery missing in the shop"].append(dict(key=k)); continue
-        diff(f"{w}: dollars before VAT", k, d["net"], cents(r[6])); diff(f"{w}: VAT", k, d["vat"] * 1000, cents(r[7])); diff(f"{w}: pounds", k, d["ll"], int(float(r[2])), n=len(d["lines"])); diff(f"{w}: pieces", k, sum(x["pieces"] for x in d["lines"]), round(float(r[8])))
+        diff(f"{w}: dollars before VAT", k, d["net"], cents(r[6]), by_260=abs(d["net_c"] - cents(r[6])) <= len(d["lines"])); diff(f"{w}: rule saved with the lines", k, ",".join(d["rules"]), r[7]); diff(f"{w}: VAT", k, d["vat"] * 1000, cents(r[9]), by_260=d["vat_c"] * 1000 == cents(r[9])); diff(f"{w}: pounds", k, d["ll"], int(float(r[2])), n=len(d["lines"]), **(dict(by_260=d["ll_k"] == int(float(r[2]))) if d["cur"] == "USD" else {})); diff(f"{w}: pieces", k, sum(x["pieces"] for x in d["lines"]), round(float(r[10])))
         diff(f"{w}: merchant", k, d["merchant"], int(r[3])); diff(f"{w}: day", k, d["day"], r[1][:10]); diff(f"{w}: payment", k, d["pay"], r[5]); diff(f"{w}: currency", k, d["cur"], r[4])
     for i in rec: D["delivery in the shop but not in the books"].append(dict(key=i))
     ex = {r[0]: r for r in shop.sql("SELECT description,amount,DATE(date),payment_type FROM ospos_expenses WHERE deleted=0")}
@@ -60,4 +60,5 @@ if __name__ == "__main__":
     check_import() if "--import" in sys.argv else check_month()
     json.dump(D, open(f"{HERE}/results/{name}-differences{'-import' if '--import' in sys.argv else ''}.json", "w", encoding="utf8"), ensure_ascii=False, indent=0)
     for k, v in sorted(D.items()): print(f"{k}: {len(v)} differ" + (f", net {sum(x['gap'] for x in v):,}" if v[0].get("gap") is not None else "") + "; e.g. " + str({a: b for a, b in v[0].items()})[:230])
+    n260 = [x for v in D.values() for x in v if "by_260" in x]; print("delivery values that differ:", len(n260), "explained by prices kept in cents (#260) or lines shown to 1,000 LL:", sum(x["by_260"] for x in n260))
     if not D: print("no differences")

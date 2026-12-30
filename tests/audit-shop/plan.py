@@ -121,7 +121,7 @@ def make_month(R, items):
         slots = ([5 * k for k in range(0, 9)] if late else []) + list(range(450, 1380, 5))
         till = {}
         for t in "AB":
-            m = R.sample(slots, target // 2 + 12); till[t] = sorted(m)
+            m = R.sample(slots, target // 2 + 12); till[t] = sorted(m) if d else []   # the client has deliveries and no sales on the first day
         price_slots = set(R.sample(range(452, 1375, 5), 4))
         day_events = []
         for t in "AB":
@@ -168,7 +168,7 @@ def make_month(R, items):
             mine = [i for i in pick(60) if items[i]["merchant"] == merchant and items[i]["price"] < 20000][:R.randint(3, 10)] or [R.randrange(10, 900)]
             for i in mine:
                 it = items[i]; bx = [p for p, x in enumerate(it["packs"]) if x["kind"] != "offer"]; pk = R.choice(bx) if bx and R.random() < 0.7 else None
-                base = cost[i] * (1 if it["exempt"] else 100 / 111) * R.uniform(0.96, 1.03); size = it["packs"][pk]["qty"] if pk is not None else 1
+                base = cost[i] * R.uniform(0.96, 1.03); size = it["packs"][pk]["qty"] if pk is not None else 1
                 q = max(1, round(min(R.choice([24, 36, 48, 60]), 45000 / max(cost[i], 1)) / size)) if size > 1 else max(2, round(min(R.choice([12, 20, 24, 48, 60]), 45000 / max(cost[i], 1))))
                 typed = max(1, round(base * size)) if cur == "USD" else max(1000, round(base * size * 900 / 1000) * 1000)
                 free = max(1, q // 10) if q >= 4 and R.random() < 0.22 else 0; r = R.random(); dt, dv = "pct", 0
@@ -192,6 +192,24 @@ def make_month(R, items):
         if d == 27: ex += [(3, 45000, "USD", "Cash"), (3, 40000, "USD", "Cash"), (3, 40000, "USD", "External")]
         for c, a, cur, pay in ex:
             m = next(kslots); day_events.append(dict(at=(day + timedelta(minutes=m)).isoformat(sep=" "), who="K", user="keeper", type="expense", key=key("E"), cat=c, amount=a, cur=cur, pay=pay))
+        # Deliveries placed by hand on the first day, so that every kind is there, and their returns on the first and the second day.
+        def hand(m, t, k, **more):
+            e = dict(at=(day + timedelta(minutes=m)).isoformat(sep=" "), who="K", user="keeper", type=t, key=k, **more); day_events.append(e); return e
+        if d == 0:
+            box = lambda kind, ex: next((i, p) for i in W[10:] for p, x in enumerate(items[i]["packs"]) if x["kind"] == kind and items[i]["exempt"] == ex and items[i]["price"] < 20000 and i not in taken and not taken.add(i))
+            one = lambda ex: next((i, None) for i in W[10:] if items[i]["exempt"] == ex and 200 < items[i]["price"] < 3000 and i not in taken and not taken.add(i))
+            taken = set(); m = 1085
+            for cur in ("USD", "LBP"):
+                for pay in ("Cash", "External"):
+                    lines = []
+                    for (i, pk), qty, free, dt, dv in ((one(False), 12, 2, "pct", 0), (one(True), 10, 0, "pct", 5), (box("olba", False), 6, 1, "pct", 7.5), (box("box", False), 5, 0, "fix", 4), (box("olba", True), 4, 1, "pct", 0), (one(False), 7, 0, "fix", 1)):
+                        size = items[i]["packs"][pk]["qty"] if pk is not None else 1; c = cost[i] * size
+                        lines.append(dict(i=i, pack=pk, qty=qty, free=free, price=c if cur == "USD" else max(1000, round(c * 900 / 1000) * 1000), dt=dt, dv=dv if dt == "pct" else dv * 25 if cur == "USD" else dv * 23000))
+                    x = hand(m, "receive", f"H{cur}{pay}", merchant=31 + len(taken) % 8, cur=cur, pay=pay, lines=lines, ref=f"HAND-{m}"); deliveries[x["key"]] = dict(x, day=d, back=1); m += 5
+            hand(m, "mreturn", "HBpart", merchant=33, cur="USD", pay="Cash", lines=[dict(lines[2], price=cost[lines[2]["i"]] * items[lines[2]["i"]]["packs"][lines[2]["pack"]]["qty"], qty=1, free=0, dt="pct", dv=0)])
+            x = deliveries["HUSDExternal"]; hand(m + 5, "mreturn_full", "HBfull0", of="HUSDExternal", merchant=x["merchant"], cur="USD", pay="External", lines=x["lines"])
+        if d == 1:
+            for z, k in enumerate(("HUSDCash", "HLBPCash", "HLBPExternal")): x = deliveries[k]; hand(1085 + 5 * z, "mreturn_full", f"HBfull{z + 1}", of=k, merchant=x["merchant"], cur=x["cur"], pay=x["pay"], lines=x["lines"])
         events.append(sorted(day_events, key=lambda e: (e["at"], e["who"])))
     return events
 

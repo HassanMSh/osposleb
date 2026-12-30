@@ -674,6 +674,13 @@ class Receiving_lib
                         $line[$field] = $restore['values'][$field];
                     }
                 }
+
+                foreach ($line['receiving_boxes'] ?? [] as $box) {
+                    if ($box['box_kind'] === ($line['pack_unit'] ?? null)) {
+                        $line['unit_barcode'] = (string) $box['offer_number'];
+                        $line['item_number']  = $line['unit_barcode'];
+                    }
+                }
             }
 
             if ($mode === 'return' || $mode === 'receive' || ($is_requisition && $previous_mode === 'return')) {

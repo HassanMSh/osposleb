@@ -1754,6 +1754,16 @@
             }
         };
 
+        /** Refuses Finish while text is in the scan box. Finish must then be pressed again, so emptying the box never saves the delivery. */
+        var refuseFinishWithScanText = function() {
+            if (String($('#item').val() || '').trim() === '') {
+                return false;
+            }
+            finishRequested = false;
+            $('.receiving-finish-error').text(message('finishScanPending'));
+            return true;
+        };
+
         var maybeFinish = function() {
             if (!finishRequested || inFlight || queue.length || stopped) {
                 return;
@@ -1764,10 +1774,7 @@
                 focusFirstFailure();
                 return;
             }
-            if (String($('#item').val() || '').trim() !== '') {
-                // Finish must be pressed again, so emptying the box never saves the delivery.
-                finishRequested = false;
-                $('.receiving-finish-error').text(message('finishScanPending'));
+            if (refuseFinishWithScanText()) {
                 return;
             }
             $('.receiving-finish-error').empty();
@@ -1788,6 +1795,9 @@
                 return;
             }
             runQueue();
+            if (refuseFinishWithScanText()) {
+                return;
+            }
             maybeFinish();
         };
 
@@ -2237,6 +2247,9 @@
                     scanKeyState = null;
                     enqueueScan($(this).val());
                 }
+            }).off('input.receiving').on('input.receiving', function() {
+                // A result highlighted for the old text must not be taken by Enter.
+                $(this).autocomplete('instance').menu.blur();
             }).off('dblclick.receiving').on('dblclick.receiving', function() {
                 $(this).autocomplete('option', 'minLength', 0);
                 $(this).autocomplete('search');

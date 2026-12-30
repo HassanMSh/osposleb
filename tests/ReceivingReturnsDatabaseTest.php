@@ -397,7 +397,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $this->assertEqualsWithDelta(-$case['expected_vat'], (float) $line['vat'], 0.000001, $layout . ' ' . $case['name']);
                 $this->assertEqualsWithDelta(-$case['expected_total'], (float) $line['total'], 0.000001, $layout . ' ' . $case['name']);
 
-                foreach (['vat_rate', 'free_quantity', 'quantity', 'receiving_quantity', 'pack_unit', 'pack_price', 'pack_price_manually_edited', 'price'] as $field) {
+                foreach (['vat_rate', 'free_quantity', 'quantity', 'receiving_quantity', 'pack_unit', 'pack_price', 'pack_price_manually_edited', 'price', 'unit_barcode'] as $field) {
                     $original[$case['item_id']][$field] = $line[$field] ?? null;
                 }
             }
@@ -406,6 +406,8 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $first_requisition = $library->get_cart();
             $this->changeMode($library, 'requisition');
             $this->assertSame($first_requisition, $library->get_cart(), $layout . ' repeated Requisition');
+            // A line refreshed during the stock move, after its item was edited, still comes back as its box.
+            $this->assertTrue($library->refresh_item($cases[2]['item_id']), $layout);
             $this->changeMode($library, 'return');
 
             foreach ($cases as $index => $case) {

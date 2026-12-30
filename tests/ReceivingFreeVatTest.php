@@ -323,8 +323,9 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
         $this->assertStringContainsString('focus: function(event) {', $script);
         $this->assertStringContainsString('event.preventDefault();', $script);
         $this->assertStringContainsString("active[0].scrollIntoView({ block: 'nearest' });", $script);
-        // Text left in the scan box ends the waiting Finish, so it must be pressed again (#554).
+        // Text left in the scan box ends Finish when it is pressed and when it waited, so it must be pressed again (#554).
         $this->assertMatchesRegularExpression("/finishRequested = false;\\s+\\$\\('\\.receiving-finish-error'\\)\\.text\\(message\\('finishScanPending'\\)\\);/", $script);
+        $this->assertSame(2, substr_count($script, 'if (refuseFinishWithScanText()) {'));
         $this->assertStringContainsString('@media (min-width: 768px)', $styles);
         $this->assertStringContainsString('flex: 0 0 36px;', $styles);
         $this->assertStringContainsString('flex: 0 0 28px;', $styles);

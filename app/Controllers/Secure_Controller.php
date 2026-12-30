@@ -75,6 +75,15 @@ class Secure_Controller extends BaseController
         view('viewData', $this->global_view_data);
     }
 
+    /**
+     * Reads report figures without holding up sales and deliveries. This lasts until this request ends;
+     * a request that saves a sale, return, delivery, stock, or an offer must not call it.
+     */
+    protected function readWithoutLocks(): void
+    {
+        db_connect()->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    }
+
     public function sanitizeSortColumn($headers, $field, $default): string
     {
         return $field != null && in_array($field, array_keys(array_merge(...$headers))) ? $field : $default;

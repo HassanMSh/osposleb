@@ -24,7 +24,7 @@ class Summary_taxes extends Summary_report
     }
 
     /**
-     * Reports TVA allocated from each receipt's saved sale-level tax amount.
+     * Reports TVA allocated from each receipt's saved sale-level tax amount and its cent allocated line base.
      *
      * Returns are shown as the combined figure minus sales, so that sales and returns always add up to the
      * combined figure to the cent. Decided by the owner on 2026-12-13.
@@ -46,7 +46,7 @@ class Summary_taxes extends Summary_report
             $where,
             $decimals,
         );
-        $sale_base     = '(' . Sale_line::sql_total_expression('sales_items', $decimals) . ')';
+        $sale_base     = '(' . Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals) . ')';
         $tax_amount    = 'IFNULL(allocated.tax_amount, 0)';
         $sale_subtotal = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} - {$tax_amount} ELSE {$sale_base} END)";
         $sale_total    = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} ELSE {$sale_base} + {$tax_amount} END)";

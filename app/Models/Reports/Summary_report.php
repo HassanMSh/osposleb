@@ -9,7 +9,7 @@ use Config\OSPOS;
 abstract class Summary_report extends Report
 {
     /**
-     * Private interface implementing the core basic functionality for all reports
+     * Adds sale-cent allocated amounts, saved taxes, and costs to the report query.
      *
      * @param mixed $builder
      */
@@ -27,7 +27,7 @@ abstract class Summary_report extends Report
 
         $decimals = totals_decimals();
 
-        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_price = Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals);
 
         $sale_cost    = Sale_line::sql_cost_expression(! empty($config['receiving_cost_includes_vat'] ?? false));
         $tax          = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
@@ -89,7 +89,7 @@ abstract class Summary_report extends Report
                 IFNULL({$sale_total}, {$sale_subtotal}) AS total,
                 {$sale_cost} AS cost,
                 (IFNULL({$sale_subtotal}, {$sale_total}) - {$sale_cost}) AS profit
-        ");
+        ", false);
 
         // Report pages print every returned total, so the cost with VAT is added only for a caller that asks for it.
         if (! empty($inputs['include_cost_with_vat'])) {

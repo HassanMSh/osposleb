@@ -8,7 +8,7 @@ namespace App\Libraries;
 class Return_settlement
 {
     /**
-     * Sets the whole-sale share of linked return lines so they refund no more dollars than their receipt lines still hold.
+     * Sets the whole-sale share of linked return lines using their full saved-calculation value where available.
      *
      * A part that finishes a line refunds exactly what is left of it. No part refunds more than the whole receipt still
      * holds, and the return that empties the receipt ends its rounded dollar total exactly. No line refunds less than zero.
@@ -42,7 +42,7 @@ class Return_settlement
                     $normal = (string) $item['return_settlement_normal_share'];
                 }
 
-                $total = (string) $item['discounted_total'];
+                $total = (string) ($item['return_settlement_total'] ?? $item['discounted_total']);
                 // A share rounded up past the value of the goods would charge the customer for a return.
                 if (bccomp($normal, $total, 8) < 0) {
                     $normal = bcadd($total, '0', 2);
@@ -67,8 +67,10 @@ class Return_settlement
             $largest = $keys[0];
 
             foreach ($keys as $key) {
-                $current = bcadd($current, bcsub((string) $cart[$key]['sale_discount_share'], (string) $cart[$key]['discounted_total'], 8), 8);
-                if (bccomp((string) $cart[$key]['discounted_total'], (string) $cart[$largest]['discounted_total'], 8) < 0) {
+                $total         = (string) ($cart[$key]['return_settlement_total'] ?? $cart[$key]['discounted_total']);
+                $largest_total = (string) ($cart[$largest]['return_settlement_total'] ?? $cart[$largest]['discounted_total']);
+                $current       = bcadd($current, bcsub((string) $cart[$key]['sale_discount_share'], $total, 8), 8);
+                if (bccomp($total, $largest_total, 8) < 0) {
                     $largest = $key;
                 }
             }

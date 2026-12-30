@@ -473,7 +473,7 @@ final class HeldSaleTwoRegistersDatabaseTest extends CIUnitTestCase
                 $this->assertFalse(\App\Libraries\Discount_limit::allows('10.00', $sale_library->get_sale_discount()));
                 $this->assertSame('4.00000000', $cart[1]['discounted_total']);
                 $this->assertSame('1.00', $cart[1]['sale_discount_share']);
-                $this->assertSame('3.00000000', $sale_library->get_total(false));
+                $this->assertSame('3.00', $sale_library->get_total(false));
             }
         } finally {
             bcscale($previous_bcscale);

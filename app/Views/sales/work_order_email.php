@@ -96,7 +96,7 @@
                         <td><?= ($item['box_kind'] ?? null) !== null ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>' : (($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item)) ?></td>
                         <td><?= sale_line_display_price($item) ?></td>
                         <td><?= ($item['discount_type'] == FIXED) ? to_currency($item['discount']) : to_decimals($item['discount']) . '%' ?></td>
-                        <td class="total-line"><?= to_currency($item['discounted_total']) ?></td>
+                        <td class="total-line"><?= to_line_currency($item['discounted_total']) ?></td>
                     </tr>
             <?php
                 }

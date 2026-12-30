@@ -557,6 +557,18 @@ function format_receipt_tax_marker(?string $taxed_flag): string
 }
 
 /**
+ * Rounds a cart line amount half up to currency precision before formatting it for display.
+ *
+ * @param float|int|string|null $amount Cart line amount to display.
+ *
+ * @return string Formatted currency amount rounded half up.
+ */
+function to_line_currency(float|int|string|null $amount): string
+{
+    return to_currency((string) round((float) $amount, totals_decimals(), PHP_ROUND_HALF_UP));
+}
+
+/**
  * Returns the label to display for a tax group.
  *
  * Translates the internal exemption reasons recorded on a sale and passes a

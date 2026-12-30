@@ -8,6 +8,7 @@ use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Inventory_low;
 use App\Models\Reports\Inventory_summary;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Specific_customer;
 use App\Models\Reports\Specific_discount;
 use App\Models\Reports\Specific_employee;
@@ -19,7 +20,6 @@ use App\Models\Reports\Summary_employees;
 use App\Models\Reports\Summary_expenses_categories;
 use App\Models\Reports\Summary_items;
 use App\Models\Reports\Summary_payments;
-use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_sales_taxes;
 use App\Models\Reports\Summary_suppliers;
@@ -51,6 +51,10 @@ class Reports extends Secure_Controller
     private Detailed_receivings $detailed_receivings;
     private Inventory_summary $inventory_summary;
 
+    /**
+     * Checks access to the opened report. Its figures are read without holding up registers, and a report over a
+     * period of sales uses the sales as they were when it was opened.
+     */
     public function __construct()
     {
         parent::__construct('reports');

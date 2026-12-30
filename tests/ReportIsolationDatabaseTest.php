@@ -47,18 +47,18 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
 {
     private const SNAPSHOT_DAY = '2037-12-30';
 
-    private ?BaseConnection $database = null;
-    private ?BaseConnection $lock_database = null;
+    private ?BaseConnection $database       = null;
+    private ?BaseConnection $lock_database  = null;
     private ?BaseConnection $write_database = null;
-    private array $saved_settings      = [];
-    private array $saved_session       = [];
-    private int $saved_lock_timeout    = 0;
-    private int $employee_id           = 0;
-    private int $location_id           = 0;
-    private int $item_id               = 0;
-    private int $customer_id           = 0;
-    private array $sale_ids            = [];
-    private array $receiving_ids       = [];
+    private array $saved_settings           = [];
+    private array $saved_session            = [];
+    private int $saved_lock_timeout         = 0;
+    private int $employee_id                = 0;
+    private int $location_id                = 0;
+    private int $item_id                    = 0;
+    private int $customer_id                = 0;
+    private array $sale_ids                 = [];
+    private array $receiving_ids            = [];
 
     /**
      * Connects to the test database and selects an employee with Reports access for secured constructors.
@@ -76,17 +76,17 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
-        $this->saved_settings     = config(OSPOS::class)->settings;
-        $this->saved_session      = $_SESSION ?? [];
-        $this->saved_lock_timeout = (int) $this->database->query('SELECT @@innodb_lock_wait_timeout AS timeout')->getRow()->timeout;
+        $this->saved_settings          = config(OSPOS::class)->settings;
+        $this->saved_session           = $_SESSION ?? [];
+        $this->saved_lock_timeout      = (int) $this->database->query('SELECT @@innodb_lock_wait_timeout AS timeout')->getRow()->timeout;
         config(OSPOS::class)->settings = array_merge($this->saved_settings, [
-            'barcode_generate_if_empty'          => '0',
-            'date_or_time_format'                => '',
-            'lbp_exchange_rate'                  => '90000',
-            'receiving_calculate_average_price'  => false,
-            'receiving_cost_includes_vat'        => false,
-            'quantity_decimals'                  => 3,
-            'currency_decimals'                  => 2,
+            'barcode_generate_if_empty'         => '0',
+            'date_or_time_format'               => '',
+            'lbp_exchange_rate'                 => '90000',
+            'receiving_calculate_average_price' => false,
+            'receiving_cost_includes_vat'       => false,
+            'quantity_decimals'                 => 3,
+            'currency_decimals'                 => 2,
         ]);
 
         $report_employee = $this->database->table('employees')
@@ -154,6 +154,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         }
 
         if ($this->database !== null) {
+            $this->database->transException(false)->resetTransStatus();
             $this->set_isolation('REPEATABLE-READ');
             $this->drop_temporary_tables();
 
@@ -161,6 +162,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
                 if ($this->database->tableExists('audit_log')) {
                     $this->database->table('audit_log')->where('record_type', 'sale')->whereIn('record_id', $this->sale_ids)->delete();
                 }
+
                 foreach (['sales_items_taxes', 'sales_taxes', 'sales_payments', 'sales_items'] as $table) {
                     $this->database->table($table)->whereIn('sale_id', $this->sale_ids)->delete();
                 }
@@ -179,6 +181,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
                 if ($this->database->tableExists('audit_log')) {
                     $this->database->table('audit_log')->where(['record_type' => 'item', 'record_id' => $this->item_id])->delete();
                 }
+
                 foreach (['item_barcodes', 'item_offers', 'item_quantities', 'inventory', 'items_taxes'] as $table) {
                     $column = $table === 'inventory' ? 'trans_items' : 'item_id';
                     $this->database->table($table)->where($column, $this->item_id)->delete();
@@ -197,8 +200,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
 
         Services::resetSingle('request');
         config(OSPOS::class)->settings = $this->saved_settings;
-        $_SESSION = $this->saved_session;
-        $this->database = null;
+        $_SESSION                      = $this->saved_session;
+        $this->database                = null;
         parent::tearDown();
     }
 
@@ -233,14 +236,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
 
         $this->set_isolation('REPEATABLE-READ');
         $searchController = $this->make_sales_controller(['start_date' => $today, 'end_date' => $today]);
-        $this->discard_output(static fn () => $searchController->getSearch());
-        $this->assertSame('READ-COMMITTED', $this->isolation());
-        $this->drop_temporary_tables();
-
-        $this->set_isolation('REPEATABLE-READ');
-        $defaultSearch = $this->make_sales_controller();
-        $searchData    = json_decode($this->capture_output(static fn () => $defaultSearch->getSearch()), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertContains($sale_id, array_map('intval', array_column($searchData['rows'], 'sale_id')));
+        $search_data      = json_decode($this->capture_output(static fn () => $searchController->getSearch()), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertContains($sale_id, array_map('intval', array_column($search_data['rows'], 'sale_id')));
         $this->assertSame('READ-COMMITTED', $this->isolation());
         $this->drop_temporary_tables();
 
@@ -263,7 +260,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $this->drop_temporary_tables();
         $this->set_isolation('REPEATABLE-READ');
         $receiptController = $this->make_sales_controller();
-        $receiptData      = (new ReflectionMethod(SalesController::class, '_load_sale_data'))->invoke($receiptController, $sale_id, true);
+        $receiptData       = (new ReflectionMethod(SalesController::class, '_load_sale_data'))->invoke($receiptController, $sale_id, true);
         $this->assertSame($sale_id, $receiptData['sale_id_num']);
         $this->assertSame('READ-COMMITTED', $this->isolation());
         $this->drop_temporary_tables();
@@ -302,7 +299,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     public function testSalesSnapshotKeepsReportRowsFootersAndPaymentsOnOneSaleSet(): void
     {
         $this->ensure_base_fixtures();
-        for ($sale = 0; $sale < 10; ++$sale) {
+
+        for ($sale = 0; $sale < 10; $sale++) {
             $this->save_snapshot_sale($this->database, self::SNAPSHOT_DAY . ' 12:00:00');
         }
 
@@ -325,7 +323,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     public function testSummarySalesRowsCanDisagreeWithFooterWithoutSnapshot(): void
     {
         $this->ensure_base_fixtures();
-        for ($sale = 0; $sale < 10; ++$sale) {
+
+        for ($sale = 0; $sale < 10; $sale++) {
             $this->save_snapshot_sale($this->database, self::SNAPSHOT_DAY . ' 12:00:00');
         }
 
@@ -427,7 +426,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
 
         $this->drop_temporary_tables();
         $this->set_isolation('REPEATABLE-READ');
-        $this->assertLockTimeout(fn () => (new Sale())->create_temp_table(['start_date' => date('Y-m-d'), 'end_date' => date('Y-m-d')]));
+        $this->assertLockTimeout(static fn () => (new Sale())->create_temp_table(['start_date' => date('Y-m-d'), 'end_date' => date('Y-m-d')]));
     }
 
     /**
@@ -446,7 +445,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $this->drop_temporary_tables();
         $this->set_isolation('REPEATABLE-READ');
         $this->assertLockTimeout(function (): void {
-            $this->assertTrue($this->database->transBegin());
+            $this->assertTrue($this->database->transException(true)->transBegin());
+
             try {
                 (new Customer())->get_stats($this->customer_id);
             } finally {
@@ -536,7 +536,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
                 'low_sell_item_id'      => 0,
                 'hsn_code'              => '',
             ];
-            $item_saved  = (new Item())->save_value($item_data, NEW_ENTRY, true);
+            $item_saved    = (new Item())->save_value($item_data, NEW_ENTRY, true);
             $this->item_id = (int) ($item_data['item_id'] ?? 0);
             if (! $item_saved) {
                 throw new RuntimeException('Unable to create the report isolation item fixture.');
@@ -600,7 +600,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
             'item_location'       => $this->location_id,
             'print_option'        => PRINT_YES,
         ]];
-        $taxes = [[], []];
+        $taxes   = [[], []];
         $sale_id = (new Sale())->save_value(
             NEW_ENTRY,
             $sale_status,
@@ -709,19 +709,18 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
                 'print_option'        => PRINT_YES,
             ]);
             $database->table('sales_taxes')->insert([
-                'sale_id'            => $sale_id,
-                'jurisdiction_id'    => null,
-                'tax_category_id'    => null,
-                'tax_type'           => Tax_lib::TAX_TYPE_EXCLUDED,
-                'tax_group'          => 'VAT',
-                'sale_tax_basis'     => '11.1000',
-                'sale_tax_amount'    => '1.1100',
-                'print_sequence'     => 1,
-                'name'               => 'VAT',
-                'tax_rate'           => '10.0000',
-                'sales_tax_code'     => '',
-                'sales_tax_code_id'  => null,
-                'rounding_code'      => 1,
+                'sale_id'           => $sale_id,
+                'jurisdiction_id'   => null,
+                'tax_category_id'   => null,
+                'tax_type'          => Tax_lib::TAX_TYPE_EXCLUDED,
+                'tax_group'         => 'VAT',
+                'sale_tax_basis'    => '11.1000',
+                'sale_tax_amount'   => '1.1100',
+                'print_sequence'    => 1,
+                'name'              => 'VAT',
+                'tax_rate'          => '10.0000',
+                'sales_tax_code_id' => null,
+                'rounding_code'     => 1,
             ]);
             $database->table('sales_items_taxes')->insert([
                 'sale_id'           => $sale_id,
@@ -746,7 +745,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
                 'employee_id'     => $this->employee_id,
             ]);
 
-            if (! $database->transCommit()) {
+            if (! $database->transStatus() || ! $database->transCommit()) {
                 throw new RuntimeException('Unable to commit the report snapshot sale transaction.');
             }
         } catch (Throwable $exception) {
@@ -839,6 +838,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
      * Reads only the fixture IDs through the connection-local temporary sales table.
      *
      * @param list<int> $sale_ids
+     *
      * @return list<int>
      */
     private function snapshot_sale_ids(array $sale_ids): array
@@ -887,6 +887,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     private function assertLockTimeout(callable $query): void
     {
         $exception = null;
+
         try {
             $query();
         } catch (Throwable $caught) {
@@ -936,6 +937,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     private function capture_output(callable $action): string
     {
         ob_start();
+
         try {
             $action();
 
@@ -951,6 +953,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     private function discard_output(callable $action): void
     {
         ob_start();
+
         try {
             $action();
         } finally {

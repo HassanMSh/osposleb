@@ -149,6 +149,7 @@ class Sales extends Secure_Controller
 
     /**
      * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
+     * The rows, their number and the payment summary come from the same sales, also while registers sell.
      */
     public function getSearch(): void
     {
@@ -157,11 +158,11 @@ class Sales extends Secure_Controller
         }
 
         $this->readWithoutLocks();
-        $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
-        $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $query           = $this->getSalesSearchParameters();
-        $start_date      = (string) $query['filters']['start_date'];
-        $end_date        = (string) $query['filters']['end_date'];
+        $limit      = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $offset     = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $query      = $this->getSalesSearchParameters();
+        $start_date = (string) $query['filters']['start_date'];
+        $end_date   = (string) $query['filters']['end_date'];
 
         if ($start_date !== '' && $end_date !== '') {
             model(Sales_snapshot::class)->take($start_date, $end_date);

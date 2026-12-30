@@ -15,7 +15,7 @@ class Reports_overview extends Secure_Controller
     private ?ReportsOverview $overview = null;
 
     /**
-     * Checks access to the Reports module before serving an overview action.
+     * Checks access to the Reports module before serving an overview action, and reads its figures without holding up registers.
      */
     public function __construct()
     {

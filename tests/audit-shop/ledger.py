@@ -10,7 +10,7 @@ Rules and where each one comes from:
  R5 Tax is included: VAT = amount x 11 / 111, worked out after discounts, rounded once per sale and rate (owner's decision in #355).
  R6 A box without its own price costs the rounded piece price times its pieces (item-offers.md).
  R7b Boxes returned one at a time give back equal whole-cent shares, the last box takes the remainder (item-offers.md).
- R7 A return with the receipt gives back the price, discount and share of the whole-sale discount of that sale (returns.md). The last part gives back what is left of the amount paid (owner, 2026-12-29, #478). The rounding of a middle part is NOT written down: half a cent goes up here.
+ R7 A return with the receipt gives back the price, discount and share of the whole-sale discount of that sale (returns.md). The last part gives back what is left of the amount paid (owner, 2026-12-29, #478). The pounds of an earlier part follow its rounded dollars: $2.55 is 230,000 LL (owner's example in #478). The rounding of a middle part is NOT written down: half a cent goes up here.
  R8 The cost of goods sold is the wholesale price on the day of the sale (shop-receivings.md: "Each sale keeps the wholesale and retail price it was sold at").
     A return takes back the cost that was booked with its sale (accounting rule; the app's documents do not say).
  R12 A wholesale price has VAT in it when the item has VAT. Owner, 2026-12-29 (#523): "The client will enter the wholesale price vat included by the merchant, then adds the sale price vat precalculated/included".
@@ -42,6 +42,30 @@ def before_vat(x):
     """The cost of a sold line without its VAT, in 111ths of a cent, so that nothing is rounded before the end (R12)."""
     return x["cogs"] * (100 if x["rate"] else 111)
 
+def value(x):
+    """Adds the amounts of a line: before and after its discount, pounds, pieces and cost (R2, R3, R8)."""
+    x["gross"] = x["qty"] * x["unit"]; x["off"] = hu(x["gross"] * x["d"], 1000); x["net"] = x["gross"] - x["off"]
+    x["ll"] = k1000(x["unit"] * RATE * (1000 - x["d"]), 100 * 1000) * x["qty"]; x["pieces"] = x["qty"] * x["size"]; x["cogs"] = x["pieces"] * x["cost"]
+    return x
+def close(xs, D):
+    """Adds up the lines of a sale or return and takes the whole-sale discount off (R4, R5)."""
+    total = sum(x["net"] for x in xs); ll = sum(x["ll"] for x in xs); pool = sum(x["share"] for x in xs)
+    vat = hu(sum(x["net"] - x["share"] for x in xs if x["rate"]) * 11, 111); less = k1000(ll * D, 1000)
+    return dict(lines=xs, D=D, usd=total - pool, ll=ll - less, vat=vat, pool=pool, line_off=sum(x["off"] for x in xs), cogs=sum(x["cogs"] for x in xs))
+def give_back(src, take):
+    """Books a return of [line, quantity] pairs of a sale. A finished line, and a finished receipt, gives back what is left of it (R7)."""
+    xs = []
+    for k, q in take:
+        o = src["lines"][k]; left = o.setdefault("left", {f: o[f] for f in ("qty", "net", "ll", "share")}); x = value(dict({f: o[f] for f in ("i", "kind", "size", "unit", "d", "rate", "cost")}, qty=-q))
+        part = dict(qty=q, net=-x["net"], ll=k1000(-x["net"] * RATE, 100 * q) * q, share=o["share"] // o["qty"] * q if o["kind"] != "piece" else hu(o["share"] * q, o["qty"]))
+        part = dict(left) if q == left["qty"] else {f: min(part[f], left[f]) for f in part}
+        for f in part: left[f] -= part[f]
+        x.update(net=-part["net"], off=x["gross"] + part["net"], ll=-part["ll"], share=-part["share"]); xs.append(x)
+    s = close(xs, src["D"]); back = src.setdefault("back", dict(ll=0, vat=0)); goods = [o for o in src["lines"] if o["kind"] != "offer"]   # offers cannot be returned
+    if all(o.get("left", o)["qty"] == 0 for o in goods): whole = close(goods, src["D"]); s.update({f: back[f] - whole[f] for f in back})
+    for f in back: back[f] -= s[f]
+    return s
+
 def books(name="main"):
     """Keeps the books of everything the journal says really happened."""
     items = json.load(open(f"{HERE}/data/items.json", encoding="utf8")); plan = json.load(open(f"{HERE}/data/plan.json", encoding="utf8"))
@@ -55,16 +79,6 @@ def books(name="main"):
         it = items[l["i"]]; p = it["packs"][l["pack"]] if l["pack"] is not None else None
         unit = price[l["i"]] if not p else to_cents(p["price_ll"]) if p["price_ll"] else to_cents(k1000(price[l["i"]] * RATE, 100) * p["qty"])
         return dict(i=l["i"], kind=p["kind"] if p else "piece", size=p["qty"] if p else 1, unit=unit, d=tenth(l["disc"]), rate=0 if it["exempt"] else 11, cost=cost[l["i"]], qty=l["qty"] * sign)
-
-    def value(x):
-        x["gross"] = x["qty"] * x["unit"]; x["off"] = hu(x["gross"] * x["d"], 1000); x["net"] = x["gross"] - x["off"]
-        x["ll"] = k1000(x["unit"] * RATE * (1000 - x["d"]), 100 * 1000) * x["qty"]; x["pieces"] = x["qty"] * x["size"]; x["cogs"] = x["pieces"] * x["cost"]
-        return x
-
-    def close(xs, D):
-        total = sum(x["net"] for x in xs); ll = sum(x["ll"] for x in xs); pool = sum(x["share"] for x in xs)
-        vat = hu(sum(x["net"] - x["share"] for x in xs if x["rate"]) * 11, 111); less = k1000(ll * D, 1000)
-        return dict(lines=xs, D=D, usd=total - pool, ll=ll - less, vat=vat, pool=pool, line_off=sum(x["off"] for x in xs), cogs=sum(x["cogs"] for x in xs))
 
     def sell(ls, D):
         xs = [value(line(l)) for l in ls]; total = sum(x["net"] for x in xs); pool = hu(total * D, 1000)
@@ -87,13 +101,7 @@ def books(name="main"):
                 elif t == "resume": s = held.pop(e["key"])
                 elif t == "loose": xs = [value(line(l, -1)) for l in e["lines"]]; [x.update(share=0) for x in xs]; s = close(xs, 0)
                 else:
-                    src = B["sales"][e["of"]]; xs = []
-                    for k, q in e["take"]:
-                        o = src["lines"][k]; x = value(dict({f: o[f] for f in ("i", "kind", "size", "unit", "d", "rate", "cost")}, qty=-q))
-                        left_q, left_s = o.get("left", (o["qty"], o["share"]))
-                        x["share"] = -(left_s if q == left_q else o["share"] // o["qty"] * q) if o["kind"] != "piece" else -hu(o["share"] * q, o["qty"])
-                        o["left"] = (left_q - q, left_s + x["share"]); xs.append(x)
-                    s = close(xs, src["D"]); s["of"] = src["sale_id"]
+                    src = B["sales"][e["of"]]; s = give_back(src, e["take"]); s["of"] = src["sale_id"]
                 for x in s["lines"]: stock[x["i"]] -= x["pieces"]
                 s.update(key=e["key"], type=t, sale_id=j["sale_id"], day=d, at=e["at"], user=e["user"], ret=t in ("loose", "return"), tender=e["tender"]); B["sales"][e["key"]] = s
             elif t in ("receive", "mreturn", "mreturn_full"):
@@ -132,6 +140,12 @@ def selftest():
     assert 12 * 1000 - 2 * 1000 + hu(10000 * 11, 100) == 11100                               # 12 with 2 free at $10 plus VAT is $111 (#246)
     s = k1000(50 * 900) * 20; assert s == 900000                                             # 20 x 45,000 LL (#453)
     assert hu(-5, 10) == -1 and hu(4, 10) == 0 and hu(1110 * 11, 111) == 110
+    def parts(price, d, D, share):
+        """Sells three pieces and returns them one at a time: dollars, pounds and VAT of the sale and of each part."""
+        s = close([dict(value(dict(i=0, kind="piece", size=1, unit=price, d=d, rate=11, cost=100, qty=3)), share=share)], D); return [(x["usd"], x["ll"], x["vat"]) for x in [s] + [give_back(s, [[0, 1]]) for _ in range(3)]]
+    assert parts(283, 100, 0, 0) == [(764, 687000, 76), (-255, -230000, -25), (-255, -230000, -25), (-254, -227000, -26)]   # 3 x $2.83 less 10% (owner's example in #478)
+    assert parts(286, 100, 0, 0) == [(772, 696000, 77), (-257, -231000, -25), (-257, -231000, -25), (-258, -234000, -27)]   # 3 x $2.86 less 10%: here the last part is the largest
+    assert parts(99, 0, 70, 21) == [(276, 248000, 27), (-92, -83000, -9), (-92, -83000, -9), (-92, -82000, -9)]            # 3 x $0.99, 7% off the whole sale: 267,000 - 19,000 LL
 if __name__ == "__main__":
     selftest(); B = books(*sys.argv[1:2]); S = B["sales"].values(); u = lambda c: f"${c / 100:,.2f}"
     print("sales", sum(not s["ret"] for s in S), "returns", sum(s["ret"] for s in S), "usd", u(sum(s["usd"] for s in S)), "ll", f"{sum(s['ll'] for s in S):,}", "vat", u(sum(s["vat"] for s in S)), "cogs", u(sum(s["cogs"] for s in S)))

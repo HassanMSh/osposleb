@@ -311,6 +311,143 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Saves included TVA at scale four, returns old and new receipts, and settles a two-line receipt in both till layouts.
+     */
+    public function testIncludedVatReceiptsAndReturnsSettleSavedDollarsAndLbp(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+        config(OSPOS::class)->settings['tax_included'] = true;
+
+        try {
+            foreach (['shop', 'restaurant'] as $layout) {
+                config(OSPOS::class)->settings['till_layout'] = $layout;
+                $item_id                                      = $this->createTaxedItem('11.0000', '50.00');
+                $sale                                         = $this->saveIncludedSale([$item_id]);
+                $saved_tax                                    = $this->database->table('sales_taxes')->where('sale_id', $sale['sale_id'])->get()->getRowArray();
+                $saved_line_tax                               = $this->database->table('sales_items_taxes')->where('sale_id', $sale['sale_id'])->get()->getRowArray();
+
+                $this->assertSame('50.00', $sale['total'], $layout . ' sale total');
+                $this->assertSame(4_500_000, $sale['lbp_total'], $layout . ' LL total at 90,000 LL/USD');
+                $this->assertSame('4.9500', (string) $saved_tax['sale_tax_amount'], $layout . ' saved receipt TVA');
+                $this->assertSame('4.9550', (string) $saved_line_tax['item_tax_amount'], $layout . ' saved line TVA');
+            }
+
+            config(OSPOS::class)->settings['till_layout'] = 'shop';
+            $old_item_id                                  = $this->createTaxedItem('11.0000', '50.00');
+            $old_sale                                     = $this->saveIncludedSale([$old_item_id]);
+            $this->database->table('sales_taxes')->where('sale_id', $old_sale['sale_id'])->update(['sale_tax_amount' => '4.96']);
+            $old_return       = $this->returnSpecificLine($old_sale['sale_id'], 1, '-1.000');
+            $old_return_cart  = $old_return->get_cart();
+            $old_return_taxes = (new Tax_lib())->get_taxes($old_return_cart);
+            $old_return_id    = $this->saveReturn($old_return, $old_return_cart, $old_return_taxes, get_lbp_cart_totals($old_return_cart, $old_return_taxes[1], '90000'), true);
+
+            $this->assertSame(-4.96, (float) $this->database->table('sales_taxes')->where('sale_id', $old_return_id)->get()->getRow()->sale_tax_amount);
+            $this->assertSame('0.00', $this->savedSaleTotal($old_sale['sale_id'], $old_return_id));
+            $this->assertSame(0.0, (float) $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->whereIn('sale_id', [$old_sale['sale_id'], $old_return_id])->get()->getRow()->total);
+
+            $new_item_id      = $this->createTaxedItem('11.0000', '50.00');
+            $new_sale         = $this->saveIncludedSale([$new_item_id]);
+            $new_return       = $this->returnSpecificLine($new_sale['sale_id'], 1, '-1.000');
+            $new_return_cart  = $new_return->get_cart();
+            $new_return_taxes = (new Tax_lib())->get_taxes($new_return_cart);
+            $new_return_id    = $this->saveReturn($new_return, $new_return_cart, $new_return_taxes, get_lbp_cart_totals($new_return_cart, $new_return_taxes[1], '90000'), true);
+
+            $this->assertSame(-4.95, (float) $this->database->table('sales_taxes')->where('sale_id', $new_return_id)->get()->getRow()->sale_tax_amount);
+            $this->assertSame('0.00', $this->savedSaleTotal($new_sale['sale_id'], $new_return_id));
+            $this->assertSame(0.0, (float) $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->whereIn('sale_id', [$new_sale['sale_id'], $new_return_id])->get()->getRow()->total);
+
+            $first_item_id  = $this->createTaxedItem('11.0000', '50.00');
+            $second_item_id = $this->createTaxedItem('11.0000', '50.00');
+            $two_line_sale  = $this->saveIncludedSale([$first_item_id, $second_item_id]);
+            $this->assertSame('9.9100', (string) $this->database->table('sales_taxes')->where('sale_id', $two_line_sale['sale_id'])->get()->getRow()->sale_tax_amount);
+            $two_line_returns = [];
+
+            foreach ([1, 2] as $line) {
+                $return             = $this->returnSpecificLine($two_line_sale['sale_id'], $line, '-1.000');
+                $return_cart        = $return->get_cart();
+                $return_taxes       = (new Tax_lib())->get_taxes($return_cart);
+                $two_line_returns[] = $this->saveReturn($return, $return_cart, $return_taxes, get_lbp_cart_totals($return_cart, $return_taxes[1], '90000'), true);
+            }
+
+            $this->assertSame('0.00', $this->savedSaleTotal($two_line_sale['sale_id'], ...$two_line_returns));
+            $this->assertSame(0.0, (float) $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->whereIn('sale_id', [$two_line_sale['sale_id'], ...$two_line_returns])->get()->getRow()->total);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Saves $4.95 of included TVA on a $50.00 offer and on a $50.00 box, and returns the box for exactly what its receipt saved.
+     */
+    public function testIncludedVatOfferAndBoxKeepSavedReceiptAmounts(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+        config(OSPOS::class)->settings['tax_included'] = true;
+
+        try {
+            foreach ([null, 'olba'] as $box_kind) {
+                $item_id = $this->createTaxedItem('11.0000', '10.00');
+                $this->database->table('item_offers')->insert([
+                    'item_id'      => $item_id,
+                    'quantity'     => '6.000',
+                    'price'        => '50.00',
+                    'offer_number' => 'included-vat-' . bin2hex(random_bytes(4)),
+                    'box_kind'     => $box_kind,
+                    'deleted'      => 0,
+                ]);
+                $offer_id = (int) $this->database->insertID();
+                $library  = new Sale_lib();
+                $library->clear_all();
+                $library->set_mode('sale');
+                $library->set_sale_type(SALE_TYPE_POS);
+                $external_item_id = (string) $item_id;
+                $discount         = '0.00';
+                $this->assertTrue($library->add_item(
+                    $external_item_id,
+                    $this->location_id,
+                    '6.000',
+                    $discount,
+                    PERCENT,
+                    offer: [
+                        'offer_id'       => $offer_id,
+                        'offer_quantity' => '6.000',
+                        'offer_price'    => '50.00',
+                        'offer_discount' => '10.00',
+                        'box_kind'       => $box_kind,
+                    ],
+                ));
+
+                $cart  = $library->get_cart();
+                $taxes = (new Tax_lib())->get_taxes($cart);
+                $lbp   = get_lbp_cart_totals($cart, $taxes[1], '90000');
+                $this->assertSame(0, bccomp('50.00', (string) $library->get_totals($taxes[0])['total'], 4));
+                $status  = (string) COMPLETED;
+                $sale_id = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Included TVA offer', null, null, null, SALE_TYPE_POS, [], null, $taxes, (int) $lbp['total'], 90000.0);
+                $this->assertGreaterThan(0, $sale_id);
+                $this->sale_ids[] = $sale_id;
+                $this->assertSame('4.9500', (string) $this->database->table('sales_taxes')->where('sale_id', $sale_id)->get()->getRow()->sale_tax_amount);
+
+                if ($box_kind === null) {
+                    continue;
+                }
+
+                $return       = $this->returnSpecificLine($sale_id, 1, '-6.000');
+                $return_cart  = $return->get_cart();
+                $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+                $return_lbp   = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000');
+                $return_id    = $this->saveReturn($return, $return_cart, $return_taxes, $return_lbp, true);
+
+                $this->assertSame(-4.95, (float) $this->database->table('sales_taxes')->where('sale_id', $return_id)->get()->getRow()->sale_tax_amount);
+                $this->assertSame('0.00', $this->savedSaleTotal($sale_id, $return_id));
+            }
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
      * Returns two fixed-discount lines in reverse order and gives the last line the receipt's exact remaining LL.
      */
     public function testFixedSaleDiscountSettlesMultipleLinesInMixedOrder(): void
@@ -1261,6 +1398,73 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         }
 
         return $result;
+    }
+
+    /**
+     * Saves an actual included TVA sale and returns its customer-paid dollar and LL totals.
+     *
+     * @param list<int> $item_ids Distinct taxable items saved as separate sale lines.
+     *
+     * @return array{sale_id: int, total: string, lbp_total: int}
+     */
+    private function saveIncludedSale(array $item_ids): array
+    {
+        $library = new Sale_lib();
+        $library->clear_all();
+        $library->set_mode('sale');
+        $library->set_sale_type(SALE_TYPE_POS);
+
+        foreach ($item_ids as $item_id) {
+            $external_item_id = (string) $item_id;
+            $discount         = '0.00';
+            $this->assertTrue($library->add_item($external_item_id, $this->location_id, '1.000', $discount, PERCENT));
+        }
+
+        $cart    = $library->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $total   = Return_settlement::round((string) $library->get_totals($taxes[0])['total'], 2);
+        $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+        $status  = (string) COMPLETED;
+        $sale_id = (new Sale())->save_value(
+            NEW_ENTRY,
+            $status,
+            $cart,
+            NEW_ENTRY,
+            $this->employee_id,
+            'Included TVA sale',
+            null,
+            null,
+            null,
+            SALE_TYPE_POS,
+            [],
+            null,
+            $taxes,
+            (int) $lbp['total'],
+            90000.0,
+        );
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+
+        return ['sale_id' => $sale_id, 'total' => $total, 'lbp_total' => (int) $lbp['total']];
+    }
+
+    /**
+     * Sums saved sale-line totals in cents for one sale and its completed returns.
+     */
+    private function savedSaleTotal(int $sale_id, int ...$related_sale_ids): string
+    {
+        $ids  = [$sale_id, ...$related_sale_ids];
+        $rows = $this->database->query(
+            'SELECT ' . \App\Libraries\Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items WHERE sale_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')',
+            $ids,
+        )->getResultArray();
+        $total = '0.00';
+
+        foreach ($rows as $row) {
+            $total = bcadd($total, (string) $row['line_amount'], 2);
+        }
+
+        return $total;
     }
 
     /**

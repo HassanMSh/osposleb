@@ -269,6 +269,37 @@ Do not spend time increasing unrelated test coverage.
 
 The owner does every test on the shop computers by hand, so ask for one there only when it needs Windows, a real device (printer, scanner, cash drawer, touchscreen), the connection between two computers, or the owner in person. Prove everything else on the developer machine first, and list only what is left. Decided by the owner on 2026-12-14.
 
+## Lessons from the QA, audit and performance runs
+
+Agreed by the owner on 2026-12-30, after the QA run, the financial audit and the first performance findings.
+
+**When writing an issue or a brief**
+
+- Say whether the change touches money, stock, saved data, long lists or tills working at the same time. Each one needs its matching check below.
+- A rule is "from the owner" only with the owner's words and a date. Mark everything else as assumed, and say which results depend on it.
+
+**When building**
+
+- Round money once, at the end. For VAT, discounts and returns, test the parts against the whole: three part returns give back exactly what was paid.
+- Test with 100 or more different lines in one sale and one delivery, and a report with a month of sales. Do not load every row, or redraw every line, when one changed.
+- Two tills may act at the same moment, and an answer may get lost. Nothing may be saved twice, lost or half saved.
+- Never drop a value silently. Refuse it, say what to do next, and say whether anything was saved.
+- Test an update from the version the shop runs now: old records keep their amounts.
+
+**When testing**
+
+- Work out expected amounts from the typed prices and the written rule, never from the app or the tool being tested.
+- Plant a wrong amount and prove that the check finds it.
+- Do not change an expected amount to make a test pass. First work it out by hand and run the test on the unchanged version.
+- Repeat a failure on a clean database, and on the unchanged version, before calling it a new bug.
+- Report what was not tested. A blocked or unfinished check never counts as passed.
+
+**Which run to use**
+
+- `tests/qa-shop`: the areas a change touches. All of it before a client update.
+- `tests/audit-shop`: any change to prices, VAT, discounts, returns, deliveries, costs or reports.
+- `tests/perf-shop`: any change to long lists, reports, scanning or database queries. Added when #545 is finished.
+
 ## Hardware
 
 Do not assume a printer, scanner, or cash drawer works because it uses a common protocol.

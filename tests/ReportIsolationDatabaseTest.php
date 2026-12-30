@@ -198,10 +198,12 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
             $this->database->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         }
 
-        Services::resetSingle('request');
-        config(OSPOS::class)->settings = $this->saved_settings;
-        $_SESSION                      = $this->saved_session;
-        $this->database                = null;
+        if ($this->database !== null) {
+            Services::resetSingle('request');
+            config(OSPOS::class)->settings = $this->saved_settings;
+            $_SESSION                      = $this->saved_session;
+        }
+        $this->database = null;
         parent::tearDown();
     }
 
@@ -213,8 +215,16 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $this->assertSame('REPEATABLE-READ', $this->isolation());
         $request = new IncomingRequest(new App(), new URI('http://localhost/reports/summary_sales/' . self::SNAPSHOT_DAY . '/' . self::SNAPSHOT_DAY . '/complete/all'), null, new UserAgent());
         Services::injectMock('request', $request);
+        $this->ensure_base_fixtures();
+        $first = $this->save_snapshot_sale($this->get_write_database(), self::SNAPSHOT_DAY . ' 12:00:00');
         $this->discard_output(static fn () => new Reports());
         $this->assertSame('READ-COMMITTED', $this->isolation());
+
+        // A sale finished after the report was opened is not in its figures.
+        $second = $this->save_snapshot_sale($this->get_write_database(), self::SNAPSHOT_DAY . ' 12:00:00');
+        $this->assertSame([$first], $this->snapshot_sale_ids([$first, $second]));
+        (new Sales_snapshot())->drop();
+        $this->assertSame([$first, $second], $this->snapshot_sale_ids([$first, $second]));
 
         $this->set_isolation('REPEATABLE-READ');
         $this->discard_output(static fn () => new Reports_overview());
@@ -238,6 +248,9 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $searchController = $this->make_sales_controller(['start_date' => $today, 'end_date' => $today]);
         $search_data      = json_decode($this->capture_output(static fn () => $searchController->getSearch()), true, 512, JSON_THROW_ON_ERROR);
         $this->assertContains($sale_id, array_map('intval', array_column($search_data['rows'], 'sale_id')));
+        $later_sale_id = $this->save_snapshot_sale($this->get_write_database(), $today . ' 12:00:00');
+        $this->assertSame([$sale_id], $this->snapshot_sale_ids([$sale_id, $later_sale_id]));
+        (new Sales_snapshot())->drop();
         $this->assertSame('READ-COMMITTED', $this->isolation());
         $this->drop_temporary_tables();
 
@@ -401,6 +414,7 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     {
         $this->ensure_base_fixtures();
         $this->save_snapshot_sale($this->database, self::SNAPSHOT_DAY . ' 12:00:00');
+        $this->save_snapshot_sale($this->database, '2038-03-01 12:00:00');
         $sales_before = $this->database->table('sales')->countAllResults();
 
         $snapshot = new Sales_snapshot();

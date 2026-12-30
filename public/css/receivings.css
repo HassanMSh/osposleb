@@ -960,6 +960,20 @@ html:not([data-ospos-theme]) .receivings-page .receiving-item-edit {
     font-weight: 700;
 }
 
+@media (min-width: 768px) {
+    .receivings-page #register .receiving-discount-cell {
+        padding-inline: 4px;
+    }
+
+    .receivings-page #register .receiving-discount-group .receiving-number-input {
+        padding-inline: 4px;
+    }
+
+    .receivings-page #register .receiving-discount-type {
+        flex: 0 0 28px;
+    }
+}
+
 [dir="rtl"] .receivings-page #register .receiving-discount-group .receiving-number-input {
     border-radius: 0 4px 4px 0;
 }

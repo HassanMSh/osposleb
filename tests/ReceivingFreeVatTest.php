@@ -301,6 +301,37 @@ final class ReceivingFreeVatTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps item Enter tied to the visible scan text and preserves keyboard focus in the missing-item picker.
+     */
+    public function testReceivingScanAndMissingItemKeyboardContracts(): void
+    {
+        $root      = dirname(APPPATH);
+        $script    = (string) file_get_contents($root . '/public/js/receivings.js');
+        $styles    = (string) file_get_contents($root . '/public/css/receivings.css');
+        $itemStart = strpos($script, '$' . "('#item').off('keydown.receiving')");
+        $itemEnd   = strpos($script, "}).off('dblclick.receiving')", $itemStart === false ? 0 : $itemStart);
+
+        $this->assertNotFalse($itemStart);
+        $this->assertNotFalse($itemEnd);
+        $itemHandler = substr($script, $itemStart, $itemEnd - $itemStart);
+        $this->assertStringContainsString('scanKeyState = null;', $itemHandler);
+        $this->assertStringContainsString('enqueueScan($(this).val());', $itemHandler);
+        $this->assertStringNotContainsString('scanKeyState.text', $itemHandler);
+        $this->assertStringContainsString('dialogRef._receivingCloseWhenShown = true;', $script);
+        $this->assertSame(2, substr_count($script, 'continueMissingDialog(dialog, endMissingDialog)'));
+        $this->assertStringContainsString('missingNextStep !== null', $script);
+        $this->assertStringContainsString('focus: function(event) {', $script);
+        $this->assertStringContainsString('event.preventDefault();', $script);
+        $this->assertStringContainsString("active[0].scrollIntoView({ block: 'nearest' });", $script);
+        // Text left in the scan box ends the waiting Finish, so it must be pressed again (#554).
+        $this->assertMatchesRegularExpression("/finishRequested = false;\\s+\\$\\('\\.receiving-finish-error'\\)\\.text\\(message\\('finishScanPending'\\)\\);/", $script);
+        $this->assertStringContainsString('@media (min-width: 768px)', $styles);
+        $this->assertStringContainsString('flex: 0 0 36px;', $styles);
+        $this->assertStringContainsString('flex: 0 0 28px;', $styles);
+        $this->assertStringContainsString('padding-inline: 4px;', $styles);
+    }
+
+    /**
      * Supports pack quantities, all-free lines, and half-cent VAT rounding.
      */
     public function testPackSizeAllFreeQuantityAndVatHalfCentRounding(): void

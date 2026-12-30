@@ -134,7 +134,7 @@ return [
     'lines_turned_to_return'        => 'The quantities were changed to returns. Check them, then press Finish again.',
     'finish_waiting'                => 'Waiting for saves…',
     'finish_failed'                 => 'Finish is paused while a change is not saved.',
-    'finish_scan_pending'           => 'Submit or clear the item code before finishing.',
+    'finish_scan_pending'           => 'Not finished. Press Enter to add the item code or clear the box, then press Finish again.',
     'actions'                       => 'Actions',
     'recent_merchants'              => 'Recent merchants',
     'vat_column'                    => 'VAT',

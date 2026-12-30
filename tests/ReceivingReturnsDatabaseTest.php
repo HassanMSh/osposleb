@@ -292,6 +292,317 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Restores saved VAT, free units, piece counts, box values, and costs after repeated stock-move mode changes.
+     */
+    public function testSavedReceivingValuesReturnAfterRequisitionInBothLayouts(): void
+    {
+        $cases = [
+            [
+                'name'               => 'Piece delivery', 'quantity' => 10, 'price' => 1.00, 'discount' => 0, 'free_quantity' => 0,
+                'receiving_quantity' => 1, 'vat_rate' => 11, 'price_includes_vat' => false,
+                'expected_net'       => 10.00, 'expected_vat' => 1.10, 'expected_total' => 11.10,
+                'saved_vat_rate'     => '11.000', 'saved_vat_amount' => '-1.10', 'saved_free_quantity' => '0.000',
+                'saved_pack_unit'    => null, 'saved_pack_price' => null,
+            ],
+            [
+                'name'               => 'VAT inside price', 'quantity' => 10, 'price' => 1.11, 'discount' => 0, 'free_quantity' => 0,
+                'receiving_quantity' => 1, 'vat_rate' => 11, 'price_includes_vat' => true,
+                'expected_net'       => 10.00, 'expected_vat' => 1.10, 'expected_total' => 11.10,
+                'saved_vat_rate'     => '11.000', 'saved_vat_amount' => '-1.10', 'saved_free_quantity' => '0.000',
+                'saved_pack_unit'    => null, 'saved_pack_price' => null,
+            ],
+            [
+                'name'               => 'Two boxes', 'quantity' => 2, 'price' => 0.42, 'discount' => 0, 'free_quantity' => 0,
+                'receiving_quantity' => 12, 'vat_rate' => 11, 'price_includes_vat' => false,
+                'expected_net'       => 10.00, 'expected_vat' => 1.10, 'expected_total' => 11.10,
+                'saved_vat_rate'     => '11.000', 'saved_vat_amount' => '-1.10', 'saved_free_quantity' => '0.000',
+                'saved_pack_unit'    => 'box', 'saved_pack_price' => '5.00',
+            ],
+            [
+                'name'               => 'Free units', 'quantity' => 12, 'price' => 1.00, 'discount' => 0, 'free_quantity' => 2,
+                'receiving_quantity' => 1, 'vat_rate' => 11, 'price_includes_vat' => false,
+                'expected_net'       => 10.00, 'expected_vat' => 1.10, 'expected_total' => 11.10,
+                'saved_vat_rate'     => '11.000', 'saved_vat_amount' => '-1.10', 'saved_free_quantity' => '-2.000',
+                'saved_pack_unit'    => null, 'saved_pack_price' => null,
+            ],
+            [
+                'name'               => 'Fixed discount', 'quantity' => 11, 'price' => 1.00, 'discount' => 1.00, 'free_quantity' => 0,
+                'receiving_quantity' => 1, 'vat_rate' => 11, 'price_includes_vat' => false,
+                'expected_net'       => 10.00, 'expected_vat' => 1.10, 'expected_total' => 11.10,
+                'saved_vat_rate'     => '11.000', 'saved_vat_amount' => '-1.10', 'saved_free_quantity' => '0.000',
+                'saved_pack_unit'    => null, 'saved_pack_price' => null,
+            ],
+            [
+                'name'               => 'Saved without VAT', 'quantity' => 10, 'price' => 1.00, 'discount' => 0, 'free_quantity' => 0,
+                'receiving_quantity' => 1, 'vat_rate' => 0, 'price_includes_vat' => false,
+                'expected_net'       => 10.00, 'expected_vat' => 0.00, 'expected_total' => 10.00,
+                'saved_vat_rate'     => '0.000', 'saved_vat_amount' => '0.00', 'saved_free_quantity' => '0.000',
+                'saved_pack_unit'    => null, 'saved_pack_price' => null,
+            ],
+        ];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $source_lines = [];
+
+            foreach ($cases as $index => &$case) {
+                $item_id         = $this->createItem((string) $case['price'], (float) $case['receiving_quantity'], 11, 0, $case['name']);
+                $case['item_id'] = $item_id;
+                $single_line     = $this->prepareReceiving('receive', 'USD', $layout);
+                $this->assertTrue($single_line->add_item(
+                    (string) $item_id,
+                    (float) $case['quantity'],
+                    $this->location_id,
+                    (float) $case['discount'],
+                    FIXED,
+                    (float) $case['price'],
+                    '',
+                    '',
+                    (float) $case['receiving_quantity'],
+                    null,
+                    false,
+                    (float) $case['free_quantity'],
+                    (float) $case['vat_rate'],
+                ));
+                $line                       = $single_line->get_cart()[1];
+                $line['line']               = $index + 1;
+                $line['price_includes_vat'] = $case['price_includes_vat'];
+                if ($case['name'] === 'Two boxes') {
+                    $this->ensureSavedBoxForEdit($item_id, ['pack_unit' => 'box', 'receiving_quantity' => '12']);
+                    $line = array_replace($line, [
+                        'price'                      => 0.42,
+                        'receiving_quantity'         => 12.0,
+                        'pack_unit'                  => 'box',
+                        'pack_price'                 => 5.0,
+                        'pack_price_manually_edited' => true,
+                    ]);
+                }
+                $source_lines[$index + 1] = $line;
+            }
+            unset($case);
+
+            $source_id = $this->saveDirectReceiving($source_lines);
+            $library   = $this->prepareReceiving('return', 'USD', $layout);
+            $loaded    = $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $source_id]), 'postAdd');
+            $this->assertStringContainsString('data-op-status="ok"', $loaded, $layout);
+            $this->assertCount(count($cases), $library->get_cart(), $layout);
+            $loaded_cart                                  = $library->get_cart();
+            $loaded_cart[3]['pack_price_manually_edited'] = true;
+            $library->set_cart($loaded_cart);
+
+            $original = [];
+
+            foreach ($cases as $index => $case) {
+                $line = $library->get_cart()[$index + 1];
+                $this->assertEqualsWithDelta(-$case['expected_net'], (float) $line['net'], 0.000001, $layout . ' ' . $case['name']);
+                $this->assertEqualsWithDelta(-$case['expected_vat'], (float) $line['vat'], 0.000001, $layout . ' ' . $case['name']);
+                $this->assertEqualsWithDelta(-$case['expected_total'], (float) $line['total'], 0.000001, $layout . ' ' . $case['name']);
+
+                foreach (['vat_rate', 'free_quantity', 'quantity', 'receiving_quantity', 'pack_unit', 'pack_price', 'pack_price_manually_edited', 'price'] as $field) {
+                    $original[$case['item_id']][$field] = $line[$field] ?? null;
+                }
+            }
+
+            $this->changeMode($library, 'requisition');
+            $first_requisition = $library->get_cart();
+            $this->changeMode($library, 'requisition');
+            $this->assertSame($first_requisition, $library->get_cart(), $layout . ' repeated Requisition');
+            $this->changeMode($library, 'return');
+
+            foreach ($cases as $index => $case) {
+                $line = $library->get_cart()[$index + 1];
+
+                foreach ($original[$case['item_id']] as $field => $value) {
+                    $this->assertSame($value, $line[$field] ?? null, $layout . ' ' . $case['name'] . ' ' . $field);
+                }
+                $this->assertArrayNotHasKey('requisition_restore', $line, $layout . ' ' . $case['name']);
+                $this->assertEqualsWithDelta(-$case['expected_net'], (float) $line['net'], 0.000001, $layout . ' ' . $case['name']);
+                $this->assertEqualsWithDelta(-$case['expected_vat'], (float) $line['vat'], 0.000001, $layout . ' ' . $case['name']);
+                $this->assertEqualsWithDelta(-$case['expected_total'], (float) $line['total'], 0.000001, $layout . ' ' . $case['name']);
+            }
+            $this->assertEqualsWithDelta(-65.50, (float) $library->get_total(), 0.000001, $layout);
+
+            $this->changeMode($library, 'receive');
+
+            foreach ($cases as $index => $case) {
+                $line = $library->get_cart()[$index + 1];
+                $this->assertEqualsWithDelta($case['expected_total'], (float) $line['total'], 0.000001, $layout . ' Receive ' . $case['name']);
+                if ($case['name'] === 'Fixed discount') {
+                    $this->assertSame(1.0, (float) $line['discount'], $layout . ' fixed discount Receive sign');
+                }
+            }
+            $this->changeMode($library, 'return');
+            $this->assertEqualsWithDelta(-65.50, (float) $library->get_total(), 0.000001, $layout . ' back to Return');
+
+            $library->set_reference($this->newReference('requisition-return-values'));
+            $return_id = $this->complete($library);
+            $rows      = $this->receivingRows($return_id);
+            $this->assertCount(count($cases), $rows, $layout);
+
+            foreach ($cases as $index => $case) {
+                $row = $rows[$index];
+                $this->assertSame($case['saved_vat_rate'], $row['vat_rate'], $layout . ' ' . $case['name']);
+                $this->assertSame($case['saved_vat_amount'], $row['vat_amount'], $layout . ' ' . $case['name']);
+                $this->assertSame($case['saved_free_quantity'], $row['free_quantity'], $layout . ' ' . $case['name']);
+                $this->assertSame($case['saved_pack_unit'], $row['pack_unit'], $layout . ' ' . $case['name']);
+                $this->assertSame($case['saved_pack_price'], $row['pack_price'], $layout . ' ' . $case['name']);
+                $this->assertSame($case['price_includes_vat'] ? '1' : '0', $row['price_includes_vat'], $layout . ' ' . $case['name']);
+                if ($case['name'] === 'Two boxes') {
+                    $this->assertSame('12.000', $row['receiving_quantity'], $layout);
+                    $this->assertSame('0.42', $row['item_unit_price'], $layout);
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns a saved LBP delivery from Requisition to Receive with its original VAT and positive amount.
+     */
+    public function testSavedLbpReceivingReturnsFromRequisitionToReceiveInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $item_id = $this->createItem('90000.00', 1, 11, 0, 'Saved LBP stock item');
+            $source  = $this->prepareReceiving('receive', 'LBP', $layout);
+            $source->set_exchange_rate(90_000);
+            $this->assertTrue($source->add_item((string) $item_id, 10, $this->location_id, 0, FIXED, 90_000, '', '', 1, null, false, 0, 11));
+            $source_id = $this->complete($source);
+
+            $library = $this->prepareReceiving('return', 'LBP', $layout);
+            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $this->assertEqualsWithDelta(-999_000.00, (float) $library->get_total(), 0.000001, $layout . ' before Requisition');
+            $this->changeMode($library, 'requisition');
+            $this->changeMode($library, 'receive');
+
+            $line = $library->get_cart()[1];
+            $this->assertSame(10.0, (float) $line['quantity'], $layout);
+            $this->assertSame(11.0, (float) $line['vat_rate'], $layout);
+            $this->assertSame(90_000.0, (float) $line['price'], $layout);
+            $this->assertSame('99000.00', $line['vat'], $layout);
+            $this->assertEqualsWithDelta(999_000.00, (float) $line['total'], 0.000001, $layout);
+            $this->assertEqualsWithDelta(999_000.00, (float) $library->get_total(), 0.000001, $layout);
+        }
+    }
+
+    /**
+     * Keeps edits to a saved box as pieces, refreshes VAT on a new scan, and reads old requisition carts.
+     */
+    public function testEditedSavedAndNewReceivingLinesKeepTheirModeValues(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $saved_item = $this->createItem('0.42', 12, 11, 0, 'Saved edited mode item');
+            $new_item   = $this->createItem('1.00', 1, 11, 0, 'New scanned mode item');
+            $this->ensureSavedBoxForEdit($saved_item, ['pack_unit' => 'box', 'receiving_quantity' => '12']);
+            $saved_line = array_replace($this->directLine($saved_item, $this->location_id, 12, 1.00), [
+                'quantity'           => 2.0,
+                'price'              => 0.42,
+                'receiving_quantity' => 12.0,
+                'pack_unit'          => 'box',
+                'pack_price'         => 5.0,
+                'free_quantity'      => 1.0,
+                'vat_rate'           => 11.0,
+            ]);
+            $this->prepareReceiving('receive', 'USD', $layout);
+            $source_id = $this->saveDirectReceiving([1 => $saved_line]);
+            $library   = $this->prepareReceiving('return', 'USD', $layout);
+            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $this->assertTrue($library->add_item((string) $new_item, 2, $this->location_id, 0, FIXED, 1.00));
+
+            $this->changeMode($library, 'requisition');
+            $this->changeMode($library, 'return');
+            $cart = $library->get_cart();
+            $this->assertCount(2, $cart, $layout);
+            $this->assertSame(-2.0, (float) $cart[1]['quantity'], $layout);
+            $this->assertSame('box', $cart[1]['pack_unit'], $layout);
+            $this->assertSame(12.0, (float) $cart[1]['receiving_quantity'], $layout);
+            $this->assertSame(5.0, (float) $cart[1]['pack_price'], $layout);
+            $this->assertSame(-1.0, (float) $cart[1]['free_quantity'], $layout);
+            $this->assertSame(11.0, (float) $cart[1]['vat_rate'], $layout);
+            $this->assertEqualsWithDelta(-5.55, (float) $cart[1]['total'], 0.000001, $layout);
+            $this->assertFalse($cart[2]['saved_receiving'], $layout);
+            $this->assertSame(-2.0, (float) $cart[2]['quantity'], $layout);
+            $this->assertSame(11.0, (float) $cart[2]['vat_rate'], $layout);
+            $this->assertEqualsWithDelta(-2.22, (float) $cart[2]['total'], 0.000001, $layout);
+
+            $this->changeMode($library, 'requisition');
+            $quantity_edit = $this->edit($library, 1, $saved_item, [
+                'currency'      => 'USD', 'price' => '1.00', 'quantity' => '7', 'receiving_quantity' => '1',
+                'free_quantity' => '0', 'discount' => '0', 'discount_type' => (string) FIXED, 'pack_unit' => '',
+            ]);
+            $this->assertStringContainsString('data-op-status="ok"', $quantity_edit, $layout);
+            $this->changeMode($library, 'return');
+            $line = $library->get_cart()[1];
+            $this->assertSame(-7.0, (float) $line['quantity'], $layout);
+            $this->assertSame(0.0, (float) $line['free_quantity'], $layout);
+            $this->assertNull($line['pack_unit'], $layout);
+            $this->assertSame(11.0, (float) $line['vat_rate'], $layout);
+            $this->assertEqualsWithDelta(-7.77, (float) $line['total'], 0.000001, $layout);
+
+            $this->changeMode($library, 'requisition');
+            $price_edit = $this->edit($library, 1, $saved_item, [
+                'currency'      => 'USD', 'price' => '1.25', 'quantity' => '7', 'receiving_quantity' => '1',
+                'free_quantity' => '0', 'discount' => '0', 'discount_type' => (string) FIXED, 'pack_unit' => '',
+            ]);
+            $this->assertStringContainsString('data-op-status="ok"', $price_edit, $layout);
+            $this->changeMode($library, 'return');
+            $line = $library->get_cart()[1];
+            $this->assertSame(-7.0, (float) $line['quantity'], $layout);
+            $this->assertSame(1.25, (float) $line['price'], $layout);
+            $this->assertSame(0.0, (float) $line['free_quantity'], $layout);
+            $this->assertSame(11.0, (float) $line['vat_rate'], $layout);
+            $this->assertEqualsWithDelta(-9.71, (float) $line['total'], 0.000001, $layout);
+        }
+
+        $item_id = $this->createItem('1.00', 1, 11, 0, 'Legacy requisition mode item');
+        $legacy  = $this->prepareReceiving('requisition', 'USD', 'shop');
+        $legacy->set_cart([1 => array_replace($this->directLine($item_id, $this->location_id, 5, 1.00), [
+            'saved_receiving' => true,
+            'free_quantity'   => 0.0,
+            'vat_rate'        => 0.0,
+        ])]);
+        $legacy->set_mode('return');
+        $legacy->apply_mode_to_lines('requisition');
+        $line = $legacy->get_cart()[1];
+        $this->assertSame(-5.0, (float) $line['quantity']);
+        $this->assertSame(0.0, (float) $line['vat_rate']);
+        $this->assertSame(0.0, (float) $line['free_quantity']);
+        $this->assertArrayNotHasKey('requisition_restore', $line);
+    }
+
+    /**
+     * Keeps one hundred distinct saved receiving lines through repeated mode changes in both layouts.
+     */
+    public function testOneHundredSavedReceivingLinesSurviveRequisitionInBothLayouts(): void
+    {
+        $source_lines = [];
+
+        for ($index = 1; $index <= 100; $index++) {
+            $item_id = $this->createItem('1.00', 1, 11, 0, 'Hundred line item ' . $index);
+            $line    = array_replace($this->directLine($item_id, $this->location_id, 1, 1.00, $index), [
+                'vat_rate' => 11.0,
+            ]);
+            $source_lines[$index] = $line;
+        }
+        $source_id = $this->saveDirectReceiving($source_lines);
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $library = $this->prepareReceiving('return', 'USD', $layout);
+            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $before = $library->get_cart();
+            $this->assertCount(100, $before, $layout);
+            $this->assertCount(100, array_unique(array_column($before, 'item_id')), $layout);
+            $this->assertEqualsWithDelta(-111.00, (float) $library->get_total(), 0.000001, $layout);
+
+            $this->changeMode($library, 'requisition');
+            $this->changeMode($library, 'requisition');
+            $this->changeMode($library, 'return');
+            $after = $library->get_cart();
+            $this->assertCount(100, $after, $layout);
+            $this->assertEqualsWithDelta(-111.00, (float) $library->get_total(), 0.000001, $layout);
+            $this->assertSame($before[1]['quantity'], $after[1]['quantity'], $layout);
+            $this->assertSame($before[100]['quantity'], $after[100]['quantity'], $layout);
+        }
+    }
+
+    /**
      * Runs the VAT-price setting through receiving scan, edit, finish, receipt, reports, audit, and drawer reads.
      */
     public function testReceivingVatBasisFlowsThroughControllerReportsAndDrawerInBothLayouts(): void

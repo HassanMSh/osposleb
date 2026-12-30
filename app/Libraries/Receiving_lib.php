@@ -506,7 +506,7 @@ class Receiving_lib
     }
 
     /**
-     * Updates a receiving line's unit, barcode, cost, free units, discount, and VAT amounts.
+     * Updates a receiving line and marks typed stock-move quantity or price changes for mode restoration.
      *
      * @param int|string $line         Cart line key.
      * @param bool       $boxCostTyped Whether a person typed this box cost, so finishing saves it to the box.
@@ -525,6 +525,14 @@ class Receiving_lib
             $old_pack_unit                  = $line['pack_unit'] ?? null;
             $old_pack_size                  = (float) ($line['receiving_quantity'] ?? 1);
             $old_pack_price_manually_edited = (bool) ($line['pack_price_manually_edited'] ?? false);
+            if ($mode === 'requisition' && isset($line['requisition_restore']) && is_array($line['requisition_restore'])) {
+                if ((float) $quantity != (float) ($line['quantity'] ?? 0)) {
+                    $line['requisition_restore']['quantity_changed'] = true;
+                }
+                if ((float) $price != (float) ($line['price'] ?? 0)) {
+                    $line['requisition_restore']['price_changed'] = true;
+                }
+            }
             if (! $shop || $mode === 'requisition') {
                 $packUnit = null;
             }
@@ -633,8 +641,7 @@ class Receiving_lib
     }
 
     /**
-     * Turns the lines to the direction of the new mode, so deliveries and returns are never mixed.
-     * A stock move has no free units or VAT; the VAT comes back when the mode changes again.
+     * Applies the new mode's signs and restores untouched saved receiving lines after a stock move.
      */
     public function apply_mode_to_lines(?string $previous_mode = null): void
     {
@@ -642,8 +649,33 @@ class Receiving_lib
         $is_requisition = $mode === 'requisition';
         $shop_layout    = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
         $items          = $this->get_cart();
+        $restore_key    = 'requisition_restore';
+        $restore_fields = ['vat_rate', 'free_quantity', 'quantity', 'receiving_quantity', 'pack_unit', 'pack_price', 'pack_price_manually_edited', 'price'];
 
         foreach ($items as &$line) {
+            $save_requisition_line     = $is_requisition && ! empty($line['saved_receiving']) && ! array_key_exists($restore_key, $line);
+            $restored_requisition_line = false;
+            if ($save_requisition_line) {
+                $line[$restore_key] = [
+                    'values' => array_intersect_key($line, array_flip($restore_fields)),
+                ];
+            }
+
+            if (! $is_requisition && in_array($mode, ['return', 'receive'], true) && isset($line[$restore_key]) && is_array($line[$restore_key])) {
+                $restore = $line[$restore_key];
+                $changed = ! empty($restore['quantity_changed']) || ! empty($restore['price_changed'])
+                                                                 || (float) ($line['quantity'] ?? 0) != (float) ($restore['requisition_quantity'] ?? $line['quantity'] ?? 0)
+                                                                 || (float) ($line['price'] ?? 0) != (float) ($restore['requisition_price'] ?? $line['price'] ?? 0);
+                unset($line[$restore_key]);
+                $restored_requisition_line = true;
+
+                foreach ($restore_fields as $field) {
+                    if ((! $changed || $field === 'vat_rate') && array_key_exists($field, $restore['values'] ?? [])) {
+                        $line[$field] = $restore['values'][$field];
+                    }
+                }
+            }
+
             if ($mode === 'return' || $mode === 'receive' || ($is_requisition && $previous_mode === 'return')) {
                 $negative              = $mode === 'return';
                 $line['quantity']      = $this->with_sign((float) $line['quantity'], $negative);
@@ -669,7 +701,11 @@ class Receiving_lib
                 }
                 $line['free_quantity'] = 0;
                 $line['vat_rate']      = 0;
-            } elseif ($shop_layout && $mode === 'return' && ! empty($line['pack_unit']) && (float) ($line['receiving_quantity'] ?? 0) <= 1) {
+                if ($save_requisition_line) {
+                    $line[$restore_key]['requisition_quantity'] = (float) $line['quantity'];
+                    $line[$restore_key]['requisition_price']    = (float) $line['price'];
+                }
+            } elseif (! $restored_requisition_line && $shop_layout && $mode === 'return' && ! empty($line['pack_unit']) && (float) ($line['receiving_quantity'] ?? 0) <= 1) {
                 $line['pack_unit']                  = null;
                 $line['pack_price']                 = null;
                 $line['pack_price_manually_edited'] = false;

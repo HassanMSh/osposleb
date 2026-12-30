@@ -137,12 +137,13 @@ class Tax_lib
         $register_mode        = $this->sale_lib->get_mode();
         $tax_decimals         = (int) ($this->config['tax_decimals'] ?? tax_decimals());
         $currency_decimals    = (int) ($this->config['currency_decimals'] ?? totals_decimals());
-        $tax_precision        = max(8, $currency_decimals + $tax_decimals + 4);
+        $tax_precision        = $this->get_tax_precision();
         $customer_id          = $this->sale_lib->get_customer();
         $customer_info        = $this->customer->get_info($customer_id);
         $taxes                = [];
         $item_taxes           = [];
         $settled_return_taxes = [];
+        $included_tax_totals  = [];
 
         // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
         if ($sale_id !== -1 && ! $this->config['use_destination_based_tax']) {
@@ -253,6 +254,15 @@ class Tax_lib
                             $taxed = $taxed || $tax_amount_is_nonzero;
                         }
 
+                        $line_tax_amount = $tax_amount;
+                        if ($tax_type === Tax_lib::TAX_TYPE_INCLUDED) {
+                            // The table keeps four decimals. Cutting the running total, not each line, makes the saved lines round to the VAT of the receipt.
+                            $total_key                       = $tax['name'] . '|' . (float) $tax['percent'];
+                            $total_before                    = $included_tax_totals[$total_key] ?? '0';
+                            $included_tax_totals[$total_key] = bcadd($total_before, $tax_amount, $tax_precision);
+                            $line_tax_amount                 = bcsub(bcadd($included_tax_totals[$total_key], '0', 4), bcadd($total_before, '0', 4), 4);
+                        }
+
                         $items_taxes_detail                      = [];
                         $items_taxes_detail['item_id']           = $item['item_id'];
                         $items_taxes_detail['line']              = $item['line'];
@@ -261,7 +271,7 @@ class Tax_lib
                         $items_taxes_detail['tax_type']          = $tax_type;
                         $items_taxes_detail['rounding_code']     = Rounding_mode::HALF_UP;
                         $items_taxes_detail['cascade_sequence']  = 0;
-                        $items_taxes_detail['item_tax_amount']   = $tax_amount;
+                        $items_taxes_detail['item_tax_amount']   = $line_tax_amount;
                         $items_taxes_detail['sales_tax_code_id'] = null;
                         $items_taxes_detail['jurisdiction_id']   = null;
                         $items_taxes_detail['tax_category_id']   = null;
@@ -297,7 +307,18 @@ class Tax_lib
     }
 
     /**
-     * Computes a tax-inclusive amount without per-line rounding.
+     * Returns the number of decimals kept while tax is added up, so that only the receipt amount is rounded.
+     */
+    private function get_tax_precision(): int
+    {
+        $currency_decimals = (int) ($this->config['currency_decimals'] ?? totals_decimals());
+        $tax_decimals      = (int) ($this->config['tax_decimals'] ?? tax_decimals());
+
+        return max(12, $currency_decimals + $tax_decimals + 4);
+    }
+
+    /**
+     * Returns the unrounded included tax for a line so callers can accumulate it by tax name and rate before rounding the receipt amount.
      *
      * @param int $tax_decimal   Retained for the public method signature.
      * @param int $rounding_code Retained for the public method signature.
@@ -306,16 +327,17 @@ class Tax_lib
      */
     public function get_included_tax(string $quantity, string $price, string $discount_percentage, int $discount_type, string $tax_percentage, $tax_decimal, $rounding_code, string $sale_discount_share = '0.00', ?array $cart_line = null): string    // TODO: $tax_decimal and $rounding_code are in the signature but never used in the function.
     {
+        $scale      = $this->get_tax_precision();
         $item_total = $cart_line === null
-            ? $this->sale_lib->get_item_total($quantity, $price, $discount_percentage, $discount_type, true)
-            : $this->sale_lib->get_cart_item_total($cart_line, true);
+            ? $this->sale_lib->get_item_total($quantity, $price, $discount_percentage, $discount_type, true, $scale)
+            : $this->sale_lib->get_cart_item_total($cart_line, true, $scale);
         if (bccomp($sale_discount_share, '0', 8) !== 0) {
-            $item_total = bcsub($item_total, $sale_discount_share, max(8, totals_decimals() + tax_decimals() + 4));
+            $item_total = bcsub($item_total, $sale_discount_share, $scale);
         }
-        $tax_fraction   = bcdiv(bcadd('100', $tax_percentage), '100');
-        $price_tax_excl = bcdiv($item_total, $tax_fraction);
+        $tax_fraction   = bcdiv(bcadd('100', $tax_percentage, $scale), '100', $scale);
+        $price_tax_excl = bcdiv($item_total, $tax_fraction, $scale);
 
-        return bcsub($item_total, $price_tax_excl);
+        return bcsub($item_total, $price_tax_excl, $scale);
     }
 
     /**
@@ -443,7 +465,8 @@ class Tax_lib
 
         // If tax code cannot be determined or the price is zero then skip this item
         if ($tax_code_id !== -1 && (float) (($item['offer_id'] ?? null) !== null ? $item['offer_price'] : $item['price']) !== 0.0) {    // TODO: Replace -1 with constant.
-            $tax_decimals = tax_decimals();
+            $tax_decimals  = tax_decimals();
+            $tax_precision = $this->get_tax_precision();
 
             $tax_definition = $this->tax->get_taxes($tax_code_id, $item['tax_category_id']);
 
@@ -451,7 +474,7 @@ class Tax_lib
             $tax_basis  = $this->sale_lib->get_cart_item_total($item, true);
             $sale_share = (string) ($item['sale_discount_share'] ?? '0.00');
             if (bccomp($sale_share, '0', 8) !== 0) {
-                $tax_basis = bcsub($tax_basis, $sale_share, max(8, tax_decimals() + totals_decimals() + 4));
+                $tax_basis = bcsub($tax_basis, $sale_share, $tax_precision);
             }
 
             $row = 0;    // TODO: This variable is set but never used.
@@ -479,9 +502,9 @@ class Tax_lib
                     $cascade_tax_amount = bcadd($cascade_tax_amount, $tax_amount);
                 }
 
-                if (bccomp((string) $tax_amount, '0', max(8, tax_decimals() + totals_decimals() + 4)) !== 0) {
+                if (bccomp((string) $tax_amount, '0', $tax_precision) !== 0) {
                     $taxed = true;
-                    $this->update_taxes($taxes, $tax_type, $tax['tax_group'], $tax_rate, $tax_basis, $tax_amount, $tax['tax_group_sequence'], $rounding_code, $sale_id, $tax['tax_group'], $tax_code_id, $tax['rate_jurisdiction_id'], $item['tax_category_id']);
+                    $this->update_taxes($taxes, $tax_type, $tax['tax_group'], $tax_rate, $tax_basis, $tax_amount, $tax['tax_group_sequence'], $rounding_code, $sale_id, $tax['tax_group'], $tax_code_id, $tax['rate_jurisdiction_id'], $item['tax_category_id'], $tax_precision);
                 }
 
                 $item_taxes_detail                       = [];

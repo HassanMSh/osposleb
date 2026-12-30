@@ -160,6 +160,284 @@ final class TvaModelTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps the included price unchanged while rounding $50.00 to $4.95 and $1.16 to $0.11 at 11% with the app BC scale.
+     */
+    public function testIncludedVatUsesFullPrecisionWithApplicationBcscale(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['default_tax_1_rate' => '11', 'tax_included' => true],
+                [1 => ['taxable' => 1]],
+            );
+            $cart = [$this->makeCartLine(1, 50.00)];
+
+            $fiftyTax = $this->firstTax($taxLib->get_taxes($cart));
+            $this->assertSame(4.95, (float) $fiftyTax['sale_tax_amount']);
+            $this->assertSame('50.00', $cart[0]['price']);
+            $this->assertSame('50.00', $cart[0]['discounted_total']);
+
+            $cart      = [$this->makeCartLine(1, 1.16)];
+            $oneSixTax = $this->firstTax($taxLib->get_taxes($cart));
+            $this->assertSame(0.11, (float) $oneSixTax['sale_tax_amount']);
+            $this->assertSame('1.16', $cart[0]['price']);
+            $this->assertSame('1.16', $cart[0]['discounted_total']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Matches the integer half-up rule for every cent from $0.01 through $200.00 at four included TVA rates.
+     */
+    public function testIncludedVatMatchesIntegerRuleAcrossRatesAndCents(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(['tax_included' => true]);
+            // A mock would keep a record of all 80,000 calls and use up the memory.
+            $this->writePrivateProperty($taxLib, 'sale_lib', new class () extends Sale_lib {
+                public function __construct()
+                {
+                }
+
+                public function get_item_total(string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false, ?int $scale = null): string
+                {
+                    return bcmul($quantity, $price, $scale);
+                }
+            });
+            $wrong = [];
+            $rates = [
+                ['text' => '11', 'numerator' => 11, 'denominator' => 1],
+                ['text' => '5', 'numerator' => 5, 'denominator' => 1],
+                ['text' => '8.875', 'numerator' => 8875, 'denominator' => 1000],
+                ['text' => '16', 'numerator' => 16, 'denominator' => 1],
+            ];
+
+            foreach ($rates as $rate) {
+                for ($cents = 1; $cents <= 20000; $cents++) {
+                    $price   = sprintf('%d.%02d', intdiv($cents, 100), $cents % 100);
+                    $actual  = $taxLib->get_included_tax('1.000', $price, '0.00', PERCENT, $rate['text'], 2, Rounding_mode::HALF_UP);
+                    $rounded = number_format(round((float) $actual, 2, PHP_ROUND_HALF_UP), 2, '.', '');
+                    if ($rounded !== $this->expectedIncludedTax($cents, $rate['numerator'], $rate['denominator'])) {
+                        $wrong[] = $price . ' at ' . $rate['text'] . '% gave ' . $rounded;
+                    }
+                }
+            }
+            $this->assertSame([], $wrong);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Accumulates included TVA once per rate, including mixed rates and an exempt line.
+     */
+    public function testIncludedVatRoundsTheRateGroupOnceAndKeepsRatesSeparate(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['default_tax_1_rate' => '11', 'tax_included' => true],
+                [
+                    1 => ['taxable' => 1],
+                    2 => ['taxable' => 1],
+                    3 => ['taxable' => 0, 'tax_exemption_reason' => 'exempt'],
+                ],
+                [2 => [['name' => 'Reduced TVA', 'percent' => '5']]],
+            );
+            $twoLines = [$this->makeCartLine(1, 50.00, 1), $this->makeCartLine(1, 50.00, 2)];
+            $grouped  = $this->firstTax($taxLib->get_taxes($twoLines));
+            $this->assertSame(9.91, (float) $grouped['sale_tax_amount']);
+            $this->assertSame('100.00', number_format(array_sum(array_map(static fn (array $line): float => (float) $line['price'], $twoLines)), 2, '.', ''));
+
+            $fiveQuantity = [$this->makeCartLine(1, 50.00, 1, 5)];
+            $this->assertSame(24.77, (float) $this->firstTax($taxLib->get_taxes($fiveQuantity))['sale_tax_amount']);
+
+            $mixed = [
+                $this->makeCartLine(1, 50.00, 1),
+                $this->makeCartLine(2, 50.00, 2),
+                $this->makeCartLine(3, 50.00, 3),
+            ];
+            $details = $taxLib->get_taxes($mixed);
+            $this->assertSame(4.95, (float) $this->findTaxGroup($details[0], 'VAT')['sale_tax_amount']);
+            $this->assertSame(2.38, (float) $this->findTaxGroup($details[0], 'Reduced TVA')['sale_tax_amount']);
+            $this->assertSame('exempt', $details[1][2]['name']);
+            $this->assertSame(0.0, (float) $details[1][2]['item_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Splits the TVA of three $0.69 lines into saved line amounts that add up to 0.2051, because 2.07 x 11 / 111 is 0.205135 and rounds to $0.21.
+     */
+    public function testSavedLineVatRoundsToTheReceiptVat(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(['default_tax_1_rate' => '11', 'tax_included' => true], [1 => ['taxable' => 1]]);
+            $cart   = [$this->makeCartLine(1, 0.69, 1), $this->makeCartLine(1, 0.69, 2), $this->makeCartLine(1, 0.69, 3)];
+
+            $details = $taxLib->get_taxes($cart);
+            $this->assertSame(['0.0683', '0.0684', '0.0684'], array_column($details[1], 'item_tax_amount'));
+            $this->assertSame(0.21, (float) $this->firstTax($details)['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Treats a default rate of 11 and an item rate of 11.0000 as one rate, so 1.06 x 11 / 111 = 0.105045 leaves nothing for the free last line.
+     */
+    public function testSavedLineVatJoinsTheSameRateWrittenInTwoWays(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['default_tax_1_rate' => '11', 'tax_included' => true],
+                [1 => ['taxable' => 1], 2 => ['taxable' => 1]],
+                [2 => [['name' => 'VAT', 'percent' => '11.0000']]],
+            );
+            $cart = [$this->makeCartLine(1, 0.01, 1), $this->makeCartLine(2, 1.05, 2), $this->makeCartLine(1, 0.00, 3)];
+
+            $details = $taxLib->get_taxes($cart);
+            $this->assertSame(['0.0009', '0.1041', '0.0000'], array_column($details[1], 'item_tax_amount'));
+            $this->assertSame(0.11, (float) $this->firstTax($details)['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Keeps ten small weighed lines at $0.04, because 0.45409 x 11 / 111 is 0.0449999 and must not grow to half a cent while it is added up.
+     */
+    public function testManyWeighedLinesDoNotAddUpToAnotherCent(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(['default_tax_1_rate' => '11', 'tax_included' => true], [1 => ['taxable' => 1]]);
+            $cart   = [];
+
+            for ($line = 1; $line <= 9; $line++) {
+                $cart[] = ['quantity' => '0.150'] + $this->makeCartLine(1, 0.29, $line);
+            }
+            $cart[] = ['quantity' => '0.569'] + $this->makeCartLine(1, 0.11, 10);
+
+            $this->assertSame(0.04, (float) $this->firstTax($taxLib->get_taxes($cart))['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Applies item discounts, a whole-sale share, and decimal quantity before included TVA is split from the line net.
+     */
+    public function testIncludedVatUsesDiscountedSharedAndDecimalQuantityNets(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib          = $this->makeTaxLibrary(['tax_included' => true]);
+            $discountedNet   = $taxLib->get_included_tax('1.000', '100.00', '10.00', PERCENT, '11', 2, Rounding_mode::HALF_UP, '5.00');
+            $decimalQuantity = $taxLib->get_included_tax('1.250', '10.00', '0.00', PERCENT, '11', 2, Rounding_mode::HALF_UP);
+
+            $this->assertSame('8.42', number_format(round((float) $discountedNet, 2, PHP_ROUND_HALF_UP), 2, '.', ''));
+            $this->assertSame($this->expectedIncludedTax(8500, 11, 1), number_format(round((float) $discountedNet, 2, PHP_ROUND_HALF_UP), 2, '.', ''));
+            $this->assertSame('1.24', number_format(round((float) $decimalQuantity, 2, PHP_ROUND_HALF_UP), 2, '.', ''));
+            $this->assertSame($this->expectedIncludedTax(1250, 11, 1), number_format(round((float) $decimalQuantity, 2, PHP_ROUND_HALF_UP), 2, '.', ''));
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Keeps added TVA on top of the original $50.00 and $1.16 prices at $5.50 and $0.13.
+     */
+    public function testAddedVatKeepsOriginalPricesAndExpectedAmounts(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['default_tax_1_rate' => '11', 'tax_included' => false],
+                [1 => ['taxable' => 1]],
+            );
+            $fifty  = [$this->makeCartLine(1, 50.00)];
+            $oneSix = [$this->makeCartLine(1, 1.16)];
+
+            $fiftyTax  = $this->firstTax($taxLib->get_taxes($fifty));
+            $oneSixTax = $this->firstTax($taxLib->get_taxes($oneSix));
+            $this->assertSame(5.50, (float) $fiftyTax['sale_tax_amount']);
+            $this->assertSame(0.13, (float) $oneSixTax['sale_tax_amount']);
+            $this->assertSame('50.00', $fifty[0]['price']);
+            $this->assertSame('1.16', $oneSix[0]['price']);
+            $this->assertSame('55.50', number_format((float) $fifty[0]['price'] + (float) $fiftyTax['sale_tax_amount'], 2, '.', ''));
+            $this->assertSame('1.29', number_format((float) $oneSix[0]['price'] + (float) $oneSixTax['sale_tax_amount'], 2, '.', ''));
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Rounds four destination-based included lines of $0.24 once to $0.10, because 0.96 x 11 / 111 is 0.095135.
+     */
+    public function testDestinationIncludedVatAccumulationKeepsItsScale(): void
+    {
+        $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
+        $ospos->settings = ['currency_decimals' => '2', 'tax_decimals' => '2'];
+        Factories::injectMock('config', OSPOS::class, $ospos);
+
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['use_destination_based_tax' => true, 'default_tax_code' => 1, 'tax_included' => true],
+            );
+            $tax = $this->createMock(Tax::class);
+            $tax->method('get_taxes')->willReturn([[
+                'cascade_sequence'     => 0,
+                'rate_jurisdiction_id' => null,
+                'rate_tax_category_id' => null,
+                'tax_group'            => 'TVA',
+                'tax_group_sequence'   => 1,
+                'tax_rate'             => '11',
+                'tax_rounding_code'    => Rounding_mode::HALF_UP,
+                'tax_type'             => Tax_lib::TAX_TYPE_INCLUDED,
+            ]]);
+            $this->writePrivateProperty($taxLib, 'tax', $tax);
+
+            $taxes     = [];
+            $itemTaxes = [];
+
+            foreach ([1, 2, 3, 4] as $line) {
+                $item                    = $this->makeCartLine(1, 0.24, $line);
+                $item['tax_category_id'] = 1;
+                $taxLib->apply_destination_tax($item, '', '', 0, 'sale', -1, $taxes, $itemTaxes, $line);
+            }
+            $taxLib->round_taxes($taxes, 2);
+            $this->assertSame(0.10, (float) array_values($taxes)[0]['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
      * Applies a whole-sale share before excluded and included TVA are calculated.
      */
     public function testWholeSaleShareLowersExcludedAndIncludedTaxBases(): void
@@ -636,5 +914,16 @@ final class TvaModelTest extends CIUnitTestCase
     {
         $reflection = new ReflectionProperty($object, $property);
         $reflection->setValue($object, $value);
+    }
+
+    /**
+     * Calculates expected included TVA cents from integer cents and an exact rational rate.
+     */
+    private function expectedIncludedTax(int $priceCents, int $rateNumerator, int $rateDenominator): string
+    {
+        $taxRateDenominator = 100 * $rateDenominator + $rateNumerator;
+        $taxCents           = intdiv(2 * $priceCents * $rateNumerator + $taxRateDenominator, 2 * $taxRateDenominator);
+
+        return sprintf('%d.%02d', intdiv($taxCents, 100), $taxCents % 100);
     }
 }

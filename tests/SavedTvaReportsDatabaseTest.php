@@ -183,6 +183,113 @@ final class SavedTvaReportsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps a $50.00 included receipt at $4.95 in saved and reported TVA for both till layouts.
+     */
+    public function testIncludedReceiptTvaAgreesAcrossSavedRowsAndReportsInBothLayouts(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            foreach (['shop', 'restaurant'] as $layout) {
+                if ($this->saleIds !== []) {
+                    $this->database->table('sales')->whereIn('sale_id', $this->saleIds)->update(['sale_time' => '2036-01-31 12:00:00']);
+                }
+                $this->dropReportTables();
+
+                config(OSPOS::class)->settings['till_layout'] = $layout;
+                $saleId                                       = $this->saveTaxedSale([
+                    ['quantity' => '1', 'price' => '50.00', 'rate' => '11', 'line_tax' => '4.9550', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+                ], [
+                    ['rate' => '11', 'amount' => '4.95', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+                ], '50.00');
+                $location     = $this->getFixture()['location_id'];
+                $savedTax     = $this->database->table('sales_taxes')->where('sale_id', $saleId)->get()->getRowArray();
+                $savedLineTax = $this->database->table('sales_items_taxes')->where('sale_id', $saleId)->get()->getRowArray();
+
+                $this->assertSame('4.9500', (string) $savedTax['sale_tax_amount']);
+                $this->assertSame('4.9550', (string) $savedLineTax['item_tax_amount']);
+
+                $inputs               = $this->reportInputs();
+                $taxRows              = (new Summary_taxes())->getData($inputs);
+                $tvaRow               = array_values(array_filter($taxRows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
+                $locationTaxRows      = (new Summary_taxes())->getData($this->reportInputs((string) $location));
+                $locationTvaRow       = array_values(array_filter($locationTaxRows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
+                $salesTaxRows         = (new Summary_sales_taxes())->getData($inputs);
+                $locationSalesTaxRows = (new Summary_sales_taxes())->getData($this->reportInputs((string) $location));
+                $summary              = (new Summary_sales())->getData($inputs);
+                $detailed             = new Detailed_sales();
+                $detailed->create($inputs + ['definition_ids' => []]);
+                $detailedRows   = $detailed->getData($inputs + ['definition_ids' => []])['summary'];
+                $detailedBySale = array_column($detailedRows, null, 'sale_id');
+
+                $this->assertSame(4.95, (float) $tvaRow['tax'], $layout . ' all-location TVA report');
+                $this->assertSame(4.95, (float) $locationTvaRow['tax'], $layout . ' sale-location TVA report');
+                $this->assertSame(4.95, round(array_sum(array_column($salesTaxRows, 'tax')), 2), $layout . ' all-location sale TVA report');
+                $this->assertSame(4.95, round(array_sum(array_column($locationSalesTaxRows, 'tax')), 2), $layout . ' sale-location sale TVA report');
+                $this->assertSame(4.95, (float) $summary[0]['tax'], $layout . ' summary sales report');
+                $this->assertSame(4.95, (float) $detailedBySale[$saleId]['tax'], $layout . ' detailed sales data');
+            }
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Reports five separate $50.00 included receipts as $24.75 of saved TVA.
+     */
+    public function testFiveIncludedReceiptsReportTwentyFourDollarsAndSeventyFiveCentsTva(): void
+    {
+        for ($sale = 0; $sale < 5; $sale++) {
+            $this->saveTaxedSale([
+                ['quantity' => '1', 'price' => '50.00', 'rate' => '11', 'line_tax' => '4.9550', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+            ], [
+                ['rate' => '11', 'amount' => '4.95', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+            ], '50.00');
+        }
+
+        $inputs       = $this->reportInputs();
+        $taxRows      = (new Summary_taxes())->getData($inputs);
+        $tvaRow       = array_values(array_filter($taxRows, static fn (array $row): bool => $row['name'] === 'TVA'))[0];
+        $salesTaxRows = (new Summary_sales_taxes())->getData($inputs);
+        $summary      = (new Summary_sales())->getData($inputs);
+
+        $this->assertSame(24.75, (float) $tvaRow['tax']);
+        $this->assertSame(24.75, round(array_sum(array_column($salesTaxRows, 'tax')), 2));
+        $this->assertSame(24.75, (float) $summary[0]['tax']);
+    }
+
+    /**
+     * Keeps a historical $4.96 receipt TVA in every report even when its line row is $4.9550.
+     */
+    public function testHistoricalIncludedReceiptKeepsItsSavedHigherCentInReports(): void
+    {
+        $saleId = $this->saveTaxedSale([
+            ['quantity' => '1', 'price' => '50.00', 'rate' => '11', 'line_tax' => '4.9550', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+        ], [
+            ['rate' => '11', 'amount' => '4.96', 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED],
+        ], '50.00');
+
+        $savedTax     = $this->database->table('sales_taxes')->where('sale_id', $saleId)->get()->getRowArray();
+        $savedLineTax = $this->database->table('sales_items_taxes')->where('sale_id', $saleId)->get()->getRowArray();
+        $inputs       = $this->reportInputs();
+        $taxRows      = (new Summary_taxes())->getData($inputs);
+        $salesTaxRows = (new Summary_sales_taxes())->getData($inputs);
+        $summary      = (new Summary_sales())->getData($inputs);
+        $detailed     = new Detailed_sales();
+        $detailed->create($inputs + ['definition_ids' => []]);
+        $detailedRows   = $detailed->getData($inputs + ['definition_ids' => []])['summary'];
+        $detailedBySale = array_column($detailedRows, null, 'sale_id');
+
+        $this->assertSame('4.9600', (string) $savedTax['sale_tax_amount']);
+        $this->assertSame('4.9550', (string) $savedLineTax['item_tax_amount']);
+        $this->assertSame(4.96, (float) $taxRows[0]['tax']);
+        $this->assertSame(4.96, round(array_sum(array_column($salesTaxRows, 'tax')), 2));
+        $this->assertSame(4.96, (float) $summary[0]['tax']);
+        $this->assertSame(4.96, (float) $detailedBySale[$saleId]['tax']);
+    }
+
+    /**
      * Uses the sale-level saved TVA, splits it over locations, and includes cash rounding in the tax report.
      */
     public function testTaxesRowsMatchSavedTvaLocationSplitsAndCashRounding(): void

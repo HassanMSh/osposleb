@@ -23,6 +23,7 @@ use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
 use App\Models\Item_offer;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Stock_location;
@@ -139,6 +140,7 @@ class Sales extends Secure_Controller
             return;
         }
 
+        $this->readWithoutLocks();
         $sale_info = $this->sale->get_info($row_id)->getRow();
         $data_row  = get_sale_data_row($sale_info);
 
@@ -147,6 +149,7 @@ class Sales extends Secure_Controller
 
     /**
      * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
+     * The rows, their number and the payment summary come from the same sales, also while registers sell.
      */
     public function getSearch(): void
     {
@@ -154,9 +157,17 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
-        $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $query           = $this->getSalesSearchParameters();
+        $this->readWithoutLocks();
+        $limit      = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $offset     = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $query      = $this->getSalesSearchParameters();
+        $start_date = (string) $query['filters']['start_date'];
+        $end_date   = (string) $query['filters']['end_date'];
+
+        if ($start_date !== '' && $end_date !== '') {
+            model(Sales_snapshot::class)->take($start_date, $end_date);
+        }
+
         $sales           = $this->sale->search($query['search'], $query['filters'], $limit, $offset, $query['sort'], $query['order']);
         $total_rows      = $this->sale->get_found_rows($query['search'], $query['filters']);
         $payments        = $this->sale->get_payments_summary($query['search'], $query['filters']);
@@ -421,7 +432,10 @@ class Sales extends Secure_Controller
      */
     private function getPeriodReportsModel(): ReportsOverview
     {
-        $this->periodReports ??= model(ReportsOverview::class);
+        if ($this->periodReports === null) {
+            $this->readWithoutLocks();
+            $this->periodReports = model(ReportsOverview::class);
+        }
 
         return $this->periodReports;
     }
@@ -2266,6 +2280,7 @@ class Sales extends Secure_Controller
     private function _load_sale_data(int $sale_id, bool $receipt_datetime = false): array    // TODO: Hungarian notation
     {
         $open_session = $_SESSION ?? [];
+        $this->readWithoutLocks();
 
         try {
             return $this->readSaleDataThroughSession($sale_id, $receipt_datetime);
@@ -2592,6 +2607,7 @@ class Sales extends Secure_Controller
             return $refusal;
         }
 
+        $this->readWithoutLocks();
         $data = [];
 
         $sale_info                      = $this->sale->get_info($sale_id)->getRowArray();

@@ -1870,7 +1870,7 @@ class Sales extends Secure_Controller
         $saved_lbp_total = $saved_lbp_rate === null ? null : $data['lbp_total'];
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
-        $totals                       = $this->sale_lib->get_totals($tax_details[0]);
+        $totals = $this->sale_lib->get_totals($tax_details[0]);
 
         // A till page opened before the amount changed can still send the old, higher refund.
         if ($this->sale_lib->refund_is_too_high((string) $totals['total'])) {

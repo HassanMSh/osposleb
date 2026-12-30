@@ -37,7 +37,7 @@ A setting is "from the owner" only with a quote and a date. Everything else is `
 You need `docker` (or Podman under that name), Python 3.12 or newer, `curl` and `jq`. Run everything in this folder.
 
 ```console
-export AUDIT_IMAGE=docker.io/hassanshamseddine/osposlb:<branch>-<sha>
+export AUDIT_IMAGE=docker.io/hassanshamseddine/osposlb:mislmani-fa43cb9   # put the tag to audit here
 bash fetch.sh
 python3 plan.py
 bash shop.sh up main
@@ -71,11 +71,11 @@ Everything in `data/`, `results/` and `runtime/` is made by the scripts and stay
 
 ## Test an update
 
-This shows that an update changes nothing by itself, and that the next day is right. Do "Run it" up to and with `run.py days 1 1`, with `AUDIT_IMAGE` set to the version the client has now. Then:
+This shows that an update changes nothing by itself, and that the next day is right. Do "Run it" up to and with `run.py days 1 1`, with `AUDIT_IMAGE` set to the version the client has now, and put the new image with its full tag in `NEW_IMAGE`. Then:
 
 ```console
 python3 snapshot.py take old 2026-11-01
-bash swap.sh docker.io/hassanshamseddine/osposlb:<branch>-<new sha>
+bash swap.sh "$NEW_IMAGE"
 python3 snapshot.py take new 2026-11-01
 python3 snapshot.py diff old new
 python3 setting.py
@@ -84,19 +84,19 @@ python3 compare1.py
 python3 compare2.py
 ```
 
-- `snapshot.py` saves every table except the sessions, and about 250 pages: reports, receipts, delivery forms, item forms and settings, for two users. `diff` prints each changed line. Every line must have a reason in the pull requests between the two versions.
+- `snapshot.py` saves every table except the sessions, and about 250 pages: reports, receipts, delivery forms, item forms and settings, for two users. `diff` prints each changed line in full, so send its output to a file. Every line must have a reason in the pull requests between the two versions.
 - `swap.sh` starts the new image on the same data, so the migrations run as they do on a client.
 - Versions before #538 do not save the merchants of the import. `compare1.py --import` then reports `supplier` for every item, which is expected on the old version only.
 - This does not run `./shop update` or its backup. Test those with the real command on a separate installation.
 
 ## Short checks
 
-Each prints PASS or FAIL and stops with an error when something is wrong. They add sales and deliveries that are not in the books, so run them last or on the clean shop's data, and on a day without other sales.
+Each prints PASS or FAIL and stops with an error when something is wrong. They work on the main shop and add sales and deliveries that are not in the books, so run them last, after `run.py boxes`, and on a day without other sales.
 
 - `python3 hundred.py`: one delivery of 100 different items is saved whole (#541).
 - `python3 merchants.py 2026-12-06`: the item import saves merchants and refuses unknown ones, and the merchants report adds up (#524).
 - `python3 restaurant.py 2026-12-05`: a short day on the restaurant version, with add-ons, a discount, a held sale, a return, a kitchen ticket, a delivery and the reports. It sets the shop layout back at the end.
-- `python3 database.py take before`, then the command to check, then `take after` and `diff before after`: every row that the command changed.
+- `python3 database.py take before`, then the command to check, then `take after` and `diff before after`: which tables and columns the command changed, and in how many rows.
 
 ## How it works, and why
 
@@ -146,6 +146,7 @@ Each prints PASS or FAIL and stops with an error when something is wrong. They a
 ## What it does not test
 
 - Printers, scanners, the drawer and the screens themselves. Pages are read and sent by script, not clicked in a browser.
+- VAT rates other than 11% and no VAT. The month has only these two.
 - The restaurant version, except for the short day in `restaurant.py`.
 - `./shop update`, its backup, Windows, and several PCs over HTTPS.
 - Cash in dollars and in pounds, because the app does not save which one the customer paid with.

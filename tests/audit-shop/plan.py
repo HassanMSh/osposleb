@@ -194,6 +194,7 @@ def make_month(R, items):
             m = next(kslots); day_events.append(dict(at=(day + timedelta(minutes=m)).isoformat(sep=" "), who="K", user="keeper", type="expense", key=key("E"), cat=c, amount=a, cur=cur, pay=pay))
         # Deliveries placed by hand on the first day, so that every kind is there, and their returns on the first and the second day.
         def hand(m, t, k, **more):
+            """Adds one event of the keeper at minute m."""
             e = dict(at=(day + timedelta(minutes=m)).isoformat(sep=" "), who="K", user="keeper", type=t, key=k, **more); day_events.append(e); return e
         if d == 0:
             box = lambda kind, ex: next((i, p) for i in W[10:] for p, x in enumerate(items[i]["packs"]) if x["kind"] == kind and items[i]["exempt"] == ex and items[i]["price"] < 20000 and i not in taken and not taken.add(i))

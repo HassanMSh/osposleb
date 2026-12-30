@@ -37,8 +37,8 @@ def diff(a, b):
     import difflib; from collections import defaultdict
     A, B = (json.load(open(f"{HERE}/results/snap-{x}.json", encoding="utf8")) for x in (a, b)); seen = defaultdict(list); same = order = 0
     for k in sorted(A.keys() | B.keys()):
-        x, y = ([re.sub(r"0[67]:0\d:\d\d", "<now>", l).rstrip(",") for l in z.get(k, [])] for z in (A, B))
-        if x != y and sorted(x) == sorted(y): order += 1; continue
+        x, y = ([(l if k.startswith("table") else re.sub(r"0[67]:0\d:\d\d", "<now>", l)).rstrip(",") for l in z.get(k, [])] for z in (A, B))   # only the pages show the time of reading
+        if x != y and sorted(l.strip("[],") for l in x) == sorted(l.strip("[],") for l in y): order += 1; continue
         if x == y: same += 1; continue
         if k.startswith("table"): d = ["-" + l for l in sorted(set(x) - set(y))] + ["+" + l for l in sorted(set(y) - set(x))]
         else: d = [l for l in difflib.unified_diff(x, y, lineterm="", n=0) if l[0] in "+-" and l[:3] not in ("+++", "---")]
@@ -48,6 +48,6 @@ def diff(a, b):
     for l, ks in seen.items(): groups[tuple(ks) if len(ks) > 3 else ks[0]].append((l, ks))
     for g, v in groups.items():
         print(f"== {len(v[0][1])} page(s), e.g. {v[0][1][0]}: {len(v)} lines")
-        for l, _ in v[:8]: print("  ", l[:330])
+        for l, _ in v: print("  ", l)
 
 if __name__ == "__main__": (take if sys.argv[1] == "take" else diff)(sys.argv[2], sys.argv[3])

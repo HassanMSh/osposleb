@@ -6,6 +6,7 @@ use App\Libraries\Barcode_lib;
 use App\Libraries\Discount_limit;
 use App\Libraries\Email_lib;
 use App\Libraries\Item_expiry;
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
@@ -1000,7 +1001,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Validates and records the current payment, then returns any errors or warnings.
+     * Validates and records the current payment, rounding typed cash to the configured currency precision.
      */
     private function recordPayment(): array
     {
@@ -1078,7 +1079,7 @@ class Sales extends Secure_Controller
             } elseif ($payment_type === lang('Sales.cash')) {
                 $amount_due      = $this->sale_lib->get_total();
                 $sales_total     = $this->sale_lib->get_total(false);
-                $amount_tendered = parse_decimals($this->request->getPost('amount_tendered'));
+                $amount_tendered = Return_settlement::round(parse_decimals($this->request->getPost('amount_tendered')), totals_decimals());
                 $this->sale_lib->add_payment($payment_type, $amount_tendered);
                 $cash_adjustment_amount = $amount_due - $sales_total;
                 if ($cash_adjustment_amount != 0) {
@@ -2288,7 +2289,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Replaces the till's session values with a saved sale and reads its rounded LBP totals and optional day-first dates.
+     * Replaces till session values with a saved sale and reads saved tax, paid-gap, LBP, and date values.
      * Only _load_sale_data may call this, because it puts the open sale back.
      * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
      *
@@ -2338,7 +2339,7 @@ class Sales extends Secure_Controller
         $data['include_hsn'] = (bool) $this->config['include_hsn'];
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
-        $totals = $this->sale_lib->get_totals($tax_details[0]);
+        $totals = $this->sale_lib->get_totals($tax_details[0], $this->sale->get_paid_difference($sale_id) === '0.00');
         $this->session->set('cash_adjustment_amount', $totals['cash_adjustment_amount']);
         $data['subtotal']             = $totals['subtotal'];
         $data['payments_total']       = $totals['payment_total'];

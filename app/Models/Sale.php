@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
+use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\ResultInterface;
@@ -59,9 +60,9 @@ class Sale extends Model
         $decimals        = totals_decimals();
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $cash_adjustment = 'IFNULL(MAX(payments.sale_cash_adjustment), 0)';
-        $sale_price      = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_goods      = Sale_line::sql_goods_expression('sales_items', $decimals);
 
-        $sale_total = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_total = "ROUND({$sale_goods}, {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $sql = 'sales.sale_id AS sale_id,
                 MAX(DATE(sales.sale_time)) AS sale_date,
@@ -154,7 +155,7 @@ class Sale extends Model
 
         $this->create_temp_table_sales_payments_data($where);
 
-        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_goods = Sale_line::sql_goods_expression('sales_items', $decimals);
 
         $sale_cost = 'SUM(`sales_items`.`item_cost_price` * `sales_items`.`quantity_purchased`)';
 
@@ -163,8 +164,8 @@ class Sale extends Model
         $internal_tax    = 'IFNULL(SUM(`sales_items_taxes`.`internal_tax`), 0)';
         $cash_adjustment = 'IFNULL(MAX(`payments`.`sale_cash_adjustment`), 0)';
 
-        $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax}";
-        $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
+        $sale_subtotal = "ROUND({$sale_goods}, {$decimals}) - {$internal_tax}";
+        $sale_total    = "ROUND({$sale_goods}, {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
         $this->create_temp_table_sales_items_taxes_data($where);
 
@@ -554,7 +555,51 @@ class Sale extends Model
     }
 
     /**
-     * Reads a receipt and its completed returns once, with a fingerprint that changes when any of those returns changes.
+     * Returns a completed receipt's paid amount minus its rounded goods and excluded tax worth, for a one-cent gap only.
+     * Older sales with half a cent saved their change rounded up but showed it rounded to the even cent. So when one cent
+     * is missing and the saved change is odd, the customer did pay the full amount and there is no gap.
+     * Example: $1.515 paid with $2.00 saved $0.49 change but showed $0.48, so $1.52 was paid.
+     */
+    public function get_paid_difference(int $sale_id): string
+    {
+        $decimals       = totals_decimals();
+        $sales_table    = $this->db->prefixTable('sales');
+        $items_table    = $this->db->prefixTable('sales_items');
+        $payments_table = $this->db->prefixTable('sales_payments');
+        $taxes_table    = $this->db->prefixTable('sales_taxes');
+        $query          = 'SELECT sales.sale_status,
+                COUNT(payments.sale_id) AS payment_count,
+                COALESCE(SUM(payments.payment_amount - payments.cash_refund), 0) AS net_paid,
+                COALESCE((SELECT ROUND(' . Sale_line::sql_goods_expression('sale_lines', $decimals) . ', ' . $decimals . ')
+                    FROM ' . $items_table . ' AS sale_lines WHERE sale_lines.sale_id = sales.sale_id), 0)
+                    + COALESCE((SELECT SUM(sale_tax_amount) FROM ' . $taxes_table . ' WHERE sale_id = sales.sale_id AND tax_type = ' . Tax_lib::TAX_TYPE_EXCLUDED . '), 0) AS sale_worth,
+                COALESCE(SUM(payments.cash_refund), 0) AS change_given,
+                MAX(COALESCE(payments.cash_adjustment, 0)) AS has_cash_adjustment
+            FROM ' . $sales_table . ' AS sales
+            LEFT JOIN ' . $payments_table . ' AS payments ON payments.sale_id = sales.sale_id
+            WHERE sales.sale_id = ?
+            GROUP BY sales.sale_id, sales.sale_status';
+        $row = $this->db->query($query, [$sale_id])->getRowArray();
+
+        if ($row === null || (int) $row['sale_status'] !== COMPLETED || (int) $row['payment_count'] === 0 || (int) $row['has_cash_adjustment'] !== 0) {
+            return '0.00';
+        }
+
+        $difference = bcsub((string) $row['net_paid'], (string) $row['sale_worth'], $decimals);
+        $one_unit   = bcdiv('1', (string) (10 ** $decimals), $decimals);
+
+        $change_given_cents = (int) bcmul((string) $row['change_given'], (string) (10 ** $decimals), 0);
+        if (bccomp($difference, '-' . $one_unit, $decimals) === 0 && $change_given_cents % 2 !== 0) {
+            return '0.00';
+        }
+
+        return bccomp($difference, $one_unit, $decimals) === 0 || bccomp($difference, '-' . $one_unit, $decimals) === 0
+            ? bcadd($difference, '0', $decimals)
+            : '0.00';
+    }
+
+    /**
+     * Reads a receipt and its completed returns once, including any one-cent legacy payment gap in the refundable balance.
      *
      * The returns are read first, so a return saved while this runs makes the fingerprint old and the save is refused.
      *
@@ -604,7 +649,7 @@ class Sale extends Model
                 $remaining_net                        = bcadd($remaining_net, (string) $row['line_amount'], 8);
             }
         }
-        $remaining_net = Return_settlement::round($remaining_net, 2);
+        $remaining_net = bcadd(Return_settlement::round($remaining_net, 2), $this->get_paid_difference($sale_id), 2);
         $return_nets   = [];
 
         foreach ($returns as $row) {
@@ -2047,7 +2092,7 @@ class Sale extends Model
 
         $decimals = totals_decimals();
 
-        $sale_price = Sale_line::sql_total_expression('sales_items', $decimals);
+        $sale_price = Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals);
 
         $sale_cost = Sale_line::sql_cost_expression(! empty($config['receiving_cost_includes_vat'] ?? false));
 

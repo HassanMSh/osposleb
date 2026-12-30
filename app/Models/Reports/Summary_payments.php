@@ -158,12 +158,15 @@ class Summary_payments extends Summary_report
         return array_values($merged);
     }
 
+    /**
+     * Creates payment report totals using each sale's cent allocated line amounts.
+     */
     protected function create_summary_payments_temp_tables(string $where): void
     {
         // TODO: convert to using QueryBuilder. Use App/Models/Reports/Summary_taxes.php getData() as a reference template
         $decimals = totals_decimals();
 
-        $trans_amount = 'SUM(' . Sale_line::sql_total_expression('sales_items', $decimals) . ') AS trans_amount';
+        $trans_amount = 'SUM(' . Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals) . ') AS trans_amount';
 
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sumpay_taxes_temp') .

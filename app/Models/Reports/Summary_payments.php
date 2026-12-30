@@ -166,7 +166,14 @@ class Summary_payments extends Summary_report
         // TODO: convert to using QueryBuilder. Use App/Models/Reports/Summary_taxes.php getData() as a reference template
         $decimals = totals_decimals();
 
-        $trans_amount = 'SUM(' . Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals) . ') AS trans_amount';
+        $paid_lines = Sale_line::sql_paid_lines(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $where,
+            $decimals,
+        );
+
+        $trans_amount = 'COALESCE(SUM(paid_lines.paid), 0) AS trans_amount';
 
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sumpay_taxes_temp') .
@@ -187,8 +194,8 @@ class Summary_payments extends Summary_report
             (
                 SELECT sales.sale_id, ' . $trans_amount
                 . ' FROM ' . $this->db->prefixTable('sales') . ' AS sales '
-                . 'LEFT OUTER JOIN ' . $this->db->prefixTable('sales_items') . ' AS sales_items '
-                . 'ON sales.sale_id = sales_items.sale_id '
+                . 'LEFT OUTER JOIN (' . $paid_lines . ') AS paid_lines '
+                . 'ON sales.sale_id = paid_lines.sale_id '
                 . 'LEFT OUTER JOIN ' . $this->db->prefixTable('sumpay_taxes_temp') . ' AS sumpay_taxes '
                 . 'ON sales.sale_id = sumpay_taxes.sale_id '
                 . 'WHERE ' . $where . ' GROUP BY sale_id

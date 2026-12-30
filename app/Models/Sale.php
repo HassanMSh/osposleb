@@ -2074,7 +2074,7 @@ class Sale extends Model
     }
 
     /**
-     * Creates the sales report table with saved box pack terms alongside item, offer, tax, and total values.
+     * Creates sales report rows with item, offer, tax, paid-cent total, cost, profit, and saved box pack values.
      */
     public function create_temp_table(array $inputs): void
     {
@@ -2092,7 +2092,14 @@ class Sale extends Model
 
         $decimals = totals_decimals();
 
-        $sale_price = Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals);
+        $paid_lines = Sale_line::sql_paid_lines(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $where,
+            $decimals,
+        );
+
+        $sale_price = 'paid_lines.paid';
 
         $sale_cost = Sale_line::sql_cost_expression(! empty($config['receiving_cost_includes_vat'] ?? false));
 
@@ -2200,6 +2207,8 @@ class Sale extends Model
                 FROM ' . $this->db->prefixTable('sales_items') . ' AS sales_items
                 INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
                     ON sales_items.sale_id = sales.sale_id
+                INNER JOIN (' . $paid_lines . ') AS paid_lines
+                    ON sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line
                 INNER JOIN ' . $this->db->prefixTable('items') . ' AS items
                     ON sales_items.item_id = items.item_id
                 LEFT OUTER JOIN ' . $this->db->prefixTable('sales_payments_temp') . ' AS payments

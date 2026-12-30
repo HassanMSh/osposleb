@@ -46,7 +46,14 @@ class Summary_taxes extends Summary_report
             $where,
             $decimals,
         );
-        $sale_base     = '(' . Sale_line::sql_paid_expression('sales_items', $this->db->prefixTable('sales_items'), $decimals) . ')';
+        $paid_lines = Sale_line::sql_paid_lines(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $where,
+            $decimals,
+        );
+
+        $sale_base     = 'paid_lines.paid';
         $tax_amount    = 'IFNULL(allocated.tax_amount, 0)';
         $sale_subtotal = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} - {$tax_amount} ELSE {$sale_base} END)";
         $sale_total    = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} ELSE {$sale_base} + {$tax_amount} END)";
@@ -54,6 +61,12 @@ class Summary_taxes extends Summary_report
         $subquery_builder = $this->db->table('sales_items AS sales_items');
         $subquery_builder->select("allocated.name AS name, CONCAT(IFNULL(ROUND(allocated.percent, {$decimals}), 0), '%') AS percent, sales.sale_id AS sale_id, sales.sale_type AS sale_type, {$sale_subtotal} AS subtotal, {$tax_amount} AS tax, {$sale_total} AS total", false);
         $subquery_builder->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
+        $subquery_builder->join(
+            '(' . $paid_lines . ') AS paid_lines',
+            'sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line',
+            'inner',
+            false,
+        );
         $subquery_builder->join(
             '(' . $tax_allocation . ') AS allocated',
             'sales_items.sale_id = allocated.sale_id AND sales_items.item_id = allocated.item_id AND sales_items.line = allocated.line',

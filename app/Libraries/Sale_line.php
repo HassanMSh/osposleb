@@ -38,24 +38,6 @@ class Sale_line
     }
 
     /**
-     * Returns one line's share of the rounded receipt total, in whole cents, so the lines of a sale add to what was paid.
-     *
-     * A line gets the difference between the rounded total up to it and the rounded total before it. A line that is
-     * already in whole cents keeps its amount when no line of the sale is returned or below zero.
-     */
-    public static function sql_paid_expression(string $table, string $sales_items_table, int $decimals): string
-    {
-        $line_total = self::sql_total_expression($table, $decimals);
-        $before     = self::sql_running_total($table, $sales_items_table, $decimals, '<');
-        $below_zero = self::sql_total_expression('below_zero', $decimals);
-        $through    = self::sql_running_total($table, $sales_items_table, $decimals, '<=');
-
-        return "(CASE WHEN {$line_total} = ROUND({$line_total}, {$decimals})"
-            . " AND NOT EXISTS (SELECT 1 FROM {$sales_items_table} AS below_zero WHERE below_zero.sale_id = {$table}.sale_id AND (below_zero.quantity_purchased < 0 OR {$below_zero} < 0))"
-            . " THEN {$line_total} ELSE ROUND({$through}, {$decimals}) - ROUND({$before}, {$decimals}) END)";
-    }
-
-    /**
      * Returns the exact worth of a group of sale lines, like at the till: less than one cent below zero on sold lines, or
      * above zero on returned lines, is only the rest of a rounded discount and counts as zero.
      */
@@ -68,16 +50,6 @@ class Sale_line
 
         return "(CASE WHEN {$sold} < 0 AND {$sold} > -{$cent} THEN 0 ELSE {$sold} END"
             . " + CASE WHEN {$returned} > 0 AND {$returned} < {$cent} THEN 0 ELSE {$returned} END)";
-    }
-
-    /**
-     * Returns the exact worth of a sale's lines before (<) or up to and including (<=) the current line.
-     */
-    private static function sql_running_total(string $table, string $sales_items_table, int $decimals, string $comparison): string
-    {
-        return '(SELECT ' . self::sql_goods_expression('running_line', $decimals) . " FROM {$sales_items_table} AS running_line"
-            . " WHERE running_line.sale_id = {$table}.sale_id AND (running_line.line < {$table}.line"
-            . " OR (running_line.line = {$table}.line AND running_line.item_id {$comparison} {$table}.item_id)))";
     }
 
     /**
@@ -143,5 +115,44 @@ class Sale_line
                 ON saved_tax.sale_id = running.sale_id
                 AND saved_tax.name = running.name
                 AND saved_tax.percent = running.percent';
+    }
+
+    /**
+     * Returns a query for each line's share of the rounded receipt total, in whole cents, so the lines of a sale add to
+     * what was paid. It covers every line of the sales that match $where.
+     *
+     * A line gets the difference between the rounded total up to it and the rounded total before it. A line that is
+     * already in whole cents keeps its amount when no line of the sale is returned or below zero.
+     */
+    public static function sql_paid_lines(string $sales_table, string $sales_items_table, string $where, int $decimals): string
+    {
+        $line_total = self::sql_total_expression('sales_items', $decimals);
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
+        $order      = 'calculated.line, calculated.item_id';
+
+        // Less than one cent below zero on sold lines, or above zero on returned lines, counts as zero, like at the till.
+        $goods = static fn (string $part): string => "(CASE WHEN running.sold_{$part} < 0 AND running.sold_{$part} > -{$cent} THEN 0 ELSE running.sold_{$part} END"
+            . " + CASE WHEN running.returned_{$part} > 0 AND running.returned_{$part} < {$cent} THEN 0 ELSE running.returned_{$part} END)";
+
+        return 'SELECT running.sale_id, running.item_id, running.line,
+                CASE
+                    WHEN running.line_total = ROUND(running.line_total, ' . $decimals . ') AND running.below = 0 THEN running.line_total
+                    ELSE ROUND(' . $goods('through') . ', ' . $decimals . ') - ROUND(' . $goods('before') . ', ' . $decimals . ')
+                END AS paid
+            FROM (
+                SELECT calculated.*,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased >= 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) AS sold_through,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased >= 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS sold_before,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased < 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) AS returned_through,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased < 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS returned_before,
+                    MAX(CASE WHEN calculated.quantity_purchased < 0 OR calculated.line_total < 0 THEN 1 ELSE 0 END) OVER (PARTITION BY calculated.sale_id) AS below
+                FROM (
+                    SELECT sales_items.sale_id, sales_items.item_id, sales_items.line, sales_items.quantity_purchased,
+                        CAST(' . $line_total . ' AS DECIMAL(65,30)) AS line_total
+                    FROM ' . $sales_table . ' AS sales
+                    INNER JOIN ' . $sales_items_table . ' AS sales_items ON sales.sale_id = sales_items.sale_id
+                    WHERE ' . $where . '
+                ) AS calculated
+            ) AS running';
     }
 }

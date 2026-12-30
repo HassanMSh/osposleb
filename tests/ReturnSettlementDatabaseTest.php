@@ -546,8 +546,8 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             $cart    = $library->get_cart();
             $taxes   = (new Tax_lib())->get_taxes($cart);
             $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
-            $this->saveReturn($library, $cart, $taxes, $lbp, true);
-            $returned_lbp[] = (int) $lbp['total'];
+            $return_id      = $this->saveReturn($library, $cart, $taxes, $lbp, true);
+            $returned_lbp[] = (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $return_id)->get()->getRow()->lbp_total;
         }
 
         $this->assertSame([...array_fill(0, 10, -5000), -4000, 0], $returned_lbp);
@@ -1005,7 +1005,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Refuses a dollar refund above the worth of a receipt return and accepts the exact and a lower one.
+     * Refuses a dollar refund that is saved in cents above the worth of a receipt return, and accepts the exact and a lower one.
      */
     public function testRefundAboveTheReturnIsTooHigh(): void
     {
@@ -1013,7 +1013,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         $library = $this->returnOneItem($sale_id);
         $this->assertFalse($library->refund_is_too_high());
 
-        foreach (['-2.54' => false, '-2.55' => false, '-2.56' => true] as $payment => $too_high) {
+        foreach (['-2.54' => false, '-2.55' => false, '-2.556' => true, '-2.56' => true] as $payment => $too_high) {
             $library->empty_payments();
             $library->add_payment(lang('Sales.cash'), (string) $payment);
             $this->assertSame($too_high, $library->refund_is_too_high(), (string) $payment);

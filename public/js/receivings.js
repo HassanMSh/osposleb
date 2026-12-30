@@ -1089,14 +1089,18 @@
             setLineStatus(job.line, job.itemId, '', '', null);
         };
 
-        /** Finds receiving lines created or raised by this add against its first-send snapshot. */
+        /** Finds the lines this add created or raised since it was first sent: all of them when refused scans were asked about, otherwise only the first. */
         var changedReceivingItems = function(job, $partial) {
             var changed = [];
             if (!job.before) {
                 return changed;
             }
+            var needsAll = $partial.attr('data-refused-scan-owners') !== undefined;
             var $rows = $partial.find('#cart_contents > .receiving-line');
             $rows.each(function() {
+                if (changed.length && !needsAll) {
+                    return false;
+                }
                 var key = lineKey(this.getAttribute('data-line'), this.getAttribute('data-item-id'));
                 var previous = job.before[key];
                 if (!previous) {

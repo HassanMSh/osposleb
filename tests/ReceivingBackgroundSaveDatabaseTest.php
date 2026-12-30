@@ -708,22 +708,22 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Answers only for the text codes of a posted list, and only for the first 50 of them.
+     * Answers only for the text codes of a posted list, and only for the first 200 of them.
      */
-    public function testRefusedCodeListSkipsOddValuesAndStopsAtFiftyCodes(): void
+    public function testRefusedCodeListSkipsOddValuesAndStopsAtTwoHundredCodes(): void
     {
         session()->set('recv_processed_ops', []);
         $item_id = $this->createItem(1, 0);
         $code    = 'refused-<b>&"-' . bin2hex(random_bytes(4));
         $this->database->table('items')->where('item_id', $item_id)->update(['item_number' => $code]);
         $owner  = [['code' => $code, 'item_id' => $item_id]];
-        $filler = array_map(static fn (int $number): string => 'refused-none-' . $number, range(1, 50));
+        $filler = array_map(static fn (int $number): string => 'refused-none-' . $number, range(1, 200));
 
         $lists = [
-            'text instead of a list'  => [$code, []],
-            'odd values are skipped'  => [['', ['x'], $code], $owner],
-            'code number 50 answered' => [array_merge(array_slice($filler, 0, 49), [$code]), $owner],
-            'code number 51 left out' => [array_merge($filler, [$code]), []],
+            'text instead of a list'   => [$code, []],
+            'odd values are skipped'   => [['', ['x'], $code], $owner],
+            'code number 200 answered' => [array_merge(array_slice($filler, 0, 199), [$code]), $owner],
+            'code number 201 left out' => [array_merge($filler, [$code]), []],
         ];
         $op = 9610;
 

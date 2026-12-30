@@ -533,7 +533,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Returns the live item that owns each posted refused code, for at most 50 codes. The list is null when no codes were posted.
+     * Returns the live item that owns each posted refused code, for at most 200 codes. The list is null when no codes were posted.
      *
      * @return array{refused_scan_owners: list<array{code: string, item_id: int}>|null}
      */
@@ -548,7 +548,7 @@ class Receivings extends Secure_Controller
         $layout = Till_layout::get_layout($this->config);
         $owners = [];
 
-        foreach (array_slice(array_unique($codes, SORT_STRING), 0, 50) as $code) {
+        foreach (array_slice(array_unique($codes, SORT_STRING), 0, 200) as $code) {
             $item_id = $this->refusedScanBarcodeOwner($code, $layout);
             if ($item_id !== null) {
                 $owners[] = ['code' => $code, 'item_id' => $item_id];

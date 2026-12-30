@@ -2,6 +2,7 @@
 
 namespace app\Libraries;
 
+use App\Libraries\Return_settlement;
 use App\Libraries\Till_layout;
 use App\Models\Attribute;
 use App\Models\Customer;
@@ -34,6 +35,11 @@ class Sale_lib
     private Stock_location $stock_location;
     private Session $session;
     private array $config;
+    private array $return_settlement_lbp_cache     = [];
+    private array $return_settlement_receipt_cache = [];
+    private array $return_settlement_state_cache   = [];
+    private array $return_settlement_source_cache  = [];
+    private array $return_settlement_tax_cache     = [];
 
     public function __construct()
     {
@@ -164,6 +170,9 @@ class Sale_lib
         return $filtered_cart;
     }
 
+    /**
+     * Recalculates live discount shares, then reapplies saved receipt balances to linked return lines.
+     */
     public function set_cart(array $cart_data): void
     {
         if ($cart_data === []) {
@@ -184,7 +193,341 @@ class Sale_lib
         }
 
         $this->recalculate_sale_discount_shares($cart);
+        $cart = Return_settlement::applyToCart($cart);
         $this->session->set('sales_cart', $cart);
+    }
+
+    /**
+     * Refreshes linked return balances from saved receipts and reports when the cashier must review a changed total.
+     *
+     * @return array{quantity_available: bool, amount_changed: bool} Whether the current quantities remain available and whether amounts changed.
+     */
+    public function refresh_return_settlement(): array
+    {
+        $this->forget_return_settlement();
+        $cart = $this->get_cart();
+        if ($cart === []) {
+            return ['quantity_available' => true, 'amount_changed' => false];
+        }
+
+        $has_linked_lines = false;
+
+        foreach ($cart as $item) {
+            if (($item['return_sale_id'] ?? null) !== null && ($item['return_line'] ?? null) !== null) {
+                $has_linked_lines = true;
+                break;
+            }
+        }
+        if (! $has_linked_lines) {
+            return ['quantity_available' => true, 'amount_changed' => false];
+        }
+
+        if (! $this->sale->check_return_links($cart, $this->get_sale_id())) {
+            return ['quantity_available' => false, 'amount_changed' => false];
+        }
+
+        $before = $this->return_amounts($cart);
+
+        foreach ($cart as $key => $item) {
+            if (($item['return_sale_id'] ?? null) === null || ($item['return_line'] ?? null) === null) {
+                continue;
+            }
+
+            $snapshot = $this->return_line_snapshot((int) $item['return_sale_id'], (int) $item['return_line']);
+            if ($snapshot === null) {
+                return ['quantity_available' => false, 'amount_changed' => false];
+            }
+
+            $cart[$key]['sale_discount_share']   = (string) ($item['return_settlement_normal_share'] ?? $item['sale_discount_share'] ?? '0.00');
+            $cart[$key]['return_settlement']     = $this->settlement_metadata($snapshot);
+            $cart[$key]['cost_price']            = (string) $snapshot['original']['item_cost_price'];
+            $cart[$key]['return_quantity_limit'] = (string) $snapshot['remaining_quantity'];
+            unset($cart[$key]['return_settlement_applied_quantity']);
+        }
+
+        $this->set_cart($cart);
+
+        return ['quantity_available' => true, 'amount_changed' => $before !== $this->return_amounts($this->get_cart())];
+    }
+
+    /**
+     * Drops the receipt amounts read earlier, so the next lookup reads them from the database again.
+     */
+    private function forget_return_settlement(): void
+    {
+        $this->return_settlement_lbp_cache     = [];
+        $this->return_settlement_receipt_cache = [];
+        $this->return_settlement_state_cache   = [];
+        $this->return_settlement_source_cache  = [];
+        $this->return_settlement_tax_cache     = [];
+    }
+
+    /**
+     * Returns what is left of one receipt line, reading each receipt only once until forget_return_settlement().
+     */
+    private function return_line_snapshot(int $sale_id, int $line): ?array
+    {
+        $this->return_settlement_state_cache[$sale_id] ??= $this->sale->get_return_settlement_state($sale_id);
+
+        return $this->sale->get_return_settlement_snapshot($this->return_settlement_state_cache[$sale_id], $line);
+    }
+
+    /**
+     * Returns the rounded dollar total and the pound total that the till shows for the open cart.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function return_amounts(array $cart): array
+    {
+        $taxes = (new Tax_lib())->get_taxes($cart);
+        $rate  = get_lbp_cart_rate($cart, $this->config['lbp_exchange_rate'] ?? 0) ?? 0;
+
+        return [
+            Return_settlement::round((string) $this->get_totals($taxes[0])['total'], 2),
+            get_lbp_cart_totals($cart, $taxes[1], $rate)['total'],
+        ];
+    }
+
+    /**
+     * Tells whether the entered payments refund more dollars than the open receipt return is worth.
+     *
+     * Returns without a receipt and tills that round cash keep their own amounts.
+     *
+     * @param string|null $total Dollar total of the cart when it is already known, otherwise it is worked out here.
+     */
+    public function refund_is_too_high(?string $total = null): bool
+    {
+        $cart = $this->get_cart();
+        if ($this->get_payments() === [] || $this->session->get('cash_rounding') || array_filter(array_column($cart, 'return_settlement')) === []) {
+            return false;
+        }
+
+        $worth = $total === null ? $this->return_amounts($cart)[0] : Return_settlement::round($total, 2);
+
+        return bccomp(Return_settlement::round($this->get_payments_total(), 2), $worth, 2) < 0;
+    }
+
+    /**
+     * Converts a saved receipt snapshot into cart metadata consumed by the return settlement arithmetic.
+     *
+     * @param array<string, mixed> $snapshot Source row, prior returns, remaining amounts, and fingerprint.
+     *
+     * @return array<string, mixed> Session-only metadata for one linked return line.
+     */
+    private function settlement_metadata(array $snapshot): array
+    {
+        $metadata = [
+            'remaining_quantity'         => (string) $snapshot['remaining_quantity'],
+            'remaining_net'              => (string) $snapshot['remaining_net'],
+            'remaining_taxes'            => $snapshot['remaining_taxes'],
+            'fingerprint'                => (string) $snapshot['fingerprint'],
+            'receipt_remaining_net'      => (string) $snapshot['receipt_remaining_net'],
+            'receipt_remaining_quantity' => (string) $snapshot['receipt_remaining_quantity'],
+        ];
+
+        $source_id = (int) $snapshot['original']['sale_id'];
+        $line      = (int) $snapshot['original']['line'];
+        $rate      = Till_layout::get_layout($this->config) === 'shop'
+            ? lbp_rate_to_save($snapshot['original']['lbp_exchange_rate'] ?? null)
+            : null;
+        if ($rate !== null) {
+            $source_lines  = $this->get_receipt_line_lbp_allocations($source_id);
+            $remaining_lbp = (int) ($source_lines[$line] ?? 0);
+
+            foreach ($snapshot['previous_returns'] as $return_row) {
+                $remaining_lbp += $this->get_saved_return_line_lbp($return_row, $snapshot['original'], $rate);
+            }
+            $metadata['remaining_lbp'] = max(0, $remaining_lbp);
+
+            $metadata['receipt_remaining_lbp'] = $this->get_receipt_remaining_lbp($source_id, $snapshot);
+        }
+
+        return $metadata;
+    }
+
+    /**
+     * Returns the pounds still available on the returnable lines of a receipt, using the saved totals of its earlier returns.
+     */
+    private function get_receipt_remaining_lbp(int $sale_id, array $snapshot): int
+    {
+        if (isset($this->return_settlement_receipt_cache[$sale_id])) {
+            return $this->return_settlement_receipt_cache[$sale_id];
+        }
+
+        $shop_layout  = Till_layout::get_layout($this->config) === 'shop';
+        $source_lines = $this->get_receipt_line_lbp_allocations($sale_id);
+        $paid_lbp     = 0;
+
+        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
+            if (bccomp((string) $row->quantity_purchased, '0', 8) <= 0) {
+                continue;
+            }
+            if (($row->offer_id ?? null) !== null && (! $shop_layout || ($row->box_kind ?? null) === null)) {
+                continue;
+            }
+            $paid_lbp += (int) ($source_lines[(int) $row->line] ?? 0);
+        }
+
+        // Never more than the customer paid for the whole receipt.
+        $saved_total = $this->return_source_discount($sale_id)[0]['lbp_total'] ?? null;
+        if (is_numeric($saved_total)) {
+            $paid_lbp = min($paid_lbp, (int) $saved_total);
+        }
+
+        $returns_by_sale = [];
+
+        foreach ($snapshot['receipt_returns'] as $return_row) {
+            $returns_by_sale[(int) $return_row['sale_id']][] = $return_row;
+        }
+
+        foreach ($returns_by_sale as $return_sale_id => $return_rows) {
+            $saved_total = $return_rows[0]['lbp_total'] ?? null;
+            $line_count  = (int) ($snapshot['return_sale_line_counts'][$return_sale_id] ?? 0);
+            if ($line_count === count($return_rows) && is_numeric($saved_total)) {
+                $paid_lbp += (int) $saved_total;
+
+                continue;
+            }
+
+            foreach ($return_rows as $return_row) {
+                $original = $this->sale->get_return_original_line($sale_id, (int) $return_row['return_line']);
+                if ($original !== null) {
+                    $paid_lbp += $this->get_saved_return_line_lbp($return_row, (array) $original, lbp_rate_to_save($snapshot['original']['lbp_exchange_rate']) ?? '0');
+                }
+            }
+        }
+
+        return $this->return_settlement_receipt_cache[$sale_id] = max(0, $paid_lbp);
+    }
+
+    /**
+     * Rebuilds the LL paid for each line of a receipt from its saved rows, so that the lines add up to its saved total.
+     *
+     * @return array<int, int> Saved LBP amount by original sale line.
+     */
+    private function get_receipt_line_lbp_allocations(int $sale_id): array
+    {
+        if (isset($this->return_settlement_lbp_cache[$sale_id])) {
+            return $this->return_settlement_lbp_cache[$sale_id];
+        }
+
+        $discount_data = $this->sale->get_sale_discount_data($sale_id);
+        $rate          = lbp_rate_to_save($discount_data['lbp_exchange_rate'] ?? null);
+        if ($rate === null) {
+            return [];
+        }
+
+        $cart = [];
+
+        foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
+            $offer = $this->get_saved_offer_data($row);
+            $item  = [
+                'item_id'             => (int) $row->item_id,
+                'line'                => (int) $row->line,
+                'quantity'            => (string) $row->quantity_purchased,
+                'price'               => (string) $row->item_unit_price,
+                'discount'            => (string) $row->discount,
+                'discount_type'       => (int) $row->discount_type,
+                'sale_discount_share' => (string) $row->sale_discount_share,
+                'offer_id'            => $offer['offer_id'] ?? null,
+                'offer_quantity'      => $offer['offer_quantity'] ?? null,
+                'offer_price'         => $offer['offer_price'] ?? null,
+                'offer_discount'      => $offer['offer_discount'] ?? '0.00',
+                'box_kind'            => $offer['box_kind'] ?? null,
+            ];
+            $item['discounted_total'] = $this->get_cart_item_total($item, true);
+            if ($discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
+                $item['sale_discount_value'] = (string) $discount_data['sale_discount'];
+                $item['sale_discount_type']  = (int) $discount_data['sale_discount_type'];
+            }
+            $cart[(int) $row->line] = $item;
+        }
+
+        $lbp_totals     = get_lbp_cart_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate);
+        $line_totals    = array_map(static fn (array $line): int => $line['line_total_lbp'], $lbp_totals['lines']);
+        $baseline_total = array_sum($line_totals);
+        $saved_total    = is_numeric($discount_data['lbp_total'] ?? null) ? (int) $discount_data['lbp_total'] : $lbp_totals['total'];
+        $reduction      = $baseline_total - $saved_total;
+        $weights        = array_filter(array_map(static fn (array $item): string => $item['sale_discount_share'], $cart), static fn (string $share): bool => bccomp($share, '0', 2) > 0) ?: array_map('strval', $line_totals);
+        $weight_total   = array_reduce($weights, static fn (string $sum, string $weight): string => bcadd($sum, $weight, 2), '0');
+        $last_line      = array_key_last($weights);
+        $running_weight = '0';
+        $taken          = 0;
+
+        // What the receipt took off follows the dollar share of each line in steps of 1,000 LL, and the last line takes the rest.
+        foreach ($weights as $line => $weight) {
+            $running_weight = bcadd($running_weight, $weight, 2);
+            $share          = $line === $last_line || bccomp($weight_total, '0', 2) === 0
+                ? $reduction - $taken
+                : round_lbp_decimal_to_thousand(bcdiv(bcmul((string) $reduction, $running_weight, 8), $weight_total, 8)) - $taken;
+            $share = min($share, max(0, $line_totals[$line]));
+            $taken += $share;
+            $line_totals[$line] -= $share;
+        }
+
+        $this->return_settlement_lbp_cache[$sale_id] = $line_totals;
+
+        return $line_totals;
+    }
+
+    /**
+     * Returns a receipt's saved whole-sale discount and the total of its line shares, reading them once.
+     *
+     * @return array{0: array<string, mixed>, 1: string}
+     */
+    private function return_source_discount(int $sale_id): array
+    {
+        if (! isset($this->return_settlement_source_cache[$sale_id])) {
+            $share_total = '0.00';
+
+            foreach ($this->sale->get_sale_items_ordered($sale_id)->getResult() as $row) {
+                if (bccomp((string) $row->quantity_purchased, '0', 8) > 0) {
+                    $share_total = bcadd($share_total, (string) $row->sale_discount_share, 2);
+                }
+            }
+            $this->return_settlement_source_cache[$sale_id] = [$this->sale->get_sale_discount_data($sale_id), $share_total];
+        }
+
+        return $this->return_settlement_source_cache[$sale_id];
+    }
+
+    /**
+     * Rebuilds an earlier return line's LBP amount with the same cart-total helper used by the till.
+     */
+    private function get_saved_return_line_lbp(array $row, array $original, string $rate): int
+    {
+        $offer       = $this->get_saved_offer_data((object) $row);
+        $return_rate = lbp_rate_to_save($row['lbp_exchange_rate'] ?? null) ?? $rate;
+        $item        = [
+            'item_id'                         => (int) $row['item_id'],
+            'line'                            => (int) $row['line'],
+            'quantity'                        => (string) $row['quantity_purchased'],
+            'price'                           => (string) $row['item_unit_price'],
+            'discount'                        => (string) $row['discount'],
+            'discount_type'                   => (int) $row['discount_type'],
+            'sale_discount_share'             => (string) $row['sale_discount_share'],
+            'sale_discount_frozen'            => true,
+            'sale_discount_original_quantity' => (string) $original['quantity_purchased'],
+            'sale_discount_original_share'    => (string) $original['sale_discount_share'],
+            'return_lbp_rate'                 => $return_rate,
+            'offer_id'                        => $offer['offer_id'] ?? null,
+            'offer_quantity'                  => $offer['offer_quantity'] ?? null,
+            'offer_price'                     => $offer['offer_price'] ?? null,
+            'offer_discount'                  => $offer['offer_discount'] ?? '0.00',
+            'box_kind'                        => $offer['box_kind'] ?? null,
+        ];
+        $item['discounted_total']        = $this->get_cart_item_total($item, true);
+        [$source_discount, $share_total] = $this->return_source_discount((int) $original['sale_id']);
+        if (($source_discount['sale_discount'] ?? null) !== null && ($source_discount['sale_discount_type'] ?? null) !== null) {
+            $item['sale_discount_return_value']       = (string) $source_discount['sale_discount'];
+            $item['sale_discount_return_type']        = (int) $source_discount['sale_discount_type'];
+            $item['sale_discount_return_share_total'] = $share_total;
+            $item['sale_discount_return_saved_rate']  = (string) ($source_discount['lbp_exchange_rate'] ?? '');
+        }
+
+        $this->return_settlement_tax_cache[$row['sale_id']] ??= $this->sale->get_saved_item_taxes((int) $row['sale_id']);
+
+        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate)['total'];
     }
 
     /**
@@ -1303,11 +1646,11 @@ class Sale_lib
     /**
      * Adds an item, offer, or saved box to the cart while keeping its category and restaurant tap order.
      * Restaurant add-ons go after the selected main line's group, and main item taps select their resulting line.
-     * Callers can attach the source receipt's saved exchange rate to a linked shop return line.
+     * Callers can attach the source receipt's saved exchange rate, cost, and settlement snapshot to linked return lines.
      *
      * @noinspection PhpUnused
      */
-    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null, ?float $return_lbp_rate = null): bool
+    public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null, ?float $return_lbp_rate = null, ?string $saved_cost_price = null, ?array $return_settlement = null): bool
     {
         // An offer or box names its item by ID, which may also be another item's barcode.
         $item_info = $offer !== null
@@ -1328,6 +1671,9 @@ class Sale_lib
 
         $price      = $item_info->unit_price;
         $cost_price = $item_info->cost_price;
+        if ($saved_cost_price !== null) {
+            $cost_price = $saved_cost_price;
+        }
         if ($price_override != null) {
             $price = $price_override;
         }
@@ -1522,6 +1868,7 @@ class Sale_lib
                     'return_line'                     => $return_line,
                     'return_quantity_limit'           => $return_quantity_limit,
                     'return_lbp_rate'                 => $return_lbp_rate,
+                    'return_settlement'               => $return_settlement,
                     'print_option'                    => $print_option_selected,
                     'stock_type'                      => $stock_type,
                     'item_type'                       => $item_type,
@@ -1555,6 +1902,9 @@ class Sale_lib
         } else {
             $line             = &$items[$updatekey];
             $line['quantity'] = $quantity;
+            if ($saved_cost_price !== null) {
+                $line['cost_price'] = $saved_cost_price;
+            }
             if ($offer_data !== null) {
                 $line['offer_discount']      = $this->calculate_offer_discount($quantity, (string) $line['price'], $line['offer_quantity'], $line['offer_price']);
                 $line_data['price']          = (string) $line['price'];
@@ -1569,6 +1919,9 @@ class Sale_lib
                 $line['sale_discount_original_quantity'] = bcadd((string) ($line['sale_discount_original_quantity'] ?? '0'), $original_quantity ?? '0', 8);
                 $line['sale_discount_original_share']    = bcadd((string) ($line['sale_discount_original_share'] ?? '0.00'), $original_sale_discount_share ?? '0.00', 2);
                 $line['sale_discount_frozen']            = true;
+            }
+            if ($return_settlement !== null) {
+                $line['return_settlement'] = $return_settlement;
             }
             if ($restaurant_layout && ! $is_addon) {
                 $this->set_restaurant_target_line((int) $updatekey);
@@ -2020,7 +2373,7 @@ class Sale_lib
     }
 
     /**
-     * Builds a receipt return from eligible lines, returns saved shop boxes, and reports skipped offers.
+     * Builds a receipt return from eligible lines with saved price, cost, discount, and settlement data, and reports skipped offers.
      */
     public function return_entire_sale(string $receipt_sale_id, ?string &$error = null): bool
     {
@@ -2045,6 +2398,7 @@ class Sale_lib
         $this->empty_cart();
         $this->remove_customer();
         $this->clear_restaurant_target_line();
+        $this->forget_return_settlement();
 
         $discount_data = $this->set_return_sale_discount_from_receipt($sale_id);
         $return_rate   = $shop_layout ? lbp_rate_to_save($discount_data['lbp_exchange_rate'] ?? null) : null;
@@ -2068,7 +2422,9 @@ class Sale_lib
             if ($saved_offer !== null) {
                 unset($saved_offer['offer_discount']);
             }
-            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer, $return_rate);
+            $snapshot   = $this->return_line_snapshot($sale_id, (int) $row->line);
+            $settlement = $snapshot === null ? null : $this->settlement_metadata($snapshot);
+            $this->add_item($item_id, (int) $row->item_location, $quantity, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, null, true, (bool) $row->print_option, null, $saved_share, true, $original_qty, $original_share, $sale_id, (int) $row->line, (string) $row->remaining_quantity, $saved_offer, $return_rate, (string) $row->item_cost_price, $settlement);
         }
 
         $this->set_customer($this->sale->get_customer($sale_id)->person_id);
@@ -2130,13 +2486,15 @@ class Sale_lib
 
     /**
      * Reopens saved sales and returns with their original pack terms and refreshes held box-return shares.
-     * Held shop returns with linked lines also carry each source receipt's saved exchange rate when reopened.
+     * Held linked returns also load the current source balance, saved cost, and source exchange rate when reopened.
+     * A payment typed before the hold is cleared when it refunds more than the return is still worth.
      * Completed returns keep their saved shares and do not receive source-rate metadata.
      */
     public function copy_entire_sale(int $sale_id): void
     {
         $this->session->set('held_version', $this->sale->get_held_sale_version($sale_id));
         $this->empty_cart();
+        $this->forget_return_settlement();
         $this->remove_customer();
 
         $rows                 = $this->sale->get_sale_items_ordered($sale_id)->getResult();
@@ -2147,6 +2505,7 @@ class Sale_lib
         $shop_till            = Till_layout::get_layout($this->config) !== 'restaurant';
         $reopen_live          = $shop_till && ! $is_return && (($sale_status == SUSPENDED && $sale_type == SALE_TYPE_POS) || $sale_type == SALE_TYPE_QUOTE);
         $reopen_held_return   = $shop_till && $is_return && $sale_status == SUSPENDED;
+        $settle_held_return   = $is_return && $sale_status == SUSPENDED;
         $returnable_box_lines = [];
 
         if ($is_return && $shop_till && $sale_status == SUSPENDED) {
@@ -2227,7 +2586,25 @@ class Sale_lib
                     ? $this->sale->get_returnable_line_quantity($return_sale_id, $return_line, $sale_id) ?? '0'
                     : null;
                 $return_lbp_rate = $reopen_held_return && $return_sale_id !== null ? $source_rate : null;
-                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, $carries_discount, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer, $return_lbp_rate);
+                $snapshot        = $settle_held_return && $return_sale_id !== null && $return_line !== null
+                    ? $this->return_line_snapshot($return_sale_id, $return_line)
+                    : null;
+                $settlement = $snapshot === null ? null : $this->settlement_metadata($snapshot);
+                // A held share can already be settled, so the ordinary share is worked out again from the receipt line.
+                if ($snapshot !== null && $returnable_box === null) {
+                    $unrounded_share = bcdiv(
+                        bcmul((string) $snapshot['original']['sale_discount_share'], (string) $row->quantity_purchased, 8),
+                        (string) $snapshot['original']['quantity_purchased'],
+                        8,
+                    );
+                    $saved_return_share = bccomp($unrounded_share, '0', 8) < 0
+                        ? bcsub('0', $this->round_decimal_string($this->absolute_decimal($unrounded_share, 8), 2), 2)
+                        : $this->round_decimal_string($unrounded_share, 2);
+                }
+                $saved_cost = $settle_held_return && $return_sale_id !== null && $return_line !== null
+                    ? (string) ($original->item_cost_price ?? $row->item_cost_price)
+                    : null;
+                $this->add_item($item_id, (int) $row->item_location, (string) $row->quantity_purchased, $discount, (int) $row->discount_type, PRICE_MODE_STANDARD, null, null, (string) $row->item_unit_price, (string) $row->description, (string) $row->serialnumber, $sale_id, true, (bool) $row->print_option, null, $saved_return_share, $carries_discount, $original_quantity, $original_share, $return_sale_id, $return_line, $return_limit, $saved_offer, $return_lbp_rate, $saved_cost, $settlement);
             }
         }
 
@@ -2268,6 +2645,11 @@ class Sale_lib
         $this->set_comment($this->sale->get_comment($sale_id));
         $this->set_dinner_table($this->sale->get_dinner_table($sale_id));
         $this->session->set('sale_id', $sale_id);
+
+        // Another return can lower the amount while this one is held, so a refund typed before that is asked for again.
+        if ($settle_held_return && $this->refund_is_too_high()) {
+            $this->empty_payments();
+        }
     }
 
     /**

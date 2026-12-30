@@ -87,19 +87,18 @@
                             <?php
                             $languages = get_languages();
 $languages[':']                        = lang('Employees.system_language');
-$language_code                         = current_language_code();
-$language                              = current_language();
+$language_code                         = (string) $person_info->language_code;
+$selected_language                     = $language_code === '' ? ':' : "{$language_code}:{$person_info->language}";
 
-// If No language is set then it will display "System Language"
-if ($language_code === current_language_code(true)) {
-    $language_code = '';
-    $language      = '';
+// A saved language that is no longer offered stays in the list, so saving keeps it.
+if (! array_key_exists($selected_language, $languages)) {
+    $languages[$selected_language] = esc($language_code);
 }
 
 echo form_dropdown(
     'language',
     $languages,
-    "{$language_code}:{$language}",
+    $selected_language,
     ['class' => 'form-control input-sm'],
 );
 ?>

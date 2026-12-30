@@ -917,7 +917,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Adds a cash payment to the sale. Used in app/Views/sales/register.php.
+     * Refreshes linked return amounts before adding a cash payment to the sale.
      *
      * @noinspection PhpUnused
      */
@@ -927,13 +927,17 @@ class Sales extends Secure_Controller
             return;
         }
 
+        if ($this->refreshReturnAmountsOrReload()) {
+            return;
+        }
+
         $data = $this->recordPayment();
 
         $this->_reload($data);
     }
 
     /**
-     * Adds a cash payment and completes the sale when it is paid in full.
+     * Refreshes linked return amounts, then adds a cash payment and completes the sale when it is paid in full.
      * Refuses without recording the payment when a cart line has a quantity of zero.
      * Used by app/Views/sales/register.php.
      *
@@ -953,6 +957,10 @@ class Sales extends Secure_Controller
         }
 
         if ($this->refuseEndedHeldSale()) {
+            return;
+        }
+
+        if ($this->refreshReturnAmountsOrReload()) {
             return;
         }
 
@@ -1766,6 +1774,8 @@ class Sales extends Secure_Controller
      * Provides sale status and type to the receipt so kitchen-ticket eligibility is clear.
      * Builds a day-first timestamp when the completed sale is rendered as a receipt.
      * Refuses to complete while any cart line has a quantity of zero.
+     * Refreshes linked return amounts before it calculates totals or saves the sale.
+     * Refuses a receipt return whose payments refund more than the return is worth.
      *
      * @throws ReflectionException
      * @noinspection PhpUnused
@@ -1787,6 +1797,11 @@ class Sales extends Secure_Controller
             return;
         }
 
+        if ($this->refreshReturnAmountsOrReload()) {
+            return;
+        }
+
+        $cart                 = $this->sale_lib->get_cart();
         $sale_id              = $this->sale_lib->get_sale_id();
         $data                 = [];
         $data['dinner_table'] = $this->sale_lib->get_dinner_table();
@@ -1855,7 +1870,16 @@ class Sales extends Secure_Controller
         $saved_lbp_total = $saved_lbp_rate === null ? null : $data['lbp_total'];
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
-        $totals                       = $this->sale_lib->get_totals($tax_details[0]);
+        $totals = $this->sale_lib->get_totals($tax_details[0]);
+
+        // A till page opened before the amount changed can still send the old, higher refund.
+        if ($this->sale_lib->refund_is_too_high((string) $totals['total'])) {
+            $this->sale_lib->empty_payments();
+            $this->_reload(['error' => lang('Sales.return_amount_changed')]);
+
+            return;
+        }
+
         $data['subtotal']             = $totals['subtotal'];
         $data['total']                = $totals['total'];
         $data['payments_total']       = $totals['payment_total'];
@@ -2278,7 +2302,9 @@ class Sales extends Secure_Controller
         if ($saved_taxes !== []) {
             $tax_details[0] = $saved_taxes;
         }
-        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
+        // A receipt return can hold a settled last part, so its pound rows use the TVA saved per line.
+        $lbp_taxes                           = array_filter(array_column($data['cart'], 'return_sale_id')) === [] ? $tax_details[1] : $this->sale->get_saved_item_taxes($sale_id);
+        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $lbp_taxes, $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
         $data['lbp_rate']                    = $lbp_values['rate'];
         $data['lbp_totals']                  = $lbp_values['lbp_totals'];
         $data['lbp_total']                   = $lbp_values['total'];
@@ -2958,15 +2984,49 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Handles the distinct save_value result for a linked return rejected under the source-sale lock.
+     * Handles invalid quantity and changed-amount results for linked returns rejected under the source-sale lock.
      */
     private function handleInvalidLinkedReturnResult(int $result): bool
     {
+        if ($result === Sale::RETURN_AMOUNT_CHANGED) {
+            $refresh = $this->sale_lib->refresh_return_settlement();
+            $this->sale_lib->empty_payments();
+            $message = $refresh['quantity_available']
+                ? lang('Sales.return_amount_changed')
+                : lang('Sales.return_receipt_changed');
+            $this->_reload(['error' => $message]);
+
+            return true;
+        }
+
         if ($result !== Sale::RETURN_LINK_INVALID) {
             return false;
         }
 
+        $this->sale_lib->empty_payments();
         $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+        return true;
+    }
+
+    /**
+     * Refreshes receipt-linked return amounts before a payment is recorded or a sale is completed.
+     */
+    private function refreshReturnAmountsOrReload(): bool
+    {
+        $refresh = $this->sale_lib->refresh_return_settlement();
+        if (! $refresh['quantity_available']) {
+            $this->sale_lib->empty_payments();
+            $this->_reload(['error' => lang('Sales.return_receipt_changed')]);
+
+            return true;
+        }
+        if (! $refresh['amount_changed']) {
+            return false;
+        }
+
+        $this->sale_lib->empty_payments();
+        $this->_reload(['error' => lang('Sales.return_amount_changed')]);
 
         return true;
     }

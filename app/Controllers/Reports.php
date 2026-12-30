@@ -298,7 +298,7 @@ class Reports extends Secure_Controller
 
         foreach ($report_data as $row) {
             $tabular_data[] = [
-                'supplier_name' => $row['supplier'],
+                'supplier_name' => html_entity_decode((string) $row['supplier'], ENT_QUOTES | ENT_HTML5),
                 'quantity'      => to_quantity_decimals($row['quantity_purchased']),
                 'subtotal'      => to_currency($row['subtotal']),
                 'tax'           => to_currency_tax($row['tax']),
@@ -852,9 +852,10 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[]   = $row['supplier'];
+            $supplier   = html_entity_decode((string) $row['supplier'], ENT_QUOTES | ENT_HTML5);
+            $labels[]   = $supplier;
             $percentage = $total == 0.0 ? 0 : round($row['total'] / $total * 100, 2);
-            $series[]   = ['meta' => $row['supplier'] . ' ' . $percentage . '%', 'value' => $row['total']];
+            $series[]   = ['meta' => $supplier . ' ' . $percentage . '%', 'value' => $row['total']];
         }
 
         $data = [
@@ -1612,7 +1613,7 @@ class Reports extends Secure_Controller
             $supplier_title = lang('Receivings.no_merchant');
         } else {
             $supplier_info  = $this->supplier->get_info(ctype_digit($supplier_id) ? (int) $supplier_id : null);
-            $supplier_title = $supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ')';
+            $supplier_title = html_entity_decode($supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ')', ENT_QUOTES | ENT_HTML5);
         }
         $data = [
             'title'        => $supplier_title . ' ' . lang('Reports.report'),

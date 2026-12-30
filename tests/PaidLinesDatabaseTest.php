@@ -407,6 +407,25 @@ final class PaidLinesDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Adds the lines of a long sale with large prices to its exact rounded total.
+     */
+    public function testLongSaleWithLargePricesAddsToItsReceiptTotal(): void
+    {
+        $day     = '2037-02-24';
+        $line    = ['item_id' => $this->item_ids[0], 'quantity' => '1.001', 'price' => '1000005.00'];
+        $sale_id = $this->saveSale(array_fill(0, 120, $line), '120120600.60', $day);
+
+        // By hand, each line is 1.001 * 1,000,005.00 = 1,001,005.005, so 120 lines are 120,120,600.60. The running totals
+        // round to 1,001,005.01 and 2,002,010.01, so the lines take turns: 1,001,005.01, 1,001,005.00, and so on.
+        $expected = [];
+
+        for ($number = 1; $number <= 120; $number++) {
+            $expected[] = ['item_id' => $this->item_ids[0], 'line' => $number, 'paid' => $number % 2 === 1 ? '1001005.01' : '1001005.00'];
+        }
+        $this->assertReportsForSale($sale_id, $day, $expected, '120120600.60');
+    }
+
+    /**
      * Checks each line's paid amount and the Sales summary, payment, and Taxes reports against hand-worked cents.
      *
      * @param list<array{item_id:int, line:int, paid:string}> $expected_paid_lines Expected ordered line amounts.
@@ -459,6 +478,10 @@ final class PaidLinesDatabaseTest extends CIUnitTestCase
         ], $rows);
 
         $this->assertSame($expected_paid_lines, $actual);
+
+        foreach ($rows as $row) {
+            $this->assertSame(0, bccomp((string) $row['paid'], $this->formatAmount((string) $row['paid']), 30), 'A paid amount has more than whole cents.');
+        }
     }
 
     /**

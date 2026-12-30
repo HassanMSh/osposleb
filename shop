@@ -6,7 +6,7 @@ repo_root=$PWD
 source "$repo_root/scripts/container/backup-retention.sh"
 repo_name=$(basename -- "$repo_root")
 project_name=${COMPOSE_PROJECT_NAME:-$repo_name}
-platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 https_port=443 network_ip='' network_enabled=0 yes_flag=0 allow_unknown_image_flag=0
+platform='' data_dir=${OSPOS_DATA_DIR:-} image_tag=develop http_port=80 https_port=443 network_ip='' network_enabled=0 yes_flag=0 allow_unknown_image_flag=0 apply_flag=0
 network_ip_error='' network_port_error='' network_settings_error='' network_file_used=0
 certificate_ip='' certificate_until='' certificate_sha256='' certificate_days_left=''
 installed_branch=develop wanted_branch=develop rollback_branch=develop update_branch=develop rollback_from_branch=develop
@@ -23,6 +23,8 @@ shop_lock_dir='' shop_lock_acquired=0 update_checkout_ready=0 rollback_checkout_
 restore_marker_preexisting=0
 backup_archives_before=()
 recovery_advice_printed=0
+# Extra line that fail prints while a step runs that has not changed any data.
+fail_note=''
 # Stop after a refusal that did not change the shop and name one safe next command.
 refuse_without_changes() {
     local message=$1 command=$2
@@ -33,6 +35,7 @@ refuse_without_changes() {
 # Stop with a readable command error.
 fail() {
     printf 'Error: %s\n' "$1" >&2
+    [[ -z $fail_note ]] || printf '%s\n' "$fail_note" >&2
     recovery_advice >&2
     exit 1
 }
@@ -60,6 +63,8 @@ Targets:
   handover-reset   For handover only: back up, then remove all test data and every user
                    except admin, and keep the shop settings. Needs the typed phrase
                    RESET SHOP DATA; --yes cannot skip it.
+  correct-delivery-vat  Show deliveries with VAT added twice; --apply backs up and corrects matching deliveries.
+                   This is a hand-run command. ./shop update never runs it.
   schedule-backup  Schedule or remove Windows backups; Linux prints the cron line.
 
 Network settings in ospos.conf:
@@ -2202,6 +2207,67 @@ TEXT
     print_handover_counts
     printf 'Handover reset finished. Sign in as admin. The backup from before the reset is %s.\n' "$archive_path"
 }
+# Run the spark correction in the running app container without opening a terminal.
+run_delivery_vat_spark() {
+    local output status=0
+    output=$(run_compose exec -T --user www-data ospos php spark receivings:correct-vat "$@" 2>&1) || status=$?
+    if (( status == 0 )); then
+        printf '%s\n' "$output"
+        return 0
+    fi
+    if [[ $output == *receivings:correct-vat* && $output == *'not found'* ]]; then
+        refuse_without_changes 'The running app image does not know this command. Run ./shop update first.' './shop update'
+    fi
+    if [[ -n $output ]]; then printf '%s\n' "$output" >&2; fi
+    # The command itself says what happened. Without that text, Docker or the app stopped before it could answer.
+    if [[ $output != *'No delivery was changed.'* && $output != *'The correction was saved,'* && $output != *'did not confirm that the correction was saved'* ]]; then
+        if [[ " $* " == *' --apply '* ]]; then
+            printf 'The correction stopped before it could answer. Run ./shop status; if the app is stopped, run ./shop start. Then run ./shop correct-delivery-vat: it lists the deliveries that are not corrected.\n' >&2
+        else
+            printf 'The shop app did not answer. No delivery was changed. Run ./shop status; if the app is stopped, run ./shop start, then try again.\n' >&2
+        fi
+        recovery_advice_printed=1
+    fi
+    return "$status"
+}
+# Show a VAT correction check, or back up and apply only after the read-only check finds work.
+run_correct_delivery_vat() {
+    local check_output archive_path status=0
+    read_rollback_config
+    [[ ! -e $data_dir/restore.unfinished ]] || refuse_without_changes 'A restore did not finish, so the database may be partial.' './shop status'
+    [[ ! -e $data_dir/rollback.unfinished ]] || refuse_without_changes 'A rollback did not finish, so the database state is unknown.' './shop status'
+    if [[ -e $data_dir/update.in-progress ]] || (( update_pending == 1 )); then
+        refuse_without_changes 'An update did not finish.' './shop status'
+    fi
+    (( rollback_active == 0 )) || refuse_without_changes 'The shop runs the version saved by a rollback. Finish with ./shop update first.' './shop status'
+    refuse_branch_mismatch
+    require_network_ready
+
+    if (( apply_flag == 0 )); then
+        run_delivery_vat_spark
+        return $?
+    fi
+
+    if check_output=$(run_delivery_vat_spark --check-open-returns); then
+        printf '%s\n' "$check_output"
+    else
+        status=$?
+        [[ -z $check_output ]] || printf '%s\n' "$check_output"
+        return "$status"
+    fi
+    # Only a line that starts with this text counts; a merchant name inside a delivery line does not.
+    [[ $'\n'$check_output != *$'\n''No deliveries need correction.'* ]] || return 0
+
+    fail_note='No delivery was changed. Run ./shop status, then try again.'
+    take_update_backup manual
+    fail_note=''
+    archive_path="$backup_destination/$backup_archive"
+    printf 'Backup taken: %s\n' "$archive_path"
+    printf 'Restore it with: ./shop restore ARCHIVE=%s\n' "$backup_archive"
+    run_delivery_vat_spark --apply || status=$?
+
+    return "$status"
+}
 # Schedule hourly backups on Windows or print the Linux cron entry.
 run_schedule_backup() {
     if [[ $platform == windows ]] && (( remove_flag == 1 )); then run_launcher schedule-backup --remove
@@ -2216,6 +2282,11 @@ parse_arguments() {
     while (( $# > 0 )); do
         case $1 in
             --yes) (( yes_flag == 0 )) || fail '--yes was given more than once.'; yes_flag=1 ;;
+            --apply)
+                [[ $target == correct-delivery-vat ]] || fail '--apply is only valid for correct-delivery-vat.'
+                (( apply_flag == 0 )) || fail '--apply was given more than once.'
+                apply_flag=1
+                ;;
             --allow-unknown-image)
                 [[ $target == update ]] || fail '--allow-unknown-image is only valid for update.'
                 (( allow_unknown_image_flag == 0 )) || fail '--allow-unknown-image was given more than once.'
@@ -2290,6 +2361,7 @@ main() {
                 restore) run_restore ;;
                 schedule-backup) run_schedule_backup ;;
                 handover-reset) run_handover_reset ;;
+                correct-delivery-vat) run_correct_delivery_vat ;;
                 *) fail "Unknown target: $target" ;;
             esac
             ;;

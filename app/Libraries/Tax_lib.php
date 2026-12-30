@@ -2,6 +2,7 @@
 
 namespace app\Libraries;
 
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Models\Customer;
 use App\Models\Enums\Rounding_mode;
@@ -124,7 +125,7 @@ class Tax_lib
      *
      * New sales use the item's no-TVA switch, then its own rate rows, then the
      * configured global rate. Existing sales use their stored tax rows so later
-     * item or configuration changes cannot alter historical TVA.
+     * item or configuration changes cannot alter historical TVA. Linked returns never give back more VAT than their receipt still holds at that rate, and the last part gives back exactly the rest.
      *
      * @param array $cart    Cart lines, updated with their tax markers.
      * @param int   $sale_id Existing sale id when resolving stored historical tax rows.
@@ -133,14 +134,15 @@ class Tax_lib
      */
     public function get_taxes(array &$cart, int $sale_id = -1): array    // TODO: Replace -1 with constant.
     {
-        $register_mode     = $this->sale_lib->get_mode();
-        $tax_decimals      = (int) ($this->config['tax_decimals'] ?? tax_decimals());
-        $currency_decimals = (int) ($this->config['currency_decimals'] ?? totals_decimals());
-        $tax_precision     = max(8, $currency_decimals + $tax_decimals + 4);
-        $customer_id       = $this->sale_lib->get_customer();
-        $customer_info     = $this->customer->get_info($customer_id);
-        $taxes             = [];
-        $item_taxes        = [];
+        $register_mode        = $this->sale_lib->get_mode();
+        $tax_decimals         = (int) ($this->config['tax_decimals'] ?? tax_decimals());
+        $currency_decimals    = (int) ($this->config['currency_decimals'] ?? totals_decimals());
+        $tax_precision        = max(8, $currency_decimals + $tax_decimals + 4);
+        $customer_id          = $this->sale_lib->get_customer();
+        $customer_info        = $this->customer->get_info($customer_id);
+        $taxes                = [];
+        $item_taxes           = [];
+        $settled_return_taxes = [];
 
         // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
         if ($sale_id !== -1 && ! $this->config['use_destination_based_tax']) {
@@ -223,6 +225,23 @@ class Tax_lib
                                 bcdiv((string) $tax['percent'], '100', $tax_precision),
                                 $tax_precision,
                             );
+                        }
+
+                        foreach ($item['return_settlement']['remaining_taxes'] ?? [] as $left) {
+                            if ((string) $left['name'] !== (string) $tax['name'] || (string) $left['percent'] !== (string) $tax['percent'] || (string) $left['tax_type'] !== $tax_type) {
+                                continue;
+                            }
+
+                            $tax_key  = implode('|', [$item['return_sale_id'], $tax['name'], $tax['percent'], $tax_type]);
+                            $settled  = $settled_return_taxes[$tax_key] ?? ['quantity' => '0', 'refund' => '0'];
+                            $quantity = bcsub($settled['quantity'], (string) $item['quantity'], 8);
+                            $refund   = bcsub($settled['refund'], $tax_amount, $tax_precision);
+                            if (bccomp($quantity, (string) $left['quantity'], 8) === 0 || bccomp(Return_settlement::round($refund, 2), (string) $left['tax_amount'], 2) > 0) {
+                                $refund = (string) $left['tax_amount'];
+                            }
+                            $tax_amount                     = bcsub($settled['refund'], $refund, $tax_precision);
+                            $settled_return_taxes[$tax_key] = ['quantity' => $quantity, 'refund' => $refund];
+                            break;
                         }
 
                         $tax_amount_is_nonzero = bccomp($tax_amount, '0', $tax_precision) !== 0;

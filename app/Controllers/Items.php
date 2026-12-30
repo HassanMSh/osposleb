@@ -257,7 +257,7 @@ class Items extends Secure_Controller
     }
 
     /**
-     * Renders the item form with shop-only barcode controls and a pending receiving barcode choice.
+     * Renders the item form with shop-only barcode controls, a pending receiving barcode choice, and the merchant the item has now.
      */
     public function getView(int $item_id = NEW_ENTRY): void    // TODO: Long function. Perhaps we need to refactor out some methods.
     {
@@ -372,13 +372,7 @@ class Items extends Secure_Controller
         }
         $data['lbp_rate'] = (float) ($this->config['lbp_exchange_rate'] ?? 0);
 
-        $suppliers = ['' => lang('Items.none')];
-
-        foreach ($this->supplier->get_all()->getResultArray() as $row) {
-            $suppliers[$row['person_id']] = $row['company_name'];
-        }
-
-        $data['suppliers']         = $suppliers;
+        $data['suppliers']         = $this->supplierOptions(isset($item_info->supplier_id) ? (int) $item_info->supplier_id : null);
         $data['selected_supplier'] = $item_info->supplier_id;
 
         $data['hsn_code'] = $data['include_hsn']
@@ -767,13 +761,7 @@ class Items extends Secure_Controller
      */
     public function getBulkEdit(): void
     {
-        $suppliers = ['' => lang('Items.none')];
-
-        foreach ($this->supplier->get_all()->getResultArray() as $row) {
-            $suppliers[$row['person_id']] = $row['company_name'];
-        }
-
-        $data['suppliers']                     = $suppliers;
+        $data['suppliers']                     = $this->supplierOptions();
         $data['allow_alt_description_choices'] = [
             '' => lang('Items.do_nothing'),
             1  => lang('Items.change_all_to_allow_alt_desc'),
@@ -787,6 +775,29 @@ class Items extends Secure_Controller
         ];
 
         echo view('items/form_bulk', $data);
+    }
+
+    /**
+     * Returns the goods merchants that are not deleted, and the current merchant of an item also when it is deleted or a cost merchant.
+     */
+    private function supplierOptions(?int $current_supplier_id = null): array
+    {
+        $options = ['' => esc(lang('Items.none'))];
+
+        foreach ($this->supplier->get_all()->getResultArray() as $row) {
+            $options[$row['person_id']] = esc(html_entity_decode((string) $row['company_name'], ENT_QUOTES | ENT_HTML5));
+        }
+
+        if ($current_supplier_id !== null && ! array_key_exists($current_supplier_id, $options) && $this->supplier->exists($current_supplier_id)) {
+            $supplier = $this->supplier->get_info($current_supplier_id);
+            $name     = html_entity_decode((string) $supplier->company_name, ENT_QUOTES | ENT_HTML5);
+            if ((int) $supplier->deleted !== 0) {
+                $name .= ' (' . lang('Reports.deleted') . ')';
+            }
+            $options[$current_supplier_id] = esc($name);
+        }
+
+        return $options;
     }
 
     /**

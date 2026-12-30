@@ -88,6 +88,50 @@ final class ReceiptLayoutTest extends CIUnitTestCase
     }
 
     /**
+     * Gives a return its own title and its negative VAT line in both templates, and leaves the receipt of a sale as it was (#520).
+     */
+    public function testReturnReceiptHasItsOwnTitleAndNegativeVatLine(): void
+    {
+        $request  = service('request');
+        $language = service('language');
+
+        try {
+            foreach (['en' => ['Return Receipt', 'Sales Receipt'], 'ar-LB' => ['إيصال إرجاع', 'إيصال بيع'], 'ar-EG' => ['إيصال إرجاع', 'إيصال بيع']] as $locale => [$return_title, $sale_title]) {
+                $request->setLocale($locale);
+                $language->setLocale($locale);
+                $vat_label = strip_tags(str_replace('{0}', '11%', lang('Sales.vat_included')));
+
+                foreach (self::RECEIPT_VIEWS as $receipt_view) {
+                    $data          = $this->receiptData('');
+                    $data['taxes'] = [['tax_group' => 'VAT', 'tax_rate' => 11, 'sale_tax_amount' => '-0.5']];
+
+                    // A completed return has an integer type; a reprint reads the type as text.
+                    foreach ([SALE_TYPE_RETURN, (string) SALE_TYPE_RETURN] as $return_type) {
+                        $output = view($receipt_view, ['sale_type' => $return_type] + $data);
+                        $this->assertStringContainsString('<div id="sale_receipt">' . $return_title . '</div>', $output, "{$receipt_view} ({$locale})");
+                        $this->assertStringContainsString($vat_label, strip_tags($output), "{$receipt_view} ({$locale})");
+                        $this->assertStringContainsString('<span dir="ltr">-$0.50</span>', $output, "{$receipt_view} ({$locale})");
+                    }
+
+                    $data['taxes'][0]['sale_tax_amount'] = '0.5';
+                    $output                              = view($receipt_view, ['sale_type' => SALE_TYPE_POS] + $data);
+                    $this->assertStringContainsString('<div id="sale_receipt">' . $sale_title . '</div>', $output, "{$receipt_view} ({$locale})");
+                    $this->assertStringContainsString('<span dir="ltr">$0.50</span>', $output, "{$receipt_view} ({$locale})");
+
+                    $data['taxes'][0]['sale_tax_amount'] = '0';
+                    $output                              = view($receipt_view, ['sale_type' => SALE_TYPE_RETURN] + $data);
+                    $this->assertStringNotContainsString($vat_label, strip_tags($output), "{$receipt_view} ({$locale})");
+                }
+            }
+        } finally {
+            // The view service keeps its data between renders.
+            view('sales/receipt_default', ['sale_type' => SALE_TYPE_POS] + $this->receiptData(''));
+            $request->setLocale('en');
+            $language->setLocale('en');
+        }
+    }
+
+    /**
      * Formats receipt timestamps day first while preserving the configured time.
      */
     public function testReceiptDateUsesDayFirstFormatAndConfiguredTime(): void

@@ -36,7 +36,9 @@ class Audit_log_format
                 $new = $new_values[$key];
                 if (! array_key_exists($key, $old_values)) {
                     // A detail kept only with the change (item, location, comment) has no before value to show.
-                    $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $new, $names, $right_to_left);
+                    $lines[] = $key === 'vat_recalculated' && $new === true
+                        ? self::label((string) $key)
+                        : self::label((string) $key) . ': ' . self::shown((string) $key, $new, $names, $right_to_left);
                 } elseif ($old !== $new) {
                     $lines[] = self::label((string) $key) . ': ' . self::shown((string) $key, $old, $names, $right_to_left) . $arrow . self::shown((string) $key, $new, $names, $right_to_left);
                 }
@@ -106,6 +108,10 @@ class Audit_log_format
     {
         $text = self::number($item['quantity'] ?? '0', false) . ' × ' . ($item['name'] ?? ('#' . ($item['item_id'] ?? '?')));
 
+        if (isset($item['line']) && array_key_exists('vat_amount', $item)) {
+            $text = '#' . self::number($item['line'], false) . ' ' . $text;
+        }
+
         if (isset($item['price'])) {
             $text .= ' @ ' . self::number($item['price']);
         }
@@ -114,6 +120,12 @@ class Audit_log_format
         }
         if (isset($item['total'])) {
             $text .= ' = ' . self::number($item['total']);
+        }
+        if (array_key_exists('vat_amount', $item)) {
+            $text .= ' · ' . lang('Audit_logs.field_vat_amount') . ' ' . self::number($item['vat_amount']);
+        }
+        if (array_key_exists('price_includes_vat', $item)) {
+            $text .= ' · ' . lang('Audit_logs.field_price_includes_vat') . ': ' . lang($item['price_includes_vat'] ? 'Audit_logs.yes' : 'Audit_logs.no');
         }
 
         return $text;

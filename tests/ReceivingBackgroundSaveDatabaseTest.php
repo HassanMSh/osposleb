@@ -108,7 +108,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Removes test receipts and items, then restores session and settings.
+     * Removes test receipts, barcode rows, offers, and items, then restores session and settings.
      */
     protected function tearDown(): void
     {
@@ -123,6 +123,8 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
             }
 
             foreach ($this->item_ids as $item_id) {
+                $this->database->table('item_barcodes')->where('item_id', $item_id)->delete();
+                $this->database->table('item_offers')->where('item_id', $item_id)->delete();
                 $this->database->table('item_quantities')->where('item_id', $item_id)->delete();
                 $this->database->table('items_taxes')->where('item_id', $item_id)->delete();
                 $this->database->table('items')->where('item_id', $item_id)->delete();
@@ -614,6 +616,129 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Returns live barcode owners for both layouts, including on a repeated add operation.
+     */
+    public function testRefusedScanOwnerAnswerCoversBarcodeKindsLayoutsAndRepeatedAdd(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $suffix       = bin2hex(random_bytes(4));
+        $main_id      = $this->createItem(1, 0);
+        $extra_id     = $this->createItem(1, 0);
+        $box_id       = $this->createItem(1, 0);
+        $offer_id     = $this->createItem(1, 0);
+        $deleted_id   = $this->createItem(1, 0);
+        $main_code    = 'refused-main-' . $suffix;
+        $extra_code   = 'refused-extra-' . $suffix;
+        $box_code     = 'refused-box-' . $suffix;
+        $offer_code   = 'refused-offer-' . $suffix;
+        $deleted_code = 'refused-deleted-' . $suffix;
+        $unknown_code = 'refused-unknown-' . $suffix;
+
+        $this->database->table('items')->where('item_id', $main_id)->update(['item_number' => $main_code]);
+        $this->database->table('items')->where('item_id', $deleted_id)->update(['item_number' => $deleted_code, 'deleted' => 1]);
+        $this->database->table('item_barcodes')->insert(['item_id' => $extra_id, 'barcode' => $extra_code]);
+        $this->database->table('item_offers')->insert([
+            'item_id'  => $box_id, 'box_kind' => 'box', 'quantity' => '6.000', 'price' => null,
+            'box_cost' => '10.00', 'offer_number' => $box_code, 'show_in_quick' => 0, 'deleted' => 0,
+        ]);
+        $this->database->table('item_offers')->insert([
+            'item_id'  => $offer_id, 'box_kind' => null, 'quantity' => '3.000', 'price' => '1.00',
+            'box_cost' => null, 'offer_number' => $offer_code, 'show_in_quick' => 0, 'deleted' => 0,
+        ]);
+
+        $codes = [$main_code, $extra_code, $box_code, $offer_code, $unknown_code, $deleted_code];
+
+        foreach (['shop', 'restaurant'] as $index => $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $this->prepareReceiving('receive', 'USD');
+            $library = new Receiving_lib();
+            $post    = ['item' => (string) $main_id, 'op' => (string) (9601 + $index), 'refused_scan_codes' => $codes];
+
+            $first    = $this->captureAction($this->makeController($library, $post), 'postAdd');
+            $expected = [['code' => $main_code, 'item_id' => $main_id]];
+            if ($layout === 'shop') {
+                $expected = array_merge($expected, [
+                    ['code' => $extra_code, 'item_id' => $extra_id],
+                    ['code' => $box_code, 'item_id' => $box_id],
+                    ['code' => $offer_code, 'item_id' => $offer_id],
+                ]);
+            }
+            $this->assertStringContainsString('data-refused-scan-owners=', $first);
+            $this->assertSame($expected, $this->readRefusedScanOwners($first));
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+
+            $second = $this->captureAction($this->makeController($library, $post), 'postAdd');
+            $this->assertStringContainsString('data-refused-scan-owners=', $second);
+            $this->assertSame($expected, $this->readRefusedScanOwners($second));
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+            $library->clear_all();
+
+            if ($layout === 'shop') {
+                $this->prepareReceiving('receive', 'USD');
+                $assigned_library = new Receiving_lib();
+                $assigned_post    = [
+                    'item'               => $main_code, 'item_id' => (string) $main_id, 'op' => '9603',
+                    'refused_scan_codes' => $codes,
+                ];
+                $assigned_first = $this->captureAction($this->makeController($assigned_library, $assigned_post), 'postAddAssignedBarcode');
+                $this->assertSame($expected, $this->readRefusedScanOwners($assigned_first));
+                $this->assertSame(1.0, (float) $assigned_library->get_cart()[1]['quantity']);
+
+                $assigned_second = $this->captureAction($this->makeController($assigned_library, $assigned_post), 'postAddAssignedBarcode');
+                $this->assertSame($expected, $this->readRefusedScanOwners($assigned_second));
+                $this->assertSame(1.0, (float) $assigned_library->get_cart()[1]['quantity']);
+                $assigned_library->clear_all();
+            }
+        }
+    }
+
+    /**
+     * Omits owner data when an add has no refused codes to resolve.
+     */
+    public function testAddWithoutRefusedCodesReturnsNoOwnerAttribute(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $item_id = $this->createItem(1, 0);
+        $library = new Receiving_lib();
+        $reply   = $this->captureAction($this->makeController($library, ['item' => (string) $item_id, 'op' => '9603']), 'postAdd');
+
+        $this->assertStringNotContainsString('data-refused-scan-owners=', $reply);
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+        $library->clear_all();
+    }
+
+    /**
+     * Answers only for the text codes of a posted list, and only for the first 200 of them.
+     */
+    public function testRefusedCodeListSkipsOddValuesAndStopsAtTwoHundredCodes(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $item_id = $this->createItem(1, 0);
+        $code    = 'refused-<b>&"-' . bin2hex(random_bytes(4));
+        $this->database->table('items')->where('item_id', $item_id)->update(['item_number' => $code]);
+        $owner  = [['code' => $code, 'item_id' => $item_id]];
+        $filler = array_map(static fn (int $number): string => 'refused-none-' . $number, range(1, 200));
+
+        $lists = [
+            'text instead of a list'   => [$code, []],
+            'odd values are skipped'   => [['', ['x'], $code], $owner],
+            'code number 200 answered' => [array_merge(array_slice($filler, 0, 199), [$code]), $owner],
+            'code number 201 left out' => [array_merge($filler, [$code]), []],
+        ];
+        $op = 9610;
+
+        foreach ($lists as $name => [$codes, $expected]) {
+            $library = new Receiving_lib();
+            $reply   = $this->captureAction($this->makeController($library, [
+                'item' => (string) $item_id, 'op' => (string) $op++, 'refused_scan_codes' => $codes,
+            ]), 'postAdd');
+            $this->assertSame($expected, $this->readRefusedScanOwners($reply), $name);
+            $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity'], $name);
+            $library->clear_all();
+        }
+    }
+
+    /**
      * Refuses a scan again when it is resent after its answer was lost, and adds it once when it becomes valid.
      */
     public function testRefusedAddOperationIsRefusedAgainAndNeverCountsTwice(): void
@@ -736,6 +861,20 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         if ($receiving !== null) {
             $this->receiving_ids[] = (int) $receiving->receiving_id;
         }
+    }
+
+    /**
+     * Reads the escaped owner list from a receiving partial.
+     *
+     * @return list<array{code: string, item_id: int}>
+     */
+    private function readRefusedScanOwners(string $html): array
+    {
+        preg_match('/data-refused-scan-owners="([^"]*)"/', $html, $matches);
+        $json = html_entity_decode($matches[1] ?? '', ENT_QUOTES | ENT_HTML5);
+        $data = json_decode($json, true);
+
+        return is_array($data) ? $data : [];
     }
 
     /**

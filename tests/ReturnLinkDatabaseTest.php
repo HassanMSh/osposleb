@@ -505,7 +505,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString(to_currency('-5.00'), $receipt);
 
         $historical_return_cart = [2 => $full_cart[2]];
-        unset($historical_return_cart[2]['return_lbp_rate']);
+        unset($historical_return_cart[2]['return_lbp_rate'], $historical_return_cart[2]['return_settlement']);
         $historical_return_id = $this->saveReturn($historical_return_cart, COMPLETED, true, -1_000_000, 100_000.0);
         $reprint              = new Sale_lib();
         $reprint->set_mode('return');
@@ -605,7 +605,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
             'quantity'            => '1.000',
             'price'               => '10.00',
             'sale_discount_share' => '1.00',
-        ]], '50000.00', FIXED, COMPLETED, SALE_TYPE_POS, 895_000, 89_500.0);
+        ]], '50000.00', FIXED, COMPLETED, SALE_TYPE_POS, 845_000, 89_500.0);
 
         $return = new Sale_lib();
         $return->set_mode('return');

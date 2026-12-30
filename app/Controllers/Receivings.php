@@ -404,7 +404,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Checks current grants before adding an item, box, kit, saved receiving, or missing-barcode entry.
+     * Checks access, adds the requested entry, and reports owners for visible refused scans.
      *
      * @noinspection PhpUnused
      */
@@ -415,7 +415,7 @@ class Receivings extends Secure_Controller
         }
 
         if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
-            $this->_reload();
+            $this->_reload($this->postedRefusedScanOwnerData());
 
             return;
         }
@@ -473,12 +473,13 @@ class Receivings extends Secure_Controller
             }
         }
 
-        $this->_reload($data);    // TODO: Hungarian notation
+        $this->_reload(array_merge($data, $this->postedRefusedScanOwnerData()));    // TODO: Hungarian notation
     }
 
     /**
      * Adds the unit that owns the scanned barcode after its item was saved.
      * A new item saved with another barcode is added as one piece, and an existing item without this barcode is refused, so the scan stays in the list.
+     * Returns owners for visible refused scans with the receiving partial.
      *
      * @noinspection PhpUnused
      */
@@ -489,7 +490,7 @@ class Receivings extends Secure_Controller
         }
 
         if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
-            $this->_reload();
+            $this->_reload($this->postedRefusedScanOwnerData());
 
             return;
         }
@@ -499,7 +500,7 @@ class Receivings extends Secure_Controller
         $barcode = $this->request->getPost('item');
         $item_id = $this->request->getPost('item_id');
         if (! is_string($barcode) || trim($barcode) === '' || ! is_numeric($item_id) || (int) $item_id < 1) {
-            $this->_reload();
+            $this->_reload($this->postedRefusedScanOwnerData());
 
             return;
         }
@@ -524,10 +525,68 @@ class Receivings extends Secure_Controller
                 && $this->receiving_lib->add_item((string) $item_id, 1, $location, $discount, $discount_type, addById: true);
         }
 
-        $this->_reload($added ? [] : [
+        $data = $added ? [] : [
             'error'           => lang('Receivings.unable_to_add_item'),
             'unknown_barcode' => $this->isUnknownReceivingBarcode($barcode) ? $barcode : '',
-        ]);
+        ];
+        $this->_reload(array_merge($data, $this->postedRefusedScanOwnerData()));
+    }
+
+    /**
+     * Returns the live item that owns each posted refused code, for at most 50 codes. The list is null when no codes were posted.
+     *
+     * @return array{refused_scan_owners: list<array{code: string, item_id: int}>|null}
+     */
+    private function postedRefusedScanOwnerData(): array
+    {
+        $codes = $this->request->getPost('refused_scan_codes');
+        if (! is_array($codes) || $codes === []) {
+            return ['refused_scan_owners' => null];
+        }
+        $codes = array_filter($codes, static fn ($code): bool => is_string($code) && trim($code) !== '');
+
+        $layout = Till_layout::get_layout($this->config);
+        $owners = [];
+
+        foreach (array_slice(array_unique($codes, SORT_STRING), 0, 50) as $code) {
+            $item_id = $this->refusedScanBarcodeOwner($code, $layout);
+            if ($item_id !== null) {
+                $owners[] = ['code' => $code, 'item_id' => $item_id];
+            }
+        }
+
+        return ['refused_scan_owners' => $owners];
+    }
+
+    /**
+     * Finds a live item for a main, extra, box, or offer barcode in this layout.
+     */
+    private function refusedScanBarcodeOwner(string $code, string $layout): ?int
+    {
+        $owner = $this->item->get_item_number_owner($code);
+        if ($owner !== null && (int) $owner->deleted === 0) {
+            return (int) $owner->item_id;
+        }
+        if ($layout === 'restaurant') {
+            return null;
+        }
+
+        $extra_owner = model(Item_barcode::class)->get_owner($code);
+        if ($extra_owner !== null && (int) $extra_owner->item_deleted === 0) {
+            return (int) $extra_owner->item_id;
+        }
+
+        $box = model(Item_box::class)->get_by_number($code);
+        if ($box !== null && (int) $box['item_deleted'] === 0) {
+            return (int) $box['item_id'];
+        }
+
+        $offer = model(Item_offer::class)->get_offer_by_number($code);
+        if ($offer !== null && (int) $offer->offer_deleted === 0 && (int) $offer->item_deleted === 0) {
+            return (int) $offer->item_id;
+        }
+
+        return null;
     }
 
     /**

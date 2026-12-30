@@ -1089,27 +1089,65 @@
             setLineStatus(job.line, job.itemId, '', '', null);
         };
 
-        var showScanResult = function(job, $partial) {
+        /** Finds receiving lines created or raised by this add against its first-send snapshot. */
+        var changedReceivingItems = function(job, $partial) {
+            var changed = [];
             if (!job.before) {
-                return;
+                return changed;
             }
             var $rows = $partial.find('#cart_contents > .receiving-line');
-            var result = null;
             $rows.each(function() {
                 var key = lineKey(this.getAttribute('data-line'), this.getAttribute('data-item-id'));
                 var previous = job.before[key];
                 if (!previous) {
-                    result = { label: message('added'), name: $(this).find('.receiving-item-name').text() };
-                    return false;
-                }
-                var serverForm = $partial.find('#cart_' + this.getAttribute('data-line'))[0];
-                var serverQty = getControl(serverForm, 'quantity');
-                if (serverQty && Math.abs(parseFloat(serverQty.value)) > Math.abs(parseFloat(previous.quantity))) {
-                    result = { label: message('quantityRaised'), name: $(this).find('.receiving-item-name').text() };
-                    return false;
+                    changed.push({ itemId: this.getAttribute('data-item-id'), label: message('added'), name: $(this).find('.receiving-item-name').text() });
+                } else {
+                    var serverForm = $partial.find('#cart_' + this.getAttribute('data-line'))[0];
+                    var serverQty = getControl(serverForm, 'quantity');
+                    if (serverQty && Math.abs(parseFloat(serverQty.value)) > Math.abs(parseFloat(previous.quantity))) {
+                        changed.push({ itemId: this.getAttribute('data-item-id'), label: message('quantityRaised'), name: $(this).find('.receiving-item-name').text() });
+                    }
                 }
             });
-            if (result) {
+            return changed;
+        };
+
+        /** Clears visible refused scans only when their live owner line changed in this add. */
+        var forgetResolvedFailedScans = function(changedItems, $partial) {
+            var rawOwners = $partial.attr('data-refused-scan-owners');
+            if (typeof rawOwners !== 'string') {
+                return;
+            }
+
+            var owners;
+            try {
+                owners = JSON.parse(rawOwners);
+            } catch (error) {
+                return;
+            }
+            if (!Array.isArray(owners)) {
+                return;
+            }
+
+            var changedItemIds = {};
+            changedItems.forEach(function(item) {
+                changedItemIds[String(item.itemId)] = true;
+            });
+            owners.forEach(function(owner) {
+                if (!owner || typeof owner.code !== 'string' || !changedItemIds[String(owner.item_id)]) {
+                    return;
+                }
+                var failure = failedScans[owner.code];
+                if (failure && !failure.noAnswer) {
+                    delete failedScans[owner.code];
+                }
+            });
+        };
+
+        /** Shows the first item line created or raised by this add. */
+        var showScanResult = function(changedItems) {
+            if (changedItems.length) {
+                var result = changedItems[0];
                 // Scans that failed stay listed below the result.
                 $('.receiving-scan-notice').prepend($('<div></div>').text(result.label + ': ' + result.name));
             }
@@ -1329,6 +1367,7 @@
                 return;
             }
 
+            var changedItems = job.type === 'add' ? changedReceivingItems(job, $partial) : [];
             if (queue[0] === job) {
                 queue.shift();
             }
@@ -1348,13 +1387,14 @@
 
             if (job.type === 'add') {
                 delete failedScans[job.item];
+                forgetResolvedFailedScans(changedItems, $partial);
             }
             if (job.type !== 'currency') {
                 reconcilePartial($partial, job.type === 'edit' ? job : null, false);
             }
             renderLineFailures();
             if (job.type === 'add') {
-                showScanResult(job, $partial);
+                showScanResult(changedItems);
             }
             if (job.type === 'currency') {
                 $('#register').prop('inert', false).removeAttr('inert');
@@ -1387,7 +1427,7 @@
             renderLineFailures();
         };
 
-        /** Builds the endpoint request for a queued receiving operation. */
+        /** Builds an operation request, including definite refused scans on adds when present. */
         var requestForJob = function(job) {
             var method = 'POST';
             var url = '';
@@ -1402,6 +1442,12 @@
                 if (job.assignedItemId) {
                     data.item_id = job.assignedItemId;
                     data.new_item = job.assignedNew ? '1' : '0';
+                }
+                var refusedScanCodes = Object.keys(failedScans).filter(function(code) {
+                    return !failedScans[code].noAnswer;
+                }).slice(0, 50);
+                if (refusedScanCodes.length) {
+                    data.refused_scan_codes = refusedScanCodes;
                 }
             } else if (job.type === 'edit') {
                 assignOp(job);

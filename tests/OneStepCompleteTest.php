@@ -297,7 +297,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
             $saleLibrary->expects($this->exactly(2))
                 ->method('get_total')
                 ->willReturnOnConsecutiveCalls($total, $salesTotal);
-            $saleLibrary->expects($this->exactly(2))->method('get_cart')->willReturn($cart);
+            $saleLibrary->expects($this->exactly(3))->method('get_cart')->willReturn($cart);
             $saleLibrary->expects($this->once())
                 ->method('get_totals')
                 ->with($taxes)
@@ -308,7 +308,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
             }
         } else {
             $saleLibrary->expects($this->never())->method('get_total');
-            $saleLibrary->expects($this->once())->method('get_cart')->willReturn($cart);
+            $saleLibrary->expects($this->exactly(2))->method('get_cart')->willReturn($cart);
             $saleLibrary->expects($this->never())->method('get_totals');
         }
 

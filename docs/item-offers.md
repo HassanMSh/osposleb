@@ -15,7 +15,7 @@
 - Box lines use offer-style discount, tax, held-sale, and quantity rules while keeping their saved box name, piece count, and price in sale history.
 - In the shop Return mode, a receipt return includes each box's remaining whole-box count and uses its saved box size, price, line discount, and whole-sale discount share.
 - Returning boxes one at a time gives back exactly the saved discount share, with any remainder on the last box.
-- Each return receipt rounds its own VAT and pound total, as for pieces, so separate returns can differ from the original by a cent or 1,000 LL in all.
+- Each return receipt rounds its own VAT and pound total, and the last part gives back exactly what is left, as for pieces.
 - Shop box return quantities can be edited only as a whole number of boxes, from one up to the count still returnable on the receipt.
 - Returning boxes adds their saved piece count to stock, and simultaneous returns use the same receipt locks and limits as piece returns.
 - In shop Return mode, scanning a saved box barcode without a receipt returns one box at its current saved box price or its current rounded piece-price calculation, and another scan adds another box.

@@ -107,7 +107,7 @@ if ($discount > 0) {
                         <?php if ($item['discount'] > 0): ?>
                             <td><?= to_currency($item['discounted_total'] / (($item['offer_id'] ?? null) !== null ? (float) $item['quantity'] / (float) $item['offer_quantity'] : $item['quantity'])) ?></td>
                         <?php endif; ?>
-                        <td class="total-line"><?= to_currency($item['discounted_total']) ?></td>
+                        <td class="total-line"><?= to_line_currency($item['discounted_total']) ?></td>
                     </tr>
             <?php
                 }

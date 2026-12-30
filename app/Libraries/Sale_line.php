@@ -38,6 +38,49 @@ class Sale_line
     }
 
     /**
+     * Returns one line's share of the rounded receipt total, in whole cents, so the lines of a sale add to what was paid.
+     *
+     * A line gets the difference between the rounded total up to it and the rounded total before it. A line that is
+     * already in whole cents keeps its amount when no line of the sale is returned or below zero.
+     */
+    public static function sql_paid_expression(string $table, string $sales_items_table, int $decimals): string
+    {
+        $line_total = self::sql_total_expression($table, $decimals);
+        $before     = self::sql_running_total($table, $sales_items_table, $decimals, '<');
+        $below_zero = self::sql_total_expression('below_zero', $decimals);
+        $through    = self::sql_running_total($table, $sales_items_table, $decimals, '<=');
+
+        return "(CASE WHEN {$line_total} = ROUND({$line_total}, {$decimals})"
+            . " AND NOT EXISTS (SELECT 1 FROM {$sales_items_table} AS below_zero WHERE below_zero.sale_id = {$table}.sale_id AND (below_zero.quantity_purchased < 0 OR {$below_zero} < 0))"
+            . " THEN {$line_total} ELSE ROUND({$through}, {$decimals}) - ROUND({$before}, {$decimals}) END)";
+    }
+
+    /**
+     * Returns the exact worth of a group of sale lines, like at the till: less than one cent below zero on sold lines, or
+     * above zero on returned lines, is only the rest of a rounded discount and counts as zero.
+     */
+    public static function sql_goods_expression(string $table, int $decimals): string
+    {
+        $line_total = self::sql_total_expression($table, $decimals);
+        $sold       = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0)";
+        $returned   = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0)";
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
+
+        return "(CASE WHEN {$sold} < 0 AND {$sold} > -{$cent} THEN 0 ELSE {$sold} END"
+            . " + CASE WHEN {$returned} > 0 AND {$returned} < {$cent} THEN 0 ELSE {$returned} END)";
+    }
+
+    /**
+     * Returns the exact worth of a sale's lines before (<) or up to and including (<=) the current line.
+     */
+    private static function sql_running_total(string $table, string $sales_items_table, int $decimals, string $comparison): string
+    {
+        return '(SELECT ' . self::sql_goods_expression('running_line', $decimals) . " FROM {$sales_items_table} AS running_line"
+            . " WHERE running_line.sale_id = {$table}.sale_id AND (running_line.line < {$table}.line"
+            . " OR (running_line.line = {$table}.line AND running_line.item_id {$comparison} {$table}.item_id)))";
+    }
+
+    /**
      * Returns saved line cost on the before-VAT basis when wholesale prices include VAT.
      */
     public static function sql_cost_expression(bool $costIncludesVat): string

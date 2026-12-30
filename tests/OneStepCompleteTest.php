@@ -71,7 +71,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
 
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '11.1');
+            ->with(lang('Sales.cash'), '11.10');
 
         $controller->postAddPaymentAndComplete();
     }
@@ -87,7 +87,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $controller->expects($this->never())->method('postComplete');
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '4');
+            ->with(lang('Sales.cash'), '4.00');
         $saleLibrary->expects($this->exactly(2))
             ->method('reset_cash_rounding')
             ->willReturnOnConsecutiveCalls(0, $this->throwException($reloadException));
@@ -146,7 +146,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $controller->expects($this->once())->method('postComplete');
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '-11.1');
+            ->with(lang('Sales.cash'), '-11.10');
 
         $controller->postAddPaymentAndComplete();
 
@@ -185,7 +185,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $saleLibrary->method('get_total')->willReturn('1.00');
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '1');
+            ->with(lang('Sales.cash'), '1.00');
 
         $data = $this->invokeRecordPayment($controller);
 

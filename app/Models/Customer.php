@@ -144,6 +144,9 @@ class Customer extends Person
 
         $sql = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_temp');
         $sql .= ' (INDEX(sale_id)) ENGINE=MEMORY (' . $selectQuery . ')';
+        if ($this->db->transDepth === 0) {
+            $this->db->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        }
         $this->db->query($sql);
 
         // Get data

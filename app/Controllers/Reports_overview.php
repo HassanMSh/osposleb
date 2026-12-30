@@ -20,6 +20,7 @@ class Reports_overview extends Secure_Controller
     public function __construct()
     {
         parent::__construct('reports');
+        $this->readWithoutLocks();
     }
 
     /**

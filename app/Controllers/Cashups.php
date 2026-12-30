@@ -73,6 +73,7 @@ class Cashups extends Secure_Controller
      */
     public function getView(int $cashup_id = NEW_ENTRY): void
     {
+        $this->readWithoutLocks();
         $data = [];
 
         $data['employees'] = [];

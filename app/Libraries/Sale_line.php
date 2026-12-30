@@ -108,9 +108,11 @@ class Sale_line
                 ) AS grouped
             ) AS running
             LEFT JOIN (
-                SELECT sale_id, name, tax_rate AS percent, SUM(sale_tax_amount) AS saved_amount
-                FROM ' . $sales_taxes_table . '
-                GROUP BY sale_id, name, tax_rate
+                SELECT sale_taxes.sale_id, sale_taxes.name, sale_taxes.tax_rate AS percent, SUM(sale_taxes.sale_tax_amount) AS saved_amount
+                FROM ' . $sales_taxes_table . ' AS sale_taxes
+                INNER JOIN ' . $sales_table . ' AS sales ON sales.sale_id = sale_taxes.sale_id
+                WHERE ' . $where . '
+                GROUP BY sale_taxes.sale_id, sale_taxes.name, sale_taxes.tax_rate
             ) AS saved_tax
                 ON saved_tax.sale_id = running.sale_id
                 AND saved_tax.name = running.name

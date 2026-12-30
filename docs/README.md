@@ -10,6 +10,7 @@ Upstream files outside this directory are left as the original developers wrote 
 
 - `backup-and-restore.md` — hourly, daily, weekly, monthly and manual backup retention, and restore steps for Windows and Linux.
 - `operations-runbook.md` — startup, checks, updates, support logs, and install tasks.
+- [performance-limits.md](performance-limits.md) — how many items, sales, deliveries and registers the app can handle, and which computer to choose.
 - `test-plan.md` — critical workflow checks and recorded hardening proofs.
 - `qa-scenarios.md` — cashier item and sale scenarios, and how to run the browser QA suite in `tests/qa-e2e/`.
 - [kitchen-stock.md](kitchen-stock.md) — how to record ingredient purchases, kitchen use, and month-end stock totals.

@@ -10,6 +10,7 @@ For a shop with several registers, install the server PC with this checklist, th
 
 ## Before you start
 
+- A computer that is big enough for the shop: see [how many items, sales and registers the app can handle](performance-limits.md).
 - Windows 10 or 11 with Docker Desktop installed and running, using the WSL 2 engine and Linux containers (the defaults).
 - Git for Windows, which also installs Git Bash.
 - Internet access, to download the app image.

@@ -6,6 +6,8 @@ use App\Controllers\Reports as ReportsController;
 use App\Models\Attribute;
 use App\Models\Employee;
 use App\Models\Reports\Detailed_receivings;
+use App\Models\Reports\Specific_supplier;
+use App\Models\Reports\Summary_suppliers;
 use App\Models\Stock_location;
 use App\Models\Supplier;
 use CodeIgniter\Config\Factories;
@@ -122,6 +124,57 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
 
         $this->assertStringContainsString('/receivings/receipt/103', str_replace('\\/', '/', $row['receipt']));
         $this->assertStringContainsString('btn btn-default btn-xs print_hide', $row['receipt']);
+    }
+
+    /**
+     * Shows a saved merchant name as the text that was typed in the three merchant reports, and never as HTML.
+     */
+    public function testMerchantReportsShowSavedNamesAsTypedText(): void
+    {
+        $controller = $this->makeReportsController(true, []);
+        $names      = [
+            'A &amp; B (Sa Li)'                       => 'A & B (Sa Li)',
+            '&lt;img src=x onerror=bad()&gt; (Sa Li)' => '<img src=x onerror=bad()> (Sa Li)',
+            '<img src=x onerror=bad()> (Sa Li)'       => '<img src=x onerror=bad()> (Sa Li)',
+            'Text &amp;amp; Co (Sa Li)'               => 'Text &amp; Co (Sa Li)',
+        ];
+        $money = ['quantity_purchased' => '1', 'subtotal' => '10.00', 'tax' => '1.10', 'total' => '11.10', 'cost' => '4.00', 'profit' => '6.00'];
+
+        $summary = $this->createMock(Summary_suppliers::class);
+        $summary->method('getData')->willReturn(array_map(static fn (string $name): array => ['supplier' => $name] + $money, array_keys($names)));
+        $summary->method('getSummaryData')->willReturn(['total' => '44.40']);
+        $summary->method('getDataColumns')->willReturn([['supplier_name' => lang('Reports.supplier')]]);
+        $this->setControllerProperty($controller, 'summary_suppliers', $summary);
+
+        $table = $this->captureOutput(static function () use ($controller): void {
+            $controller->summary_suppliers('2026-01-01', '2026-12-31', 'complete');
+        });
+        $this->assertSame(array_values($names), array_column($this->reportRows($table), 'supplier_name'));
+        $this->assertStringContainsString('escape: true', $table);
+        $this->assertStringNotContainsString('<img src=x', $table);
+
+        $graph = $this->captureOutput(static function () use ($controller): void {
+            $controller->graphical_summary_suppliers('2026-01-01', '2026-12-31', 'complete');
+        });
+        $this->assertSame(1, preg_match('/labels: (.+),\n/', $graph, $labels));
+        $this->assertSame(array_values($names), json_decode($labels[1], true, flags: JSON_THROW_ON_ERROR));
+        $this->assertSame(1, preg_match('/series: (\[.+?\])\s+\}/', $graph, $series));
+        $this->assertSame('A & B (Sa Li) 25%', json_decode($series[1], true, flags: JSON_THROW_ON_ERROR)[0]['meta']);
+        $this->assertStringNotContainsString('<img src=x', $graph);
+
+        $specific = $this->createMock(Specific_supplier::class);
+        $specific->method('getData')->willReturn([]);
+        $specific->method('getSummaryData')->willReturn(['total' => '0']);
+        $specific->method('getDataColumns')->willReturn([]);
+        Factories::injectMock('models', Specific_supplier::class, $specific);
+        $supplier = $this->createMock(Supplier::class);
+        $supplier->method('get_info')->willReturn((object) ['company_name' => 'A &amp; <img src=x>', 'first_name' => 'O&#039;Neil', 'last_name' => 'Li']);
+        $this->setControllerProperty($controller, 'supplier', $supplier);
+
+        $page = $this->captureOutput(static function () use ($controller): void {
+            $controller->specific_suppliers('2026-01-01', '2026-12-31', '42', 'complete');
+        });
+        $this->assertStringContainsString('<div id="page_title">A &amp; &lt;img src=x&gt; (O&#039;Neil Li) ' . lang('Reports.report') . '</div>', $page);
     }
 
     /**

@@ -143,6 +143,7 @@ class Tax_lib
         $taxes                = [];
         $item_taxes           = [];
         $settled_return_taxes = [];
+        $included_tax_totals  = [];
 
         // A saved sale keeps its saved tax rows even if the customer's taxable setting changes later.
         if ($sale_id !== -1 && ! $this->config['use_destination_based_tax']) {
@@ -253,6 +254,15 @@ class Tax_lib
                             $taxed = $taxed || $tax_amount_is_nonzero;
                         }
 
+                        $line_tax_amount = $tax_amount;
+                        if ($tax_type === Tax_lib::TAX_TYPE_INCLUDED) {
+                            // The table keeps four decimals. Cutting the running total, not each line, makes the saved lines round to the VAT of the receipt.
+                            $total_key                       = $tax['name'] . '|' . $tax['percent'];
+                            $total_before                    = $included_tax_totals[$total_key] ?? '0';
+                            $included_tax_totals[$total_key] = bcadd($total_before, $tax_amount, $tax_precision);
+                            $line_tax_amount                 = bcsub(bcadd($included_tax_totals[$total_key], '0', 4), bcadd($total_before, '0', 4), 4);
+                        }
+
                         $items_taxes_detail                      = [];
                         $items_taxes_detail['item_id']           = $item['item_id'];
                         $items_taxes_detail['line']              = $item['line'];
@@ -261,7 +271,7 @@ class Tax_lib
                         $items_taxes_detail['tax_type']          = $tax_type;
                         $items_taxes_detail['rounding_code']     = Rounding_mode::HALF_UP;
                         $items_taxes_detail['cascade_sequence']  = 0;
-                        $items_taxes_detail['item_tax_amount']   = $tax_amount;
+                        $items_taxes_detail['item_tax_amount']   = $line_tax_amount;
                         $items_taxes_detail['sales_tax_code_id'] = null;
                         $items_taxes_detail['jurisdiction_id']   = null;
                         $items_taxes_detail['tax_category_id']   = null;
@@ -319,8 +329,8 @@ class Tax_lib
     {
         $scale      = $this->get_tax_precision();
         $item_total = $cart_line === null
-            ? $this->sale_lib->get_item_total($quantity, $price, $discount_percentage, $discount_type, true)
-            : $this->sale_lib->get_cart_item_total($cart_line, true);
+            ? $this->sale_lib->get_item_total($quantity, $price, $discount_percentage, $discount_type, true, $scale)
+            : $this->sale_lib->get_cart_item_total($cart_line, true, $scale);
         if (bccomp($sale_discount_share, '0', 8) !== 0) {
             $item_total = bcsub($item_total, $sale_discount_share, $scale);
         }

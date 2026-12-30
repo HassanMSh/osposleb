@@ -330,7 +330,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
                 $this->assertSame('50.00', $sale['total'], $layout . ' sale total');
                 $this->assertSame(4_500_000, $sale['lbp_total'], $layout . ' LL total at 90,000 LL/USD');
                 $this->assertSame('4.9500', (string) $saved_tax['sale_tax_amount'], $layout . ' saved receipt TVA');
-                $this->assertSame('4.9550', (string) $saved_line_tax['item_tax_amount'], $layout . ' saved line TVA');
+                $this->assertSame('4.9549', (string) $saved_line_tax['item_tax_amount'], $layout . ' saved line TVA');
             }
 
             config(OSPOS::class)->settings['till_layout'] = 'shop';
@@ -372,6 +372,59 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
 
             $this->assertSame('0.00', $this->savedSaleTotal($two_line_sale['sale_id'], ...$two_line_returns));
             $this->assertSame(0.0, (float) $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->whereIn('sale_id', [$two_line_sale['sale_id'], ...$two_line_returns])->get()->getRow()->total);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Saves $1.20 of included TVA on 4.033 kg at $2.99, because 12.05867 x 11 / 111 is 1.195003, and the customer pays $12.06.
+     */
+    public function testIncludedVatOfAWeighedLineUsesItsFullAmount(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+        config(OSPOS::class)->settings['tax_included'] = true;
+
+        try {
+            $sale   = $this->saveIncludedSale([$this->createTaxedItem('11.0000', '2.99')], ['4.033']);
+            $return = $this->returnSpecificLine($sale['sale_id'], 1, '-4.033');
+            $cart   = $return->get_cart();
+            $taxes  = (new Tax_lib())->get_taxes($cart);
+
+            $this->assertSame('12.06', $sale['total']);
+            $this->assertSame('1.2000', (string) $this->database->table('sales_taxes')->where('sale_id', $sale['sale_id'])->get()->getRow()->sale_tax_amount);
+            $this->assertSame(-1.20, (float) array_values($taxes[0])[0]['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Gives a free item sold with a $50.00 item no TVA in the reports, and returns $4.95 for the $50.00 item in any order.
+     */
+    public function testFreeLineGetsNoVatFromTheRoundingOfAnotherLine(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+        config(OSPOS::class)->settings['tax_included'] = true;
+
+        try {
+            foreach ([[1, 2], [2, 1]] as $return_order) {
+                $sale        = $this->saveIncludedSale([$this->createTaxedItem('11.0000', '50.00'), $this->createTaxedItem('11.0000', '0.00')]);
+                $allocations = array_column((new Sale())->get_saved_tax_allocations($sale['sale_id']), 'tax_amount', 'line');
+                $this->assertSame(4.95, (float) $allocations[1]);
+                $this->assertSame(0.0, (float) $allocations[2]);
+
+                foreach ($return_order as $line) {
+                    $return    = $this->returnSpecificLine($sale['sale_id'], $line, '-1.000');
+                    $cart      = $return->get_cart();
+                    $taxes     = (new Tax_lib())->get_taxes($cart);
+                    $return_id = $this->saveReturn($return, $cart, $taxes, get_lbp_cart_totals($cart, $taxes[1], '90000'), true);
+                    $saved     = $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->where('sale_id', $return_id)->get()->getRow();
+                    $this->assertSame($line === 1 ? -4.95 : 0.0, (float) $saved->total);
+                }
+            }
         } finally {
             bcscale($previousScale);
         }
@@ -1403,21 +1456,22 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     /**
      * Saves an actual included TVA sale and returns its customer-paid dollar and LL totals.
      *
-     * @param list<int> $item_ids Distinct taxable items saved as separate sale lines.
+     * @param list<int>    $item_ids   Distinct taxable items saved as separate sale lines.
+     * @param list<string> $quantities Quantity of each line, one when left out.
      *
      * @return array{sale_id: int, total: string, lbp_total: int}
      */
-    private function saveIncludedSale(array $item_ids): array
+    private function saveIncludedSale(array $item_ids, array $quantities = []): array
     {
         $library = new Sale_lib();
         $library->clear_all();
         $library->set_mode('sale');
         $library->set_sale_type(SALE_TYPE_POS);
 
-        foreach ($item_ids as $item_id) {
+        foreach ($item_ids as $index => $item_id) {
             $external_item_id = (string) $item_id;
             $discount         = '0.00';
-            $this->assertTrue($library->add_item($external_item_id, $this->location_id, '1.000', $discount, PERCENT));
+            $this->assertTrue($library->add_item($external_item_id, $this->location_id, $quantities[$index] ?? '1.000', $discount, PERCENT));
         }
 
         $cart    = $library->get_cart();

@@ -2907,13 +2907,18 @@ class Sale_lib
         return $discounted_extended_amount;
     }
 
-    public function get_item_total(string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false): string
+    /**
+     * Returns a line total, after its discount when asked. The amount to pay uses the default number of decimals.
+     *
+     * @param int|null $scale Decimals to keep. VAT inside the price needs more, because a weighed line can have five.
+     */
+    public function get_item_total(string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false, ?int $scale = null): string
     {
-        $total = bcmul($quantity, $price);
+        $total = bcmul($quantity, $price, $scale);
         if ($include_discount) {
             $discount_amount = $this->get_item_discount($quantity, $price, $discount, $discount_type);
 
-            return bcsub($total, $discount_amount);
+            return bcsub($total, $discount_amount, $scale);
         }
 
         return $total;
@@ -2947,10 +2952,15 @@ class Sale_lib
         return $this->get_item_discount((string) $item['quantity'], (string) $item['price'], (string) $item['discount'], (int) $item['discount_type']);
     }
 
-    public function get_cart_item_total(array $item, bool $include_discount = false): string
+    /**
+     * Returns the total of a cart line, with its saved offer or box price when it has one.
+     *
+     * @param int|null $scale Decimals to keep for a line without an offer, the default number when null.
+     */
+    public function get_cart_item_total(array $item, bool $include_discount = false, ?int $scale = null): string
     {
         if (($item['offer_id'] ?? null) === null) {
-            return $this->get_item_total((string) $item['quantity'], (string) $item['price'], (string) $item['discount'], (int) $item['discount_type'], $include_discount);
+            return $this->get_item_total((string) $item['quantity'], (string) $item['price'], (string) $item['discount'], (int) $item['discount_type'], $include_discount, $scale);
         }
 
         $gross = bcsub(

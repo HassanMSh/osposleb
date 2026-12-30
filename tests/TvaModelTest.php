@@ -205,9 +205,9 @@ final class TvaModelTest extends CIUnitTestCase
                 {
                 }
 
-                public function get_item_total(string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false): string
+                public function get_item_total(string $quantity, string $price, string $discount, int $discount_type, bool $include_discount = false, ?int $scale = null): string
                 {
-                    return bcmul($quantity, $price);
+                    return bcmul($quantity, $price, $scale);
                 }
             });
             $wrong = [];
@@ -270,6 +270,26 @@ final class TvaModelTest extends CIUnitTestCase
             $this->assertSame(2.38, (float) $this->findTaxGroup($details[0], 'Reduced TVA')['sale_tax_amount']);
             $this->assertSame('exempt', $details[1][2]['name']);
             $this->assertSame(0.0, (float) $details[1][2]['item_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Splits the TVA of three $0.69 lines into saved line amounts that add up to 0.2051, because 2.07 x 11 / 111 is 0.205135 and rounds to $0.21.
+     */
+    public function testSavedLineVatRoundsToTheReceiptVat(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(['default_tax_1_rate' => '11', 'tax_included' => true], [1 => ['taxable' => 1]]);
+            $cart   = [$this->makeCartLine(1, 0.69, 1), $this->makeCartLine(1, 0.69, 2), $this->makeCartLine(1, 0.69, 3)];
+
+            $details = $taxLib->get_taxes($cart);
+            $this->assertSame(['0.0683', '0.0684', '0.0684'], array_column($details[1], 'item_tax_amount'));
+            $this->assertSame(0.21, (float) $this->firstTax($details)['sale_tax_amount']);
         } finally {
             bcscale($previousScale);
         }

@@ -1,12 +1,10 @@
 # issue	checks where it may show	what is already known
 435	U-showsales,U-reports,U-report	Reports: wider than a phone screen, Arabic cut at the right edge
 453		Prices are kept with two dollar decimals, so dollars and pounds drift apart (deferred by the owner 2026-12-27)
-456	V-	Receivings: a scan without Enter in the Reference box is sent as the next item
 462	D-003,O-	Reports: the total can differ by a cent from the sum of the rows
 476	C-030	Till: a negative price on a sold item gives money back as a normal sale
 477	H-,C-	Till: an old browser tab can change a line of another cart
 478	S-008,R-004	Returning a receipt in parts can give back more LL than was paid. Owner, 2026-12-29: "the last part gives back what is left"
-483	V-113,V-114	Receivings: small problems in the unknown barcode windows
 488	E-	Editing an old Due, Check or card expense can save it as Cash
 491	A-011	An administrator can remove their own Employees permission
 492	A-012	Sales with only a discount or return box is saved, but the user cannot open the till
@@ -23,7 +21,6 @@
 259	Z-	Restaurant till: the chosen line is unreadable in the Dark theme
 514	U-return	Till: an empty frame stays above the totals in Return mode
 515	A-005	Reports: a report without permission shows an error page instead of the no-access page
-516	U-receivings	Receivings: the discount box cuts 10.00 to 10.0
 517	U-	Till and shared buttons: text with too little contrast, mostly in the default theme
 518	I-030	Item form: a box saved without a type gets a misleading message
 519	U-quick-en	English till: mixed Arabic and Latin names are scrambled in the Categories window

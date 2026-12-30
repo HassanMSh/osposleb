@@ -1804,6 +1804,16 @@
             }
         };
 
+        /** Refuses Finish while text is in the scan box. Finish must then be pressed again, so emptying the box never saves the delivery. */
+        var refuseFinishWithScanText = function() {
+            if (String($('#item').val() || '').trim() === '') {
+                return false;
+            }
+            finishRequested = false;
+            $('.receiving-finish-error').text(message('finishScanPending'));
+            return true;
+        };
+
         var maybeFinish = function() {
             if (!finishRequested || inFlight || queue.length || stopped) {
                 return;
@@ -1814,8 +1824,7 @@
                 focusFirstFailure();
                 return;
             }
-            if (String($('#item').val() || '').trim() !== '') {
-                $('.receiving-finish-error').text(message('finishScanPending'));
+            if (refuseFinishWithScanText()) {
                 return;
             }
             $('.receiving-finish-error').empty();
@@ -1836,6 +1845,9 @@
                 return;
             }
             runQueue();
+            if (refuseFinishWithScanText()) {
+                return;
+            }
             maybeFinish();
         };
 
@@ -1953,14 +1965,30 @@
             $('#item').trigger('focus');
         };
 
-        /** Closes one missing-barcode window and starts the next step once it is gone. */
+        /** Closes one shown missing-barcode window, or waits for its opening animation first. */
         var continueMissingDialog = function(dialogRef, nextStep) {
-            if (missingNextStep || !dialogRef.isOpened()) {
+            if (missingNextStep !== null || (dialogRef._receivingIsShown && !dialogRef.isOpened())) {
                 return;
             }
             missingDialogStage = 'transition';
-            missingNextStep = nextStep;
+            missingNextStep = nextStep || endMissingDialog;
+            if (dialogRef._receivingIsShown) {
+                dialogRef.close();
+            } else {
+                dialogRef._receivingCloseWhenShown = true;
+            }
+        };
+
+        /** Closes a missing-barcode window when a click arrived during its opening animation. */
+        var finishMissingDialogOpening = function(dialogRef) {
+            dialogRef._receivingIsShown = true;
+            if (!dialogRef._receivingCloseWhenShown) {
+                return false;
+            }
+            dialogRef._receivingCloseWhenShown = false;
             dialogRef.close();
+
+            return true;
         };
 
         /** Runs the waiting step after a missing-barcode window has closed, or ends the steps. */
@@ -2022,13 +2050,17 @@
             var dialogRef = BootstrapDialog.show({
                 title: message('itemMissingUpdate'),
                 onhidden: missingDialogClosed,
-                onshown: function() { $input.trigger('focus'); },
+                onshown: function(dialog) {
+                    if (!finishMissingDialogOpening(dialog)) {
+                        $input.trigger('focus');
+                    }
+                },
                 message: $body,
                 closable: false,
                 buttons: [{
                     label: message('itemMissingCancel'),
                     cssClass: 'btn-default',
-                    action: function(dialog) { dialog.close(); },
+                    action: function(dialog) { continueMissingDialog(dialog, endMissingDialog); },
                 }],
             });
             $input.autocomplete({
@@ -2036,6 +2068,13 @@
                 minLength: 1,
                 delay: 100,
                 appendTo: dialogRef.getModalContent(),
+                focus: function(event) {
+                    // The box keeps the typed text, and only the arrow keys move the list.
+                    event.preventDefault();
+                    if (/^key/.test((event.originalEvent && event.originalEvent.originalEvent || event.originalEvent || {}).type || '')) {
+                        $input.autocomplete('instance').menu.active[0].scrollIntoView({ block: 'nearest' });
+                    }
+                },
                 select: function(event, ui) {
                     event.preventDefault();
                     if (ui.item.kind === 'item') {
@@ -2077,12 +2116,13 @@
             var dialogRef = BootstrapDialog.show({
                 title: message('itemMissingTitle'),
                 onhidden: missingDialogClosed,
+                onshown: finishMissingDialogOpening,
                 message: $body,
                 closable: false,
                 buttons: [{
                     label: message('itemMissingCancel'),
                     cssClass: 'btn-default',
-                    action: function(dialog) { dialog.close(); },
+                    action: function(dialog) { continueMissingDialog(dialog, endMissingDialog); },
                 }],
             });
             $update.on('click', function() {
@@ -2254,19 +2294,12 @@
             $('#item').off('keydown.receiving').on('keydown.receiving', function(event) {
                 if (event.which === 13 || event.key === 'Enter') {
                     event.preventDefault();
-                    if (scanKeyState && scanKeyState.count >= 6 && scanKeyState.valid) {
-                        var code = scanKeyState.text;
-                        scanKeyState = null;
-                        $(this).val('');
-                        enqueueScan(code);
-                    } else {
-                        enqueueScan($(this).val());
-                    }
+                    scanKeyState = null;
+                    enqueueScan($(this).val());
                 }
             }).off('input.receiving').on('input.receiving', function() {
-                if (finishRequested && String($(this).val() || '').trim() === '') {
-                    maybeFinish();
-                }
+                // A result highlighted for the old text must not be taken by Enter.
+                $(this).autocomplete('instance').menu.blur();
             }).off('dblclick.receiving').on('dblclick.receiving', function() {
                 $(this).autocomplete('option', 'minLength', 0);
                 $(this).autocomplete('search');

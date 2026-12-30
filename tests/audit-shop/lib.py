@@ -29,12 +29,12 @@ class Refused(Exception):
 class Shop:
     def __init__(self, name="main"):
         self.name, self.port = name, int(CONF["PORT" if name == "main" else "CLEAN_PORT"])
-        self.app, self.db = f"{CONF['PROJECT']}-{name}-app", f"{CONF['PROJECT']}-{name}-db"
+        self.app, self.db = os.environ.get("AUDIT_APP", f"{CONF['PROJECT']}-{name}-app"), os.environ.get("AUDIT_DB", f"{CONF['PROJECT']}-{name}-db")
         self.clock_file = f"{HERE}/runtime/clock-{name}/offset"
 
     def sql(self, query):
         """Runs SQL and returns the rows as text. Used for set-up and for reading, never to write a sale."""
-        r = subprocess.run(["docker", "exec", "-i", self.db, "mariadb", "--default-character-set=utf8mb4", "-uroot", "-p" + PASSWORD, "ospos", "-N", "-B"], input=query.encode(), capture_output=True)
+        r = subprocess.run(["docker", "exec", "-i", self.db, "sh", "-c", 'mariadb --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" ospos -N -B'], input=query.encode(), capture_output=True)
         if r.returncode:
             raise RuntimeError(r.stderr.decode()[-600:])
         return [l.split("\t") for l in r.stdout.decode().split("\n") if l != ""]
@@ -64,7 +64,7 @@ class Session:
 
     def raw(self, method, path, data=None, files=None, ajax=False, timeout=240):
         """Sends one request and returns status, redirect and text. Files are (name, bytes)."""
-        head = {"Host": f"127.0.0.1:{self.shop.port}", "Accept": "text/html,application/json", "Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items())}
+        head = {"Host": f"127.0.0.1:{self.shop.port}", "User-Agent": "Mozilla/5.0 (audit)", "Accept": "text/html,application/json", "Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items())}
         if ajax:
             head["X-Requested-With"] = "XMLHttpRequest"
             head["X-OSPOS-Idle"] = "0"

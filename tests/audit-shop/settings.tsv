@@ -9,7 +9,7 @@ tax_included	1	server	read on the shop server in #273 on 2026-12-29. Owner, 2026
 use_destination_based_tax	0	assumed	app default
 timezone	Asia/Beirut	doc	#273
 receiving_calculate_average_price	0	doc	#273 says it stays off; no owner quote
-receiving_cost_includes_vat	1	assumed	the owner did not name this setting. The wholesale price has VAT in it: owner, 2026-12-29, quoted in #523 and in ledger.py R12
+receiving_cost_includes_vat	0	assumed	the owner did not name this setting. The wholesale price has VAT in it: owner, 2026-12-29, quoted in #523 and in ledger.py R12
 derive_sale_quantity	0	doc	#273
 idle_sign_out_minutes	10	assumed	app default (#357)
 max_discount_percent		assumed	no limit; the limit checks set 10 themselves

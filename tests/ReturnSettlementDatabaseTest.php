@@ -167,7 +167,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
                 $cart       = $library->get_cart();
                 $taxes      = (new Tax_lib())->get_taxes($cart);
                 $lbp_totals = get_lbp_cart_totals($cart, $taxes[1], '90000');
-                $return_id  = $this->saveReturn($library, $cart, $taxes, $lbp_totals, $layout === 'shop');
+                $return_id  = $this->saveReturn($library, $cart, $taxes, $lbp_totals, true);
                 $saved      = $this->database->table('sales_items')->where('sale_id', $return_id)->get()->getRowArray();
                 $this->assertNotNull($saved);
                 $this->assertSame('1.20', bcadd((string) $saved['item_cost_price'], '0', 2));
@@ -177,6 +177,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
                 )->getRow()->line_amount;
                 $saved_lbp[] = $this->database->table('sales')->select('lbp_total')->where('sale_id', $return_id)->get()->getRow()->lbp_total;
 
+                // The restaurant till keeps its own pound calculation.
                 if ($layout === 'shop') {
                     $this->assertSame([-230000, -230000, -227000][$part], (int) $saved_lbp[$part]);
                 }
@@ -428,7 +429,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
                 'offer_discount' => '0.00',
             ],
         ];
-        $source_id = $this->createSaleWithLines($items, 450000, 90000.0);
+        $source_id = $this->createSaleWithLines($items, 451000, 90000.0);
         $library   = $this->returnSpecificLine($source_id, 2, '-2.000');
         $cart      = $library->get_cart();
         $this->assertCount(1, $cart);
@@ -452,7 +453,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         $second_box_taxes  = (new Tax_lib())->get_taxes($second_box_cart);
         $second_box_lbp    = get_lbp_cart_totals($second_box_cart, $second_box_taxes[1], '90000');
         $second_box_id     = $this->saveReturn($second_box_return, $second_box_cart, $second_box_taxes, $second_box_lbp, true);
-        $this->assertSame(-179000, (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $second_box_id)->get()->getRow()->lbp_total);
+        $this->assertSame(-180000, (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $second_box_id)->get()->getRow()->lbp_total);
 
         $normal_return = $this->returnSpecificLine($source_id, 1, '-1.000');
         $normal_cart   = $normal_return->get_cart();
@@ -460,7 +461,7 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         $normal_lbp    = get_lbp_cart_totals($normal_cart, $normal_taxes[1], '90000');
         $this->saveReturn($normal_return, $normal_cart, $normal_taxes, $normal_lbp, true);
         $return_totals = $this->database->table('sales')->selectSum('lbp_total', 'total')->whereIn('sale_id', array_slice($this->sale_ids, -3))->get()->getRow();
-        $this->assertSame(-449000, (int) $return_totals->total);
+        $this->assertSame(-450000, (int) $return_totals->total);
     }
 
     /**
@@ -533,12 +534,12 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Caps individually rounded cheap-piece refunds at the source's saved LL total without creating a negative remainder.
+     * Returns three pieces of $0.01, each worth 1,000 LL after rounding, for the 3,000 LL that was paid.
      */
     public function testRoundedCheapPartsNeverExceedTheSavedLbpTotal(): void
     {
         $item_id      = $this->createItem('20', '0.01', '0.01');
-        $source_id    = $this->createSale($item_id, '3.000', '0.01', '0.00', PERCENT, 2500, 90000.0);
+        $source_id    = $this->createSale($item_id, '3.000', '0.01', '0.00', PERCENT, 3000, 90000.0);
         $returned_lbp = [];
 
         for ($part = 0; $part < 3; $part++) {
@@ -550,8 +551,8 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             $returned_lbp[] = (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $return_id)->get()->getRow()->lbp_total;
         }
 
-        $this->assertSame([-1000, -1000, -500], $returned_lbp);
-        $this->assertSame(-2500, array_sum($returned_lbp));
+        $this->assertSame([-1000, -1000, -1000], $returned_lbp);
+        $this->assertSame(-3000, array_sum($returned_lbp));
     }
 
     /**
@@ -902,6 +903,159 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             $this->saveReturn($return, $return_cart, $return_taxes, get_lbp_cart_totals($return_cart, $return_taxes[1], '90000'), true);
         }
         $this->assertSame('-0.11', $returned);
+    }
+
+    /**
+     * Sells real receipts at the till in both layouts and returns them in parts, checking dollars, pounds and VAT of each part.
+     *
+     * Every receipt ends at zero, and no part charges the customer.
+     */
+    public function testPartsOfRealReceiptsGiveBackExactlyWhatWasPaid(): void
+    {
+        // Included VAT, whole-sale percent, lines [price, VAT, quantity, line percent], parts [line => quantity], refunds [dollars, pounds, VAT].
+        $receipts = [
+            'one VAT cent left on two lines' => [true, null, [['0.05', '11.0000', '3', '0'], ['12.49', null, '4', '10'], ['7.77', '11.0000', '2', '0']],
+                [[1 => '1', 3 => '2'], [1 => '2'], [2 => '4']], [['-15.59', -1403000, '-1.54'], ['-0.10', -10000, '-0.01'], ['-44.96', -4048000, '0.00']]],
+            '96 grams in six parts' => [false, null, [['1.00', '11.0000', '0.096', '0']],
+                [[1 => '0.019'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.005']],
+                [['-0.02', -1900, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.01', -500, '-0.01']]],
+            'free pieces' => [true, '100', [['1.05', null, '4', '10']],
+                [[1 => '1'], [1 => '1'], [1 => '1'], [1 => '1']], [['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00']]],
+        ];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach ($receipts as $name => [$included, $whole_sale, $lines, $parts, $refunds]) {
+                // Only the shop till has a discount on the whole sale.
+                if ($layout === 'restaurant' && $whole_sale !== null) {
+                    continue;
+                }
+                config(OSPOS::class)->settings['till_layout']  = $layout;
+                config(OSPOS::class)->settings['tax_included'] = $included;
+                $library                                       = new Sale_lib();
+                $library->clear_all();
+
+                foreach ($lines as [$price, $vat, $quantity, $discount]) {
+                    $item_id = (string) ($vat === null ? $this->createItem('50', $price, '0.01') : $this->createTaxedItem($vat, $price));
+                    $this->assertTrue($library->add_item($item_id, $this->location_id, $quantity, $discount, PERCENT));
+                }
+                if ($whole_sale !== null) {
+                    $library->set_sale_discount($whole_sale, PERCENT);
+                }
+                $cart  = $library->get_cart();
+                $taxes = (new Tax_lib())->get_taxes($cart);
+                $lbp   = get_lbp_cart_totals($cart, $taxes[1], '90000')['total'];
+                $paid  = Return_settlement::round((string) $library->get_totals($taxes[0])['total'], 2);
+                $sale  = $library->get_sale_discount_details();
+                $state = (string) COMPLETED;
+                $id    = (new Sale())->save_value(NEW_ENTRY, $state, $cart, NEW_ENTRY, $this->employee_id, 'Real receipt', null, null, null, SALE_TYPE_POS, [], null, $taxes, (int) $lbp, 90000.0, $sale['value'], $sale['type']);
+                $this->assertGreaterThan(0, $id);
+                $this->sale_ids[] = $id;
+                $given            = [];
+
+                foreach ($parts as $part) {
+                    $return = new Sale_lib();
+                    $return->clear_all();
+                    $return->set_mode('return');
+                    $return->set_sale_type(SALE_TYPE_RETURN);
+                    $this->assertTrue($return->return_entire_sale('POS ' . $id));
+
+                    foreach ($return->get_cart() as $key => $item) {
+                        if (isset($part[(int) $item['return_line']])) {
+                            $return->edit_item((string) $key, '', '', '-' . $part[(int) $item['return_line']], (string) $item['discount'], (int) $item['discount_type'], (string) $item['price']);
+                        } else {
+                            $return->delete_item((int) $key);
+                        }
+                    }
+                    $return_cart  = $return->get_cart();
+                    $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+                    $return_lbp   = get_lbp_cart_totals($return_cart, $return_taxes[1], '90000');
+                    $return_total = bcadd(Return_settlement::round((string) $return->get_totals($return_taxes[0])['total'], 2), '0', 2);
+                    $return_id    = $this->saveReturn($return, $return_cart, $return_taxes, $return_lbp, true);
+                    $return_vat   = $this->database->table('sales_taxes')->selectSum('sale_tax_amount', 'total')->where('sale_id', $return_id)->get()->getRow()->total;
+                    $given[]      = [$return_total, (int) $return_lbp['total'], bcadd((string) ($return_vat ?? '0'), '0', 2)];
+                }
+                // The restaurant till keeps its own pound calculation, so its pounds are not compared.
+                if ($layout === 'restaurant') {
+                    $lbp     = 0;
+                    $given   = array_map(static fn (array $part): array => [$part[0], 0, $part[2]], $given);
+                    $refunds = array_map(static fn (array $part): array => [$part[0], 0, $part[2]], $refunds);
+                }
+                $this->assertSame($refunds, $given, $layout . ': ' . $name);
+                $this->assertSame('0.00', array_reduce($given, static fn (string $left, array $part): string => bcadd($left, $part[0], 2), $paid), $layout . ': ' . $name);
+                $this->assertSame(0, (int) $lbp + array_sum(array_column($given, 1)), $layout . ': ' . $name);
+            }
+        }
+    }
+
+    /**
+     * A receipt with a paid offer that was given away with a 100% discount gives no pounds back.
+     */
+    public function testFreeReceiptWithAnOfferGivesNoPoundsBack(): void
+    {
+        $offer_item = $this->createItem('20', '1.00', '0.40');
+        $this->database->table('item_offers')->insert(['item_id' => $offer_item, 'quantity' => '1.000', 'price' => '1.00', 'offer_number' => 'return-free-offer-' . bin2hex(random_bytes(4)), 'deleted' => 0]);
+        $lines = [
+            $this->saleLine($this->createItem('20', '0.05', '0.01'), 1, '3.000', '0.05', '0.00', PERCENT, '0.01', '0.15'),
+            $this->saleLine($offer_item, 2, '1.000', '1.00', '0.00', PERCENT, '0.40', '1.00') + ['offer_id' => (int) $this->database->insertID(), 'offer_quantity' => '1.000', 'offer_discount' => '0.00'],
+        ];
+        $library = $this->returnSpecificLine($this->createSaleWithLines($lines, 0, 90000.0, '100.00', PERCENT), 1, '-3.000');
+        $cart    = $library->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+
+        $this->assertSame(0, (int) get_lbp_cart_totals($cart, $taxes[1], '90000')['total']);
+        $this->assertSame('0.00', Return_settlement::round((string) $library->get_totals($taxes[0])['total'], 2));
+    }
+
+    /**
+     * Refuses a dollar refund above the worth of a receipt return and accepts the exact and a lower one.
+     */
+    public function testRefundAboveTheReturnIsTooHigh(): void
+    {
+        $sale_id = $this->createSale($this->createItem('20', '2.83', '1.20'), '3.000', '2.83', '10.00', PERCENT, 687000, 90000.0);
+        $library = $this->returnOneItem($sale_id);
+        $this->assertFalse($library->refund_is_too_high());
+
+        foreach (['-2.54' => false, '-2.55' => false, '-2.56' => true] as $payment => $too_high) {
+            $library->empty_payments();
+            $library->add_payment(lang('Sales.cash'), (string) $payment);
+            $this->assertSame($too_high, $library->refund_is_too_high(), (string) $payment);
+        }
+        $library->empty_payments();
+    }
+
+    /**
+     * Takes back the saved wholesale cost, before VAT when the setting says that costs include VAT.
+     */
+    public function testReturnedCostFollowsTheCostIncludesVatSetting(): void
+    {
+        config(OSPOS::class)->settings['tax_included'] = true;
+        $item_id                                       = $this->createTaxedItem('11.0000', '11.10');
+        $this->database->table('items')->where('item_id', $item_id)->update(['cost_price' => '5.55']);
+        $library = new Sale_lib();
+        $library->clear_all();
+        $item     = (string) $item_id;
+        $discount = '0.00';
+        $this->assertTrue($library->add_item($item, $this->location_id, '1.000', $discount, PERCENT));
+        $cart    = $library->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $status  = (string) COMPLETED;
+        $sale_id = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $this->employee_id, 'Cost with VAT', null, null, null, SALE_TYPE_POS, [], null, $taxes, 999000, 90000.0);
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+        $this->database->table('items')->where('item_id', $item_id)->update(['cost_price' => '9.99']);
+
+        $return       = $this->returnSpecificLine($sale_id, 1, '-1.000');
+        $return_cart  = $return->get_cart();
+        $return_taxes = (new Tax_lib())->get_taxes($return_cart);
+        $return_id    = $this->saveReturn($return, $return_cart, $return_taxes, get_lbp_cart_totals($return_cart, $return_taxes[1], '90000'), true);
+
+        foreach ([[false, '-5.55', '-4.45'], [true, '-5.00', '-5.00']] as [$cost_includes_vat, $cost, $profit]) {
+            config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $cost_includes_vat;
+            $this->dropReportTables();
+            (new Sale())->create_temp_table(['sale_id' => $return_id]);
+            $row = $this->database->table('sales_items_temp')->where('sale_id', $return_id)->get()->getRowArray();
+            $this->assertSame([$cost, $profit], [bcadd((string) $row['cost'], '0', 2), bcadd((string) $row['profit'], '0', 2)]);
+        }
     }
 
     /**

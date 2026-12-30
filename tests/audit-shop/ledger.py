@@ -10,7 +10,7 @@ Rules and where each one comes from:
  R5 Tax is included: VAT = amount x 11 / 111, worked out after discounts, rounded once per sale and rate (owner's decision in #355).
  R6 A box without its own price costs the rounded piece price times its pieces (item-offers.md).
  R7b Boxes returned one at a time give back equal whole-cent shares, the last box takes the remainder (item-offers.md).
- R7 A return with the receipt gives back the price, discount and share of the whole-sale discount of that sale (returns.md). The rounding of a part return is NOT written down: half a cent goes up here (#478 is open).
+ R7 A return with the receipt gives back the price, discount and share of the whole-sale discount of that sale (returns.md). The last part gives back what is left of the amount paid (owner, 2026-12-29, #478). The rounding of a middle part is NOT written down: half a cent goes up here.
  R8 The cost of goods sold is the wholesale price on the day of the sale (shop-receivings.md: "Each sale keeps the wholesale and retail price it was sold at").
     A return takes back the cost that was booked with its sale (accounting rule; the app's documents do not say).
  R12 A wholesale price has VAT in it when the item has VAT. Owner, 2026-12-29 (#523): "The client will enter the wholesale price vat included by the merchant, then adds the sale price vat precalculated/included".

@@ -573,6 +573,7 @@ class Sale extends Model
             ->orderBy('sales_items.line', 'asc')
             ->get()
             ->getResultArray();
+        $returns     = array_map($this->with_till_discount(...), $returns);
         $taxes       = [];
         $line_counts = [];
 
@@ -589,6 +590,7 @@ class Sale extends Model
             ->where('sales_items.quantity_purchased >', 0)
             ->get()
             ->getResultArray();
+        $lines = array_map($this->with_till_discount(...), $lines);
 
         $shop_layout        = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';
         $returnable_lines   = [];
@@ -616,7 +618,39 @@ class Sale extends Model
             $remaining_net = bcadd($remaining_net, Return_settlement::round($return_net, 2), 2);
         }
 
+        $remaining_taxes = [];
+
+        foreach ([[$lines, 'line'], [$returns, 'return_line']] as [$rows, $source_line]) {
+            foreach ($rows as $row) {
+                if (! isset($returnable_lines[(int) $row[$source_line]])) {
+                    continue;
+                }
+
+                foreach ($taxes[(int) $row['sale_id']] as $tax) {
+                    if ((int) $tax['line'] !== (int) $row['line']) {
+                        continue;
+                    }
+                    $tax_key                   = $tax['name'] . '|' . $tax['percent'] . '|' . $tax['tax_type'];
+                    $left                      = $remaining_taxes[$tax_key] ?? ['tax_amount' => '0', 'quantity' => '0'];
+                    $remaining_taxes[$tax_key] = [
+                        'name'       => (string) $tax['name'],
+                        'percent'    => (string) $tax['percent'],
+                        'tax_type'   => (string) $tax['tax_type'],
+                        'tax_amount' => bcadd($left['tax_amount'], (string) $tax['tax_amount'], 2),
+                        'quantity'   => bcadd($left['quantity'], (string) $row['quantity_purchased'], 8),
+                    ];
+                }
+            }
+        }
+
+        foreach ($remaining_taxes as $tax_key => $left) {
+            if (bccomp($left['tax_amount'], '0', 2) < 0) {
+                $remaining_taxes[$tax_key]['tax_amount'] = '0.00';
+            }
+        }
+
         return [
+            'remaining_taxes'            => array_values($remaining_taxes),
             'lines'                      => array_column($lines, null, 'line'),
             'receipt_returns'            => $returns,
             'taxes'                      => $taxes,
@@ -644,7 +678,6 @@ class Sale extends Model
         $previous_returns   = [];
         $remaining_quantity = (string) $original['quantity_purchased'];
         $remaining_net      = Return_settlement::round((string) $original['line_amount'], 2);
-        $remaining_taxes    = $this->get_line_tax_amounts($state['taxes'], $original);
 
         foreach ($state['receipt_returns'] as $return_row) {
             if ((int) $return_row['return_line'] !== $line || bccomp((string) $return_row['quantity_purchased'], '0', 8) >= 0) {
@@ -653,18 +686,6 @@ class Sale extends Model
             $previous_returns[] = $return_row;
             $remaining_quantity = bcadd($remaining_quantity, (string) $return_row['quantity_purchased'], 8);
             $remaining_net      = bcadd($remaining_net, Return_settlement::round((string) $return_row['line_amount'], 2), 2);
-
-            foreach ($this->get_line_tax_amounts($state['taxes'], $return_row) as $tax_key => $tax_row) {
-                if (isset($remaining_taxes[$tax_key])) {
-                    $remaining_taxes[$tax_key]['tax_amount'] = bcadd($remaining_taxes[$tax_key]['tax_amount'], $tax_row['tax_amount'], totals_decimals());
-                }
-            }
-        }
-
-        foreach ($remaining_taxes as $tax_key => $tax_row) {
-            if (bccomp($tax_row['tax_amount'], '0', totals_decimals()) < 0) {
-                $remaining_taxes[$tax_key]['tax_amount'] = '0.00';
-            }
         }
 
         return $state + [
@@ -672,31 +693,20 @@ class Sale extends Model
             'previous_returns'   => $previous_returns,
             'remaining_quantity' => bccomp($remaining_quantity, '0', 8) < 0 ? '0' : $remaining_quantity,
             'remaining_net'      => bccomp($remaining_net, '0', 2) < 0 ? '0.00' : $remaining_net,
-            'remaining_taxes'    => array_values($remaining_taxes),
         ];
     }
 
     /**
-     * Picks the saved VAT amounts of one sale line, keyed by tax name, rate, and type.
-     *
-     * @return array<string, array{name: string, percent: string, tax_type: string, tax_amount: string}>
+     * Rounds an old fixed line discount to cents in a saved row's amount, as the till did when it was paid.
      */
-    private function get_line_tax_amounts(array $taxes, array $row): array
+    private function with_till_discount(array $row): array
     {
-        $amounts = [];
-
-        foreach ($taxes[(int) $row['sale_id']] ?? [] as $tax) {
-            if ((int) $tax['line'] === (int) $row['line']) {
-                $amounts[$tax['name'] . '|' . $tax['percent'] . '|' . $tax['tax_type']] = [
-                    'name'       => (string) $tax['name'],
-                    'percent'    => (string) $tax['percent'],
-                    'tax_type'   => (string) $tax['tax_type'],
-                    'tax_amount' => (string) $tax['tax_amount'],
-                ];
-            }
+        if ($row['offer_id'] === null && (int) $row['discount_type'] === FIXED) {
+            $discount           = bcmul((string) $row['quantity_purchased'], (string) $row['discount'], 8);
+            $row['line_amount'] = bcadd((string) $row['line_amount'], bcsub($discount, Return_settlement::round($discount, 2), 8), 8);
         }
 
-        return $amounts;
+        return $row;
     }
 
     /**

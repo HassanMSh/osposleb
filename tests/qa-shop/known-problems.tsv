@@ -6,6 +6,7 @@
 473	I-030,I-033	Item form: scanning into an offer's barcode box saves the item
 476	C-030	Till: a negative price on a sold item gives money back as a normal sale
 477	H-,C-	Till: an old browser tab can change a line of another cart
+478	S-008,R-004	Returning a receipt in parts can give back more LL than was paid. Owner, 2026-12-29: "the last part gives back what is left"
 483	V-113,V-114	Receivings: small problems in the unknown barcode windows
 487	V-,E-002,Z-006	Receivings: the payment goes back to Cash after a reload or a refused Finish
 488	E-	Editing an old Due, Check or card expense can save it as Cash
@@ -29,6 +30,7 @@
 517	U-	Till and shared buttons: text with too little contrast, mostly in the default theme
 518	I-030	Item form: a box saved without a type gets a misleading message
 519	U-quick-en	English till: mixed Arabic and Latin names are scrambled in the Categories window
+520	P-004	Receipt of a return has the sale title and no VAT line. Owner, 2026-12-29, agreed to "إيصال إرجاع" / "Return Receipt" with the VAT line
 521	S-103,O-011	VAT can be one cent too high, because it is cut to four decimals before rounding
 522	U-till,U-held,U-showsales	Till, suspended sales and Show sales do not fit a phone screen
 243	O-007	Taxes report shows the English word "exempt" on Arabic screens

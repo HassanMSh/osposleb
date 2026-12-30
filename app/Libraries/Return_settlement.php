@@ -11,7 +11,8 @@ class Return_settlement
      * Sets the whole-sale share of linked return lines so they refund no more dollars than their receipt lines still hold.
      *
      * A part that finishes a line refunds exactly what is left of it. No part refunds more than the whole receipt still
-     * holds, and the return that empties the receipt ends its rounded dollar total exactly. The ordinary share is kept aside, so repeating this gives the same result.
+     * holds, and the return that empties the receipt ends its rounded dollar total exactly. No line refunds less than zero.
+     * The ordinary share is kept aside, so repeating this gives the same result.
      */
     public static function applyToCart(array $cart): array
     {
@@ -41,7 +42,11 @@ class Return_settlement
                     $normal = (string) $item['return_settlement_normal_share'];
                 }
 
-                $total    = (string) $item['discounted_total'];
+                $total = (string) $item['discounted_total'];
+                // A share rounded up past the value of the goods would charge the customer for a return.
+                if (bccomp($normal, $total, 8) < 0) {
+                    $normal = bcadd($total, '0', 2);
+                }
                 $excess   = self::centsAbove(bcsub($normal, $total, 8), $left);
                 $finishes = $finishes_line && $key === $last_key;
                 $share    = $normal;
@@ -193,52 +198,6 @@ class Return_settlement
         ]);
 
         return hash('sha256', json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]');
-    }
-
-    /**
-     * Allocates integer steps by largest remainder, breaking ties by the supplied stable key.
-     *
-     * @param array<int|string, int|string> $weights Positive allocation weights.
-     *
-     * @return array<int|string, int> Allocated integer amounts whose sum equals $amount.
-     */
-    public static function allocateLargestRemainder(int $amount, array $weights): array
-    {
-        $allocations = array_fill_keys(array_keys($weights), 0);
-        $weight_sum  = '0';
-
-        foreach ($weights as $weight) {
-            if (bccomp((string) $weight, '0', 8) > 0) {
-                $weight_sum = bcadd($weight_sum, (string) $weight, 8);
-            }
-        }
-
-        if ($amount <= 0 || bccomp($weight_sum, '0', 8) <= 0) {
-            return $allocations;
-        }
-
-        $allocated  = 0;
-        $remainders = [];
-
-        foreach ($weights as $key => $weight) {
-            if (bccomp((string) $weight, '0', 8) <= 0) {
-                continue;
-            }
-            $numerator         = bcmul((string) $amount, (string) $weight, 8);
-            $allocations[$key] = (int) bcdiv($numerator, $weight_sum, 0);
-            $remainders[$key]  = bcsub($numerator, bcmul((string) $allocations[$key], $weight_sum, 8), 8);
-            $allocated += $allocations[$key];
-        }
-
-        $keys = array_keys($remainders);
-        usort($keys, static fn ($left, $right): int => bccomp($remainders[$right], $remainders[$left], 8)
-            ?: ((string) $left <=> (string) $right));
-
-        for ($index = 0; $allocated < $amount; $index++, $allocated++) {
-            $allocations[$keys[$index % count($keys)]]++;
-        }
-
-        return $allocations;
     }
 
     /**

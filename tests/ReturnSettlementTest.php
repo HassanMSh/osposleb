@@ -80,15 +80,4 @@ final class ReturnSettlementTest extends CIUnitTestCase
         $cart                                          = Return_settlement::applyToCart($cart);
         $this->assertSame('-1.55', $cart[1]['sale_discount_share']);
     }
-
-    /**
-     * Allocates integer thousand-LL reduction steps by largest remainder and returns every step.
-     */
-    public function testLargestRemainderAllocationKeepsTheWholeAmount(): void
-    {
-        $allocation = Return_settlement::allocateLargestRemainder(7, [1 => '5', 2 => '3', 3 => '2']);
-
-        $this->assertSame([1 => 4, 2 => 2, 3 => 1], $allocation);
-        $this->assertSame(7, array_sum($allocation));
-    }
 }

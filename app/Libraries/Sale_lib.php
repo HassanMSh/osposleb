@@ -289,6 +289,21 @@ class Sale_lib
     }
 
     /**
+     * Tells whether the entered payments refund more dollars than the open receipt return is worth.
+     *
+     * Returns without a receipt and tills that round cash keep their own amounts.
+     */
+    public function refund_is_too_high(): bool
+    {
+        $cart = $this->get_cart();
+        if ($this->get_payments() === [] || $this->session->get('cash_rounding') || array_filter(array_column($cart, 'return_settlement')) === []) {
+            return false;
+        }
+
+        return bccomp($this->get_payments_total(), $this->return_amounts($cart)[0], 2) < 0;
+    }
+
+    /**
      * Converts a saved receipt snapshot into cart metadata consumed by the return settlement arithmetic.
      *
      * @param array<string, mixed> $snapshot Source row, prior returns, remaining amounts, and fingerprint.
@@ -349,6 +364,12 @@ class Sale_lib
             $paid_lbp += (int) ($source_lines[(int) $row->line] ?? 0);
         }
 
+        // Never more than the customer paid for the whole receipt.
+        $saved_total = $this->return_source_discount($sale_id)[0]['lbp_total'] ?? null;
+        if (is_numeric($saved_total)) {
+            $paid_lbp = min($paid_lbp, (int) $saved_total);
+        }
+
         $returns_by_sale = [];
 
         foreach ($snapshot['receipt_returns'] as $return_row) {
@@ -376,7 +397,7 @@ class Sale_lib
     }
 
     /**
-     * Rebuilds the source receipt's LL line amounts from its saved rows and reconciles them to its saved total.
+     * Rebuilds the LL paid for each line of a receipt from its saved rows, so that the lines add up to its saved total.
      *
      * @return array<int, int> Saved LBP amount by original sale line.
      */
@@ -419,50 +440,25 @@ class Sale_lib
         }
 
         $lbp_totals     = get_lbp_cart_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate);
-        $line_totals    = [];
-        $line_weights   = [];
-        $baseline_total = 0;
+        $line_totals    = array_map(static fn (array $line): int => $line['line_total_lbp'], $lbp_totals['lines']);
+        $baseline_total = array_sum($line_totals);
+        $saved_total    = is_numeric($discount_data['lbp_total'] ?? null) ? (int) $discount_data['lbp_total'] : $lbp_totals['total'];
+        $reduction      = $baseline_total - $saved_total;
+        $weights        = array_filter(array_map(static fn (array $item): string => $item['sale_discount_share'], $cart), static fn (string $share): bool => bccomp($share, '0', 2) > 0) ?: array_map('strval', $line_totals);
+        $weight_total   = array_reduce($weights, static fn (string $sum, string $weight): string => bcadd($sum, $weight, 2), '0');
+        $last_line      = array_key_last($weights);
+        $running_weight = '0';
+        $taken          = 0;
 
-        foreach ($lbp_totals['lines'] as $line => $values) {
-            $line_totals[(int) $line] = (int) $values['line_total_lbp'];
-            $baseline_total += (int) $values['line_total_lbp'];
-            $line_weights[(int) $line] = (string) ($cart[$line]['sale_discount_share'] ?? '0');
-        }
-
-        $saved_total  = is_numeric($discount_data['lbp_total'] ?? null) ? (int) $discount_data['lbp_total'] : $lbp_totals['total'];
-        $largest_line = array_key_first($line_totals);
-
-        foreach ($line_totals as $line => $amount) {
-            if ($largest_line === null || abs($amount) > abs($line_totals[$largest_line])) {
-                $largest_line = $line;
-            }
-        }
-
-        if ($discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
-            $reduction = $baseline_total - $saved_total;
-            if ($reduction > 0 && $largest_line !== null) {
-                $step_count = intdiv($reduction, 1000);
-                $weights    = [];
-
-                foreach ($line_weights as $line => $weight) {
-                    if (bccomp($weight, '0', 8) > 0) {
-                        $weights[$line] = $weight;
-                    }
-                }
-                if ($weights === []) {
-                    $weights = $line_totals;
-                }
-                $steps = Return_settlement::allocateLargestRemainder($step_count, $weights);
-
-                foreach ($steps as $line => $count) {
-                    $line_totals[(int) $line] -= $count * 1000;
-                }
-                $line_totals[$largest_line] -= $reduction - ($step_count * 1000);
-            } elseif ($reduction < 0 && $largest_line !== null) {
-                $line_totals[$largest_line] -= $reduction;
-            }
-        } elseif ($largest_line !== null) {
-            $line_totals[$largest_line] += $saved_total - $baseline_total;
+        // What the receipt took off follows the dollar share of each line in steps of 1,000 LL, and the last line takes the rest.
+        foreach ($weights as $line => $weight) {
+            $running_weight = bcadd($running_weight, $weight, 2);
+            $share          = $line === $last_line || bccomp($weight_total, '0', 2) === 0
+                ? $reduction - $taken
+                : round_lbp_decimal_to_thousand(bcdiv(bcmul((string) $reduction, $running_weight, 8), $weight_total, 8)) - $taken;
+            $share = min($share, max(0, $line_totals[$line]));
+            $taken += $share;
+            $line_totals[$line] -= $share;
         }
 
         $this->return_settlement_lbp_cache[$sale_id] = $line_totals;
@@ -2647,8 +2643,7 @@ class Sale_lib
         $this->session->set('sale_id', $sale_id);
 
         // Another return can lower the amount while this one is held, so a refund typed before that is asked for again.
-        if ($settle_held_return && $this->get_payments() !== [] && array_filter(array_column($this->get_cart(), 'return_settlement')) !== []
-            && bccomp($this->get_payments_total(), $this->return_amounts($this->get_cart())[0], 2) < 0) {
+        if ($settle_held_return && $this->refund_is_too_high()) {
             $this->empty_payments();
         }
     }

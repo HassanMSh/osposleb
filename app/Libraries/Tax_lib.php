@@ -2,6 +2,7 @@
 
 namespace app\Libraries;
 
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Models\Customer;
 use App\Models\Enums\Rounding_mode;
@@ -124,7 +125,7 @@ class Tax_lib
      *
      * New sales use the item's no-TVA switch, then its own rate rows, then the
      * configured global rate. Existing sales use their stored tax rows so later
-     * item or configuration changes cannot alter historical TVA. Linked returns cap partial VAT at the source line's saved remainder and use it exactly on the finishing part.
+     * item or configuration changes cannot alter historical TVA. Linked returns never give back more VAT than their receipt still holds at that rate, and the last part gives back exactly the rest.
      *
      * @param array $cart    Cart lines, updated with their tax markers.
      * @param int   $sale_id Existing sale id when resolving stored historical tax rows.
@@ -226,39 +227,21 @@ class Tax_lib
                             );
                         }
 
-                        $settlement = $item['return_settlement'] ?? null;
-                        if (is_array($settlement) && isset($item['return_sale_id'], $item['return_line'])) {
-                            $settlement_key = $item['return_sale_id'] . ':' . $item['return_line'];
-                            $saved_tax      = null;
+                        foreach ($item['return_settlement']['remaining_taxes'] ?? [] as $left) {
+                            if ((string) $left['name'] !== (string) $tax['name'] || (string) $left['percent'] !== (string) $tax['percent'] || (string) $left['tax_type'] !== $tax_type) {
+                                continue;
+                            }
 
-                            foreach ($settlement['remaining_taxes'] ?? [] as $remaining_tax) {
-                                if ((string) ($remaining_tax['name'] ?? '') === (string) $tax['name']
-                                    && (string) ($remaining_tax['percent'] ?? '') === (string) $tax['percent']
-                                    && (string) ($remaining_tax['tax_type'] ?? '') === $tax_type) {
-                                    $saved_tax = $remaining_tax;
-                                    break;
-                                }
+                            $tax_key  = implode('|', [$item['return_sale_id'], $tax['name'], $tax['percent'], $tax_type]);
+                            $settled  = $settled_return_taxes[$tax_key] ?? ['quantity' => '0', 'refund' => '0'];
+                            $quantity = bcsub($settled['quantity'], (string) $item['quantity'], 8);
+                            $refund   = bcsub($settled['refund'], $tax_amount, $tax_precision);
+                            if (bccomp($quantity, (string) $left['quantity'], 8) === 0 || bccomp(Return_settlement::round($refund, 2), (string) $left['tax_amount'], 2) > 0) {
+                                $refund = (string) $left['tax_amount'];
                             }
-                            if ($saved_tax !== null) {
-                                $tax_key  = $settlement_key . '|' . $tax['name'] . '|' . $tax['percent'] . '|' . $tax_type;
-                                $tax_left = bcsub((string) $saved_tax['tax_amount'], (string) ($settled_return_taxes[$tax_key] ?? '0'), $tax_precision);
-                                if (bccomp($tax_left, '0', $tax_precision) < 0) {
-                                    $tax_left = '0';
-                                }
-                                if (! empty($item['return_settlement_finishes_line'])) {
-                                    $tax_amount = bcmul($tax_left, '-1', $tax_precision);
-                                } elseif (bccomp($tax_amount, '0', $tax_precision) > 0) {
-                                    if (bccomp($tax_amount, $tax_left, $tax_precision) > 0) {
-                                        $tax_amount = $tax_left;
-                                    }
-                                } elseif (bccomp(bcmul($tax_amount, '-1', $tax_precision), $tax_left, $tax_precision) > 0) {
-                                    $tax_amount = bcmul($tax_left, '-1', $tax_precision);
-                                }
-                                $settled_return_taxes[$tax_key] = bcadd((string) ($settled_return_taxes[$tax_key] ?? '0'), $tax_amount, $tax_precision);
-                                $settled_return_taxes[$tax_key] = bccomp($settled_return_taxes[$tax_key], '0', $tax_precision) < 0
-                                    ? bcmul($settled_return_taxes[$tax_key], '-1', $tax_precision)
-                                    : $settled_return_taxes[$tax_key];
-                            }
+                            $tax_amount                     = bcsub($settled['refund'], $refund, $tax_precision);
+                            $settled_return_taxes[$tax_key] = ['quantity' => $quantity, 'refund' => $refund];
+                            break;
                         }
 
                         $tax_amount_is_nonzero = bccomp($tax_amount, '0', $tax_precision) !== 0;

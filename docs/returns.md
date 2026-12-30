@@ -32,6 +32,8 @@ Offer lines cannot be returned.
 The customer can bring the rest back later with the same receipt.
 If another register's return changes your amount, the till shows the new amount, clears entered payments, and asks you to check the new total before completing again.
 If a held return is worth less when you open it again, the till clears the payment typed before.
+The till also refuses a refund that is higher than the return is worth, and clears it.
+The same rules apply to VAT: the last part gives back the VAT that is left on the receipt.
 
 ## When the till refuses a receipt
 

@@ -1775,6 +1775,7 @@ class Sales extends Secure_Controller
      * Builds a day-first timestamp when the completed sale is rendered as a receipt.
      * Refuses to complete while any cart line has a quantity of zero.
      * Refreshes linked return amounts before it calculates totals or saves the sale.
+     * Refuses a receipt return whose payments refund more than the return is worth.
      *
      * @throws ReflectionException
      * @noinspection PhpUnused
@@ -1797,6 +1798,14 @@ class Sales extends Secure_Controller
         }
 
         if ($this->refreshReturnAmountsOrReload()) {
+            return;
+        }
+
+        // A till page opened before the amount changed can still send the old, higher refund.
+        if ($this->sale_lib->refund_is_too_high()) {
+            $this->sale_lib->empty_payments();
+            $this->_reload(['error' => lang('Sales.return_amount_changed')]);
+
             return;
         }
 
@@ -2292,7 +2301,9 @@ class Sales extends Secure_Controller
         if ($saved_taxes !== []) {
             $tax_details[0] = $saved_taxes;
         }
-        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $tax_details[1], $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
+        // A receipt return can hold a settled last part, so its pound rows use the TVA saved per line.
+        $lbp_taxes                           = array_filter(array_column($data['cart'], 'return_sale_id')) === [] ? $tax_details[1] : $this->sale->get_saved_item_taxes($sale_id);
+        $lbp_values                          = get_stored_sale_lbp_totals($data['cart'], $lbp_taxes, $sale_info, $this->config['lbp_exchange_rate'] ?? 0);
         $data['lbp_rate']                    = $lbp_values['rate'];
         $data['lbp_totals']                  = $lbp_values['lbp_totals'];
         $data['lbp_total']                   = $lbp_values['total'];

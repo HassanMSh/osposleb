@@ -122,7 +122,6 @@ def save_item(S, i, change=None, first=False):
             f += [(f"offers[{o}][quantity]", p["qty"]), (f"offers[{o}][price_lbp]", p["price_ll"]), (f"offers[{o}][offer_number]", p["code"]), (f"offers[{o}][offer_id]", old[0])]; o += 1
         else:
             f += [(f"boxes[{b}][box_kind]", p["kind"]), (f"boxes[{b}][quantity]", p["qty"]), (f"boxes[{b}][cost_lbp]", int(float(old[3])) if old[3] else p["cost_ll"]), (f"boxes[{b}][price_lbp]", p["price_ll"] or ""), (f"boxes[{b}][offer_number]", p["code"]), (f"boxes[{b}][offer_id]", old[0]), (f"boxes[{b}][show_in_quick]", "0")]; b += 1
-    if first: f = [(a, str(it["merchant"]) if a == "supplier_id" else b) for a, b in f]   # the CSV import drops the merchant
     if first: f += [("extra_barcodes_added[]", x) for x in it["extra"]]
     r = json.loads(S.post(f"/items/save/{it['id']}", f, ajax=True))
     if not r["success"]: raise Refused(f"item {it['id']}: {r['message']}")

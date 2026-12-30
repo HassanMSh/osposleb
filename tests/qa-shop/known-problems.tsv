@@ -3,16 +3,13 @@
 453		Prices are kept with two dollar decimals, so dollars and pounds drift apart (deferred by the owner 2026-12-27)
 456	V-	Receivings: a scan without Enter in the Reference box is sent as the next item
 462	D-003,O-	Reports: the total can differ by a cent from the sum of the rows
-473	I-030,I-033	Item form: scanning into an offer's barcode box saves the item
 476	C-030	Till: a negative price on a sold item gives money back as a normal sale
 477	H-,C-	Till: an old browser tab can change a line of another cart
 478	S-008,R-004	Returning a receipt in parts can give back more LL than was paid. Owner, 2026-12-29: "the last part gives back what is left"
 483	V-113,V-114	Receivings: small problems in the unknown barcode windows
-487	V-,E-002,Z-006	Receivings: the payment goes back to Cash after a reload or a refused Finish
 488	E-	Editing an old Due, Check or card expense can save it as Cash
 491	A-011	An administrator can remove their own Employees permission
 492	A-012	Sales with only a discount or return box is saved, but the user cannot open the till
-499	I-004,I-011,I-012,I-013,I-014,I-015,I-032	Items page: a refused save closes the form and loses what was typed
 402	I-011,I-012,I-013,I-014,I-015	Barcode-taken messages mix up Arabic and Latin names
 260	V-	Receivings: pounds and dollars can drift by rounding
 327		E-mail problems (low priority, the shops send no e-mail)

@@ -9,7 +9,7 @@ tax_included	1	server	read on the shop computer in the #273 session, 2026-12-29
 use_destination_based_tax	0	assumed	app default
 timezone	Asia/Beirut	doc	#273
 receiving_calculate_average_price	0	doc	#273: "Owner decision (2026-12-21): leave ... unticked at this shop"
-receiving_cost_includes_vat	1	assumed	passed on by another session; the brief called it an owner decision before the owner had said it
+receiving_cost_includes_vat	1	assumed	the owner did not name this setting. The wholesale price has VAT in it: owner, 2026-12-29, "The client will enter the wholesale price vat included by the merchant, then adds the sale price vat precalculated/included" (#523)
 derive_sale_quantity	0	doc	#273
 idle_sign_out_minutes	10	assumed	#357 default
 max_discount_percent	20	owner	"yes 20%", 2026-12-29

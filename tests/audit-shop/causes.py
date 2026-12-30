@@ -30,8 +30,8 @@ for cur in ("USD", "LBP"):
         d = [x for t in ("delivery", "return to merchant") for x in D.get(f"{t} {cur}: {k}", [])]; O[f"delivery_{cur}_{k}"] = dict(count=len(d), net=sum(x["gap"] for x in d) // (1 if k == "pounds" else 1000), examples=[(x["key"], x["books"], x["shop"]) for x in d[:2]])
 # 6. The suggested price in Receivings already has VAT in it
 O["vat_twice"] = dict(vat_cents=sum(d["vat"] for d in B["deliveries"].values()), if_not_corrected_cents=sum(hu(max(0, x["pieces"] - x["free"]) * B["cost"][x["i"]] * 11, 100) for d in B["deliveries"].values() if d["type"] == "receive" for x in d["lines"] if x["vat"]))
-# 7. Profit: sales without VAT less a cost with VAT
-ex = sum(s["usd"] - s["vat"] for s in S); cogs = sum(s["cogs"] for s in S); inside = sum(hu(x["cogs"] * 11, 111) for s in S for x in s["lines"] if x["rate"]); O["profit"] = dict(sales_ex_vat=ex, cost_with_vat=cogs, vat_in_cost=inside, report=ex - cogs, books=ex - cogs + inside, with_vat=sum(s["usd"] for s in S) - cogs)
+# 7. Profit before VAT, and what it would be if the cost kept its VAT (as before #523)
+ex = sum(s["usd"] - s["vat"] for s in S); cogs = sum(s["cogs"] for s in S); inside = sum(hu(x["cogs"] * 11, 111) for s in S for x in s["lines"] if x["rate"]); O["profit"] = dict(sales_ex_vat=ex, cost_with_vat=cogs, vat_in_cost=inside, cost_kept_vat=ex - cogs, books=ex - cogs + inside, with_vat=sum(s["usd"] for s in S) - cogs)
 # 8. Returns of one sale in parts
 parts = defaultdict(list); [parts[s["of"]].append(s) for s in S if s.get("of")]; orig = {s["sale_id"]: s for s in S}; f = []
 for i, r in parts.items():

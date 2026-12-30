@@ -22,7 +22,7 @@ function test(op, actual, value) {
     throw new Error(`Unknown comparison ${op}`);
 }
 /** Turns an expected value into a wrong one, to prove that the check notices. */
-function spoil(op, v) { return op === "near" ? [String(Number(v[0]) + 1000), v[1]] : op === "hasnt" ? "" : op === "match" ? "^never this$" : `${v} (wrong on purpose)`; }
+function spoil(op, v) { return op === "near" ? [String(Number(v[0]) + 1000 + 3 * v[1]), v[1]] : op === "hasnt" ? "" : op === "match" ? "^never this$" : `${v} (wrong on purpose)`; }
 
 async function runOne(shop, check) {
     const started = Date.now(); const r = { id: check.id, area: check.area, title: check.title, result: "passed", values: [], shots: [], steps: 0, at: new Date().toISOString(), lane: shop.lane };

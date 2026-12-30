@@ -109,11 +109,11 @@ class Summary_taxes extends Summary_report
 
         $rows = $builder->get()->getResultArray();
 
-        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $adjustment_line = 'COALESCE(payments.sale_cash_adjustment, 0) <> 0 AND sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
         $payments        = '(SELECT sale_id, SUM(CASE WHEN cash_adjustment = 1 THEN payment_amount ELSE 0 END) AS sale_cash_adjustment FROM ' . $this->db->prefixTable('sales_payments') . ' GROUP BY sale_id) AS payments';
         $adjustments     = $this->db->table('sales_items AS sales_items');
         $adjustments->select("ROUND(SUM(CASE WHEN {$adjustment_line} THEN payments.sale_cash_adjustment ELSE 0 END), {$decimals}) AS amount", false);
-        $adjustments->select("COUNT(DISTINCT CASE WHEN {$adjustment_line} AND payments.sale_cash_adjustment != 0 THEN sales.sale_id END) AS count", false);
+        $adjustments->select("COUNT(DISTINCT CASE WHEN {$adjustment_line} THEN sales.sale_id END) AS count", false);
         $adjustments->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
         $adjustments->join($payments, 'sales.sale_id = payments.sale_id', 'left outer', false);
         $adjustment_inputs              = $inputs;

@@ -2106,7 +2106,7 @@ class Sale extends Model
         $tax             = 'IFNULL(SUM(sales_items_taxes.tax), 0)';
         $sales_tax       = 'IFNULL(SUM(sales_items_taxes.sales_tax), 0)';
         $internal_tax    = 'IFNULL(SUM(sales_items_taxes.internal_tax), 0)';
-        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $adjustment_line = 'COALESCE(payments.sale_cash_adjustment, 0) <> 0 AND sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
         $cash_adjustment = 'IFNULL(SUM(CASE WHEN ' . $adjustment_line . ' THEN payments.sale_cash_adjustment ELSE 0 END), 0)';
 
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";

@@ -395,6 +395,15 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             $this->assertSame('12.06', $sale['total']);
             $this->assertSame('1.2000', (string) $this->database->table('sales_taxes')->where('sale_id', $sale['sale_id'])->get()->getRow()->sale_tax_amount);
             $this->assertSame(-1.20, (float) array_values($taxes[0])[0]['sale_tax_amount']);
+
+            $first      = $this->returnSpecificLine($sale['sale_id'], 1, '-2.000');
+            $first_cart = $first->get_cart();
+            $first_tax  = (new Tax_lib())->get_taxes($first_cart);
+            $this->assertSame(-0.59, (float) array_values($first_tax[0])[0]['sale_tax_amount'], '5.98 x 11 / 111 is 0.5926');
+            $this->saveReturn($first, $first_cart, $first_tax, get_lbp_cart_totals($first_cart, $first_tax[1], '90000'), true);
+            $last      = $this->returnSpecificLine($sale['sale_id'], 1, '-2.033');
+            $last_cart = $last->get_cart();
+            $this->assertSame(-0.61, (float) array_values((new Tax_lib())->get_taxes($last_cart)[0])[0]['sale_tax_amount'], 'The last part gives back the rest of 1.20');
         } finally {
             bcscale($previousScale);
         }

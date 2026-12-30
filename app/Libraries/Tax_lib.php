@@ -257,7 +257,7 @@ class Tax_lib
                         $line_tax_amount = $tax_amount;
                         if ($tax_type === Tax_lib::TAX_TYPE_INCLUDED) {
                             // The table keeps four decimals. Cutting the running total, not each line, makes the saved lines round to the VAT of the receipt.
-                            $total_key                       = $tax['name'] . '|' . $tax['percent'];
+                            $total_key                       = $tax['name'] . '|' . (float) $tax['percent'];
                             $total_before                    = $included_tax_totals[$total_key] ?? '0';
                             $included_tax_totals[$total_key] = bcadd($total_before, $tax_amount, $tax_precision);
                             $line_tax_amount                 = bcsub(bcadd($included_tax_totals[$total_key], '0', 4), bcadd($total_before, '0', 4), 4);
@@ -314,7 +314,7 @@ class Tax_lib
         $currency_decimals = (int) ($this->config['currency_decimals'] ?? totals_decimals());
         $tax_decimals      = (int) ($this->config['tax_decimals'] ?? tax_decimals());
 
-        return max(8, $currency_decimals + $tax_decimals + 4);
+        return max(12, $currency_decimals + $tax_decimals + 4);
     }
 
     /**

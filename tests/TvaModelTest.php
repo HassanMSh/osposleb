@@ -296,6 +296,53 @@ final class TvaModelTest extends CIUnitTestCase
     }
 
     /**
+     * Treats a default rate of 11 and an item rate of 11.0000 as one rate, so 1.06 x 11 / 111 = 0.105045 leaves nothing for the free last line.
+     */
+    public function testSavedLineVatJoinsTheSameRateWrittenInTwoWays(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(
+                ['default_tax_1_rate' => '11', 'tax_included' => true],
+                [1 => ['taxable' => 1], 2 => ['taxable' => 1]],
+                [2 => [['name' => 'VAT', 'percent' => '11.0000']]],
+            );
+            $cart = [$this->makeCartLine(1, 0.01, 1), $this->makeCartLine(2, 1.05, 2), $this->makeCartLine(1, 0.00, 3)];
+
+            $details = $taxLib->get_taxes($cart);
+            $this->assertSame(['0.0009', '0.1041', '0.0000'], array_column($details[1], 'item_tax_amount'));
+            $this->assertSame(0.11, (float) $this->firstTax($details)['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
+     * Keeps ten small weighed lines at $0.04, because 0.45409 x 11 / 111 is 0.0449999 and must not grow to half a cent while it is added up.
+     */
+    public function testManyWeighedLinesDoNotAddUpToAnotherCent(): void
+    {
+        $previousScale = bcscale();
+        bcscale(4);
+
+        try {
+            $taxLib = $this->makeTaxLibrary(['default_tax_1_rate' => '11', 'tax_included' => true], [1 => ['taxable' => 1]]);
+            $cart   = [];
+
+            for ($line = 1; $line <= 9; $line++) {
+                $cart[] = ['quantity' => '0.150'] + $this->makeCartLine(1, 0.29, $line);
+            }
+            $cart[] = ['quantity' => '0.569'] + $this->makeCartLine(1, 0.11, 10);
+
+            $this->assertSame(0.04, (float) $this->firstTax($taxLib->get_taxes($cart))['sale_tax_amount']);
+        } finally {
+            bcscale($previousScale);
+        }
+    }
+
+    /**
      * Applies item discounts, a whole-sale share, and decimal quantity before included TVA is split from the line net.
      */
     public function testIncludedVatUsesDiscountedSharedAndDecimalQuantityNets(): void

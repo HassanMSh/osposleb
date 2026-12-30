@@ -56,15 +56,18 @@ class Sale_line
     }
 
     /**
-     * Returns the exact worth of a group of sale lines, like at the till: sold lines together are never worth less than
-     * zero, and returned lines together never more.
+     * Returns the exact worth of a group of sale lines, like at the till: less than one cent below zero on sold lines, or
+     * above zero on returned lines, is only the rest of a rounded discount and counts as zero.
      */
     public static function sql_goods_expression(string $table, int $decimals): string
     {
         $line_total = self::sql_total_expression($table, $decimals);
+        $sold       = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0)";
+        $returned   = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0)";
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
 
-        return "(GREATEST(COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0), 0)"
-            . " + LEAST(COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0), 0))";
+        return "(CASE WHEN {$sold} < 0 AND {$sold} > -{$cent} THEN 0 ELSE {$sold} END"
+            . " + CASE WHEN {$returned} > 0 AND {$returned} < {$cent} THEN 0 ELSE {$returned} END)";
     }
 
     /**

@@ -3146,8 +3146,8 @@ class Sale_lib
     /**
      * Returns the discounted goods total rounded once after all cart lines are added.
      *
-     * Discounts are in whole cents, so a rest of half a cent can be left on the wrong side of zero. Sold lines together are
-     * never worth less than zero and returned lines never more, so a free sale pays nothing out and a return charges nothing.
+     * Discounts are in whole cents, so less than one cent can be left on the wrong side of zero. That rest counts as zero,
+     * so a free sale pays nothing out and the last grams of a return charge nothing.
      */
     private function rounded_goods_total(): string
     {
@@ -3163,10 +3163,11 @@ class Sale_lib
             }
         }
 
-        if (bccomp($sold, '0', 8) < 0) {
+        $cent = bcdiv('1', (string) (10 ** totals_decimals()), totals_decimals());
+        if (bccomp($sold, '0', 8) < 0 && bccomp($sold, '-' . $cent, 8) > 0) {
             $sold = '0';
         }
-        if (bccomp($returned, '0', 8) > 0) {
+        if (bccomp($returned, '0', 8) > 0 && bccomp($returned, $cent, 8) < 0) {
             $returned = '0';
         }
 

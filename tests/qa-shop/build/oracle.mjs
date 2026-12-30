@@ -48,7 +48,7 @@ export function sale(lines, saleDisc = 0, included = true) {
 /** Change from the pound total only: pounds rounded to 1,000, dollars to the cent (#449, #374). */
 export function change(ll, currency, given) { const left = (currency === "usd" ? given * RATE : given) - ll; return `${usd(cents(left / RATE))} / ${thousand(left)}`; }
 
-/** One received line. A fixed amount comes off the whole line; free units are not paid; VAT is added on top (#246). */
-export function received({ cost, qty, free = 0, disc = 0, fixed = 0, vat }) {
-    const net0 = cost * (qty - free); const net = net0 * (1 - disc / 100) - fixed; const v = net * vat / 100; return { net, vat: v, total: net + v };
+/** One received line. A fixed amount comes off the whole line; free units are not paid; the typed price and the discount have the VAT inside (owner 2026-12-29, #523), rounded to the step of the currency. */
+export function received({ cost, qty, free = 0, disc = 0, fixed = 0, vat, step = 0.01 }) {
+    const total = cost * (qty - free) * (1 - disc / 100) - fixed; const v = round(total * vat / (100 + vat), step); return { net: total - v, vat: v, total };
 }

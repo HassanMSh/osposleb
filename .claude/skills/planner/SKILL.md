@@ -66,6 +66,15 @@ Changed 2026-12-23 (owner, 2026-12-14): start every worker as a Claude session. 
 
 - Closing a tab does not remove its worktree or branch. Removing those needs the owner's approval.
 
+## Models, briefs and planner sessions
+
+Agreed by the owner on 2026-12-30.
+
+- Start worker tabs for small, clear fixes on Sonnet, and the rest on Opus: money, stock, permissions, database changes, audits, security and unclear bugs.
+- A brief for a Sonnet worker says more, because it must not have to guess: the exact files and functions, the cause, the change step by step, one worked example with numbers, what must not change, the tests to write with their expected results, the commands to run, and when to stop and ask the planner. The planner reads the code first to write it.
+- If a Sonnet worker fails the same step twice, or finds that money, stock or the database is involved, it stops and tells the planner, who moves the task to Opus.
+- Start a new planner session each morning from a handoff file. During the day, let the conversation be summarized by itself.
+
 ## Planner checklists
 
 Added 2026-12-23 from how the planner works in practice.

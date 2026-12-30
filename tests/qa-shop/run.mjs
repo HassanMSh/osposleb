@@ -3,6 +3,7 @@
 import fs from "node:fs"; import path from "node:path";
 import { Shop, launch, HERE, readSettings } from "./lib/shop.mjs"; import { ACTIONS, READERS } from "./lib/actions.mjs";
 const args = process.argv.slice(2); const opt = (n, d = "") => (args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : d); const flag = (n) => args.includes(`--${n}`);
+if (!/^[\w-]+$/.test(opt("name", "run"))) throw new Error("--name takes letters, digits, - and _ only");
 const out = path.join(HERE, "results", opt("name", "run")); const file = path.join(out, "results.jsonl"); const shots = path.join(out, "shots");
 if (flag("fresh")) fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(shots, { recursive: true });
 const all = JSON.parse(fs.readFileSync(path.join(HERE, "checklist.json"), "utf8")).checks;
@@ -22,7 +23,7 @@ function test(op, actual, value) {
     throw new Error(`Unknown comparison ${op}`);
 }
 /** Turns an expected value into a wrong one, to prove that the check notices. */
-function spoil(op, v) { return op === "near" ? [String(Number(v[0]) + 1000), v[1]] : op === "hasnt" ? "" : op === "match" ? "^never this$" : `${v} (wrong on purpose)`; }
+function spoil(op, v) { return op === "near" ? [String(Number(v[0]) + 1000 + 3 * v[1]), v[1]] : op === "hasnt" ? "" : op === "match" ? "^never this$" : `${v} (wrong on purpose)`; }
 
 async function runOne(shop, check) {
     const started = Date.now(); const r = { id: check.id, area: check.area, title: check.title, result: "passed", values: [], shots: [], steps: 0, at: new Date().toISOString(), lane: shop.lane };

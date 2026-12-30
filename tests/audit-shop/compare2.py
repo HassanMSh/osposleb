@@ -5,7 +5,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from lib import HERE, Refused, Session, Shop, at, shop_name
-from ledger import RATE, books, hu
+from ledger import RATE, before_vat, books, hu
 name = shop_name(sys.argv); shop = Shop(name); B = books(name); items = json.load(open(f"{HERE}/data/items.json", encoding="utf8")); days = B["days"]; first, last = days[0], days[-1]
 last_sale = max(s["day"] for s in B["sales"].values()); last = max(last, last_sale)
 shop.set_clock(at(f"{date.fromisoformat(last) + timedelta(days=1)} 09:00:00")); import threading
@@ -39,14 +39,16 @@ def put(report, filt, period, figure, want, got):
     T.append((report, filt, period, figure, want, got))
 def agg(xs, by=None):
     """Adds up sales from the books, in groups."""
-    f = lambda: dict(n=0, qty=0, total=0, vat=0, ll=0, cost=0); g = defaultdict(f)
-    for s in xs: r = g[by(s) if by else 0]; r["n"] += 1; r["qty"] += sum(x["pieces"] for x in s["lines"]); r["total"] += s["usd"]; r["vat"] += s["vat"]; r["ll"] += s["ll"]; r["cost"] += s["cogs"]
+    f = lambda: dict(n=0, qty=0, total=0, vat=0, ll=0, cost=0, paid=0); g = defaultdict(f)
+    for s in xs: r = g[by(s) if by else 0]; r["n"] += 1; r["qty"] += sum(x["pieces"] for x in s["lines"]); r["total"] += s["usd"]; r["vat"] += s["vat"]; r["ll"] += s["ll"]; r["paid"] += s["cogs"]; r["cost"] += sum(before_vat(x) for x in s["lines"])
+    for r in g.values(): r["cost"] = hu(r["cost"], 111)
     return g
 def lagg(xs, by):
     """Adds up sale lines from the books, in groups."""
     g = defaultdict(lambda: dict(qty=0, total=0, cost=0))
     for s in xs:
-        for x in s["lines"]: r = g[by(x)]; r["qty"] += x["pieces"]; r["total"] += x["net"] - x["share"]; r["cost"] += x["cogs"]
+        for x in s["lines"]: r = g[by(x)]; r["qty"] += x["pieces"]; r["total"] += x["net"] - x["share"]; r["cost"] += before_vat(x)
+    for r in g.values(): r["cost"] = hu(r["cost"], 111)
     return g
 
 allsales = list(B["sales"].values()); FILTER = {"complete": allsales, "sales": [s for s in allsales if not s["ret"]], "returns": [s for s in allsales if s["ret"]]}
@@ -110,9 +112,9 @@ def sales_reports(P, f, t, F, xs0):
             if n in want: put("detailed sales", F, P, n, want[n], v)
         put("detailed sales", F, P, "number of rows", len(xs), len(rows))
         for r in rows:
-            s = by.get(int(r["id"]))
+            s = by.get(int(r["id"])); c0 = agg([s])[0]["cost"] if s else 0
             if not s: put("detailed sales", F, r["id"], "unknown sale", 0, 1); continue
-            for c, v in (("total", s["usd"]), ("tax", s["vat"]), ("subtotal", s["usd"] - s["vat"]), ("lbp_total", s["ll"]), ("cost", s["cogs"]), ("profit", s["usd"] - s["vat"] - s["cogs"]), ("quantity", sum(x["pieces"] for x in s["lines"]))): put("detailed sales per sale", F, f"POS {s['sale_id']}", c, v, num(r[c]))
+            for c, v in (("total", s["usd"]), ("tax", s["vat"]), ("subtotal", s["usd"] - s["vat"]), ("lbp_total", s["ll"]), ("cost", c0), ("profit", s["usd"] - s["vat"] - c0), ("quantity", sum(x["pieces"] for x in s["lines"]))): put("detailed sales per sale", F, f"POS {s['sale_id']}", c, v, num(r[c]))
         for un, i in users.items():
             if un == "admin": continue
             e = agg([s for s in xs if s["user"] == un])[0]; rows, tot = page(f"/reports/specific_employees/{f}/{t}/{i}/{F}")
@@ -139,7 +141,7 @@ def figures(f, t, P):
     j = S.json_get(f"/sales/periodFigures?period=range&start_date={f}&end_date={t}"); xs = [s for s in allsales if f <= s["day"] <= t]; g = agg(xs)[0]; dl = [d for d in B["deliveries"].values() if f <= d["day"] <= t]; ex = [e for e in B["expenses"].values() if f <= e["day"] <= t]
     bought = hu(sum(d["total"] for d in dl), 1000); cd = hu(sum(d["total"] for d in dl if d["pay"] == "Cash"), 1000); ce = sum(e["usd"] for e in ex if e["pay"] == "Cash"); allx = sum(e["usd"] for e in ex); ip = j["item_profit"]; R = "Show sales"
     for n, w, v in (("sold", g["total"], j["sold"]["store"]), ("sold LL", g["ll"], j["sold"]["lbp"]), ("sales", sum(not s["ret"] for s in xs), j["sales_count"]), ("returns", sum(s["ret"] for s in xs), j["returns_count"]), ("bought", bought, j["bought"]), ("expenses", allx, j["expenses"]), ("net", g["total"] - bought - allx, j["net"]),
-                    ("sales before VAT", g["total"] - g["vat"], ip["sales_before_tax"]), ("cost", g["cost"], ip["cost"]), ("profit before VAT", g["total"] - g["vat"] - g["cost"], ip["profit_before_tax"]), ("profit with VAT", g["total"] - g["cost"], ip["profit_with_tax"]),
+                    ("sales before VAT", g["total"] - g["vat"], ip["sales_before_tax"]), ("cost", g["cost"], ip["cost"]), ("cost with VAT", g["paid"], ip["cost_with_tax"]), ("profit before VAT", g["total"] - g["vat"] - g["cost"], ip["profit_before_tax"]), ("profit with VAT", g["total"] - g["paid"], ip["profit_with_tax"]),
                     ("drawer: cash in", g["total"], j["drawer"]["cash_in"]), ("drawer: deliveries", cd, j["drawer"]["receivings"]), ("drawer: expenses", ce, j["drawer"]["expenses"]), ("drawer: total", g["total"] - cd - ce, j["drawer"]["total"])): put(R, "-", P, n, w, num(v))
     return j
 jobs = [pool.submit(sales_reports, P, f, t, F, x) for P, (f, t) in periods.items() for F, x in FILTER.items()] + [pool.submit(other_reports, P, f, t) for P, (f, t) in periods.items()] + [pool.submit(figures, f, t, P) for P, (f, t) in periods.items()] + [pool.submit(figures, d, d, d) for d in days if len(days) > 1]

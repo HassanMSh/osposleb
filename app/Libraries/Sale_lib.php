@@ -2956,7 +2956,7 @@ class Sale_lib
     }
 
     /**
-     * Returns the cart line's discount rounded to cents, never more than the line is worth through rounding; 100% takes the exact worth.
+     * Returns the cart line's discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
      */
     public function get_cart_item_discount(array $item, ?int $scale = null): string
     {
@@ -3022,7 +3022,7 @@ class Sale_lib
     }
 
     /**
-     * Returns the line's discount rounded to cents, never more than the line is worth through rounding; 100% takes the exact worth.
+     * Returns the line's discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
      */
     public function get_item_discount(string $quantity, string $price, string $discount, int $discount_type, ?int $scale = null): string
     {

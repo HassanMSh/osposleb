@@ -5,7 +5,7 @@ namespace App\Libraries;
 class Sale_line
 {
     /**
-     * Returns a saved row's cashier discount, never more than the line is worth through rounding; 100% takes the exact worth by default.
+     * Returns a saved row's cashier discount, and with a price of zero or more never more than the line is worth; 100% takes the exact worth by default.
      * Pass false to use the earlier plain rounded discount for a saved document.
      */
     public static function sql_discount_expression(string $table, int $decimals, bool $exact_free = true): string
@@ -72,7 +72,7 @@ class Sale_line
     }
 
     /**
-     * Returns the percent discount rounded to cents, never more than the line is worth; 100% takes the exact worth.
+     * Returns the percent discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
      */
     private static function sql_percent_discount_expression(string $gross, string $price, string $discount, int $decimals, bool $exact_free = true): string
     {

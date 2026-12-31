@@ -300,6 +300,15 @@ Agreed by the owner on 2026-12-30, after the QA run, the financial audit and the
 - `tests/audit-shop`: any change to prices, VAT, discounts, returns, deliveries, costs or reports.
 - `tests/perf-shop`: any change to long lists, reports, scanning or database queries. Added when #545 is finished.
 
+**One money audit per version**
+
+Agreed by the owner on 2026-12-31.
+
+- Each fix gets its own tests and code review, then goes into `mislmani-dev`.
+- When all fixes for a version are in, one money audit (`tests/audit-shop`) checks them together on the latest `mislmani-dev` commit. Only after it passes is the owner asked to approve the version into `mislmani`.
+- Exception: a risky change to how sales, returns or VAT are calculated gets its own audit before it is merged into `mislmani-dev`.
+- If the audit finds a fault, fix it or take that change out, then repeat the parts of the audit it touches.
+
 ## Hardware
 
 Do not assume a printer, scanner, or cash drawer works because it uses a common protocol.

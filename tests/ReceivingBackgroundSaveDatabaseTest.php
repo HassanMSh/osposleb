@@ -357,7 +357,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
 
         $before = $return_cart[1];
         $stale  = $this->edit($return_library, 1, $item_id, [
-            'op'                 => '9101',
+            'op'                 => '9100',
             'currency'           => 'USD',
             'price'              => '4.00',
             'quantity'           => '-3',
@@ -613,6 +613,175 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString('class="receivings-page"', $second);
         $this->assertStringNotContainsString('<!DOCTYPE html', $second);
         $library->clear_all();
+    }
+
+    /**
+     * Leaves a failed add operation unrecorded so its retry can add once.
+     */
+    public function testAddThatThrowsCanBeRetriedWithTheSameOperationNumber(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $item_id                 = $this->createItem(1, 0);
+        $library                 = new ReceivingBackgroundSaveThrowOnceLibrary();
+        $library->throwOnNextAdd = true;
+        $post                    = ['item' => (string) $item_id, 'op' => '9204'];
+
+        try {
+            $this->captureAction($this->makeController($library, $post), 'postAdd');
+            $this->fail('The injected add failure was not thrown.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Injected receiving add failure.', $exception->getMessage());
+        }
+
+        $this->assertSame([], $library->get_cart());
+        $this->captureAction($this->makeController($library, $post), 'postAdd');
+        $this->captureAction($this->makeController($library, $post), 'postAdd');
+
+        $this->assertCount(1, $library->get_cart());
+        $this->assertSame(1.0, (float) $library->get_cart()[1]['quantity']);
+        $library->clear_all();
+    }
+
+    /**
+     * Restores the original cart when a kit or delivery return throws partway through.
+     */
+    public function testKitAndDeliveryReturnRestoreCartAfterASecondLineThrows(): void
+    {
+        $first_item  = $this->createItem(1, 0);
+        $second_item = $this->createItem(1, 0);
+        $original    = new Receiving_lib();
+        $original->add_item((string) $first_item, 3, $this->location_id);
+        $original_cart = $original->get_cart();
+
+        $kit_items = $this->createMock(Item_kit_items::class);
+        $kit_items->method('get_info')->willReturn([
+            ['item_id' => $first_item, 'quantity' => '1.000'],
+            ['item_id' => $second_item, 'quantity' => '1.000'],
+        ]);
+        $kit_library = new ReceivingBackgroundSaveThrowOnceLibrary();
+        $kit_library->set_cart($original_cart);
+        (new ReflectionProperty(Receiving_lib::class, 'item_kit_items'))->setValue($kit_library, $kit_items);
+        $kit_library->throwOnAddCall = 2;
+
+        try {
+            $kit_library->add_item_kit('KIT 1', $this->location_id, 0, FIXED);
+            $this->fail('The injected second kit line failure was not thrown.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Injected receiving add failure.', $exception->getMessage());
+        }
+        $this->assertSame($original_cart, $kit_library->get_cart());
+        $kit_library->throwOnAddCall = 0;
+        $this->assertTrue($kit_library->add_item_kit('KIT 1', $this->location_id, 0, FIXED));
+        // 3 pieces were there and the kit adds 1 of each item.
+        $this->assertCount(2, $kit_library->get_cart());
+        $this->assertSame(4.0, (float) $kit_library->get_cart()[1]['quantity']);
+        $this->assertSame(1.0, (float) $kit_library->get_cart()[2]['quantity']);
+        $kit_library->clear_all();
+
+        $source = new Receiving_lib();
+        $source->add_item((string) $first_item, 1, $this->location_id);
+        $source->add_item((string) $second_item, 1, $this->location_id);
+        $reference = 'retry-return-' . bin2hex(random_bytes(4));
+        $source->set_reference($reference);
+        $this->complete($source);
+        $receiving_id = end($this->receiving_ids);
+
+        $return_library = new ReceivingBackgroundSaveThrowOnceLibrary();
+        $return_library->add_item((string) $first_item, 4, $this->location_id);
+        $return_library->set_currency('LBP');
+        $return_library->set_comment('open comment');
+        $before_return                  = $return_library->get_cart();
+        $return_library->throwOnAddCall = 3;
+
+        try {
+            $return_library->return_entire_receiving('RECV ' . $receiving_id);
+            $this->fail('The injected second return line failure was not thrown.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Injected receiving add failure.', $exception->getMessage());
+        }
+        $this->assertSame($before_return, $return_library->get_cart());
+        $this->assertSame('LBP', $return_library->get_currency());
+        $this->assertSame('open comment', $return_library->get_comment());
+        $return_library->throwOnAddCall = 0;
+        $this->assertTrue($return_library->return_entire_receiving('RECV ' . $receiving_id));
+        $returned = array_values($return_library->get_cart());
+        $this->assertCount(2, $returned);
+        $this->assertSame(-1.0, (float) $returned[0]['quantity']);
+        $this->assertSame(-1.0, (float) $returned[1]['quantity']);
+
+        $original->clear_all();
+        $kit_library->clear_all();
+        $return_library->clear_all();
+        $source->clear_all();
+    }
+
+    /**
+     * Includes each language's own retry button name in the no-answer message.
+     */
+    public function testNoAnswerTextNamesTheTryAgainButtonInEachLanguage(): void
+    {
+        $buttons = [
+            'en'    => 'Try again',
+            'ar-LB' => 'أعد المحاولة',
+            'ar-EG' => 'حاول مرة أخرى',
+        ];
+
+        foreach ($buttons as $language => $button) {
+            $messages = require APPPATH . 'Language/' . $language . '/Receivings.php';
+            $this->assertStringContainsString($button, $messages['no_answer'], $language);
+            $this->assertSame($button, $messages['try_again'], $language);
+        }
+    }
+
+    /**
+     * Keeps delete, currency, refresh, and small value saves at one result when resent.
+     */
+    public function testRepeatedDeleteCurrencyRefreshAndSmallValuesKeepOneResult(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $item_id = $this->createItem(1, 0);
+
+        $delete_library = new Receiving_lib();
+        $delete_library->add_item((string) $item_id, 1, $this->location_id);
+        $delete_controller = $this->makeController($delete_library, []);
+        $delete_request    = new IncomingRequest(new App(), new URI('/receivings/deleteItem/1'), null, new UserAgent());
+        $delete_request->setGlobal('get', ['op' => '9701', 'item_id' => (string) $item_id]);
+        $delete_request->setHeader('X-Requested-With', 'XMLHttpRequest');
+        $this->setControllerProperty($delete_controller, 'request', $delete_request);
+        $this->captureAction($delete_controller, 'getDeleteItem', [1]);
+        $this->captureAction($this->makeDeleteController($delete_library, '9701', $item_id), 'getDeleteItem', [1]);
+        $this->assertSame([], $delete_library->get_cart());
+
+        $this->prepareReceiving('receive', 'USD');
+        $currency_library = new Receiving_lib();
+        $currency_library->add_item((string) $item_id, 1, $this->location_id);
+        $currency_post = ['currency' => 'LBP', 'op' => '9702'];
+        $this->captureAction($this->makeController($currency_library, $currency_post), 'postChangeCurrency');
+        $this->captureAction($this->makeController($currency_library, $currency_post), 'postChangeCurrency');
+        $this->assertSame('LBP', $currency_library->get_currency());
+        $this->assertSame(1.0, (float) $currency_library->get_cart()[1]['quantity']);
+
+        $refresh_post = ['item_id' => (string) $item_id, 'op' => '9703'];
+        $this->captureAction($this->makeController($currency_library, $refresh_post), 'postRefreshItem');
+        $this->captureAction($this->makeController($currency_library, $refresh_post), 'postRefreshItem');
+        $this->assertSame(1.0, (float) $currency_library->get_cart()[1]['quantity']);
+
+        $payment_type = array_key_first((new Receiving())->get_payment_options());
+        $this->captureAction($this->makeController($currency_library, ['supplier_id' => '']), 'postSetSupplier');
+        $this->captureAction($this->makeController($currency_library, ['supplier_id' => '']), 'postSetSupplier');
+        $this->assertNull($currency_library->get_supplier_id());
+        $this->captureAction($this->makeController($currency_library, ['recv_reference' => 'retry-reference']), 'postSetReference');
+        $this->captureAction($this->makeController($currency_library, ['recv_reference' => 'retry-reference']), 'postSetReference');
+        $this->assertSame('retry-reference', $currency_library->get_reference());
+        $this->captureAction($this->makeController($currency_library, ['recv_print_after_sale' => '1']), 'postSetPrintAfterSale');
+        $this->captureAction($this->makeController($currency_library, ['recv_print_after_sale' => '1']), 'postSetPrintAfterSale');
+        $this->assertTrue($currency_library->is_print_after_sale());
+        $this->captureAction($this->makeController($currency_library, ['payment_type' => $payment_type]), 'postSetPaymentType');
+        $this->captureAction($this->makeController($currency_library, ['payment_type' => $payment_type]), 'postSetPaymentType');
+        $this->assertSame($payment_type, $currency_library->get_payment_type());
+
+        $delete_library->clear_all();
+        $currency_library->clear_all();
     }
 
     /**
@@ -921,6 +1090,79 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Counts a repeated line edit as saved, and does not let an older reference replace a newer one.
+     */
+    public function testRepeatedEditIsAnsweredAsSavedAndALateReferenceIsIgnored(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $item_id = $this->createItem(1, 0);
+        $library = new Receiving_lib();
+        $library->add_item((string) $item_id, 1, $this->location_id);
+        $edit = [
+            'op'                 => '9801', 'currency' => 'USD', 'price' => '2.00', 'quantity' => '5',
+            'receiving_quantity' => '1', 'discount' => '0', 'discount_type' => (string) FIXED, 'free_quantity' => '0',
+        ];
+
+        $this->assertStringContainsString('data-op-status="ok"', $this->edit($library, 1, $item_id, $edit));
+        $this->assertStringContainsString('data-op-status="ok"', $this->edit($library, 1, $item_id, $edit));
+        $this->assertSame(5.0, (float) $library->get_cart()[1]['quantity']);
+
+        $this->captureAction($this->makeController($library, ['recv_reference' => 'A', 'op' => '9802']), 'postSetReference');
+        $this->captureAction($this->makeController($library, ['recv_reference' => 'B', 'op' => '9803']), 'postSetReference');
+        $late = $this->captureAction($this->makeController($library, ['recv_reference' => 'A', 'op' => '9802']), 'postSetReference');
+        $this->assertStringContainsString('data-op-status="ok"', $late);
+        $this->assertSame('B', $library->get_reference());
+
+        // 9800 never reached the server before 9803 did.
+        $never_saved = $this->captureAction($this->makeController($library, ['recv_reference' => 'C', 'op' => '9800']), 'postSetReference');
+        $this->assertStringContainsString('data-op-status="stale"', $never_saved);
+        $this->assertSame('B', $library->get_reference());
+        $library->clear_all();
+    }
+
+    /**
+     * Gives the converted amount paid again when a currency change is repeated.
+     */
+    public function testRepeatedCurrencyChangeKeepsTheAmountPaid(): void
+    {
+        session()->set('recv_processed_ops', []);
+        $this->prepareReceiving('receive', 'USD');
+        $library = new Receiving_lib();
+        $library->add_item((string) $this->createItem(1, 0), 1, $this->location_id);
+        $library->set_exchange_rate(90000);
+        $post = ['currency' => 'LBP', 'amount_tendered' => '10', 'op' => '9811'];
+
+        // $10.00 x 90,000 = 900,000 LL.
+        foreach (['first', 'repeated'] as $try) {
+            // The page keeps its values between two renders in one process; a real request starts empty.
+            service('renderer')->resetData();
+            $html = $this->captureAction($this->makeController($library, $post), 'postChangeCurrency');
+            $this->assertMatchesRegularExpression('/id="amount_tendered"[^>]*value="900,?000"|value="900,?000"[^>]*id="amount_tendered"/', $html, $try);
+        }
+
+        // The currency went back to dollars in another tab, so 900,000 must not show as dollars.
+        $library->set_currency('USD');
+        service('renderer')->resetData();
+        $html = $this->captureAction($this->makeController($library, $post), 'postChangeCurrency');
+        $this->assertDoesNotMatchRegularExpression('/value="900,?000"/', $html);
+        $library->clear_all();
+    }
+
+    /**
+     * Creates a GET delete request with an operation number.
+     */
+    private function makeDeleteController(Receiving_lib $library, string $op, int $item_id): ReceivingsController
+    {
+        $controller = $this->makeController($library, [], '/receivings/deleteItem/1');
+        $request    = new IncomingRequest(new App(), new URI('/receivings/deleteItem/1'), null, new UserAgent());
+        $request->setGlobal('get', ['op' => $op, 'item_id' => (string) $item_id]);
+        $request->setHeader('X-Requested-With', 'XMLHttpRequest');
+        $this->setControllerProperty($controller, 'request', $request);
+
+        return $controller;
+    }
+
+    /**
      * Captures the output from one controller action.
      *
      * @param list<mixed> $arguments
@@ -949,5 +1191,28 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $property = new ReflectionProperty($controller, $name);
         $property->setAccessible(true);
         $property->setValue($controller, $value);
+    }
+}
+
+/**
+ * Throws once before adding a line to exercise a failed background save.
+ */
+final class ReceivingBackgroundSaveThrowOnceLibrary extends Receiving_lib
+{
+    public bool $throwOnNextAdd = false;
+    public int $throwOnAddCall  = 0;
+    private int $addCalls       = 0;
+
+    public function add_item(string $itemId, float $quantity = 1, ?int $itemLocation = null, float $discount = 0, int $discountType = 0, ?float $price = null, ?string $description = null, ?string $serialNumber = null, ?float $receivingQuantity = null, ?int $receivingId = null, bool $includeDeleted = false, ?float $freeQuantity = null, ?float $vatRate = null, ?string $packUnit = null, ?float $packPrice = null, ?string $unitBarcode = null, bool $addById = false, bool $priceIncludesVat = false): bool
+    {
+        $this->addCalls++;
+        if ($this->throwOnNextAdd || $this->addCalls === $this->throwOnAddCall) {
+            $this->throwOnNextAdd = false;
+            $this->throwOnAddCall = 0;
+
+            throw new RuntimeException('Injected receiving add failure.');
+        }
+
+        return parent::add_item($itemId, $quantity, $itemLocation, $discount, $discountType, $price, $description, $serialNumber, $receivingQuantity, $receivingId, $includeDeleted, $freeQuantity, $vatRate, $packUnit, $packPrice, $unitBarcode, $addById, $priceIncludesVat);
     }
 }

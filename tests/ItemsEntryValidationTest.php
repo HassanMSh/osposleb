@@ -528,6 +528,19 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400 || xhr.status > 500'));
     }
 
+    public function testReceivingNoAnswerOffersSafeRescanAndKeepsSaveBlocked(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertSame(1, preg_match('/if \(xhr\.status < 400 \|\| xhr\.status > 500\) \{(.*?)\n\s+return;/s', $view, $noAnswer));
+        $this->assertStringContainsString('Items.no_answer_scan_again', $noAnswer[1]);
+        $this->assertStringNotContainsString("removeData('saving')", $noAnswer[1]);
+        $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
+        $this->assertStringContainsString("return pendingDialogAction.type !== 'refresh';", $receivings);
+        $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
+        $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
+    }
+
     /**
      * Supplies rate values that must stop item saves before any item data is written.
      */

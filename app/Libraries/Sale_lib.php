@@ -171,7 +171,7 @@ class Sale_lib
     }
 
     /**
-     * Recalculates live discount shares, then reapplies saved receipt balances to linked return lines.
+     * Sets each line's exact discounted amount, recalculates live discount shares, and applies saved receipt balances.
      */
     public function set_cart(array $cart_data): void
     {
@@ -189,17 +189,12 @@ class Sale_lib
 
         foreach ($cart_data as $line => $item) {
             $item['sale_discount_share'] = (string) ($item['sale_discount_share'] ?? '0.00');
+            $total_item                  = $item + ['quantity' => '0', 'price' => '0.00', 'discount' => '0.00', 'discount_type' => PERCENT];
+            $item['exact_total']         = $this->get_cart_item_total($total_item, true, 8);
             $cart[$line]                 = $item;
         }
 
         $this->recalculate_sale_discount_shares($cart);
-
-        foreach ($cart as &$item) {
-            if (isset($item['return_settlement'])) {
-                $item['return_settlement_total'] = $this->get_cart_item_total($item, true, 8);
-            }
-        }
-        unset($item);
         $cart = Return_settlement::applyToCart($cart);
         $this->session->set('sales_cart', $cart);
     }
@@ -443,6 +438,7 @@ class Sale_lib
                 'box_kind'            => $offer['box_kind'] ?? null,
             ];
             $item['discounted_total'] = $this->get_cart_item_total($item, true);
+            $item['exact_total']      = $this->get_cart_item_total($item, true, 8);
             if ($discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
                 $item['sale_discount_value'] = (string) $discount_data['sale_discount'];
                 $item['sale_discount_type']  = (int) $discount_data['sale_discount_type'];
@@ -450,7 +446,7 @@ class Sale_lib
             $cart[(int) $row->line] = $item;
         }
 
-        $lbp_totals     = get_lbp_cart_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate);
+        $lbp_totals     = get_saved_sale_lbp_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate, $discount_data['lbp_total'] ?? null);
         $line_totals    = array_map(static fn (array $line): int => $line['line_total_lbp'], $lbp_totals['lines']);
         $baseline_total = array_sum($line_totals);
         $saved_total    = is_numeric($discount_data['lbp_total'] ?? null) ? (int) $discount_data['lbp_total'] : $lbp_totals['total'];
@@ -524,6 +520,7 @@ class Sale_lib
             'box_kind'                        => $offer['box_kind'] ?? null,
         ];
         $item['discounted_total']        = $this->get_cart_item_total($item, true);
+        $item['exact_total']             = $this->get_cart_item_total($item, true, 8);
         [$source_discount, $share_total] = $this->return_source_discount((int) $original['sale_id']);
         if (($source_discount['sale_discount'] ?? null) !== null && ($source_discount['sale_discount_type'] ?? null) !== null) {
             $item['sale_discount_return_value']       = (string) $source_discount['sale_discount'];
@@ -534,7 +531,10 @@ class Sale_lib
 
         $this->return_settlement_tax_cache[$row['sale_id']] ??= $this->sale->get_saved_item_taxes((int) $row['sale_id']);
 
-        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate)['total'];
+        $saved_total   = $row['lbp_total'] ?? null;
+        $round_weighed = ! is_numeric($saved_total) || (int) $saved_total % 1000 === 0;
+
+        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate, $round_weighed)['total'];
     }
 
     /**
@@ -2956,7 +2956,7 @@ class Sale_lib
     }
 
     /**
-     * Returns a cart line's rounded discount, retaining extra calculation precision when requested.
+     * Returns the cart line's discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
      */
     public function get_cart_item_discount(array $item, ?int $scale = null): string
     {
@@ -2965,13 +2965,21 @@ class Sale_lib
             $number_of_offers  = bcdiv((string) $item['quantity'], (string) $item['offer_quantity'], $calculation_scale);
             $offer_price       = (string) $item['offer_price'];
             if ((int) $item['discount_type'] === PERCENT) {
-                $discount = bcmul(bcmul($number_of_offers, $offer_price, $calculation_scale), bcdiv((string) $item['discount'], '100', $calculation_scale), $calculation_scale);
+                $percent  = (string) $item['discount'];
+                $discount = bcmul(bcmul($number_of_offers, $offer_price, $calculation_scale), bcdiv($percent, '100', $calculation_scale), $calculation_scale);
             } else {
                 $per_offer_discount = bccomp((string) $item['discount'], $offer_price, $calculation_scale) > 0 ? $offer_price : (string) $item['discount'];
                 $discount           = bcmul($number_of_offers, $per_offer_discount, $calculation_scale);
             }
 
-            return (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);
+            $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);
+            if ((int) $item['discount_type'] === PERCENT) {
+                $gross = bcsub(bcmul((string) $item['quantity'], (string) $item['price'], $calculation_scale), (string) ($item['offer_discount'] ?? '0'), $calculation_scale);
+
+                return $this->get_capped_percent_discount($percent, $discount, $rounded_discount, $gross, (string) $item['price'], $calculation_scale);
+            }
+
+            return $rounded_discount;
         }
 
         return $this->get_item_discount((string) $item['quantity'], (string) $item['price'], (string) $item['discount'], (int) $item['discount_type'], $scale);
@@ -3014,18 +3022,45 @@ class Sale_lib
     }
 
     /**
-     * Returns the rounded line discount, calculating percentages at the requested line precision first.
+     * Returns the line's discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
      */
     public function get_item_discount(string $quantity, string $price, string $discount, int $discount_type, ?int $scale = null): string
     {
-        $total = bcmul($quantity, $price, $scale);
+        $calculation_scale = $scale ?? bcscale();
+        $total             = bcmul($quantity, $price, $calculation_scale);
         if ($discount_type == PERCENT) {    // TODO: === ?.  Also, ternary notation
-            $discount = bcmul($total, bcdiv($discount, '100', $scale), $scale);
+            $percent  = $discount;
+            $discount = bcmul($total, bcdiv($discount, '100', $calculation_scale), $calculation_scale);
         } else {
-            $discount = bcmul($quantity, $discount, $scale);
+            $discount = bcmul($quantity, $discount, $calculation_scale);
         }
 
-        return (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
+        $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
+
+        if ($discount_type == PERCENT) {
+            return $this->get_capped_percent_discount($percent, $discount, $rounded_discount, $total, $price, $calculation_scale);
+        }
+
+        return $rounded_discount;
+    }
+
+    /**
+     * Returns the rounded percent discount, or the exact line worth at 100% or when rounding would take more than that.
+     */
+    private function get_capped_percent_discount(string $percent, string $discount, string $rounded_discount, string $total, string $price, int $scale): string
+    {
+        if (bccomp($percent, '100', 8) === 0 && bccomp($rounded_discount, $total, $scale) !== 0) {
+            return $total;
+        }
+
+        $total_sign = bccomp($total, '0', $scale);
+        if (bccomp($price, '0', $scale) >= 0
+            && (($total_sign > 0 && bccomp($discount, $total, $scale) <= 0 && bccomp($rounded_discount, $total, $scale) > 0)
+                || ($total_sign < 0 && bccomp($discount, $total, $scale) >= 0 && bccomp($rounded_discount, $total, $scale) < 0))) {
+            return $total;
+        }
+
+        return $rounded_discount;
     }
 
     public function get_item_tax(string $quantity, string $price, string $discount, int $discount_type, string $tax_percentage, string $sale_discount_share = '0.00', ?array $cart_line = null): string

@@ -555,37 +555,25 @@ class Sale extends Model
     }
 
     /**
-     * Returns a completed receipt's paid amount minus its rounded goods and excluded tax worth, for a one-cent gap only.
-     * Older sales with half a cent saved their change rounded up but showed it rounded to the even cent. So when one cent
-     * is missing and the saved change is odd, the customer did pay the full amount and there is no gap.
-     * Example: $1.515 paid with $2.00 saved $0.49 change but showed $0.48, so $1.52 was paid.
+     * Returns the amount paid above or below the goods and excluded tax worth when the difference is one cent.
+     * A document paid under the earlier rounded-discount rule is compared with that worth, so the $4.19 basket in the
+     * legacy settlement case returns $4.19 rather than the new $4.20 worth. Older sales with half a cent saved their
+     * change rounded up but showed it rounded to the even cent. Example: $1.515 paid with $2.00 saved $0.49 change but
+     * showed $0.48, so $1.52 was paid.
      */
     public function get_paid_difference(int $sale_id): string
     {
-        $decimals       = totals_decimals();
-        $sales_table    = $this->db->prefixTable('sales');
-        $items_table    = $this->db->prefixTable('sales_items');
-        $payments_table = $this->db->prefixTable('sales_payments');
-        $taxes_table    = $this->db->prefixTable('sales_taxes');
-        $query          = 'SELECT sales.sale_status,
-                COUNT(payments.sale_id) AS payment_count,
-                COALESCE(SUM(payments.payment_amount - payments.cash_refund), 0) AS net_paid,
-                COALESCE((SELECT ROUND(' . Sale_line::sql_goods_expression('sale_lines', $decimals) . ', ' . $decimals . ')
-                    FROM ' . $items_table . ' AS sale_lines WHERE sale_lines.sale_id = sales.sale_id), 0)
-                    + COALESCE((SELECT SUM(sale_tax_amount) FROM ' . $taxes_table . ' WHERE sale_id = sales.sale_id AND tax_type = ' . Tax_lib::TAX_TYPE_EXCLUDED . '), 0) AS sale_worth,
-                COALESCE(SUM(payments.cash_refund), 0) AS change_given,
-                MAX(COALESCE(payments.cash_adjustment, 0)) AS has_cash_adjustment
-            FROM ' . $sales_table . ' AS sales
-            LEFT JOIN ' . $payments_table . ' AS payments ON payments.sale_id = sales.sale_id
-            WHERE sales.sale_id = ?
-            GROUP BY sales.sale_id, sales.sale_status';
-        $row = $this->db->query($query, [$sale_id])->getRowArray();
+        $decimals = totals_decimals();
+        $row      = $this->get_sale_paid_data($sale_id);
 
         if ($row === null || (int) $row['sale_status'] !== COMPLETED || (int) $row['payment_count'] === 0 || (int) $row['has_cash_adjustment'] !== 0) {
             return '0.00';
         }
 
-        $difference = bcsub((string) $row['net_paid'], (string) $row['sale_worth'], $decimals);
+        $sale_worth = $this->uses_legacy_sale_line_amounts($row, $decimals)
+            ? (string) $row['legacy_sale_worth']
+            : (string) $row['sale_worth'];
+        $difference = bcsub((string) $row['net_paid'], $sale_worth, $decimals);
         $one_unit   = bcdiv('1', (string) (10 ** $decimals), $decimals);
 
         $change_given_cents = (int) bcmul((string) $row['change_given'], (string) (10 ** $decimals), 0);
@@ -599,7 +587,59 @@ class Sale extends Model
     }
 
     /**
-     * Reads a receipt and its completed returns once, including any one-cent legacy payment gap in the refundable balance.
+     * Reads the saved payment and both rounded goods totals for one document, including excluded tax.
+     *
+     * @return array<string, mixed>|null Null when the document does not exist.
+     */
+    private function get_sale_paid_data(int $sale_id): ?array
+    {
+        $decimals       = totals_decimals();
+        $sales_table    = $this->db->prefixTable('sales');
+        $items_table    = $this->db->prefixTable('sales_items');
+        $payments_table = $this->db->prefixTable('sales_payments');
+        $taxes_table    = $this->db->prefixTable('sales_taxes');
+        $sale_worth     = static fn (bool $exact_free): string => 'COALESCE((SELECT ROUND(' . Sale_line::sql_goods_expression('sale_lines', $decimals, $exact_free) . ', ' . $decimals . ')
+                    FROM ' . $items_table . ' AS sale_lines WHERE sale_lines.sale_id = sales.sale_id), 0)
+                    + COALESCE((SELECT SUM(sale_tax_amount) FROM ' . $taxes_table . ' WHERE sale_id = sales.sale_id AND tax_type = ' . Tax_lib::TAX_TYPE_EXCLUDED . '), 0)';
+        $query = 'SELECT sales.sale_status,
+                COUNT(payments.sale_id) AS payment_count,
+                COALESCE(SUM(payments.payment_amount - payments.cash_refund), 0) AS net_paid,
+                ' . $sale_worth(true) . ' AS sale_worth,
+                ' . $sale_worth(false) . ' AS legacy_sale_worth,
+                COALESCE(SUM(payments.cash_refund), 0) AS change_given,
+                MAX(COALESCE(payments.cash_adjustment, 0)) AS has_cash_adjustment
+            FROM ' . $sales_table . ' AS sales
+            LEFT JOIN ' . $payments_table . ' AS payments ON payments.sale_id = sales.sale_id
+            WHERE sales.sale_id = ?
+            GROUP BY sales.sale_id, sales.sale_status';
+
+        return $this->db->query($query, [$sale_id])->getRowArray();
+    }
+
+    /**
+     * Returns whether the saved payment identifies the earlier rounded-discount rule for a completed document.
+     *
+     * @param array<string, mixed>|null $row The document totals and payment data.
+     */
+    private function uses_legacy_sale_line_amounts(?array $row, int $decimals): bool
+    {
+        if ($row === null || (int) $row['sale_status'] !== COMPLETED || (int) $row['payment_count'] === 0 || (int) $row['has_cash_adjustment'] !== 0) {
+            return false;
+        }
+
+        if (bccomp((string) $row['sale_worth'], (string) $row['legacy_sale_worth'], $decimals) === 0
+            || bccomp((string) $row['net_paid'], (string) $row['sale_worth'], $decimals) === 0) {
+            return false;
+        }
+
+        $legacy_difference = bcsub((string) $row['net_paid'], (string) $row['legacy_sale_worth'], $decimals);
+        $one_unit          = bcdiv('1', (string) (10 ** $decimals), $decimals);
+
+        return bccomp($legacy_difference, '-' . $one_unit, $decimals) >= 0 && bccomp($legacy_difference, $one_unit, $decimals) <= 0;
+    }
+
+    /**
+     * Reads a receipt and its completed returns once, using the rounded-discount rule identified by each saved payment.
      *
      * The returns are read first, so a return saved while this runs makes the fingerprint old and the save is refused.
      *
@@ -607,8 +647,10 @@ class Sale extends Model
      */
     public function get_return_settlement_state(int $sale_id): array
     {
-        $columns = 'sales_items.*, sales.sale_discount, sales.sale_discount_type, sales.lbp_total, sales.lbp_exchange_rate, '
-            . Sale_line::sql_total_expression('sales_items', totals_decimals()) . ' AS line_amount';
+        $decimals = totals_decimals();
+        $columns  = 'sales_items.*, sales.sale_discount, sales.sale_discount_type, sales.lbp_total, sales.lbp_exchange_rate, '
+            . Sale_line::sql_total_expression('sales_items', $decimals) . ' AS line_amount, '
+            . Sale_line::sql_total_expression('sales_items', $decimals, false) . ' AS legacy_line_amount';
         $returns = $this->db->table('sales_items AS sales_items')
             ->select($columns, false)
             ->join('sales AS sales', 'sales.sale_id = sales_items.sale_id')
@@ -618,7 +660,17 @@ class Sale extends Model
             ->orderBy('sales_items.line', 'asc')
             ->get()
             ->getResultArray();
-        $returns     = array_map($this->with_till_discount(...), $returns);
+        $legacy_rules = [];
+
+        foreach (array_unique(array_map('intval', array_column($returns, 'sale_id'))) as $return_sale_id) {
+            $legacy_rules[$return_sale_id] = $this->uses_legacy_sale_line_amounts($this->get_sale_paid_data($return_sale_id), $decimals);
+        }
+        $returns = array_map(function (array $row) use ($legacy_rules): array {
+            $row['line_amount'] = $legacy_rules[(int) $row['sale_id']] ? $row['legacy_line_amount'] : $row['line_amount'];
+            unset($row['legacy_line_amount']);
+
+            return $this->with_till_discount($row);
+        }, $returns);
         $taxes       = [];
         $line_counts = [];
 
@@ -635,6 +687,15 @@ class Sale extends Model
             ->where('sales_items.quantity_purchased >', 0)
             ->get()
             ->getResultArray();
+        $use_legacy_lines = $this->uses_legacy_sale_line_amounts($this->get_sale_paid_data($sale_id), $decimals);
+        $lines            = array_map(static function (array $row) use ($use_legacy_lines): array {
+            if ($use_legacy_lines) {
+                $row['line_amount'] = $row['legacy_line_amount'];
+            }
+            unset($row['legacy_line_amount']);
+
+            return $row;
+        }, $lines);
         $lines = array_map($this->with_till_discount(...), $lines);
 
         $shop_layout        = Till_layout::get_layout(config(OSPOS::class)->settings) === 'shop';

@@ -199,7 +199,7 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $error = null;
         $this->assertFalse($library->return_entire_sale('POS ' . $sale_id, $error));
         $this->assertSame('receipt_return_empty', $error);
-        $this->assertSame([1 => ['item_id' => $item_id, 'quantity' => '7.000', 'sale_discount_share' => '0.00']], $library->get_cart());
+        $this->assertSame([1 => ['item_id' => $item_id, 'quantity' => '7.000', 'sale_discount_share' => '0.00', 'exact_total' => '0.00000000']], $library->get_cart());
     }
 
     public function testPartialAndWeighedReturnsCountOnlyCompletedLinkedLines(): void
@@ -473,13 +473,13 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         $library->set_cart($partial_cart);
         $partial_line = $library->get_cart()[1];
         $library->edit_item((string) $partial_line['line'], (string) $partial_line['description'], (string) $partial_line['serialnumber'], '-0.500', (string) $partial_line['discount'], (int) $partial_line['discount_type'], (string) $partial_line['price']);
-        $this->assertSame(-447_500, get_lbp_cart_totals($library->get_cart(), [], $current_rate)['total']);
+        $this->assertSame(-448_000, get_lbp_cart_totals($library->get_cart(), [], $current_rate)['total']);
 
         $partial_return_id = $this->saveReturn(
             $library->get_cart(),
             COMPLETED,
             true,
-            -447_500,
+            -448_000,
             89_500.0,
             [[
                 'payment_type'    => lang('Sales.cash'),
@@ -490,18 +490,18 @@ final class ReturnLinkDatabaseTest extends CIUnitTestCase
         );
         $this->dropSalesTempTables();
         $return_info = (new Sale())->get_info($partial_return_id)->getRowArray();
-        $this->assertSame('-447500', (string) $return_info['lbp_total']);
+        $this->assertSame('-448000', (string) $return_info['lbp_total']);
         $this->assertSame('89500.0000', (string) $return_info['lbp_exchange_rate']);
         $saved_payment = $this->database->table('sales_payments')->where('sale_id', $partial_return_id)->get()->getRowArray();
         $this->assertSame('-5.00', (string) $saved_payment['payment_amount']);
         $detailed_report = new Detailed_sales();
         $detailed_report->create(['sale_id' => $partial_return_id, 'definition_ids' => []]);
         $detail_report = $detailed_report->getDataBySaleId($partial_return_id);
-        $this->assertSame('-447500', (string) $detail_report['lbp_total']);
+        $this->assertSame('-448000', (string) $detail_report['lbp_total']);
         $receipt_controller = new SalesController();
         $receipt_controller->initController(service('request'), service('response'), service('logger'));
         $receipt = $this->capture(static fn () => $receipt_controller->getReceipt($partial_return_id));
-        $this->assertStringContainsString(format_lbp(-447_500), $receipt);
+        $this->assertStringContainsString(format_lbp(-448_000), $receipt);
         $this->assertStringContainsString(to_currency('-5.00'), $receipt);
 
         $historical_return_cart = [2 => $full_cart[2]];

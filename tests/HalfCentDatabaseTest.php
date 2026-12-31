@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
+use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Models\Item;
 use App\Models\Item_taxes;
@@ -26,7 +27,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Checks half-cent totals, report allocations, and linked refunds without changing the money helpers.
+ * Checks half-cent totals, report allocations, and linked refunds.
  *
  * @internal
  */
@@ -201,6 +202,23 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Stores the full line amount before discount sharing and uses the weighed pound rule in both till layouts.
+     */
+    public function testExactWeighedPoundTotalsAreSetInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $library                                      = new Sale_lib();
+            $library->set_cart([1 => $this->cartLine($this->item_id, '0.255', '0.55', 1)]);
+            $cart = $library->get_cart();
+            $lbp  = get_lbp_cart_totals($cart, [], '90000');
+
+            $this->assertSame('0.14025000', $cart[1]['exact_total'], $layout);
+            $this->assertSame(13_000, $lbp['lines'][1]['line_total_lbp'], $layout);
+        }
+    }
+
+    /**
      * Keeps a return's rounded goods total at zero when discount shares make its exact amount slightly positive.
      */
     public function testReturnGoodsDoNotRoundUpPastZero(): void
@@ -227,6 +245,337 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString('3.83', to_line_currency('3.8250'));
         $this->assertStringContainsString('0.12', to_line_currency('0.1249'));
         $this->assertStringContainsString('12.49', to_line_currency('12.4900'));
+    }
+
+    /**
+     * Keeps full percent discounts free and preserves other discount and whole-piece display amounts.
+     */
+    public function testPercentDiscountsAndTillLineDisplayKeepTheirExpectedAmounts(): void
+    {
+        $library = new Sale_lib();
+        $free    = $this->cartLine($this->item_id, '0.250', '0.50', 1, ['discount' => '100.00']);
+
+        // 0.250 × $0.50 = $0.125; a 100% discount uses the exact worth and leaves zero LL.
+        $this->assertSame('0.12500000', $library->get_cart_item_discount($free, 8));
+        $this->assertSame('0.00000000', $library->get_cart_item_total($free, true, 8));
+        $offer_free = array_merge($free, [
+            'offer_id'       => 7,
+            'offer_quantity' => '1.000',
+            'offer_price'    => '0.50',
+            'offer_discount' => '0.00',
+        ]);
+        $this->assertSame('0.12500000', $library->get_cart_item_discount($offer_free, 8));
+        $this->assertSame('0.00000000', $library->get_cart_item_total($offer_free, true, 8));
+        $free['discounted_total'] = $library->get_cart_item_total($free, true, 8);
+        $free['total']            = $free['discounted_total'];
+        $this->assertSame(0, get_lbp_cart_totals([1 => $free], [], '90000')['total']);
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $layout_library                               = new Sale_lib();
+            $this->assertSame('0.12500000', $layout_library->get_cart_item_discount($free, 8), $layout);
+            session()->set('sales_cart', [1 => $free]);
+            $this->assertSame('0.00', (string) $layout_library->get_totals([])['total'], $layout);
+
+            // Two $0.125 lines each use their exact worth as the discount; both lines and their sum are zero.
+            session()->set('sales_cart', [
+                1 => $free,
+                2 => $this->cartLine($this->item_id, '0.250', '0.50', 2, ['discount' => '100.00']),
+            ]);
+            $this->assertSame('0.00', (string) $layout_library->get_totals([])['total'], $layout);
+
+            // A returned line is -$0.125 gross and gets a -$0.125 discount, leaving zero.
+            $returned = $this->cartLine($this->item_id, '-0.250', '0.50', 1, ['discount' => '100.00']);
+            $this->assertSame('-0.12500000', $layout_library->get_cart_item_discount($returned, 8), $layout);
+            $this->assertSame('0.00000000', $layout_library->get_cart_item_total($returned, true, 8), $layout);
+            session()->set('sales_cart', [1 => $returned]);
+            $layout_library->set_mode('return');
+            $this->assertSame('0.00', (string) $layout_library->get_totals([])['total'], $layout);
+        }
+        config(OSPOS::class)->settings['till_layout'] = 'shop';
+        $library                                      = new Sale_lib();
+
+        // 0.250 × $0.50 × 50% = $0.0625, rounded to $0.06; $0.125 - $0.06 = $0.065, rounded to $0.07.
+        $half_discount = $this->cartLine($this->item_id, '0.250', '0.50', 1, ['discount' => '50.00']);
+        $this->assertSame('0.06', $library->get_cart_item_discount($half_discount, 8));
+        $this->assertSame('0.06500000', $library->get_cart_item_total($half_discount, true, 8));
+        session()->set('sales_cart', [1 => $half_discount]);
+        $this->assertSame('0.07', (string) $library->get_totals([])['total']);
+
+        // 1 × $0.50 at 100% stays zero; 3 × $1.15 at 10% takes $0.35 from $3.45 and stays $3.10.
+        $this->assertSame('0.5', $library->get_item_discount('1.000', '0.50', '100.00', PERCENT, 8));
+        $this->assertSame('0.00000000', $library->get_item_total('1.000', '0.50', '100.00', PERCENT, true, 8));
+        $this->assertSame('0.35', $library->get_item_discount('3.000', '1.15', '10.00', PERCENT, 8));
+        $this->assertSame('3.10000000', $library->get_item_total('3.000', '1.15', '10.00', PERCENT, true, 8));
+
+        // 0.250 × -$0.50 = -$0.125; a 100% discount uses that exact worth. A fixed $0.60 discount is unchanged.
+        $this->assertSame('-0.12500000', $library->get_item_discount('0.250', '-0.50', '100.00', PERCENT, 8));
+        $this->assertSame('0.00000000', $library->get_item_total('0.250', '-0.50', '100.00', PERCENT, true, 8));
+        $negative_price_offer = array_merge($this->cartLine($this->item_id, '0.250', '-0.50', 1, ['discount' => '100.00']), [
+            'offer_id'       => 7,
+            'offer_quantity' => '1.000',
+            'offer_price'    => '-0.50',
+            'offer_discount' => '0.00',
+        ]);
+        $this->assertSame('-0.12500000', $library->get_cart_item_discount($negative_price_offer, 8));
+        $this->assertSame('0.00000000', $library->get_cart_item_total($negative_price_offer, true, 8));
+        $negative_price_offer_return = array_merge($negative_price_offer, ['quantity' => '-0.250']);
+        $this->assertSame('0.12500000', $library->get_cart_item_discount($negative_price_offer_return, 8));
+        $this->assertSame('0.00000000', $library->get_cart_item_total($negative_price_offer_return, true, 8));
+        $this->assertSame('0.15', $library->get_item_discount('0.250', '0.50', '0.60', FIXED, 8));
+
+        $sale_id = $this->saveSale([
+            ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
+        ], '0.00', '2036-05-01', null, 0, 90000.0);
+        $this->assertSame('0.00', (new Sale())->get_paid_difference($sale_id));
+        $this->assertSame(0, (int) $this->database->table('sales')->select('lbp_total')->where('sale_id', $sale_id)->get()->getRow()->lbp_total);
+        $saved_line_total = $this->database->query(
+            'SELECT ' . Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items WHERE sale_id = ? LIMIT 1',
+            [$sale_id],
+        )->getRowArray()['line_amount'];
+        $this->assertSame(0, bccomp((string) $saved_line_total, '0', 8));
+        $this->dropReportTables();
+        $this->assertSame(0.0, (float) (new Summary_sales())->getData($this->reportInputs('2036-05-01'))[0]['total']);
+
+        // $0.525 at whole quantity uses existing currency formatting ($0.52); fractional quantity uses half-up ($0.53).
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $this->assertStringContainsString('0.52', to_till_line_currency('0.5250', '1.000'), $layout);
+            $this->assertStringContainsString('0.53', to_till_line_currency('0.5250', '0.500'), $layout);
+        }
+    }
+
+    /**
+     * Checks that a 100% weighed discount leaves no dollars, VAT, or Lebanese pounds in either till layout.
+     */
+    public function testFullPercentWeighedDiscountIsFreeWithAndWithoutVatInBothLayouts(): void
+    {
+        $this->addTaxRate();
+
+        // 0.550 × $1.99 = $1.0945, so a 100% discount leaves $0.00. On a $1.00 line, included TVA is $1 - $1 / 1.11 = $0.099... → $0.10;
+        // added TVA is $0.11, and $1.11 × 90,000 LL = 99,900 LL → 100,000 LL.
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+
+            foreach ([false, true] as $tax_included) {
+                config(OSPOS::class)->settings['tax_included'] = $tax_included;
+                $library                                       = new Sale_lib();
+                $cases                                         = [
+                    [
+                        'lines' => [['0.550', '1.99', '100.00']],
+                        'tax'   => '0.00',
+                        'lbp'   => 0,
+                    ],
+                    [
+                        'lines' => [['0.550', '1.99', '100.00'], ['0.550', '1.99', '100.00']],
+                        'tax'   => '0.00',
+                        'lbp'   => 0,
+                    ],
+                    [
+                        'lines' => [['0.550', '1.99', '100.00'], ['1.000', '1.00', '0.00']],
+                        'tax'   => $tax_included ? '0.10' : '0.11',
+                        'lbp'   => $tax_included ? 90000 : 100000,
+                    ],
+                ];
+
+                foreach ($cases as $case_index => $case) {
+                    $cart = [];
+
+                    foreach ($case['lines'] as $index => [$quantity, $price, $discount]) {
+                        $line                     = $this->cartLine($this->item_id, $quantity, $price, $index + 1, ['discount' => $discount]);
+                        $line['discounted_total'] = $library->get_cart_item_total($line, true, 8);
+                        $line['total']            = $line['discounted_total'];
+                        $cart[$index + 1]         = $line;
+                    }
+
+                    $library->set_cart($cart);
+                    $taxes     = (new Tax_lib())->get_taxes($cart);
+                    $tax_total = array_reduce($taxes[0], static fn (string $sum, array $tax): string => bcadd($sum, (string) $tax['sale_tax_amount'], 2), '0.00');
+                    $total     = (string) $library->get_totals($taxes[0])['total'];
+                    $expected  = $case_index === 2 ? ($tax_included ? '1.00' : '1.11') : '0.00';
+                    $lbp_total = get_lbp_cart_totals($cart, $taxes[1], '90000')['total'];
+
+                    foreach ($cart as $line) {
+                        if ((string) $line['discount'] === '100.00') {
+                            $this->assertSame(0, bccomp($library->get_cart_item_total($line, true, 8), '0', 8), $layout);
+                        }
+                    }
+                    $this->assertSame($expected, $total, $layout);
+                    $this->assertSame($case['tax'], $tax_total, $layout);
+                    $this->assertSame($case['lbp'], $lbp_total, $layout);
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks saved free lines, report totals, full returns, and the unchanged cent rounding for other discounts.
+     */
+    public function testFullPercentWeighedDiscountSavesAndReturnsAtZero(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout']   = $layout;
+            config(OSPOS::class)->settings['tax_included']  = false;
+            config(OSPOS::class)->settings['line_sequence'] = '0';
+            $day_number                                     = $layout === 'shop' ? 1 : 5;
+            $free_day                                       = '2036-06-' . str_pad((string) $day_number, 2, '0', STR_PAD_LEFT);
+            $mixed_day                                      = '2036-06-' . str_pad((string) ($day_number + 1), 2, '0', STR_PAD_LEFT);
+
+            $free_case_sale = $this->saveSale([
+                ['quantity' => '0.550', 'price' => '1.99', 'discount' => '100.00'],
+                ['quantity' => '0.550', 'price' => '1.99', 'discount' => '100.00'],
+            ], '0.00', $free_day, null, 0, 90000.0);
+            $mixed_sale = $this->saveSale([
+                ['quantity' => '0.550', 'price' => '1.99', 'discount' => '100.00'],
+                ['quantity' => '1.000', 'price' => '1.00'],
+            ], '1.00', $mixed_day, null, 90000, 90000.0);
+            // 0.250 × -$0.50 = -$0.125; its exact 100% discount leaves a saved line total of $0.00.
+            $negative_price_sale = $this->saveSale([
+                ['quantity' => '0.250', 'price' => '-0.50', 'discount' => '100.00'],
+            ], '0.00', '2036-06-07', null, 0, 90000.0);
+
+            foreach ([$free_case_sale, $mixed_sale] as $sale_id) {
+                $this->assertSame('0.00', (new Sale())->get_paid_difference($sale_id), $layout);
+                $free_lines = $this->database->query(
+                    'SELECT ' . Sale_line::sql_discount_expression('sales_items', 2) . ' AS line_discount, '
+                    . Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount '
+                    . 'FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items '
+                    . 'WHERE sale_id = ? AND discount = 100.00 ORDER BY line',
+                    [$sale_id],
+                )->getResultArray();
+                $this->assertNotEmpty($free_lines, $layout);
+
+                foreach ($free_lines as $free_line) {
+                    $this->assertSame(0, bccomp((string) $free_line['line_amount'], '0', 8), $layout);
+                    $this->assertSame(0, bccomp((string) $free_line['line_discount'], '1.0945', 8), $layout);
+                }
+            }
+
+            $this->dropReportTables();
+            $this->assertSame(0.0, (float) (new Summary_sales())->getData($this->reportInputs($free_day))[0]['total'], $layout);
+            $this->dropReportTables();
+            $this->assertSame(1.0, (float) (new Summary_sales())->getData($this->reportInputs($mixed_day))[0]['total'], $layout);
+
+            $negative_line = $this->database->query(
+                'SELECT ' . Sale_line::sql_discount_expression('sales_items', 2) . ' AS line_discount, '
+                . Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount '
+                . 'FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items '
+                . 'WHERE sale_id = ? LIMIT 1',
+                [$negative_price_sale],
+            )->getRowArray();
+            $this->assertSame(0, bccomp((string) $negative_line['line_discount'], '-0.125', 8), $layout);
+            $this->assertSame(0, bccomp((string) $negative_line['line_amount'], '0', 8), $layout);
+
+            $refund = $this->returnInParts($mixed_sale, ['-0.550']);
+            $this->assertSame('-1.00', $refund['dollars'], $layout);
+            $this->assertSame(-90000, $refund['lbp'], $layout);
+        }
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $library                                      = new Sale_lib();
+
+            // 0.250 × -$0.50 = -$0.125; a 100% discount leaves zero for sold and returned lines.
+            $this->assertSame('0.00000000', $library->get_item_total('0.250', '-0.50', '100.00', PERCENT, true, 8), $layout);
+            $this->assertSame('0.00000000', $library->get_item_total('-0.250', '-0.50', '100.00', PERCENT, true, 8), $layout);
+
+            $offer_half_cent = array_merge($this->cartLine($this->item_id, '0.550', '1.99', 1, ['discount' => '100.00']), [
+                'offer_id'       => 7,
+                'offer_quantity' => '1.000',
+                'offer_price'    => '1.99',
+                'offer_discount' => '0.00',
+            ]);
+            $this->assertSame('1.09450000', $library->get_cart_item_discount($offer_half_cent, 8), $layout);
+            $this->assertSame('0.00000000', $library->get_cart_item_total($offer_half_cent, true, 8), $layout);
+            $offer_half_cent_return = array_merge($offer_half_cent, ['quantity' => '-0.550']);
+            $this->assertSame('-1.09450000', $library->get_cart_item_discount($offer_half_cent_return, 8), $layout);
+            $this->assertSame('0.00000000', $library->get_cart_item_total($offer_half_cent_return, true, 8), $layout);
+
+            $negative_price_offer = array_merge($this->cartLine($this->item_id, '0.250', '-0.50', 1, ['discount' => '100.00']), [
+                'offer_id'       => 7,
+                'offer_quantity' => '1.000',
+                'offer_price'    => '-0.50',
+                'offer_discount' => '0.00',
+            ]);
+            $this->assertSame('0.00000000', $library->get_cart_item_total($negative_price_offer, true, 8), $layout);
+            $negative_price_offer_return = array_merge($negative_price_offer, ['quantity' => '-0.250']);
+            $this->assertSame('0.00000000', $library->get_cart_item_total($negative_price_offer_return, true, 8), $layout);
+
+            // 0.550 × $1.99 = $1.0945; at 99%, $1.083555 rounds to a $1.08 discount and leaves $0.0145.
+            $this->assertSame('1.08', $library->get_item_discount('0.550', '1.99', '99.00', PERCENT, 8), $layout);
+            $this->assertSame('0.01450000', $library->get_item_total('0.550', '1.99', '99.00', PERCENT, true, 8), $layout);
+
+            // 0.250 × $0.50 × 50% = $0.0625, rounded to $0.06; $0.125 - $0.06 = $0.065.
+            $this->assertSame('0.06500000', $library->get_item_total('0.250', '0.50', '50.00', PERCENT, true, 8), $layout);
+
+            // 3 × $1.15 = $3.45; 10% rounds from $0.345 to a $0.35 discount and leaves $3.10.
+            $this->assertSame('3.10000000', $library->get_item_total('3.000', '1.15', '10.00', PERCENT, true, 8), $layout);
+
+            $offer = $this->cartLine($this->item_id, '1.000', '1.50', 1, [
+                'discount'       => '100.00',
+                'offer_id'       => 7,
+                'offer_quantity' => '1.000',
+                'offer_price'    => '1.00',
+                'offer_discount' => '0.50',
+            ]);
+            $this->assertSame('0.00000000', $library->get_cart_item_total($offer, true, 8), $layout);
+
+            $regression_sale = $this->saveSale([
+                ['quantity' => '0.550', 'price' => '1.99', 'discount' => '99.00'],
+                ['quantity' => '0.250', 'price' => '0.50', 'discount' => '50.00'],
+                ['quantity' => '3.000', 'price' => '1.15', 'discount' => '10.00'],
+            ], '3.18', '2036-06-03', null);
+            $sql_lines = $this->database->query(
+                'SELECT ' . Sale_line::sql_discount_expression('sales_items', 2) . ' AS line_discount, '
+                . Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount '
+                . 'FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items '
+                . 'WHERE sale_id = ? ORDER BY line',
+                [$regression_sale],
+            )->getResultArray();
+            $this->assertCount(3, $sql_lines, $layout);
+
+            foreach ([['1.08', '0.0145'], ['0.06', '0.065'], ['0.35', '3.10']] as $index => [$discount, $total]) {
+                $this->assertSame(0, bccomp((string) $sql_lines[$index]['line_discount'], $discount, 8), $layout);
+                $this->assertSame(0, bccomp((string) $sql_lines[$index]['line_amount'], $total, 8), $layout);
+            }
+        }
+    }
+
+    /**
+     * Sweeps weighed quantities and prices to confirm full discounts leave no dollars or pounds on sold or returned lines.
+     */
+    public function testFullPercentDiscountSweepLeavesNoWeighedRemainders(): void
+    {
+        $wrong = [];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $library                                      = new Sale_lib();
+
+            foreach (['0.55', '1.25', '1.99', '3.49', '7.99'] as $price) {
+                for ($grams = 5; $grams <= 2000; $grams++) {
+                    foreach ([$grams, -$grams] as $signed_grams) {
+                        $line                     = $this->cartLine($this->item_id, $this->gramsToQuantity($signed_grams), $price, 1, ['discount' => '100.00']);
+                        $line['discounted_total'] = $library->get_cart_item_total($line, true, 8);
+                        $line['total']            = $line['discounted_total'];
+                        $line_total               = $library->get_cart_item_total($line, true, 8);
+                        $lbp_total                = get_lbp_cart_totals([$line], [], '90000')['total'];
+
+                        if (bccomp($line_total, '0', 8) !== 0 || $lbp_total !== 0) {
+                            $wrong[] = [
+                                'layout'     => $layout,
+                                'grams'      => $signed_grams,
+                                'price'      => $price,
+                                'line_total' => $line_total,
+                                'lbp_total'  => $lbp_total,
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+
+        $this->assertSame([], $wrong, 'Wrong full-discount cases: ' . json_encode(array_slice($wrong, 0, 10), JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -278,9 +627,144 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Checks the four stated weighed examples, line and whole-sale discounts, included TVA, and unchanged LBP outputs.
+     * Settles old rounded free-line receipts and new exact-free receipts in both till layouts.
      */
-    public function testExamplesDiscountBasketsVatAndAsTodayLbpValues(): void
+    public function testSavedDiscountRuleControlsFullAndPartReturnsInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+
+            // Old: the free line is $0.125 - ROUND($0.125, 2) = -$0.005; $4.195 - $0.005 = $4.19.
+            // New: the free line is exactly $0.00, so $4.195 rounds to $4.20.
+            foreach ([['5.00', '0.81'], ['4.19', '0.00']] as [$payment, $cash_refund]) {
+                $lines = [
+                    ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
+                    ['quantity' => '0.500', 'price' => '8.39'],
+                ];
+                $lbp_total = $layout === 'shop' && $payment === '5.00' ? 377000 : null;
+                $full_sale = $this->saveSale($lines, $payment, self::REPORT_DAY, null, $lbp_total, $lbp_total === null ? null : 90000.0, $cash_refund);
+                $this->assertSame('0.00', (new Sale())->get_paid_difference($full_sale), $layout);
+                $this->assertSame(
+                    Sale_line::sql_total_expression('sales_items', 2),
+                    Sale_line::sql_total_expression('sales_items', 2, true),
+                    $layout,
+                );
+                $legacy_free = $this->database->query(
+                    'SELECT ' . Sale_line::sql_total_expression('sales_items', 2, false) . ' AS line_amount FROM '
+                    . $this->database->prefixTable('sales_items') . ' AS sales_items WHERE sale_id = ? AND line = 1',
+                    [$full_sale],
+                )->getRowArray()['line_amount'];
+                $this->assertSame(0, bccomp((string) $legacy_free, '-0.005', 8), $layout);
+                $full_refund = $this->returnInParts($full_sale, [[1 => '-0.250', 2 => '-0.500']]);
+                $this->assertSame('-4.19', $full_refund['dollars'], $layout);
+                if ($lbp_total !== null) {
+                    $this->assertSame(-$lbp_total, $full_refund['lbp'], $layout);
+                    $this->assertSame(0, $lbp_total + $full_refund['lbp'], $layout);
+                }
+
+                $parts_sale   = $this->saveSale($lines, $payment, self::REPORT_DAY, null, $lbp_total, $lbp_total === null ? null : 90000.0, $cash_refund);
+                $parts_refund = $this->returnInParts($parts_sale, [
+                    [1 => '-0.250', 2 => '-0.200'],
+                    [2 => '-0.300'],
+                ]);
+                $this->assertSame('-4.19', $parts_refund['dollars'], $layout);
+                if ($lbp_total !== null) {
+                    $this->assertSame(-$lbp_total, $parts_refund['lbp'], $layout);
+                    $this->assertSame(0, $lbp_total + $parts_refund['lbp'], $layout);
+                }
+            }
+
+            // New receipts paid exactly, or with even or odd cash change, all refund $4.20.
+            foreach ([['4.20', '0.00'], ['5.00', '0.80'], ['4.25', '0.05']] as [$payment, $cash_refund]) {
+                $lines = [
+                    ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
+                    ['quantity' => '0.500', 'price' => '8.39'],
+                ];
+                $full_sale = $this->saveSale($lines, $payment, self::REPORT_DAY, null, null, null, $cash_refund);
+                $this->assertSame('0.00', (new Sale())->get_paid_difference($full_sale), $layout);
+                $full_refund = $this->returnInParts($full_sale, [[1 => '-0.250', 2 => '-0.500']]);
+                $this->assertSame('-4.20', $full_refund['dollars'], $layout);
+
+                $parts_sale   = $this->saveSale($lines, $payment, self::REPORT_DAY, null, null, null, $cash_refund);
+                $parts_refund = $this->returnInParts($parts_sale, [
+                    [1 => '-0.250', 2 => '-0.200'],
+                    [2 => '-0.300'],
+                ]);
+                $this->assertSame('-4.20', $parts_refund['dollars'], $layout);
+            }
+
+            // Old: 1.0945 - 1.09 = +0.0045 and 3.8205, so L = $3.83. New: the free line is zero and W = $3.82.
+            $rest_lines = [
+                ['quantity' => '0.550', 'price' => '1.99', 'discount' => '100.00'],
+                ['quantity' => '0.283', 'price' => '13.50'],
+            ];
+            $old_rest_sale = $this->saveSale($rest_lines, '3.83', self::REPORT_DAY, null);
+            $this->assertSame('0.00', (new Sale())->get_paid_difference($old_rest_sale), $layout);
+            $old_rest_refund = $this->returnInParts($old_rest_sale, [[1 => '-0.550', 2 => '-0.283']]);
+            $this->assertSame('-3.83', $old_rest_refund['dollars'], $layout);
+
+            foreach ([['3.82', '0.00'], ['3.87', '0.05']] as [$payment, $cash_refund]) {
+                $new_rest_sale   = $this->saveSale($rest_lines, $payment, self::REPORT_DAY, null, null, null, $cash_refund);
+                $new_rest_refund = $this->returnInParts($new_rest_sale, [
+                    [1 => '-0.550', 2 => '-0.100'],
+                    [2 => '-0.183'],
+                ]);
+                $this->assertSame('-3.82', $new_rest_refund['dollars'], $layout);
+            }
+
+            // Old paid total is $4.00. The first old return paid back $1.49; the remaining 0.167 kg is worth $2.51.
+            $parts_source = $this->saveSale([
+                ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
+                ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
+                ['quantity' => '0.267', 'price' => '15.00'],
+            ], '4.00', self::REPORT_DAY, null);
+            $this->assertSame('0.00', (new Sale())->get_paid_difference($parts_source), $layout);
+            $prior_return = $this->saveLinkedLegacyReturn($parts_source, [
+                ['line' => 1, 'quantity' => '-0.250', 'price' => '0.50', 'discount' => '100.00'],
+                ['line' => 2, 'quantity' => '-0.250', 'price' => '0.50', 'discount' => '100.00'],
+                ['line' => 3, 'quantity' => '-0.100', 'price' => '15.00'],
+            ], '-1.49');
+            $this->assertSame('-1.49', $this->savedPayment($prior_return), $layout);
+            $state = (new Sale())->get_return_settlement_state($parts_source);
+            $this->assertSame($state['fingerprint'], (new Sale())->get_return_settlement_state($parts_source)['fingerprint'], $layout);
+            $last_part = $this->returnInParts($parts_source, [['3' => '-0.167']]);
+            $this->assertSame('-2.51', $last_part['dollars'], $layout);
+            $this->assertSame('-4.00', bcadd('-1.49', $last_part['dollars'], 2), $layout);
+
+            // Receipt 60524: L = .975 - .49 - .04 + 1.3068 - 1.31 + 4.05 - .30 = $4.1918, rounded to $4.19.
+            $receipt_60524 = $this->saveSale([
+                ['quantity' => '1.300', 'price' => '0.75', 'discount' => '50.00', 'sale_discount_share' => '0.04'],
+                ['quantity' => '2.376', 'price' => '0.55', 'discount' => '100.00'],
+                ['quantity' => '0.270', 'price' => '15.00', 'sale_discount_share' => '0.30'],
+            ], '5.00', self::REPORT_DAY, null, null, null, '0.81', '7.50', PERCENT);
+            $receipt_60524_refund = $this->returnInParts($receipt_60524, [[1 => '-1.300', 2 => '-2.376', 3 => '-0.270']]);
+            $this->assertSame('-4.19', $receipt_60524_refund['dollars'], $layout);
+
+            // Receipt 61134: source L = ROUND(-.005 + 21.795 - .005, 2) = $21.79.
+            // Old return L = ROUND(.005 - 10.005 + .00376, 2) = -$10.00; the last part must return $11.79.
+            $receipt_61134 = $this->saveSale([
+                ['quantity' => '2.637', 'price' => '15.00', 'discount' => '100.00'],
+                ['quantity' => '1.571', 'price' => '15.00', 'sale_discount_share' => '1.77'],
+                ['quantity' => '0.500', 'price' => '3.33', 'discount' => '100.00'],
+            ], '21.79', self::REPORT_DAY, null, null, null, '0.00', '7.50', PERCENT);
+            $old_receipt_return = $this->saveLinkedLegacyReturn($receipt_61134, [
+                ['line' => 1, 'quantity' => '-0.275', 'price' => '15.00', 'discount' => '100.00'],
+                ['line' => 2, 'quantity' => '-0.721', 'price' => '15.00', 'sale_discount_share' => '-0.81'],
+                ['line' => 3, 'quantity' => '-0.128', 'price' => '3.33', 'discount' => '100.00'],
+            ], '-10.00', '7.50', PERCENT);
+            $this->assertSame('-10.00', $this->savedPayment($old_receipt_return), $layout);
+            $state = (new Sale())->get_return_settlement_state($receipt_61134);
+            $this->assertSame($state['fingerprint'], (new Sale())->get_return_settlement_state($receipt_61134)['fingerprint'], $layout);
+            $remaining_return = $this->returnInParts($receipt_61134, [[1 => '-2.362', 2 => '-0.850', 3 => '-0.372']]);
+            $this->assertSame('-11.79', $remaining_return['dollars'], $layout);
+            $this->assertSame('-21.79', bcadd('-10.00', $remaining_return['dollars'], 2), $layout);
+        }
+    }
+
+    /**
+     * Checks weighed examples, line and whole-sale discounts, included TVA, and rounded pound lines.
+     */
+    public function testExamplesDiscountBasketsVatAndRoundedLbpValues(): void
     {
         config(OSPOS::class)->settings['till_layout'] = 'shop';
         $library                                      = new Sale_lib();
@@ -353,12 +837,12 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             }
         }
 
-        // These LL values are the existing helper's unit-price rounding times quantity, computed from its old 4-decimal line amounts.
+        // Fractional lines round their unit-price product to the nearest 1,000 LL; whole quantities keep their current values.
         $lbp_cases = [
-            [$this->cartLine($this->item_id, '0.250', '0.50', 1, ['discounted_total' => '0.1250']), 11250],
-            [$this->cartLine($this->item_id, '0.255', '15.00', 1, ['discounted_total' => '3.8250']), 344250],
-            [$this->cartLine($this->item_id, '0.250', '4.50', 1, ['discounted_total' => '1.1250']), 101250],
-            [$this->cartLine($this->item_id, '0.375', '1.00', 1, ['discounted_total' => '0.3750']), 33750],
+            [$this->cartLine($this->item_id, '0.250', '0.50', 1, ['discounted_total' => '0.1250']), 11000],
+            [$this->cartLine($this->item_id, '0.255', '15.00', 1, ['discounted_total' => '3.8250']), 344000],
+            [$this->cartLine($this->item_id, '0.250', '4.50', 1, ['discounted_total' => '1.1250']), 101000],
+            [$this->cartLine($this->item_id, '0.375', '1.00', 1, ['discounted_total' => '0.3750']), 34000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discount' => '15.00', 'discounted_total' => '8.5000']), 765000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discounted_total' => '10.0000', 'sale_discount_value' => '10', 'sale_discount_type' => PERCENT]), 810000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discounted_total' => '10.0000', 'sale_discount_value' => '5000', 'sale_discount_type' => FIXED]), 895000],
@@ -700,8 +1184,10 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     /**
      * Saves a completed receipt with optional included TVA, saved cash change, pound total, and report date.
      *
-     * @param list<array{quantity: string, price: string, line_tax?: string}> $lines       Receipt lines to save.
-     * @param string                                                          $cash_refund Saved cash change excluded from the customer's paid amount.
+     * @param list<array{quantity: string, price: string, line_tax?: string, discount?: string, discount_type?: int, sale_discount_share?: string}> $lines              Receipt lines to save.
+     * @param string                                                                                                                                $cash_refund        Saved cash change excluded from the customer's paid amount.
+     * @param string|null                                                                                                                           $sale_discount      Saved whole-sale discount value.
+     * @param int|null                                                                                                                              $sale_discount_type Saved whole-sale discount type.
      */
     private function saveSale(
         array $lines,
@@ -711,6 +1197,8 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
         ?int $lbp_total = null,
         ?float $lbp_rate = null,
         string $cash_refund = '0.00',
+        ?string $sale_discount = null,
+        ?int $sale_discount_type = null,
     ): int {
         $items      = [];
         $line_taxes = [];
@@ -723,9 +1211,9 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
                 'description'         => 'Half-cent fixture',
                 'serialnumber'        => '',
                 'quantity'            => $line['quantity'],
-                'discount'            => '0.00',
-                'discount_type'       => PERCENT,
-                'sale_discount_share' => '0.00',
+                'discount'            => (string) ($line['discount'] ?? '0.00'),
+                'discount_type'       => (int) ($line['discount_type'] ?? PERCENT),
+                'sale_discount_share' => (string) ($line['sale_discount_share'] ?? '0.00'),
                 'cost_price'          => '0.50',
                 'price'               => $line['price'],
                 'item_location'       => $this->location_id,
@@ -769,7 +1257,25 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             'cash_adjustment' => 0,
         ]];
         $status  = (string) COMPLETED;
-        $sale_id = (new Sale())->save_value(NEW_ENTRY, $status, $items, NEW_ENTRY, $this->employee_id, 'Half-cent fixture', null, null, null, SALE_TYPE_POS, $payments, null, $tax_details, $lbp_total, $lbp_rate);
+        $sale_id = (new Sale())->save_value(
+            NEW_ENTRY,
+            $status,
+            $items,
+            NEW_ENTRY,
+            $this->employee_id,
+            'Half-cent fixture',
+            null,
+            null,
+            null,
+            SALE_TYPE_POS,
+            $payments,
+            null,
+            $tax_details,
+            $lbp_total,
+            $lbp_rate,
+            $sale_discount,
+            $sale_discount_type,
+        );
         $this->assertGreaterThan(0, $sale_id);
         $this->sale_ids[] = $sale_id;
         $this->database->table('sales')->where('sale_id', $sale_id)->update(['sale_time' => $day . ' 12:00:00']);
@@ -778,9 +1284,81 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Saves a linked return with its historical payment amount, without running the current till return calculation.
+     *
+     * @param list<array{line: int, quantity: string, price: string, discount?: string, discount_type?: int, sale_discount_share?: string}> $lines Return lines linked to the receipt.
+     */
+    private function saveLinkedLegacyReturn(
+        int $source_sale_id,
+        array $lines,
+        string $payment,
+        ?string $sale_discount = null,
+        ?int $sale_discount_type = null,
+    ): int {
+        $items = [];
+
+        foreach ($lines as $line) {
+            $line_number         = $line['line'];
+            $items[$line_number] = $this->cartLine(
+                $this->item_id,
+                $line['quantity'],
+                $line['price'],
+                $line_number,
+                [
+                    'discount'            => (string) ($line['discount'] ?? '0.00'),
+                    'discount_type'       => (int) ($line['discount_type'] ?? PERCENT),
+                    'sale_discount_share' => (string) ($line['sale_discount_share'] ?? '0.00'),
+                    'return_sale_id'      => $source_sale_id,
+                    'return_line'         => $line_number,
+                ],
+            );
+        }
+
+        $payments = [[
+            'payment_type'    => lang('Sales.cash'),
+            'payment_amount'  => $payment,
+            'cash_refund'     => '0.00',
+            'cash_adjustment' => 0,
+        ]];
+        $sales_taxes = [[], []];
+        $status      = (string) COMPLETED;
+        $sale_id     = (new Sale())->save_value(
+            NEW_ENTRY,
+            $status,
+            $items,
+            NEW_ENTRY,
+            $this->employee_id,
+            'Earlier half-cent return',
+            null,
+            null,
+            null,
+            SALE_TYPE_RETURN,
+            $payments,
+            null,
+            $sales_taxes,
+            null,
+            null,
+            $sale_discount,
+            $sale_discount_type,
+        );
+        $this->assertGreaterThan(0, $sale_id);
+        $this->sale_ids[] = $sale_id;
+
+        return $sale_id;
+    }
+
+    /**
+     * Reads the saved total payment for a fixture document.
+     */
+    private function savedPayment(int $sale_id): string
+    {
+        return (string) $this->database->table('sales_payments')->selectSum('payment_amount')->where('sale_id', $sale_id)->get()->getRow()->payment_amount;
+    }
+
+    /**
      * Opens one source receipt, returns each listed part, and saves the dollar and pound totals for every completed return.
      *
-     * @param list<string> $quantities Negative quantities that add to the receipt quantity.
+     * @param list<array<int, string>|string> $quantities Negative quantities that add to the receipt quantity, optionally keyed by source line.
      *
      * @return array{dollars: string, taxes: string, lbp: int} Total cash, TVA, and saved pounds returned by all parts.
      */
@@ -797,9 +1375,15 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             $error = null;
             $this->assertTrue($library->return_entire_sale('POS ' . $sale_id, $error), (string) $error);
 
-            foreach ($library->get_cart() as $line => $item) {
-                $library->edit_item((string) $line, (string) $item['description'], (string) $item['serialnumber'], $quantity, (string) $item['discount'], (string) $item['discount_type'], (string) $item['price']);
-                break;
+            $cart  = $library->get_cart();
+            $parts = is_array($quantity) ? $quantity : [$cart[array_key_first($cart)]['return_line'] => $quantity];
+
+            foreach ($parts as $line => $line_quantity) {
+                // A finished line is left out of the next part, so the cart can number the others differently.
+                $line = array_search((string) $line, array_map(static fn (array $item): string => (string) $item['return_line'], $cart), true);
+                $this->assertNotFalse($line, 'Missing return line');
+                $item = $cart[$line];
+                $library->edit_item((string) $line, (string) $item['description'], (string) $item['serialnumber'], $line_quantity, (string) $item['discount'], (string) $item['discount_type'], (string) $item['price']);
             }
             $cart     = $library->get_cart();
             $taxes    = (new Tax_lib())->get_taxes($cart);

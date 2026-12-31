@@ -42,7 +42,7 @@ class Return_settlement
                     $normal = (string) $item['return_settlement_normal_share'];
                 }
 
-                $total = (string) ($item['return_settlement_total'] ?? $item['discounted_total']);
+                $total = (string) ($item['exact_total'] ?? $item['discounted_total']);
                 // A share rounded up past the value of the goods would charge the customer for a return.
                 if (bccomp($normal, $total, 8) < 0) {
                     $normal = bcadd($total, '0', 2);
@@ -67,8 +67,8 @@ class Return_settlement
             $largest = $keys[0];
 
             foreach ($keys as $key) {
-                $total         = (string) ($cart[$key]['return_settlement_total'] ?? $cart[$key]['discounted_total']);
-                $largest_total = (string) ($cart[$largest]['return_settlement_total'] ?? $cart[$largest]['discounted_total']);
+                $total         = (string) ($cart[$key]['exact_total'] ?? $cart[$key]['discounted_total']);
+                $largest_total = (string) ($cart[$largest]['exact_total'] ?? $cart[$largest]['discounted_total']);
                 $current       = bcadd($current, bcsub((string) $cart[$key]['sale_discount_share'], $total, 8), 8);
                 if (bccomp($total, $largest_total, 8) < 0) {
                     $largest = $key;

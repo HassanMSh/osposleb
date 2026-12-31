@@ -23,9 +23,13 @@ config(OSPOS::class)->settings['receiving_cost_includes_vat']       = false;
 config(OSPOS::class)->settings['lbp_exchange_rate']                 = (string) ($task['lbp_exchange_rate'] ?? '0');
 config(OSPOS::class)->settings['quantity_decimals']                 = (int) ($task['quantity_decimals'] ?? 3);
 config(OSPOS::class)->settings['till_layout']                       = (string) ($task['till_layout'] ?? 'shop');
+config(OSPOS::class)->settings['customer_reward_enable']            = (bool) ($task['customer_reward_enable'] ?? false);
 
 $db = Database::connect('tests');
 $db->initialize();
+if (isset($task['lock_wait_seconds'])) {
+    $db->query('SET SESSION innodb_lock_wait_timeout = ' . (int) $task['lock_wait_seconds']);
+}
 session();
 
 try {
@@ -65,6 +69,31 @@ try {
         flush();
 
         exit(0);
+    }
+
+    if (($task['operation'] ?? '') === 'update_multiple') {
+        $item   = new Item();
+        $result = $item->update_multiple($task['item_data'], implode(':', array_map('intval', $task['item_ids'])));
+        echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
+        flush();
+
+        exit($result ? 0 : 1);
+    }
+
+    if (($task['operation'] ?? '') === 'update_description') {
+        (new Item())->update_item_description((int) $task['item_id'], (string) $task['description']);
+        echo 'RESULT:' . json_encode(['success' => $db->transStatus()]) . "\n";
+        flush();
+
+        exit(0);
+    }
+
+    if (($task['operation'] ?? '') === 'delete_sale_list') {
+        $result = (new Sale())->delete_list($task['sale_ids'], (int) $task['employee_id']);
+        echo 'RESULT:' . json_encode(['success' => (bool) $result]) . "\n";
+        flush();
+
+        exit($result ? 0 : 1);
     }
 
     if (($task['operation'] ?? '') === 'delete_sale') {
@@ -174,7 +203,7 @@ try {
             (int) ($task['sale_id'] ?? NEW_ENTRY),
             $sale_status,
             $lines,
-            NEW_ENTRY,
+            (int) ($task['customer_id'] ?? NEW_ENTRY),
             (int) $task['employee_id'],
             (string) ($task['comment'] ?? 'Concurrent stock test'),
             null,

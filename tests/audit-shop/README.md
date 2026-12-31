@@ -63,6 +63,9 @@ python3 compare2.py
 7. Repeat each suspected app error on a clean shop: `bash shop.sh up clean`, the admin sign-in with `Shop('clean')`, `python3 setup.py clean`, `python3 run.py import clean`, `python3 setting.py clean`, `python3 proof.py`, `python3 race.py`.
 8. Last, run `python3 tamper.py`. It copies the month to the clean shop, changes 8 small amounts and must report all 8. The clean shop then holds wrong figures on purpose.
 
+`python3 tills.py <issue project>` answers another question: can tills that finish at the same moment stop each other?
+It runs on a throwaway shop of `tools/ospos-test.sh`, never on the audit shop, and must report 0 refused sales, 0 database deadlocks and 0 wrong sums.
+Add `--deliveries` to receive the same items at the same time.
 `bash shop.sh down main` and `bash shop.sh down clean` remove the shops with their data.
 
 A stopped run continues when you start it again. `data/journal-main.jsonl` lists what the shop really did, and an event without an answer is never counted. Refused requests are in `results/refused-main.txt`.

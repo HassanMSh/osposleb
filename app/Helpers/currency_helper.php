@@ -178,8 +178,7 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
         $fractional_quantity = abs($quantity - round($quantity)) > 0.000000001;
         if ($round_weighed && $fractional_quantity && $excluded_tax_rate != 0.0) {
             $exact_tax_total = ($exact_total - $sale_discount_share) * $excluded_tax_rate / 100;
-            // The saved VAT is cut to four decimals, and its line discount can be rounded one cent apart.
-            if (abs($exact_tax_total - $excluded_tax_total) <= 0.0002 + 0.01 * abs($excluded_tax_rate) / 100) {
+            if (abs($exact_tax_total - $excluded_tax_total) <= 0.0002) {
                 $excluded_tax_total = $exact_tax_total;
             }
         }
@@ -220,14 +219,16 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
 }
 
 /**
- * Rebuilds saved sale pounds with today's weighed-line rule when it matches the saved receipt total.
+ * Rebuilds the pounds of a saved sale with the rule it was saved with, so a reprint shows the same line amounts.
+ *
+ * Pounds saved before weighed lines were rounded can end between two thousands; later ones cannot.
  *
  * @param array                 $cart        Cart lines rebuilt from the stored sale.
  * @param array                 $item_taxes  Per-line tax rows returned by Tax_lib::get_taxes().
  * @param float|int|string      $rate        Lebanese pounds per dollar saved with the receipt.
  * @param float|int|string|null $saved_total Saved pound total, or null for a sale without one.
  *
- * @return array Totals using the current rule when they match the receipt, or the prior rule otherwise.
+ * @return array Totals with rounded weighed lines, or with unrounded ones for a sale saved that way.
  */
 function get_saved_sale_lbp_totals(array $cart, array $item_taxes, float|int|string $rate, float|int|string|null $saved_total): array
 {
@@ -236,7 +237,11 @@ function get_saved_sale_lbp_totals(array $cart, array $item_taxes, float|int|str
         return $current_totals;
     }
 
-    return get_lbp_cart_totals($cart, $item_taxes, $rate, false);
+    $unrounded_totals = get_lbp_cart_totals($cart, $item_taxes, $rate, false);
+    // The last part of a return holds what was left on its receipt, so its total can match neither.
+    $rounded = (int) $saved_total !== $unrounded_totals['total'] && (int) $saved_total % 1000 === 0;
+
+    return $rounded ? $current_totals : $unrounded_totals;
 }
 
 /**

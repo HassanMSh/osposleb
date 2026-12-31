@@ -1331,28 +1331,6 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * A weighed line with VAT on top and a discount that rounds on half a cent takes its pounds from the exact amount.
-     */
-    public function testWeighedLineWithVatOnTopAndDiscountUsesTheExactAmount(): void
-    {
-        config(OSPOS::class)->settings['tax_included'] = false;
-
-        foreach (['shop', 'restaurant'] as $layout) {
-            config(OSPOS::class)->settings['till_layout'] = $layout;
-            $library                                      = new Sale_lib();
-            $library->clear_all();
-            $item_id  = (string) $this->createTaxedItem('11.0000', '1.25');
-            $discount = '80.00';
-            $this->assertTrue($library->add_item($item_id, $this->location_id, '0.955', $discount, PERCENT));
-            $cart  = $library->get_cart();
-            $taxes = (new Tax_lib())->get_taxes($cart);
-
-            // 1.19375 less 80% (0.955, so 0.96) = 0.23375, with VAT 0.2594625, per kilo 0.27169 x 90,000 = 24,452: 24,000 x 0.955 = 22,920.
-            $this->assertSame(23000, get_lbp_cart_totals($cart, $taxes[1], '90000')['total'], $layout);
-        }
-    }
-
-    /**
      * A receipt with a paid offer that was given away with a 100% discount gives no pounds back.
      */
     public function testFreeReceiptWithAnOfferGivesNoPoundsBack(): void

@@ -898,4 +898,24 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertSame(-45000, $totals['sale_discount_reduction_lbp']);
         $this->assertSame(-1_850_000, $totals['total']);
     }
+
+    /**
+     * The last part of a return keeps the line amounts of its first print, whether it was saved with rounded pounds or before.
+     */
+    public function testSavedLastPartOfAReturnKeepsItsLineAmounts(): void
+    {
+        $line = [
+            'line'             => 1,
+            'quantity'         => '-0.130',
+            'price'            => '0.55',
+            'discounted_total' => '-0.0715',
+            'exact_total'      => '-0.07150000',
+        ];
+
+        // 0.55 x 90,000 = 49,500, so 50,000 LL per kilo; x 0.130 = 6,500, rounded to 7,000. The last part held 5,000.
+        $this->assertSame(-7000, get_saved_sale_lbp_totals([1 => $line], [], '90000', -5000)['lines'][1]['line_total_lbp']);
+        // A return saved before the rounding shows the unrounded 6,500, for a full match and for a last part of 5,495.
+        $this->assertSame(-6500, get_saved_sale_lbp_totals([1 => $line], [], '90000', -6500)['lines'][1]['line_total_lbp']);
+        $this->assertSame(-6500, get_saved_sale_lbp_totals([1 => $line], [], '90000', -5495)['lines'][1]['line_total_lbp']);
+    }
 }

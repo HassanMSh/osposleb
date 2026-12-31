@@ -213,7 +213,8 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
 
         $this->injectSettings();
 
-        $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
+        // The isolation level is set on the database connection, which this test does not have.
+        $controller = $this->getMockBuilder(SalesController::class)->disableOriginalConstructor()->onlyMethods(['readWithoutLocks'])->getMock();
         $this->setProperty($controller, 'request', $request);
         $this->setProperty($controller, 'response', service('response', null, false));
         $this->setProperty($controller, 'session', session());
@@ -277,16 +278,16 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
         return [$returned, $output];
     }
 
-    private function setProperty(object $object, string $name, mixed $value): void
+    private function setProperty(SalesController $object, string $name, mixed $value): void
     {
-        $property = (new ReflectionClass($object))->getProperty($name);
+        $property = (new ReflectionClass(SalesController::class))->getProperty($name);
         $property->setAccessible(true);
         $property->setValue($object, $value);
     }
 
-    private function getProperty(object $object, string $name): mixed
+    private function getProperty(SalesController $object, string $name): mixed
     {
-        $property = (new ReflectionClass($object))->getProperty($name);
+        $property = (new ReflectionClass(SalesController::class))->getProperty($name);
         $property->setAccessible(true);
 
         return $property->getValue($object);

@@ -211,5 +211,7 @@ export function restaurant() {
     r("Z-005", "Suspend and take back an order", [tap(103), ["suspend"], is("held", [], 1), ["resume"], is("totalLL", [], 450000), ["complete"], is("saved", [], "yes")]);
     r("Z-006", "External payment works in Receivings of the restaurant too", [["as", "owner"], ["receivings"], ["recvScan", I.rice.code], ["payWith", "External"], ["finishReceiving"], ["showSales"], is("figure", ["bought"], "3.50"), is("figure", ["drawer-total"], "0.00")], { source: "#485, owner 2026-12-28: both versions" });
     r("Z-007", "The item form has no boxes, offers or extra barcodes", [["as", "owner"], ["itemOpen", 101], is("count", ["#add_item_box_row, #add_offer_row, #extra_barcodes_enabled"], 0, "Shop-only parts")], { source: "docs/item-barcodes.md; docs/item-offers.md" });
+    // $50 x 0.240 = $12.00; $1,000 less 12.35% = $876.50; together $888.50.
+    r("Z-008", "A typed weight and percent are rounded to the saved decimals", [tap(106), ["qty", "Whisky", "0.2402"], is("lineQty", ["Whisky"], "0.240"), is("totalUsd", [], "12.00"), is("totalLL", [], 1080000), tap(116), ["discount", "Machine", "12.345"], is("lineDiscount", ["Machine"], "12.35"), is("totalUsd", [], "888.50"), ["complete"], is("saved", [], "yes"), is("salePaid", [], "888.50")], { source: "#582, owner 2026-12-31", settings: { ...s, quantity_decimals: "3" } });
     void near; void saleExpect;
 }

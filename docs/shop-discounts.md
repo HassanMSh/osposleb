@@ -2,6 +2,8 @@
 
 Staff with the discount permission can enter discounts as a percent. The shop till supports a percent on each item and a percent on the whole sale; the restaurant till supports percent discounts on item lines. Cashiers no longer enter LL discount amounts. Percent whole-sale discounts are shared in proportion to each line's discounted price.
 
+When a cashier types an item quantity or line percent, the till rounds it to three or two decimal places as soon as it enters the cart, matching the saved sale line.
+
 A typed item discount is saved when the cashier leaves the percent box. If Complete, F12, Add Payment or Suspend is pressed first, the till saves the change and shows a message: check the new total, then press again. The whole-sale discount is given only with Apply. Until it is applied or cleared, the till does not complete or suspend the sale.
 
 VAT is recalculated after a whole-sale percent discount. The receipt shows the total before the discount, the discount once, and the total to pay; its VAT amount reflects the discounted sale.

@@ -37,7 +37,7 @@ final class TillEditItemTest extends CIUnitTestCase
     {
         parent::setUp();
 
-        helper(['currency', 'locale', 'sale']);
+        helper(['cart_validation', 'currency', 'locale', 'sale']);
         $this->previous_bcscale = bcscale();
         bcscale(2);
 
@@ -52,6 +52,155 @@ final class TillEditItemTest extends CIUnitTestCase
             'thousands_separator' => '1',
         ];
         Factories::injectMock('config', OSPOS::class, $ospos);
+    }
+
+    public function testSavedDecimalRoundingUsesHalfAwayFromZeroAndKeepsFittingText(): void
+    {
+        $cases = [
+            ['0.2402', 3, '0.240'],
+            ['0.2405', 3, '0.241'],
+            ['-0.2405', 3, '-0.241'],
+            ['-0.2404', 3, '-0.240'],
+            ['0.0005', 3, '0.001'],
+            ['0.0004', 3, '0.000'],
+            ['-0.0004', 3, '0.000'],
+            [1.0E-5, 3, '0.000'],
+            ['1.0E-5', 3, '0.000'],
+            [1.0015, 3, '1.002'],
+            [1.0E+14, 3, '100000000000000.0000000000'],
+            ['2.6755', 3, '2.676'],
+            ['12.344', 2, '12.34'],
+            ['12.345', 2, '12.35'],
+            ['1', 3, '1'],
+            ['0.24', 3, '0.24'],
+            ['0.240', 3, '0.240'],
+            ['-3', 2, '-3'],
+        ];
+
+        foreach ($cases as [$value, $decimals, $expected]) {
+            $this->assertSame($expected, round_to_saved_decimals($value, $decimals), (string) $value);
+        }
+    }
+
+    public function testTypedQuantityRoundsBeforeCartTotalsInBothLayoutsAndDisplaySettings(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach ([0, 3] as $quantity_decimals) {
+                foreach ([
+                    ['0.2402', '0.240', '6.00'],
+                    ['0.2405', '0.241', '6.025'],
+                ] as [$typed_quantity, $expected_quantity, $expected_total]) {
+                    config(OSPOS::class)->settings['quantity_decimals'] = (string) $quantity_decimals;
+                    [$controller, $saleLibrary, $reloadException]       = $this->makeController([
+                        'location'     => '1',
+                        'item_id'      => '7',
+                        'price'        => '2250000',
+                        'quantity'     => $typed_quantity,
+                        'description'  => '',
+                        'serialnumber' => '',
+                    ], cartLineOverrides: ['quantity' => '0.100'], layout: $layout);
+
+                    $this->invokeEditItem($controller, $reloadException);
+
+                    $line = $saleLibrary->get_cart()[1];
+                    $this->assertSame($expected_quantity, $line['quantity'], $layout . ' quantity display ' . $quantity_decimals . ' typed ' . $typed_quantity);
+                    $this->assertSame(0, bccomp($expected_total, (string) $line['exact_total'], 8), $layout . ' total display ' . $quantity_decimals . ' typed ' . $typed_quantity);
+                }
+            }
+        }
+    }
+
+    public function testTypedPercentDiscountRoundsBeforeItsLimitAndTotalChecks(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach ([
+                ['12.344', '12.34', '876.60', '12.34'],
+                ['12.345', '12.35', '876.50', null],
+            ] as [$typed, $expected_discount, $expected_total, $limit]) {
+                [$controller, $saleLibrary, $reloadException] = $this->makeController([
+                    'location'      => '1',
+                    'item_id'       => '7',
+                    'price'         => '90000000',
+                    'quantity'      => '1',
+                    'discount'      => $typed,
+                    'discount_type' => (string) PERCENT,
+                    'description'   => '',
+                    'serialnumber'  => '',
+                ], discountLimit: $limit, layout: $layout);
+
+                $this->invokeEditItem($controller, $reloadException);
+
+                $line = $saleLibrary->get_cart()[1];
+                $this->assertSame($expected_discount, $line['discount'], $layout . ' typed percent ' . $typed);
+                $this->assertSame(0, bccomp($expected_total, (string) $line['exact_total'], 8), $layout . ' typed percent ' . $typed);
+            }
+        }
+    }
+
+    public function testTinyTypedQuantitiesShowTheExistingZeroMessageAndLeaveTheLineAlone(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['0.0004', '0.00001'] as $quantity) {
+                $reload_data                                  = null;
+                [$controller, $saleLibrary, $reloadException] = $this->makeController([
+                    'location'     => '1',
+                    'item_id'      => '7',
+                    'price'        => '900000',
+                    'quantity'     => $quantity,
+                    'description'  => '',
+                    'serialnumber' => '',
+                ], expectOutOfStock: false, layout: $layout, reloadData: $reload_data);
+                $before = $saleLibrary->get_cart()[1];
+
+                $this->invokeEditItem($controller, $reloadException);
+
+                $this->assertSame(lang('Sales.quantity_zero'), $reload_data['error'], $layout . ' typed quantity ' . $quantity);
+                $this->assertSame($before, $saleLibrary->get_cart()[1], $layout . ' typed quantity ' . $quantity);
+            }
+        }
+    }
+
+    public function testLinkedReturnUsesRoundedQuantityForItsRemainingLimit(): void
+    {
+        $return_line = [
+            'quantity'         => '-0.240',
+            'price'            => '25.00',
+            'discount'         => '0',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '-6.00',
+            'return_sale_id'   => 22,
+            'return_line'      => 1,
+        ];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            session()->set('sales_mode', 'return');
+            [$controller, $saleLibrary, $reloadException] = $this->makeController([
+                'quantity'      => '-0.2404',
+                'discount'      => '0',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ], layout: $layout, cartLineOverrides: $return_line, returnableQuantity: '0.240');
+
+            $this->invokeEditItem($controller, $reloadException);
+
+            $this->assertSame('-0.240', $saleLibrary->get_cart()[1]['quantity'], $layout . ' accepted return');
+
+            $reload_data                                  = null;
+            [$controller, $saleLibrary, $reloadException] = $this->makeController([
+                'quantity'      => '-0.2405',
+                'discount'      => '0',
+                'discount_type' => (string) PERCENT,
+                'description'   => '',
+                'serialnumber'  => '',
+            ], expectOutOfStock: false, layout: $layout, cartLineOverrides: $return_line, returnableQuantity: '0.240', reloadData: $reload_data);
+            $before = $saleLibrary->get_cart()[1];
+
+            $this->invokeEditItem($controller, $reloadException);
+
+            $this->assertSame(lang('Sales.return_quantity_invalid'), $reload_data['error'], $layout . ' refused return');
+            $this->assertSame($before, $saleLibrary->get_cart()[1], $layout . ' refused return');
+        }
     }
 
     /**
@@ -2021,6 +2170,7 @@ final class TillEditItemTest extends CIUnitTestCase
         array $cartLineOverrides = [],
         ?string $discountLimit = null,
         string $username = 'cashier',
+        string $returnableQuantity = '100',
         ?array &$reloadData = null,
     ): array {
         $reloadException = new RuntimeException('register reload reached');
@@ -2087,7 +2237,7 @@ final class TillEditItemTest extends CIUnitTestCase
         $taxLibrary->method('get_taxes')->willReturn([[], $itemTaxes]);
 
         $sale = $this->createMock(Sale::class);
-        $sale->method('get_returnable_line_quantity')->willReturn('100');
+        $sale->method('get_returnable_line_quantity')->willReturn($returnableQuantity);
 
         $request = new IncomingRequest(new App(), new URI('/sales/editItem/1'), null, new UserAgent());
         $request->setGlobal('post', $post);

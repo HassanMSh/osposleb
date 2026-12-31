@@ -1280,9 +1280,9 @@
             readServerOp($partial[0]);
             var status = $partial.attr('data-op-status') || 'ok';
             var reason = $partial.attr('data-message') || message('failedPermission');
-            if (status === 'stale' && job.type === 'edit') {
+            if (status === 'stale' && (job.type === 'edit' || job.type === 'small')) {
                 job.staleRetries = (job.staleRetries || 0) + 1;
-                if (job.staleRetries <= 3) {
+                if (job.type === 'small' || job.staleRetries <= 3) {
                     job.op = null;
                     assignOp(job);
                     inFlight = false;
@@ -1414,6 +1414,7 @@
             }
         };
 
+        /** Sends a save without an answer once more after a second, and stops the queue until Try again is pressed if that fails too. */
         var markNoAnswer = function(job, xhr) {
             if (isExpectedLogin(xhr)) {
                 allowUnload = true;
@@ -1425,6 +1426,22 @@
             if (cancelRequested) {
                 inFlight = false;
                 currentJob = null;
+                return;
+            }
+            if (!job.sentAgain) {
+                job.sentAgain = true;
+                job.retryPending = true;
+                window.setTimeout(function() {
+                    job.retryPending = false;
+                    if (cancelRequested) {
+                        job.inFlight = false;
+                        inFlight = false;
+                        currentJob = null;
+                        submitCancel();
+                        return;
+                    }
+                    runQueue(job);
+                }, 1000);
                 return;
             }
             inFlight = false;
@@ -1487,6 +1504,7 @@
                     op: job.op,
                 };
             } else if (job.type === 'small') {
+                assignOp(job);
                 url = config.urls[job.field];
                 if (job.field === 'supplier') {
                     data = { supplier_id: job.value };
@@ -1497,6 +1515,7 @@
                 } else if (job.field === 'paymentType') {
                     data = { payment_type: job.value };
                 }
+                data.op = job.op;
             }
             return { url: url, method: method, data: data };
         };
@@ -1510,25 +1529,29 @@
             focusFirstFailure();
         };
 
-        var runQueue = function() {
-            if (inFlight || requestCompleting || stopped || !queue.length || cancelRequested) {
+        var runQueue = function(retryJob) {
+            var retry = retryJob !== undefined;
+            if (finishSubmitting || (!retry && (inFlight || requestCompleting)) || stopped || !queue.length || cancelRequested) {
                 if (!inFlight && !queue.length) {
                     maybeFinish();
                 }
                 return;
             }
-            var job = queue[0];
-            if (job.type === 'currency' && Object.keys(failedLines).length > 0) {
+            var job = retry ? retryJob : queue[0];
+            if (!retry && job.type === 'currency' && Object.keys(failedLines).length > 0) {
                 queue.shift();
                 refuseCurrency();
                 runQueue();
                 return;
             }
-            var request = requestForJob(job);
-            inFlight = true;
+            var request = retry ? job.request : requestForJob(job);
+            if (!retry) {
+                job.request = request;
+                inFlight = true;
+                currentJob = job;
+                job.inFlight = true;
+            }
             requestCompleting = true;
-            currentJob = job;
-            job.inFlight = true;
             var savingTimer = showLineSaving(job);
             $.ajax({
                 url: request.url,
@@ -1545,6 +1568,10 @@
                     markNoAnswer(job, xhr);
                 },
                 complete: function() {
+                    if (job.retryPending) {
+                        requestCompleting = false;
+                        return;
+                    }
                     job.inFlight = false;
                     hideLineSaving(job.line, job.itemId);
                     requestCompleting = false;
@@ -1619,6 +1646,7 @@
                     last.changes.price_unit = priceUnit;
                 }
                 last.op = null;
+                last.sentAgain = false;
             } else {
                 var changes = {};
                 changes[fieldName] = stringValue;
@@ -1643,6 +1671,7 @@
                 && !Object.prototype.hasOwnProperty.call(last.changes, 'price')) {
                 $.extend(last.changes, values);
                 last.op = null;
+                last.sentAgain = false;
             } else {
                 queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: values, staleRetries: 0 });
             }
@@ -1656,6 +1685,8 @@
             for (var i = lastIndex; i >= (inFlight ? 1 : 0); i--) {
                 if (queue[i].type === 'small' && queue[i].field === field) {
                     queue[i].value = value;
+                    queue[i].op = null;
+                    queue[i].sentAgain = false;
                     runQueue();
                     return;
                 }
@@ -1864,6 +1895,7 @@
                 return;
             }
             cancelRequested = false;
+            queue = [];
             finishSubmitting = true;
             allowUnload = true;
             form.setAttribute('action', config.urls.mode.replace(/changeMode$/, 'cancelReceiving'));
@@ -2571,9 +2603,7 @@
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
             if (stopped) {
-                if (queue.length && queue[0].type === 'edit') {
-                    queue[0].op = null;
-                } else if (queue.length && queue[0].type === 'add') {
+                if (queue.length && queue[0].type === 'add') {
                     // It is being sent again. A second press must not add it twice.
                     delete failedScans[queue[0].item];
                     $('#item').focus();

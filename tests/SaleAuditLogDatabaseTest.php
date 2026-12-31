@@ -67,7 +67,7 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
 
         (new \App\Database\Migrations\Migration_audit_log(Database::forge('tests')))->up();
         (new \App\Database\Migrations\Migration_audit_log_ip_address(Database::forge('tests')))->up();
-        helper(['locale', 'sale']);
+        helper(['cart_validation', 'locale', 'sale']);
         $this->saved_locale      = service('language')->getLocale();
         $this->saved_till_layout = config(OSPOS::class)->settings['till_layout'] ?? null;
         // The app sets this when it starts (Load_config); line totals depend on it.
@@ -422,6 +422,29 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
         $this->assertSame('100.00', json_decode($lines[0]['old_values'], true)['amount']);
     }
 
+    #[DataProvider('tillLayouts')]
+    public function testLoweringAWeightedQuantityLogsTheRoundedRemovedAmount(string $layout): void
+    {
+        [$controller, $sale_lib] = $this->makeTillController($layout, [
+            1 => $this->cartLine(1, 'Audit Whisky', '0.500', '25.00', 'Drinks'),
+        ], [
+            'location'     => '1',
+            'price'        => '2250000',
+            'quantity'     => '0.2402',
+            'description'  => '',
+            'serialnumber' => '',
+        ], ['lbp_exchange_rate' => '90000', 'currency_decimals' => 2]);
+
+        $this->runUntilReload(static fn () => $controller->postEditItem('1'));
+
+        $this->assertSame('0.240', $sale_lib->get_cart()[1]['quantity'], $layout);
+        $lines = $this->newLines();
+        $this->assertSame(['void_qty'], array_column($lines, 'action'), $layout);
+        $logged = json_decode($lines[0]['old_values'], true);
+        $this->assertSame('0.26000000', $logged['lines'][0]['quantity'], $layout);
+        $this->assertSame('6.50', $logged['amount'], $layout);
+    }
+
     /**
      * Cancelling a new cart logs its sale lines but not its return lines, so returns do not cancel voids out.
      */
@@ -652,9 +675,9 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
      *
      * @return array{SalesController, Sale_lib}
      */
-    private function makeTillController(string $layout, array $cart, array $post = []): array
+    private function makeTillController(string $layout, array $cart, array $post = [], array $configOverrides = []): array
     {
-        $config                        = config(OSPOS::class)->settings;
+        $config                        = array_replace(config(OSPOS::class)->settings, $configOverrides);
         $config['till_layout']         = $layout;
         $config['till_addon_category'] = 'Add-ons';
 

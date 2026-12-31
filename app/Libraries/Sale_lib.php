@@ -1662,7 +1662,8 @@ class Sale_lib
     }
 
     /**
-     * Adds an item, offer, or saved box to the cart while keeping its category and restaurant tap order.
+     * Rounds quantity and percent discount to the decimals kept by saved sale lines before calculating the cart line.
+     * Adds an item, offer, or saved box while keeping its category and restaurant tap order.
      * Restaurant add-ons go after the selected main line's group, and main item taps select their resulting line.
      * Callers can attach the source receipt's saved exchange rate, cost, and settlement snapshot to linked return lines.
      *
@@ -1670,6 +1671,9 @@ class Sale_lib
      */
     public function add_item(string &$item_id, int $item_location, string $quantity = '1', string &$discount = '0.0', int $discount_type = 0, int $price_mode = PRICE_MODE_STANDARD, ?int $kit_price_option = null, ?int $kit_print_option = null, ?string $price_override = null, ?string $description = null, ?string $serialnumber = null, ?int $sale_id = null, bool $include_deleted = false, ?bool $print_option = null, ?bool $line = null, ?string $saved_sale_discount_share = null, bool $frozen_sale_discount = false, ?string $original_quantity = null, ?string $original_sale_discount_share = null, ?int $return_sale_id = null, ?int $return_line = null, ?string $return_quantity_limit = null, ?array $offer = null, ?float $return_lbp_rate = null, ?string $saved_cost_price = null, ?array $return_settlement = null): bool
     {
+        $quantity         = round_to_saved_decimals($quantity, 3);
+        $applied_discount = $discount_type == PERCENT ? round_to_saved_decimals($discount, 2) : $discount;
+
         // An offer or box names its item by ID, which may also be another item's barcode.
         $item_info = $offer !== null
             ? $this->item->get_info((int) $item_id)
@@ -1682,10 +1686,9 @@ class Sale_lib
             return false;
         }
 
-        $applied_discount = $discount;
-        $item_id          = $item_info->item_id;
-        $item_type        = $item_info->item_type;
-        $stock_type       = $item_info->stock_type;
+        $item_id    = $item_info->item_id;
+        $item_type  = $item_info->item_type;
+        $stock_type = $item_info->stock_type;
 
         $price      = $item_info->unit_price;
         $cost_price = $item_info->cost_price;

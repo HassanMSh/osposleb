@@ -278,14 +278,19 @@ final class ItemOfferTest extends CIUnitTestCase
         $this->assertNull(Sale_lib::get_shop_item_merge_line($cart, 7, 1, false, '0.45', '0', PERCENT, null, null, ['offer_id' => 8, 'offer_quantity' => '2.000', 'offer_price' => '1.12']));
     }
 
-    public function testSavedSqlKeepsTheLegacyLineFormulaAndAddsOfferBranches(): void
+    /**
+     * Checks saved report SQL for percent-rounding caps while retaining offer fixed-discount handling.
+     */
+    public function testSavedSqlCapsPercentRoundingAndKeepsOfferBranches(): void
     {
         $expression = Sale_line::sql_total_expression('sales_items', 2);
         $discount   = Sale_line::sql_discount_expression('sales_items', 2);
 
         $this->assertStringContainsString('sales_items.offer_id IS NOT NULL', $expression);
         $this->assertStringContainsString('ELSE CASE WHEN sales_items.discount_type = ' . PERCENT, $expression);
-        $this->assertStringContainsString('sales_items.quantity_purchased * sales_items.item_unit_price - ROUND(sales_items.quantity_purchased * sales_items.item_unit_price * sales_items.discount / 100, 2)', $expression);
+        $this->assertStringContainsString('sales_items.quantity_purchased * sales_items.item_unit_price - CASE WHEN sales_items.item_unit_price >= 0', $expression);
+        $this->assertStringContainsString('ABS(ROUND((sales_items.quantity_purchased * sales_items.item_unit_price)', $discount);
+        $this->assertStringContainsString('sales_items.item_unit_price >= 0', $discount);
         $this->assertStringContainsString('LEAST(sales_items.discount', $discount);
     }
 

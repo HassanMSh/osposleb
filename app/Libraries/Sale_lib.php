@@ -2956,7 +2956,7 @@ class Sale_lib
     }
 
     /**
-     * Returns a cart line's rounded discount, retaining extra calculation precision when requested.
+     * Returns a cart line's rounded discount, capped only when percent rounding exceeds a positive-price line's worth.
      */
     public function get_cart_item_discount(array $item, ?int $scale = null): string
     {
@@ -2971,7 +2971,17 @@ class Sale_lib
                 $discount           = bcmul($number_of_offers, $per_offer_discount, $calculation_scale);
             }
 
-            return (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);
+            $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);
+            if ((int) $item['discount_type'] === PERCENT && bccomp((string) $item['price'], '0', $calculation_scale) >= 0) {
+                $gross      = bcsub(bcmul((string) $item['quantity'], (string) $item['price'], $calculation_scale), (string) ($item['offer_discount'] ?? '0'), $calculation_scale);
+                $gross_sign = bccomp($gross, '0', $calculation_scale);
+                if (($gross_sign > 0 && bccomp($discount, $gross, $calculation_scale) <= 0 && bccomp($rounded_discount, $gross, $calculation_scale) > 0)
+                    || ($gross_sign < 0 && bccomp($discount, $gross, $calculation_scale) >= 0 && bccomp($rounded_discount, $gross, $calculation_scale) < 0)) {
+                    return $gross;
+                }
+            }
+
+            return $rounded_discount;
         }
 
         return $this->get_item_discount((string) $item['quantity'], (string) $item['price'], (string) $item['discount'], (int) $item['discount_type'], $scale);
@@ -3014,18 +3024,27 @@ class Sale_lib
     }
 
     /**
-     * Returns the rounded line discount, calculating percentages at the requested line precision first.
+     * Returns the rounded line discount, capped only when percent rounding exceeds a positive-price line's worth.
      */
     public function get_item_discount(string $quantity, string $price, string $discount, int $discount_type, ?int $scale = null): string
     {
-        $total = bcmul($quantity, $price, $scale);
+        $calculation_scale = $scale ?? bcscale();
+        $total              = bcmul($quantity, $price, $calculation_scale);
         if ($discount_type == PERCENT) {    // TODO: === ?.  Also, ternary notation
-            $discount = bcmul($total, bcdiv($discount, '100', $scale), $scale);
+            $discount = bcmul($total, bcdiv($discount, '100', $calculation_scale), $calculation_scale);
         } else {
-            $discount = bcmul($quantity, $discount, $scale);
+            $discount = bcmul($quantity, $discount, $calculation_scale);
         }
 
-        return (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
+        $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
+        $total_sign       = bccomp($total, '0', $calculation_scale);
+        if ($discount_type == PERCENT && bccomp($price, '0', $calculation_scale) >= 0
+            && (($total_sign > 0 && bccomp($discount, $total, $calculation_scale) <= 0 && bccomp($rounded_discount, $total, $calculation_scale) > 0)
+                || ($total_sign < 0 && bccomp($discount, $total, $calculation_scale) >= 0 && bccomp($rounded_discount, $total, $calculation_scale) < 0))) {
+            return $total;
+        }
+
+        return $rounded_discount;
     }
 
     public function get_item_tax(string $quantity, string $price, string $discount, int $discount_type, string $tax_percentage, string $sale_discount_share = '0.00', ?array $cart_line = null): string

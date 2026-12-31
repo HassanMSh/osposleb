@@ -569,6 +569,23 @@ function to_line_currency(float|int|string|null $amount): string
 }
 
 /**
+ * Formats whole-piece till lines with the existing currency rule and weighed lines half up.
+ *
+ * @param float|int|string $amount   Line amount to display.
+ * @param float|int|string $quantity Quantity represented by the line.
+ *
+ * @return string Formatted till line amount.
+ */
+function to_till_line_currency(float|int|string $amount, float|int|string $quantity): string
+{
+    if (bccomp((string) $quantity, (string) (int) $quantity, quantity_decimals()) === 0) {
+        return to_currency((string) $amount);
+    }
+
+    return to_line_currency($amount);
+}
+
+/**
  * Returns the label to display for a tax group.
  *
  * Translates the internal exemption reasons recorded on a sale and passes a

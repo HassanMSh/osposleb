@@ -382,6 +382,8 @@ class Item extends Model
 
     /**
      * Locks the item rows involved in a stock or cost change in primary-key order.
+     * Every change to an existing item takes this lock first. It locks the row itself before any index entry,
+     * so two tills with the same items wait for each other and never block each other.
      *
      * @param array<int, int|string> $item_ids
      *
@@ -401,7 +403,8 @@ class Item extends Model
 
         try {
             $query = $this->db->query(
-                'SELECT * FROM `' . $items_table . '` WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
+                'SELECT * FROM `' . $items_table . '` FORCE INDEX (PRIMARY) '
+                    . 'WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
                 $item_ids,
             );
 
@@ -629,6 +632,12 @@ class Item extends Model
                 }
             } else {
                 $item_data['item_id'] = $item_id;
+                if ($this->lock_items([$item_id]) === false) {
+                    $this->rollbackItemSaveTransaction($transaction_depth);
+
+                    return false;
+                }
+
                 if ($will_generate) {
                     $item_number = $this->generate_free_item_number();
                     if ($item_number === null || ! $this->is_item_barcode_available($item_number, $item_id)) {
@@ -869,6 +878,12 @@ class Item extends Model
 
         $transaction_depth = $this->beginItemSaveTransaction();
         if ($transaction_depth === false) {
+            return false;
+        }
+
+        if ($this->lock_items($ids) === false) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
             return false;
         }
 
@@ -1618,7 +1633,7 @@ class Item extends Model
 
         try {
             $quantities = $this->db->query(
-                'SELECT `item_quantities`.`quantity` FROM `' . $table . '` AS `item_quantities` JOIN `' . $locations . '` AS `stock_locations` ON `stock_locations`.`location_id` = `item_quantities`.`location_id` WHERE `item_quantities`.`item_id` = ? AND `stock_locations`.`deleted` = 0 ORDER BY `item_quantities`.`location_id` ASC FOR UPDATE',
+                'SELECT `quantity` FROM `' . $table . '` WHERE `item_id` = ? AND `location_id` IN (SELECT `location_id` FROM `' . $locations . '` WHERE `deleted` = 0) ORDER BY `location_id` ASC FOR UPDATE',
                 [$item_id],
             );
 
@@ -1695,9 +1710,9 @@ class Item extends Model
 
     public function update_item_description(int $item_id, string $item_description): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['description' => $item_description]);
+        $item_data = ['description' => $item_description];
+
+        $this->save_value($item_data, $item_id);
     }
 
     /**

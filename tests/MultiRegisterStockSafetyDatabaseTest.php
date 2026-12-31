@@ -36,6 +36,8 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
     private array $item_ids           = [];
     private array $sale_ids           = [];
     private array $receiving_ids      = [];
+    private array $customer_ids       = [];
+    private array $package_ids        = [];
     private int $location_id          = 0;
     private int $employee_id          = 0;
     private array $saved_settings     = [];
@@ -83,7 +85,11 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
             'till_layout'                       => 'shop',
             'use_destination_based_tax'         => false,
             'barcode_generate_if_empty'         => '0',
+            'customer_reward_enable'            => false,
         ]);
+        $item_model = new Item();
+        $model_db   = (new ReflectionClass($item_model))->getProperty('db')->getValue($item_model);
+        $this->assertSame($this->database, $model_db);
         $this->saved_person_id = session()->get('person_id');
         session()->set('person_id', $this->employee_id);
         $_POST  = [];
@@ -94,6 +100,7 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
     {
         if ($this->database !== null) {
             $this->database->transRollback();
+            $this->database->resetTransStatus();
 
             if ($this->receiving_ids !== []) {
                 $this->database->table('audit_log')->where('record_type', 'receiving')->whereIn('record_id', $this->receiving_ids)->delete();
@@ -102,9 +109,21 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
             }
 
             if ($this->sale_ids !== []) {
-                foreach (['sales_payments', 'sales_items_taxes', 'sales_taxes', 'sales_items', 'sales'] as $table) {
+                $this->database->table('customers_points')->whereIn('sale_id', $this->sale_ids)->delete();
+
+                foreach (['sales_reward_points', 'sales_payments', 'sales_items_taxes', 'sales_taxes', 'sales_items', 'sales'] as $table) {
                     $this->database->table($table)->whereIn('sale_id', $this->sale_ids)->delete();
                 }
+            }
+
+            if ($this->customer_ids !== []) {
+                $this->database->table('customers_points')->whereIn('person_id', $this->customer_ids)->delete();
+                $this->database->table('customers')->whereIn('person_id', $this->customer_ids)->delete();
+                $this->database->table('people')->whereIn('person_id', $this->customer_ids)->delete();
+            }
+
+            if ($this->package_ids !== []) {
+                $this->database->table('customers_packages')->whereIn('package_id', $this->package_ids)->delete();
             }
 
             foreach ($this->item_ids as $item_id) {
@@ -128,6 +147,8 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
         $this->item_ids      = [];
         $this->sale_ids      = [];
         $this->receiving_ids = [];
+        $this->customer_ids  = [];
+        $this->package_ids   = [];
         parent::tearDown();
     }
 
@@ -406,6 +427,305 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
         $this->assertSame('12.000', $result['workers'][0]['quantity']);
     }
 
+    public function testMultiItemSaleDoesNotDeadlockWhenLockedItemIsUpdated(): void
+    {
+        $item_ids = [
+            $this->createItem('1.00', 100, true),
+            $this->createItem('1.00', 100, true),
+            $this->createItem('1.00', 100, true),
+        ];
+        $lines = array_map(fn (int $item_id): array => [
+            'item_id'     => $item_id,
+            'quantity'    => 1,
+            'price'       => '5.00',
+            'location_id' => $this->location_id,
+        ], $item_ids);
+        $result = $this->runParallelWorkers([
+            $this->workerTask('sale', $lines),
+        ], $item_ids[0], null, fn (): bool => $this->database->table('items')->where('item_id', $item_ids[0])->update(['deleted' => 0]));
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['committed'], json_encode($result['during_lock_wait_error']));
+        $this->assertGreaterThan(0, $result['workers'][0]['sale_id'] ?? 0, json_encode($result['workers'][0]));
+        $this->sale_ids[] = (int) $result['workers'][0]['sale_id'];
+
+        foreach ($item_ids as $item_id) {
+            $this->assertSame('99.000', $this->quantity($item_id));
+            $this->assertSame('99.000', $this->inventorySum($item_id));
+        }
+    }
+
+    public function testItemCostSaveDoesNotDeadlockWithMultiItemSale(): void
+    {
+        $item_ids = [
+            $this->createItem('1.00', 100, true),
+            $this->createItem('1.00', 100, true),
+            $this->createItem('1.00', 100, true),
+        ];
+        $lines = array_map(fn (int $item_id): array => [
+            'item_id'     => $item_id,
+            'quantity'    => 1,
+            'price'       => '5.00',
+            'location_id' => $this->location_id,
+        ], $item_ids);
+        $result = $this->runParallelWorkers([
+            $this->workerTask('sale', $lines),
+        ], $item_ids[0], null, static function () use ($item_ids): bool {
+            $item_data = ['cost_price' => '2.00'];
+
+            return (new Item())->save_value($item_data, $item_ids[0], true);
+        });
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['committed'], json_encode($result['during_lock_wait_error']));
+        $this->assertGreaterThan(0, $result['workers'][0]['sale_id'] ?? 0, json_encode($result['workers'][0]));
+        $this->sale_ids[] = (int) $result['workers'][0]['sale_id'];
+        $this->assertSame('2.00', $this->cost($item_ids[0]));
+
+        foreach ($item_ids as $item_id) {
+            $this->assertSame('99.000', $this->quantity($item_id));
+            $this->assertSame('99.000', $this->inventorySum($item_id));
+        }
+    }
+
+    public function testParallelOneLineReturnsAndMultiLineSalesKeepStockInBothTillLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            $first_item  = $this->createItem('1.00', 30, true);
+            $second_item = $this->createItem('1.00', 30, true);
+
+            for ($round = 0; $round < 5; $round++) {
+                $source_sale = $this->createSale($first_item, 1);
+                $return_task = $this->workerTask('sale', [[
+                    'item_id'        => $first_item,
+                    'quantity'       => -1,
+                    'price'          => '5.00',
+                    'location_id'    => $this->location_id,
+                    'return_sale_id' => $source_sale,
+                    'return_line'    => 1,
+                ]]);
+                $return_task['sale_type']   = SALE_TYPE_RETURN;
+                $return_task['till_layout'] = $layout;
+                $multi_sale_task            = $this->workerTask('sale', [
+                    ['item_id' => $first_item, 'quantity' => 1, 'price' => '5.00', 'location_id' => $this->location_id],
+                    ['item_id' => $second_item, 'quantity' => 1, 'price' => '5.00', 'location_id' => $this->location_id],
+                ]);
+                $multi_sale_task['till_layout'] = $layout;
+                $results                        = $this->runParallelWorkers([$return_task, $multi_sale_task]);
+
+                foreach ($results as $result) {
+                    $this->assertGreaterThan(0, $result['sale_id'] ?? 0, json_encode($result));
+                    $this->sale_ids[] = (int) $result['sale_id'];
+                }
+            }
+
+            $this->assertSame('25.000', $this->quantity($first_item), $layout);
+            $this->assertSame('25.000', $this->quantity($second_item), $layout);
+            $this->assertSame('25.000', $this->inventorySum($first_item), $layout);
+            $this->assertSame('25.000', $this->inventorySum($second_item), $layout);
+        }
+    }
+
+    public function testReturningDeletedItemRestoresItAndItsStock(): void
+    {
+        $item_id     = $this->createItem('1.00', 10, true);
+        $source_sale = $this->createSale($item_id, 1);
+        $this->assertTrue((new Item())->delete($item_id));
+        $return_result = $this->runParallelWorkers([[
+            'sale_type' => SALE_TYPE_RETURN,
+        ] + $this->workerTask('sale', [[
+            'item_id'        => $item_id,
+            'quantity'       => -1,
+            'price'          => '5.00',
+            'location_id'    => $this->location_id,
+            'return_sale_id' => $source_sale,
+            'return_line'    => 1,
+        ]])]);
+
+        $this->assertGreaterThan(0, $return_result[0]['sale_id'] ?? 0, json_encode($return_result[0]));
+        $this->sale_ids[] = (int) $return_result[0]['sale_id'];
+        $deleted          = $this->database->table('items')->select('deleted')->where('item_id', $item_id)->get()->getRow()->deleted;
+        $this->assertSame(0, (int) $deleted);
+        $this->assertSame('1.000', $this->quantity($item_id));
+        $this->assertSame('1.000', $this->inventorySum($item_id));
+    }
+
+    public function testParallelRewardSalesForOneCustomerKeepEveryPoint(): void
+    {
+        config(OSPOS::class)->settings['customer_reward_enable'] = true;
+        $customer_id                                             = $this->createRewardCustomer(10);
+        $first_item                                              = $this->createItem('1.00', 20, true);
+        $second_item                                             = $this->createItem('1.00', 20, true);
+
+        for ($round = 0; $round < 8; $round++) {
+            $tasks = [];
+
+            foreach ([$first_item, $second_item] as $item_id) {
+                $task = $this->workerTask('sale', [[
+                    'item_id'     => $item_id,
+                    'quantity'    => 1,
+                    'price'       => '10.00',
+                    'location_id' => $this->location_id,
+                ]]);
+                $task['customer_id']            = $customer_id;
+                $task['customer_reward_enable'] = true;
+                $task['payments']               = [[
+                    'payment_type'   => 'Cash',
+                    'payment_amount' => '10.00',
+                ]];
+                $tasks[] = $task;
+            }
+
+            $results = $this->runParallelWorkers($tasks);
+
+            foreach ($results as $result) {
+                $this->assertGreaterThan(0, $result['sale_id'] ?? 0, json_encode($result));
+                $this->sale_ids[] = (int) $result['sale_id'];
+            }
+
+            $points = $this->database->table('customers')->select('points')->where('person_id', $customer_id)->get()->getRow()->points;
+            $this->assertSame(($round + 1) * 2, (int) $points);
+        }
+
+        $this->assertSame('12.000', $this->quantity($first_item));
+        $this->assertSame('12.000', $this->quantity($second_item));
+        $this->assertSame('12.000', $this->inventorySum($first_item));
+        $this->assertSame('12.000', $this->inventorySum($second_item));
+        $this->assertSame(16, $this->database->table('sales_reward_points')->whereIn('sale_id', $this->sale_ids)->countAllResults());
+    }
+
+    public function testUpdateMultipleWaitsBeforeChangingSeveralItems(): void
+    {
+        $item_ids = [
+            $this->createItem('1.00', 0, false),
+            $this->createItem('1.00', 0, false),
+            $this->createItem('1.00', 0, false),
+        ];
+        $result = $this->runParallelWorkers(
+            [[
+                'item_ids'  => $item_ids,
+                'item_data' => ['name' => 'Multi item update fixture'],
+            ] + $this->workerTask('update_multiple', [])],
+            $item_ids[0],
+            null,
+            fn (): bool => $this->database->table('items')->where('item_id', $item_ids[0])->update(['cost_price' => '2.00']),
+        );
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['committed'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['workers'][0]['success'] ?? false, json_encode($result['workers'][0]));
+
+        foreach ($item_ids as $item_id) {
+            $name = $this->itemName($item_id);
+            $this->assertSame('Multi item update fixture', $name);
+        }
+
+        $this->assertSame('2.00', $this->cost($item_ids[0]));
+    }
+
+    /**
+     * A till that edits an item's description waits for the item row and leaves its holder free to change the item.
+     */
+    public function testDescriptionEditDoesNotBlockTheHolderOfTheItem(): void
+    {
+        $item_id = $this->createItem('1.00', 0, false);
+        $result  = $this->runParallelWorkers(
+            [['description' => 'Edited at the till'] + $this->workerTask('update_description', [], $item_id)],
+            $item_id,
+            null,
+            fn (): bool => $this->database->table('items')->where('item_id', $item_id)->update(['cost_price' => '2.00']),
+        );
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['workers'][0]['success'] ?? false, json_encode($result['workers'][0]));
+        $row = $this->database->table('items')->select('description, cost_price')->where('item_id', $item_id)->get()->getRowArray();
+        $this->assertSame(['description' => 'Edited at the till', 'cost_price' => '2.00'], $row);
+    }
+
+    /**
+     * A delivery that changes the average cost finishes while another delivery or sale shares the stock location row.
+     */
+    public function testAverageCostDeliveryDoesNotLockTheStockLocation(): void
+    {
+        $item_id = $this->createItem('1.00', 10, true);
+        $this->database->transBegin();
+        $this->database->query('SELECT `location_id` FROM `' . $this->database->prefixTable('stock_locations') . '` WHERE `location_id` = ? LOCK IN SHARE MODE', [$this->location_id]);
+        $results = $this->runParallelWorkers([
+            ['lock_wait_seconds' => 5] + $this->workerTask('receiving', [['item_id' => $item_id, 'quantity' => 10, 'price' => '3.00', 'location_id' => $this->location_id]]),
+        ]);
+        $this->database->transRollback();
+
+        $this->assertGreaterThan(0, $results[0]['receiving_id'] ?? 0, json_encode($results));
+        $this->receiving_ids[] = (int) $results[0]['receiving_id'];
+        // 10 pieces at 1.00 and 10 pieces at 3.00 cost 40.00, so one piece costs 2.00.
+        $this->assertSame('2.00', $this->cost($item_id));
+        $this->assertSame('20.000', $this->quantity($item_id));
+    }
+
+    /**
+     * Deleting two sales at once locks the items of both in item order, whatever the order of the sales.
+     */
+    public function testDeletingSeveralSalesLocksAllItemsInOrder(): void
+    {
+        $first_item  = $this->createItem('1.00', 10, true);
+        $second_item = $this->createItem('1.00', 10, true);
+        $sale_ids    = [$this->createSale($second_item, 1), $this->createSale($first_item, 1)];
+        $result      = $this->runParallelWorkers(
+            [['sale_ids' => $sale_ids] + $this->workerTask('delete_sale_list', [])],
+            $first_item,
+            null,
+            static fn (): bool => (new Item())->lock_items([$second_item]) !== false,
+        );
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertTrue($result['workers'][0]['success'] ?? false, json_encode($result['workers'][0]));
+
+        foreach ([$first_item, $second_item] as $item_id) {
+            $this->assertSame('10.000', $this->quantity($item_id));
+            $this->assertSame('10.000', $this->inventorySum($item_id));
+        }
+    }
+
+    /**
+     * When the database stops a batch delete, no sale of the batch is cancelled and no stock comes back.
+     */
+    public function testBatchDeleteStoppedByTheDatabaseChangesNothing(): void
+    {
+        $sold_item  = $this->createItem('1.00', 10, true);
+        $other_item = $this->createItem('1.00', 10, true);
+        $sale_ids   = [$this->createSale($sold_item, 1), $this->createSale($sold_item, 1)];
+        $lock_sale  = fn (int $sale_id): bool => $this->database->query('SELECT `sale_id` FROM `' . $this->database->prefixTable('sales') . '` WHERE `sale_id` = ? FOR UPDATE', [$sale_id]) !== false;
+
+        $this->database->transBegin();
+        $lock_sale($sale_ids[0]);
+        $result = $this->runParallelWorkers(
+            [['sale_ids' => $sale_ids, 'lock_wait_seconds' => 5] + $this->workerTask('delete_sale_list', [])],
+            $other_item,
+            null,
+            function () use ($other_item, $lock_sale, $sale_ids): bool {
+                // The database stops the side that changed fewer rows, so this side changes many.
+                for ($cost = 2; $cost < 40; $cost++) {
+                    $this->database->table('items')->where('item_id', $other_item)->update(['cost_price' => $cost]);
+                }
+
+                // Ends the inner transaction, so the locks go right after the deadlock and a careless batch could go on.
+                return $lock_sale($sale_ids[1]) && $this->database->transCommit();
+            },
+        );
+
+        $this->assertTrue($result['blocked']);
+        $this->assertTrue($result['during_lock_wait'], json_encode($result['during_lock_wait_error']));
+        $this->assertFalse($result['workers'][0]['success'] ?? null, json_encode($result['workers'][0]));
+        $this->assertSame(2, $this->database->table('sales')->whereIn('sale_id', $sale_ids)->where('sale_status', COMPLETED)->countAllResults());
+        $this->assertSame('8.000', $this->quantity($sold_item));
+        $this->assertSame('8.000', $this->inventorySum($sold_item));
+    }
+
     /**
      * Resets fractional stock and inventory consistently for single and list item deletion.
      */
@@ -611,6 +931,45 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
         return $item_id;
     }
 
+    private function createRewardCustomer(int $points_percent): int
+    {
+        $this->database->table('customers_packages')->insert([
+            'package_name'   => 'Concurrent reward fixture ' . bin2hex(random_bytes(4)),
+            'points_percent' => $points_percent,
+            'deleted'        => 0,
+        ]);
+        $package_id          = (int) $this->database->insertID();
+        $this->package_ids[] = $package_id;
+
+        $this->database->table('people')->insert([
+            'first_name'   => 'Concurrent',
+            'last_name'    => 'Rewards',
+            'phone_number' => '',
+            'email'        => '',
+            'address_1'    => '',
+            'address_2'    => '',
+            'city'         => '',
+            'state'        => '',
+            'zip'          => '',
+            'country'      => '',
+            'comments'     => '',
+        ]);
+        $customer_id = (int) $this->database->insertID();
+        $this->database->table('customers')->insert([
+            'person_id'      => $customer_id,
+            'company_name'   => '',
+            'account_number' => null,
+            'taxable'        => 0,
+            'employee_id'    => $this->employee_id,
+            'deleted'        => 0,
+            'package_id'     => $package_id,
+            'points'         => 0,
+        ]);
+        $this->customer_ids[] = $customer_id;
+
+        return $customer_id;
+    }
+
     private function createSale(int $item_id, float $quantity, int $sale_status = COMPLETED): int
     {
         $sale_id = $this->saveSale([[
@@ -696,13 +1055,15 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
     private function workerTask(string $operation, array $lines, ?int $item_id = null): array
     {
         return [
-            'operation'         => $operation,
-            'lines'             => $lines,
-            'item_id'           => $item_id,
-            'employee_id'       => $this->employee_id,
-            'lbp_exchange_rate' => '0',
-            'quantity_decimals' => 3,
-            'location_id'       => $this->location_id,
+            'operation'              => $operation,
+            'lines'                  => $lines,
+            'item_id'                => $item_id,
+            'employee_id'            => $this->employee_id,
+            'customer_id'            => NEW_ENTRY,
+            'customer_reward_enable' => ! empty(config(OSPOS::class)->settings['customer_reward_enable']),
+            'lbp_exchange_rate'      => '0',
+            'quantity_decimals'      => 3,
+            'location_id'            => $this->location_id,
         ];
     }
 
@@ -713,8 +1074,12 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
         ]);
     }
 
-    private function runParallelWorkers(array $tasks, ?int $locked_item_id = null, ?float $committed_quantity = null): array
-    {
+    private function runParallelWorkers(
+        array $tasks,
+        ?int $locked_item_id = null,
+        ?float $committed_quantity = null,
+        ?callable $during_lock_wait = null,
+    ): array {
         $launch_lock = 'ospos_stock_go_' . bin2hex(random_bytes(8));
         $ready_locks = [];
         $processes   = [];
@@ -722,7 +1087,9 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
         $this->assertSame(1, (int) $this->database->query('SELECT GET_LOCK(?, 0) AS acquired', [$launch_lock])->getRow()->acquired);
         if ($locked_item_id !== null) {
             $this->database->transBegin();
-            $this->database->query('SELECT `item_id` FROM `' . $this->database->prefixTable('items') . '` WHERE `item_id` = ? FOR UPDATE', [$locked_item_id]);
+            $locked_items = (new Item())->lock_items([$locked_item_id]);
+            $this->assertNotFalse($locked_items);
+            $this->assertArrayHasKey($locked_item_id, $locked_items);
             if ($committed_quantity !== null) {
                 $this->database->table('item_quantities')
                     ->where('item_id', $locked_item_id)
@@ -767,21 +1134,51 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
 
         $this->assertSame(count($tasks), $ready_count, 'Every worker must reach the launch barrier.');
         $this->database->query('SELECT RELEASE_LOCK(?)', [$launch_lock]);
-        usleep(150_000);
 
-        $blocked = true;
+        $blocked                = false;
+        $committed              = false;
+        $during_lock_wait_value = null;
+        $during_lock_wait_error = null;
         if ($locked_item_id !== null) {
-            foreach ($processes as $index => &$entry) {
-                $entry['stdout'] .= stream_get_contents($entry['pipes'][1]);
-                $status  = proc_get_status($entry['process']);
-                $blocked = $blocked && $status['running'] && ! str_contains($entry['stdout'], 'RESULT:');
-            }
-            unset($entry);
+            $deadline = microtime(true) + 20;
 
-            if ($committed_quantity === null) {
-                $this->database->transCommit();
-            } else {
-                $this->database->transCommit();
+            do {
+                foreach ($ready_locks as $ready_lock) {
+                    $owner = $this->database->query('SELECT IS_USED_LOCK(?) AS owner', [$ready_lock])->getRow()->owner;
+                    if ($owner === null) {
+                        continue;
+                    }
+
+                    // A worker that has stayed in the same locking read for 200 ms is waiting for this connection.
+                    $waiting = $this->database->query(
+                        "SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ? AND INFO LIKE '%FOR UPDATE' AND TIME_MS > 200",
+                        [$owner],
+                    )->getNumRows();
+                    if ($waiting === 1) {
+                        $blocked = true;
+                        break;
+                    }
+                }
+
+                if ($blocked) {
+                    break;
+                }
+
+                usleep(10_000);
+            } while (microtime(true) < $deadline);
+
+            if ($blocked && $during_lock_wait !== null) {
+                try {
+                    $during_lock_wait_value = $during_lock_wait();
+                } catch (Throwable $exception) {
+                    $during_lock_wait_error = $exception->getMessage();
+                }
+            }
+
+            try {
+                $committed = $this->database->transCommit();
+            } catch (Throwable $exception) {
+                $during_lock_wait_error ??= $exception->getMessage();
             }
         }
 
@@ -818,6 +1215,16 @@ final class MultiRegisterStockSafetyDatabaseTest extends CIUnitTestCase
 
         if (count($results) === 1 && ($tasks[0]['operation'] ?? '') === 'locked_read') {
             return ['blocked' => $blocked, 'workers' => $results];
+        }
+
+        if ($during_lock_wait !== null) {
+            return [
+                'blocked'                => $blocked,
+                'committed'              => $committed,
+                'during_lock_wait'       => $during_lock_wait_value,
+                'during_lock_wait_error' => $during_lock_wait_error,
+                'workers'                => $results,
+            ];
         }
 
         return $results;

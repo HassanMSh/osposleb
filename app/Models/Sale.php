@@ -852,7 +852,7 @@ class Sale extends Model
         }
 
         $sale_ids = array_keys($linked);
-        sort($sale_ids, SORT_NUMERIC);
+        rsort($sale_ids, SORT_NUMERIC);
 
         foreach ($sale_ids as $original_sale_id) {
             $sql           = 'SELECT `sale_id`, `sale_status`, `sale_type`, `sale_time` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ?' . ($lock_sales ? ' FOR UPDATE' : '');
@@ -1317,6 +1317,16 @@ class Sale extends Model
                 return -1;
             }
 
+            if (
+                ! empty($config['customer_reward_enable'])
+                && $sales_data['customer_id'] !== null
+                && ! $customer->lock_customer($customer_id)
+            ) {
+                $this->db->transRollback();
+
+                return -1;
+            }
+
             if ($sale_id != NEW_ENTRY) {
                 $this->clear_suspended_sale_detail($sale_id);
             }
@@ -1407,7 +1417,7 @@ class Sale extends Model
                     }
 
                     // If an items was deleted but later returned it's restored with this rule
-                    if ($item_data['quantity'] < 0) {
+                    if ($cur_item_info->deleted && $item_data['quantity'] < 0) {
                         $item->undelete($item_data['item_id']);
                     }
 
@@ -1728,6 +1738,18 @@ class Sale extends Model
         $item_quantity = model(Item_quantity::class);
         if (! $item_quantity->begin_stock_transaction()) {
             return false;
+        }
+
+        // One transaction deletes the whole list, so take all of its locks up front: sales first, newest first like a return and its receipt, then items.
+        if ($ordered_ids !== []) {
+            $locked_ids = array_map('intval', $ordered_ids);
+            $locked     = $this->db->query('SELECT `sale_id` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` IN ? ORDER BY `sale_id` DESC FOR UPDATE', [$locked_ids]);
+            $lines      = $this->db->table('sales_items')->select('item_id')->whereIn('sale_id', $locked_ids)->get()->getResultArray();
+            if ($locked === false || model(Item::class)->lock_items(array_column($lines, 'item_id')) === false) {
+                $this->db->transRollback();
+
+                return false;
+            }
         }
 
         foreach ($ordered_ids as $sale_id) {

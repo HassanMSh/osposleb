@@ -2,6 +2,7 @@
 /**
  * @var array  $receiving_info
  * @var array  $employees
+ * @var array  $supplier_options
  * @var string $controller_name
  */
 ?>
@@ -41,6 +42,13 @@
             <?= form_label(lang('Receivings.employee'), 'employee', ['class' => 'control-label col-xs-3']) ?>
             <div class="col-xs-8">
                 <?= form_dropdown('employee_id', $employees, $receiving_info['employee_id'], 'id="employee_id" class="form-control"') ?>
+            </div>
+        </div>
+
+        <div class="form-group form-group-sm">
+            <?= form_label(lang('Receivings.merchant'), 'supplier_id', ['class' => 'control-label col-xs-3']) ?>
+            <div class="col-xs-8">
+                <?= form_dropdown('supplier_id', $supplier_options, $receiving_info['supplier_id'] ?? '', 'id="supplier_id" class="form-control"') ?>
             </div>
         </div>
 

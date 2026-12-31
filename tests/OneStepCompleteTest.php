@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
+use App\Models\Employee;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -53,6 +54,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         session()->remove('cash_mode');
         session()->remove('cash_rounding');
         session()->remove('payment_type');
+        session()->remove('person_id');
+        session()->remove('sales_mode');
+        session()->remove('sale_type');
 
         parent::tearDown();
     }
@@ -67,7 +71,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
 
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '11.1');
+            ->with(lang('Sales.cash'), '11.10');
 
         $controller->postAddPaymentAndComplete();
     }
@@ -83,7 +87,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $controller->expects($this->never())->method('postComplete');
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '4');
+            ->with(lang('Sales.cash'), '4.00');
         $saleLibrary->expects($this->exactly(2))
             ->method('reset_cash_rounding')
             ->willReturnOnConsecutiveCalls(0, $this->throwException($reloadException));
@@ -142,11 +146,50 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $controller->expects($this->once())->method('postComplete');
         $saleLibrary->expects($this->once())
             ->method('add_payment')
-            ->with(lang('Sales.cash'), '-11.1');
+            ->with(lang('Sales.cash'), '-11.10');
 
         $controller->postAddPaymentAndComplete();
 
         $this->assertSame('return', $saleLibrary->get_mode());
+    }
+
+    /**
+     * Refuses a positive amount on a return with a message, and records no payment (issue #413).
+     * Before the fix the payment raised the refund still due, so the till reloaded with the return lines and no message.
+     */
+    public function testPositiveAmountOnReturnIsRefusedWithoutPayment(): void
+    {
+        $controller  = $this->makeReturnPaymentController('1.00');
+        $saleLibrary = $this->readSaleLibrary($controller);
+        $saleLibrary->set_mode('return');
+
+        $saleLibrary->expects($this->never())->method('add_payment');
+        $saleLibrary->expects($this->never())->method('get_total');
+        $controller->expects($this->never())->method('postComplete');
+
+        $data = $this->invokeRecordPayment($controller);
+
+        $this->assertSame(lang('Sales.return_refund_must_be_negative'), $data['error']);
+        $this->assertSame('return', $saleLibrary->get_mode());
+    }
+
+    /**
+     * Keeps a positive amount in Sale mode, so the check reaches returns only (issue #413).
+     */
+    public function testPositiveAmountInSaleModeIsStillRecorded(): void
+    {
+        $controller  = $this->makeReturnPaymentController('1.00');
+        $saleLibrary = $this->readSaleLibrary($controller);
+        $saleLibrary->set_mode('sale');
+
+        $saleLibrary->method('get_total')->willReturn('1.00');
+        $saleLibrary->expects($this->once())
+            ->method('add_payment')
+            ->with(lang('Sales.cash'), '1.00');
+
+        $data = $this->invokeRecordPayment($controller);
+
+        $this->assertArrayNotHasKey('error', $data);
     }
 
     /**
@@ -178,6 +221,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection = new ReflectionClass(SalesController::class);
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         try {
             $controller->postAddPaymentAndComplete();
@@ -208,6 +254,9 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection = new ReflectionClass(SalesController::class);
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         try {
             $controller->postComplete();
@@ -248,7 +297,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
             $saleLibrary->expects($this->exactly(2))
                 ->method('get_total')
                 ->willReturnOnConsecutiveCalls($total, $salesTotal);
-            $saleLibrary->expects($this->exactly(2))->method('get_cart')->willReturn($cart);
+            $saleLibrary->expects($this->exactly(3))->method('get_cart')->willReturn($cart);
             $saleLibrary->expects($this->once())
                 ->method('get_totals')
                 ->with($taxes)
@@ -259,7 +308,7 @@ final class OneStepCompleteTest extends CIUnitTestCase
             }
         } else {
             $saleLibrary->expects($this->never())->method('get_total');
-            $saleLibrary->expects($this->once())->method('get_cart')->willReturn($cart);
+            $saleLibrary->expects($this->exactly(2))->method('get_cart')->willReturn($cart);
             $saleLibrary->expects($this->never())->method('get_totals');
         }
 
@@ -291,7 +340,56 @@ final class OneStepCompleteTest extends CIUnitTestCase
         $reflection->getProperty('session')->setValue($controller, session());
         $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
         $reflection->getProperty('tax_lib')->setValue($controller, $taxLibrary);
+        $employee = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $reflection->getProperty('employee')->setValue($controller, $employee);
 
         return [$controller, $saleLibrary];
+    }
+
+    /**
+     * Builds a controller whose payment request carries the given amount, for calling recordPayment() alone.
+     */
+    private function makeReturnPaymentController(string $amount): SalesController
+    {
+        $saleLibrary = $this->getMockBuilder(Sale_lib::class)
+            ->onlyMethods(['get_total', 'add_payment'])
+            ->getMock();
+
+        $controller = $this->getMockBuilder(SalesController::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['validate', 'postComplete'])
+            ->getMock();
+        $controller->method('validate')->willReturn(true);
+
+        $request = new IncomingRequest(new App(), new URI('/sales/addPaymentAndComplete'), null, new UserAgent());
+        $request->setGlobal('post', ['amount_tendered' => $amount]);
+        $request->setGlobal('request', ['amount_tendered' => $amount]);
+
+        $reflection = new ReflectionClass(SalesController::class);
+        $reflection->getProperty('request')->setValue($controller, $request);
+        $reflection->getProperty('session')->setValue($controller, session());
+        $reflection->getProperty('sale_lib')->setValue($controller, $saleLibrary);
+
+        return $controller;
+    }
+
+    /**
+     * Returns the mocked Sale_lib set on the controller.
+     */
+    private function readSaleLibrary(SalesController $controller): Sale_lib
+    {
+        return (new ReflectionClass(SalesController::class))->getProperty('sale_lib')->getValue($controller);
+    }
+
+    /**
+     * Calls the private recordPayment() and returns its errors and warnings.
+     */
+    private function invokeRecordPayment(SalesController $controller): array
+    {
+        $method = (new ReflectionClass(SalesController::class))->getMethod('recordPayment');
+        $method->setAccessible(true);
+
+        return $method->invoke($controller);
     }
 }

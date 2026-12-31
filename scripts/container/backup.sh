@@ -5,6 +5,7 @@ umask 077
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(dirname -- "$(dirname -- "$script_dir")")
+source "$script_dir/backup-retention.sh"
 env_file="$repo_root/.env"
 config_file=''
 destination_arg=''
@@ -34,6 +35,18 @@ log_path=''
 log_option_set=0
 keep_arg=''
 keep_option_set=0
+marker_tmp=''
+copy_temp=''
+marker_temp=''
+keep_hourly=24
+keep_daily=7
+keep_weekly=4
+keep_monthly=6
+manual_days=30
+legacy_keep=1
+kind_arg=scheduled
+rollback_protect=''
+retention_enabled=0
 copy_to_arg=''
 copy_missing_arg=''
 copy_option_set=0
@@ -45,11 +58,13 @@ archive_verified=0
 archive_created=0
 failure_message='backup_command_failed'
 success_message='-'
+first_hour=''
+last_hour=''
 
 # Print the command-line help for the backup tool.
 show_help() {
     cat <<'HELP'
-Usage: scripts/container/backup.sh --db-host <host> [--destination <directory>] [--config <path>] [--uploads <path>] [--env <path>] [--keep <N>] [--copy-to <dir>|--copy-missing <text>] [--log <file>]
+Usage: scripts/container/backup.sh --db-host <host> [--destination <directory>] [--config <path>] [--uploads <path>] [--env <path>] [retention options] [--copy-to <dir>|--copy-missing <text>] [--log <file>]
 
 Create one timestamped OSPOS backup archive.
 
@@ -59,7 +74,19 @@ Options:
   --db-host <host>           Database service name or TCP host.
   --uploads <path>           Uploads directory; default is public/uploads.
   --env <path>               Database .env file; default is the repository .env.
-  --keep <N>                 Keep the newest N archives; 0 keeps every archive.
+  --keep <N>                 Compatibility setting; 0 disables all deletion.
+  --kind <manual|update|handover>  Mark this archive; omitted means scheduled.
+  --keep-hourly <N>          Keep the newest N UTC-hour groups (default 24).
+  --keep-daily <N>           Keep the newest N Beirut local days (default 7).
+  --keep-weekly <N>          Keep the newest N Beirut weeks (default 4).
+  --keep-monthly <N>         Keep the newest N Beirut months (default 6).
+  --manual-days <N>          Keep manual and update backups this many days (default 30).
+  --legacy-keep <N>          Set to 0 to disable all deletion for older configs.
+  --protect <archive>        Protect the rollback archive from retention.
+  --first-hour <0-23>        First Beirut opening hour of the hourly schedule.
+  --last-hour <0-23>         Last Beirut opening hour. With both hours, the app is told
+                             when this backup was saved and when a missing next backup
+                             should show a warning to admin.
   --copy-to <directory>      Copy the verified archive to an existing directory.
   --copy-missing <text>      Record that a configured copy directory is missing.
   --log <file>               Append one result line to this file.
@@ -121,49 +148,53 @@ finish_run() {
     exit "$status"
 }
 
-# Keep the newest matching archives and always preserve the archive just written.
+# Check that a folder still has at least 1 MB free, so the result can be logged after deleting.
+has_free_space() {
+    local available
+    available=$(df -Pk -- "$1" 2>/dev/null | awk 'NR == 2 { print $4 }') || return 1
+    [[ $available =~ ^[0-9]+$ ]] && (( available >= 1024 ))
+}
+
+# Evaluate archive rules and delete only archives that have no retention reason.
 apply_retention() {
-    local directory=$1
-    local keep_value=$2
-    local protected_name=$3
-    local path name keep_count keep_digits delete_count index
-    local -a names=() older_names=()
+    local directory=$1 current_name=$2 rollback_name=$3
+    local path name kind marker results reason now_epoch
+    local -a specs=()
 
     retention_deleted=0
-    [[ $keep_value =~ ^[0-9]+$ ]] || return 0
-    keep_digits=$keep_value
-    while [[ ${#keep_digits} -gt 1 && ${keep_digits:0:1} == 0 ]]; do
-        keep_digits=${keep_digits:1}
-    done
-    [[ $keep_digits != 0 ]] || return 0
-
+    now_epoch=${OSPOS_BACKUP_NOW_EPOCH:-$(date +%s)}
+    [[ $now_epoch =~ ^[0-9]+$ ]] || fail 'OSPOS_BACKUP_NOW_EPOCH must be a non-negative epoch value.'
     for path in "$directory"/ospos-backup-*.tar.gz; do
         [[ -e $path || -L $path ]] || continue
         name=${path##*/}
         [[ $name =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] || continue
         [[ -f $path && ! -L $path ]] || continue
-        names+=("$name")
+        kind=scheduled
+        marker="$path.kind"
+        if [[ -f $marker ]]; then
+            IFS= read -r kind < "$marker" || kind=''
+            case $kind in manual|update|handover) ;; *) kind=manual ;; esac
+        fi
+        specs+=("$name=$kind")
     done
-    ((${#names[@]} > 0)) || return 0
-    mapfile -t names < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort)
-    for name in "${names[@]}"; do
-        [[ $name == "$protected_name" ]] || older_names+=("$name")
-    done
-
-    if ((${#keep_digits} > 9)); then
-        return 0
-    fi
-    keep_count=$((10#$keep_digits))
-    (( keep_count > 0 )) || return 0
-    delete_count=$((${#older_names[@]} - keep_count + 1))
-    (( delete_count > 0 )) || return 0
-    for ((index = 0; index < delete_count; index++)); do
-        path="$directory/${older_names[index]}"
+    results=$(backup_retention_evaluate "$now_epoch" "$keep_hourly" "$keep_daily" "$keep_weekly" \
+        "$keep_monthly" "$manual_days" "$legacy_keep" "$rollback_name" "$current_name" "${specs[@]}")
+    while IFS='|' read -r name reason; do
+        [[ -n $name && -z $reason ]] || continue
+        path="$directory/$name"
         if rm -f -- "$path"; then
+            rm -f -- "$path.kind" || true
             retention_deleted=$((retention_deleted + 1))
         else
             printf 'Warning: could not remove old backup: %s\n' "$path" >&2 || true
         fi
+    done <<< "$results"
+
+    # Remove marker files left behind when an archive was deleted or moved by hand.
+    for marker in "$directory"/ospos-backup-*.tar.gz.kind; do
+        [[ -e $marker || -L $marker ]] || continue
+        path=${marker%.kind}
+        if [[ ! -e $path && ! -L $path ]]; then rm -f -- "$marker" || true; fi
     done
 }
 
@@ -315,6 +346,23 @@ run_dump() {
         --default-character-set=utf8mb4 "$db_name"
 }
 
+# Tell the app when this verified backup was saved and when a missing next backup should warn admin (#381).
+# A failure only prints a warning: the archive is already safe.
+record_backup_in_app() {
+    local saved_epoch table_name query
+    [[ -n $first_hour && -n $last_hour ]] || return 0
+    [[ $db_prefix =~ ^[A-Za-z0-9_]*$ ]] || return 0
+    backup_retention_archive_epoch "$archive_name"
+    (( br_archive_valid == 1 )) || return 0
+    saved_epoch=$br_archive_epoch
+    backup_retention_warn_after "$saved_epoch" "$first_hour" "$last_hour" || return 0
+    table_name="${db_prefix}app_config"
+    query="INSERT INTO \`${table_name}\` (\`key\`, \`value\`) VALUES ('backup_last_saved', '${saved_epoch}'), ('backup_warn_after', '${br_warn_after_epoch}') ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`);"
+    if ! mysql --defaults-extra-file="$defaults_file" "$db_name" -e "$query" >/dev/null 2>&1; then
+        printf 'Warning: the backup was saved, but the app could not be told; the home page may show an old backup time.\n' >&2 || true
+    fi
+}
+
 # Read the latest migration version when the database connection permits it.
 read_migration_version() {
     migration_version='unavailable'
@@ -339,6 +387,9 @@ read_application_version() {
 
 # Remove temporary files.
 cleanup() {
+    [[ -z $marker_tmp || ! -e $marker_tmp ]] || rm -f -- "$marker_tmp"
+    [[ -z $copy_temp || ! -e $copy_temp ]] || rm -f -- "$copy_temp"
+    [[ -z $marker_temp || ! -e $marker_temp ]] || rm -f -- "$marker_temp"
     if [[ -n $archive_tmp && -e $archive_tmp ]]; then
         rm -f -- "$archive_tmp"
     fi
@@ -397,7 +448,41 @@ parse_args() {
                 (( keep_option_set == 0 )) || fail "--keep was given more than once."
                 [[ $2 =~ ^[0-9]+$ ]] || fail "--keep needs a non-negative integer."
                 keep_arg=$2
+                legacy_keep=$2
                 keep_option_set=1
+                retention_enabled=1
+                shift 2
+                ;;
+            --legacy-keep)
+                (( $# >= 2 )) || fail "--legacy-keep needs a non-negative integer."
+                [[ $2 =~ ^[0-9]+$ ]] || fail "--legacy-keep needs a non-negative integer."
+                legacy_keep=$2
+                retention_enabled=1
+                shift 2
+                ;;
+            --keep-hourly|--keep-daily|--keep-weekly|--keep-monthly|--manual-days)
+                (( $# >= 2 )) || fail "$option needs a non-negative integer."
+                [[ $2 =~ ^[0-9]+$ ]] || fail "$option needs a non-negative integer."
+                case $option in
+                    --keep-hourly) keep_hourly=$2 ;;
+                    --keep-daily) keep_daily=$2 ;;
+                    --keep-weekly) keep_weekly=$2 ;;
+                    --keep-monthly) keep_monthly=$2 ;;
+                    --manual-days) manual_days=$2 ;;
+                esac
+                retention_enabled=1
+                shift 2
+                ;;
+            --kind)
+                (( $# >= 2 )) || fail '--kind needs manual, update, or handover.'
+                [[ $2 == manual || $2 == update || $2 == handover ]] || fail '--kind needs manual, update, or handover.'
+                kind_arg=$2
+                shift 2
+                ;;
+            --protect)
+                (( $# >= 2 )) || fail '--protect needs an archive name.'
+                [[ $2 =~ ^ospos-backup-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] || fail '--protect needs a valid archive name.'
+                rollback_protect=$2
                 shift 2
                 ;;
             --copy-to)
@@ -414,6 +499,12 @@ parse_args() {
                 [[ -n $2 ]] || fail "--copy-missing needs a path."
                 copy_missing_arg=$2
                 copy_option_set=1
+                shift 2
+                ;;
+            --first-hour|--last-hour)
+                (( $# >= 2 )) || fail "$option needs a number from 0 to 23."
+                [[ $2 =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail "$option needs a number from 0 to 23."
+                if [[ $option == --first-hour ]]; then first_hour=$((10#$2)); else last_hour=$((10#$2)); fi
                 shift 2
                 ;;
             --log)
@@ -557,20 +648,28 @@ for required_member in database.sql manifest.txt uploads/; do
         fail "Archive is missing required member: $required_member"
     fi
 done
+# Write the marker before the archive counts as verified, so a failure removes an unmarked archive.
+if [[ $kind_arg != scheduled ]]; then
+    marker_tmp=$(mktemp "$destination/.${archive_name}.kind.XXXXXX") || fail 'Could not create the backup kind marker.'
+    if ! printf '%s\n' "$kind_arg" > "$marker_tmp" || ! mv -- "$marker_tmp" "$archive_path.kind"; then
+        rm -f -- "$marker_tmp" || true
+        marker_tmp=''
+        fail 'Could not save the backup kind marker.'
+    fi
+    marker_tmp=''
+fi
 archive_verified=1
 archive_size=$(stat -c '%s' "$archive_path")
-if (( keep_option_set == 1 )); then
-    apply_retention "$destination" "$keep_arg" "$archive_name"
-    deleted=$retention_deleted
-fi
 
 if [[ -n $copy_to_arg ]]; then
     copy_final="$copy_to_arg/$archive_name"
+    marker_final="$copy_final.kind"
     copy_temp=''
+    marker_temp=''
     source_hash=''
     copy_hash=''
     copy_ok=1
-    if [[ -e $copy_final || -L $copy_final ]]; then
+    if [[ -e $copy_final || -L $copy_final || -e $marker_final || -L $marker_final ]]; then
         copy_ok=0
     elif ! copy_temp=$(mktemp "$copy_to_arg/.${archive_name}.XXXXXX"); then
         copy_ok=0
@@ -582,27 +681,50 @@ if [[ -n $copy_to_arg ]]; then
         copy_ok=0
     elif [[ $source_hash != "$copy_hash" ]]; then
         copy_ok=0
+    elif [[ $kind_arg != scheduled ]] && ! marker_temp=$(mktemp "$copy_to_arg/.${archive_name}.kind.XXXXXX"); then
+        copy_ok=0
+    elif [[ $kind_arg != scheduled ]] && ! cp -- "$archive_path.kind" "$marker_temp"; then
+        copy_ok=0
     elif ! mv -- "$copy_temp" "$copy_final"; then
+        copy_ok=0
+    elif [[ $kind_arg != scheduled ]] && ! mv -- "$marker_temp" "$marker_final"; then
+        rm -f -- "$copy_final" || true
         copy_ok=0
     else
         copy_temp=''
+        marker_temp=''
         copy_status='ok'
     fi
     if (( copy_ok == 0 )); then
         if [[ -n $copy_temp && -e $copy_temp ]]; then
             rm -f -- "$copy_temp" || true
         fi
+        if [[ -n $marker_temp && -e $marker_temp ]]; then rm -f -- "$marker_temp" || true; fi
         printf 'Warning: could not verify or write the backup copy.\n' >&2 || true
         copy_status='failed'
-    else
-        if (( keep_option_set == 1 )); then
-            apply_retention "$copy_to_arg" "$keep_arg" "$archive_name"
-            copy_deleted=$retention_deleted
-        fi
     fi
 elif [[ -n $copy_missing_arg ]]; then
-    success_message="copy_folder_missing_$copy_missing_arg"
     printf 'Warning: backup copy folder is missing: %s\n' "$copy_missing_arg" >&2 || true
 fi
 
+if [[ $copy_status == missing ]]; then
+    success_message=retention_skipped_copy_missing
+elif [[ $copy_status == failed ]]; then
+    success_message=retention_skipped_copy_failed
+elif (( retention_enabled == 1 )) && ! has_free_space "$destination"; then
+    success_message=retention_skipped_low_disk_space
+    printf 'Warning: the backup folder is almost full, so no old backup was deleted.\n' >&2 || true
+elif (( retention_enabled == 1 )) && [[ $copy_status == ok ]] && ! has_free_space "$copy_to_arg"; then
+    success_message=retention_skipped_copy_low_disk_space
+    printf 'Warning: the backup copy folder is almost full, so no old backup was deleted.\n' >&2 || true
+elif (( retention_enabled == 1 )); then
+    apply_retention "$destination" "$archive_name" "$rollback_protect"
+    deleted=$retention_deleted
+    if [[ $copy_status == ok ]]; then
+        apply_retention "$copy_to_arg" "$archive_name" "$rollback_protect"
+        copy_deleted=$retention_deleted
+    fi
+fi
+
+record_backup_in_app
 printf '%s (%s bytes)\n' "$archive_path" "$archive_size" || true

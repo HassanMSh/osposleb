@@ -80,7 +80,7 @@ final class FormatterSafetyTest extends CIUnitTestCase
 
         $this->assertIsString($source);
         $this->assertStringContainsString(
-            "&& !empty(\$item['description'])",
+            "&& ! empty(\$item['description'])",
             $source,
         );
     }

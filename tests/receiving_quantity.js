@@ -17,15 +17,16 @@ describe("test receiving quantity", function () {
         return ospos.create_item(this.browser, item).then(done, done);
     });
 
-    it("should be able to receive quantities with multiplier", function (done) {
+    it("should receive item quantities as pieces", function (done) {
         this.browser.get(ospos.url('/index.php/receivings')).elementById("item").clear().type(item.name)
             .elementByCssSelector(".ui-autocomplete .ui-menu-item", def_timeout).click()
-            .elementByName("quantity")
-            .elementByCssSelector("#cart_contents tr td:nth-child(5)").text().then(function (value) {
-                assert(value, "x " + item.receiving_quantity, "receiving quantity " + item.receiving_quantity + " is not displayed correctly in receivings module!");
-            }).elementById("finish_receiving_button", def_timeout).submit()
+            .elementByCssSelector("#cart_contents tr.receiving-line input[name='receiving_quantity']").getValue().then(function (value) {
+                assert.strictEqual(value, "1", "new receiving lines should always count one piece per entered quantity");
+            }).elementByCssSelector("#cart_contents tr.receiving-line .receiving-qty-cell").text().then(function (value) {
+                assert.strictEqual(value.indexOf("×"), -1, "new receiving lines should not show an old pack multiplier");
+            }).elementById("finish_receiving_button", def_timeout).click()
             .elementByCssSelector("#receipt_items tr:nth-child(2) td:nth-last-child(2)", def_timeout).text().then(function (value) {
-                assert(value, "1    x " + item.receiving_quantity, "receiving quantity " + item.receiving_quantity + " is not displayed correctly on receipt!!");
+                assert(/1\s+x\s+1/.test(value), "new receiving receipt should show a one-piece multiplier");
             }).then(done, done);
     });
 

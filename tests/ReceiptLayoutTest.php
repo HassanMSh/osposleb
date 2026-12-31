@@ -88,6 +88,50 @@ final class ReceiptLayoutTest extends CIUnitTestCase
     }
 
     /**
+     * Gives a return its own title and its negative VAT line in both templates, and leaves the receipt of a sale as it was (#520).
+     */
+    public function testReturnReceiptHasItsOwnTitleAndNegativeVatLine(): void
+    {
+        $request  = service('request');
+        $language = service('language');
+
+        try {
+            foreach (['en' => ['Return Receipt', 'Sales Receipt'], 'ar-LB' => ['إيصال إرجاع', 'إيصال بيع'], 'ar-EG' => ['إيصال إرجاع', 'إيصال بيع']] as $locale => [$return_title, $sale_title]) {
+                $request->setLocale($locale);
+                $language->setLocale($locale);
+                $vat_label = strip_tags(str_replace('{0}', '11%', lang('Sales.vat_included')));
+
+                foreach (self::RECEIPT_VIEWS as $receipt_view) {
+                    $data          = $this->receiptData('');
+                    $data['taxes'] = [['tax_group' => 'VAT', 'tax_rate' => 11, 'sale_tax_amount' => '-0.5']];
+
+                    // A completed return has an integer type; a reprint reads the type as text.
+                    foreach ([SALE_TYPE_RETURN, (string) SALE_TYPE_RETURN] as $return_type) {
+                        $output = view($receipt_view, ['sale_type' => $return_type] + $data);
+                        $this->assertStringContainsString('<div id="sale_receipt">' . $return_title . '</div>', $output, "{$receipt_view} ({$locale})");
+                        $this->assertStringContainsString($vat_label, strip_tags($output), "{$receipt_view} ({$locale})");
+                        $this->assertStringContainsString('<span dir="ltr">-$0.50</span>', $output, "{$receipt_view} ({$locale})");
+                    }
+
+                    $data['taxes'][0]['sale_tax_amount'] = '0.5';
+                    $output                              = view($receipt_view, ['sale_type' => SALE_TYPE_POS] + $data);
+                    $this->assertStringContainsString('<div id="sale_receipt">' . $sale_title . '</div>', $output, "{$receipt_view} ({$locale})");
+                    $this->assertStringContainsString('<span dir="ltr">$0.50</span>', $output, "{$receipt_view} ({$locale})");
+
+                    $data['taxes'][0]['sale_tax_amount'] = '0';
+                    $output                              = view($receipt_view, ['sale_type' => SALE_TYPE_RETURN] + $data);
+                    $this->assertStringNotContainsString($vat_label, strip_tags($output), "{$receipt_view} ({$locale})");
+                }
+            }
+        } finally {
+            // The view service keeps its data between renders.
+            view('sales/receipt_default', ['sale_type' => SALE_TYPE_POS] + $this->receiptData(''));
+            $request->setLocale('en');
+            $language->setLocale('en');
+        }
+    }
+
+    /**
      * Formats receipt timestamps day first while preserving the configured time.
      */
     public function testReceiptDateUsesDayFirstFormatAndConfiguredTime(): void
@@ -277,6 +321,62 @@ final class ReceiptLayoutTest extends CIUnitTestCase
 
         $this->assertStringContainsString(esc(format_lbp(380_000)), $output);
         $this->assertStringNotContainsString(esc(format_lbp(to_lbp($data['total']))), $output);
+    }
+
+    /**
+     * Prints the TVA-included total before a whole-sale discount, then its signed values once.
+     */
+    public function testWholeSaleDiscountReceiptRowsShowBeforeAmountAndGrossDiscount(): void
+    {
+        $output = view('sales/whole_sale_discount_row', [
+            'label_columns'                  => 3,
+            'label_class'                    => 'total-line',
+            'value_class'                    => 'total-value',
+            'sale_discount_value'            => '50000.00',
+            'sale_discount_type'             => FIXED,
+            'sale_discount_dollar_total'     => '0.50',
+            'sale_discount_lbp_reduction'    => 50_000,
+            'sale_discount_before_total'     => '11.10',
+            'sale_discount_before_lbp_total' => 1_110_000,
+        ]);
+
+        $before_position   = strpos($output, lang('Sales.total_before_sale_discount'));
+        $discount_position = strpos($output, lang('Sales.sale_discount'));
+
+        $this->assertIsInt($before_position);
+        $this->assertIsInt($discount_position);
+        $this->assertLessThan($discount_position, $before_position);
+        $this->assertStringContainsString(to_currency('11.10'), $output);
+        $this->assertStringContainsString(to_currency('-0.50'), $output);
+        $this->assertStringContainsString(esc(format_lbp(1_110_000)), $output);
+        $this->assertStringContainsString(esc(format_lbp(-50_000)), $output);
+    }
+
+    public function testShopTillDiscountSummaryShowsBeforeTotalAndBothDiscountCurrencies(): void
+    {
+        $output = view('sales/shop_sale_discount', [
+            'config'                      => [],
+            'sale_discount_value'         => '50000.00',
+            'sale_discount_type'          => FIXED,
+            'sale_discount_dollar_total'  => '0.50',
+            'sale_discount_lbp_reduction' => 50_000,
+            'sale_discount_before_total'  => '11.10',
+            'lbp_total'                   => 1_060_000,
+            'give_discount'               => false,
+            'allow_edit'                  => false,
+            'controller_name'             => 'sales',
+        ]);
+
+        $before_position   = strpos($output, lang('Sales.total_before_sale_discount'));
+        $discount_position = strpos($output, lang('Sales.sale_discount'));
+
+        $this->assertIsInt($before_position);
+        $this->assertIsInt($discount_position);
+        $this->assertLessThan($discount_position, $before_position);
+        $this->assertStringContainsString(to_currency('11.10'), $output);
+        $this->assertStringContainsString(esc(format_lbp(1_110_000)), $output);
+        $this->assertStringContainsString(to_currency('-0.50'), $output);
+        $this->assertStringContainsString(esc(format_lbp(-50_000)), $output);
     }
 
     /**
@@ -494,6 +594,60 @@ final class ReceiptLayoutTest extends CIUnitTestCase
             $this->assertStringContainsString(to_currency(-8.0), $row, $receipt_view);
             $this->assertStringNotContainsString(lang('Sales.change_due'), $output, $receipt_view);
         }
+    }
+
+    /**
+     * Keeps browser printing unchanged and routes desktop receipt pages by print kind.
+     */
+    public function testDesktopReceiptPrintUsesReceiptKindAndBrowserPrintFallback(): void
+    {
+        $config = [
+            'print_silently'         => false,
+            'print_top_margin'       => 0,
+            'print_left_margin'      => 0,
+            'print_bottom_margin'    => 0,
+            'print_right_margin'     => 0,
+            'print_header'           => false,
+            'print_footer'           => false,
+            'print_delay_autoreturn' => 1,
+        ];
+
+        $receipt = view('partial/print_receipt', [
+            'selected_printer' => 'receipt_printer',
+            'print_after_sale' => true,
+            'config'           => $config,
+        ]);
+        $invoice = view('partial/print_receipt', [
+            'selected_printer' => 'invoice_printer',
+            'print_after_sale' => false,
+            'config'           => $config,
+        ]);
+        $takings = view('partial/print_receipt', [
+            'selected_printer' => 'takings_printer',
+            'print_after_sale' => false,
+            'config'           => $config,
+        ]);
+
+        $this->assertStringContainsString("window.posApp.print('receipt')", $receipt);
+        $this->assertStringContainsString('window.print();', $receipt);
+        $this->assertStringContainsString('printdocThenReturn(', $receipt);
+        $this->assertStringContainsString('window.setTimeout(', $receipt);
+        $this->assertStringContainsString("window.posApp.print('other')", $invoice);
+        $this->assertStringContainsString("window.posApp.print('other')", $takings);
+    }
+
+    /**
+     * Reuses the shared print-and-return helper for the today-sales receipt.
+     */
+    public function testSalesPeriodSlipUsesReceiptPrinterAndBrowserPrint(): void
+    {
+        $viewSource = file_get_contents(APPPATH . 'Views/reports/today_sales_receipt.php');
+
+        $this->assertIsString($viewSource);
+        $this->assertStringContainsString("'selected_printer' => 'receipt_printer'", $viewSource);
+        $this->assertStringContainsString("view('partial/print_slip_then_close')", $viewSource);
+        $this->assertStringContainsString('window.print();', $viewSource);
+        $this->assertStringContainsString('net_total', $viewSource);
     }
 
     /**

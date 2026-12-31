@@ -1,52 +1,21 @@
 <?php
 /**
  * @var array  $config
- * @var array  $receipt_data
+ * @var array  $period_data
+ * @var array  $date_range
  * @var string $printed_by
  * @var string $printed_at
  * @var bool   $include_receiving_lines
+ * @var bool   $receiving_cost_includes_vat
  */
 ?>
 
 <?= view('partial/header') ?>
-
-<style media="print">
-    @page {
-        margin: 0;
-    }
-
-    #receipt_wrapper {
-        padding: 3mm;
-        box-sizing: border-box;
-    }
-</style>
-
+<?= view('partial/receipt_slip_styles') ?>
 <?= view('partial/print_receipt', ['print_after_sale' => false, 'selected_printer' => 'receipt_printer']) ?>
 
-<?php
-/** Renders one sales summary row with its store amount and saved pound amount, or the unavailable note. */
-$renderTotalRow = static function (string $label, array $amount): void { ?>
-    <tr>
-        <td><?= $label ?></td>
-        <td class="total-value">
-            <span dir="ltr"><?= esc(to_currency($amount['total'])) ?></span><br>
-            <span dir="ltr"><?= $amount['lbp_total'] === null ? esc(lang('Reports.overview_lbp_unavailable')) : esc(format_lbp($amount['lbp_total'])) ?></span>
-        </td>
-    </tr>
-<?php };
-
-/** Renders one payment or drawer row with its store currency amount only. */
-$renderDollarRow = static function (string $label, float|int $amount): void { ?>
-    <tr>
-        <td><bdi dir="auto"><?= esc($label) ?></bdi></td>
-        <td class="total-value"><span dir="ltr"><?= esc(to_currency($amount)) ?></span></td>
-    </tr>
-<?php };
-?>
-
-<div class="print_hide" style="text-align: right;">
-    <a href="javascript:printdoc();" class="btn btn-info btn-sm" id="show_print_button"><span class="glyphicon glyphicon-print">&nbsp;</span><?= lang('Common.print') ?></a>
-    <?= anchor('reports', '<span class="glyphicon glyphicon-chevron-left">&nbsp;</span>' . lang('Reports.overview_back_to_reports'), ['class' => 'btn btn-info btn-sm']) ?>
+<div id="print_controls" class="print_hide" hidden style="text-align: right;">
+    <a id="show_print_button" href="javascript:printSlipThenClose();" class="btn btn-info btn-sm"><span class="glyphicon glyphicon-print">&nbsp;</span><?= esc(lang('Common.print')) ?></a>
 </div>
 
 <div id="receipt_wrapper" style="font-size: <?= esc($config['receipt_font_size']) ?>px;">
@@ -55,37 +24,116 @@ $renderDollarRow = static function (string $label, float|int $amount): void { ?>
             <div id="company_name"><?= esc($config['company']) ?></div>
         <?php } ?>
         <div id="company_address"><?= nl2br(esc($config['address'])) ?></div>
-        <div id="sale_receipt"><?= lang('Reports.overview_today_sales_title') ?></div>
-        <div id="sale_time"><?= esc($printed_at) ?></div>
+        <div id="sale_receipt"><?= esc(lang('Reports.sales_period_slip_title')) ?></div>
     </div>
 
     <div id="receipt_general_info">
-        <div><?= lang('Reports.overview_printed_by') ?>: <?= esc($printed_by) ?></div>
-        <div><?= lang('Reports.overview_sales_count') ?>: <?= esc((string) $receipt_data['sales_count']) ?></div>
-        <div><?= lang('Reports.overview_returns_count') ?>: <?= esc((string) $receipt_data['returns_count']) ?></div>
+        <div><?= esc(lang('Reports.date_range')) ?>: <span dir="ltr"><?= esc($date_range['start']) ?> – <?= esc($date_range['end']) ?></span></div>
+        <div><?= esc(lang('Reports.overview_printed_by')) ?>: <bdi dir="auto"><?= esc($printed_by) ?></bdi></div>
+        <div><?= esc(lang('Reports.printed_at')) ?>: <span dir="ltr"><?= esc($printed_at) ?></span></div>
+        <div><?= esc(lang('Reports.overview_sales_count')) ?>: <span dir="ltr"><?= esc((string) $period_data['sales_count']) ?></span></div>
+        <div><?= esc(lang('Reports.overview_returns_count')) ?>: <span dir="ltr"><?= esc((string) $period_data['returns_count']) ?></span></div>
     </div>
 
-    <table id="receipt_items">
+    <table id="receipt_items" class="receipt-slip">
         <tbody>
-            <?php $renderTotalRow(lang('Reports.overview_total_sales'), $receipt_data['sales_total']); ?>
-            <?php foreach ($receipt_data['payments'] as $payment_type => $payment) { ?>
-                <?php $renderDollarRow((string) $payment_type, $payment['total']); ?>
+            <?php if ($include_receiving_lines) { ?>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.item_profit')) ?></strong></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.sales_before_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['sales_before_tax'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.sales_with_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['sales_with_tax'])) ?></span></td>
+                </tr>
+                <?php if ($receiving_cost_includes_vat) { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_before_vat')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
+                    </tr>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_with_vat')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost_with_tax'])) ?></span></td>
+                    </tr>
+                <?php } else { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.cost_of_items_sold')) ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['cost'])) ?></span></td>
+                    </tr>
+                <?php } ?>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.profit_before_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['profit_before_tax'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.profit_with_vat')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['item_profit']['profit_with_tax'])) ?></span></td>
+                </tr>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.sales_period_totals')) ?></strong></td>
+                </tr>
+            <?php } ?>
+            <tr>
+                <td><bdi dir="auto"><?= esc(lang('Reports.sold')) ?></bdi></td>
+                <td class="total-value">
+                    <span dir="ltr"><?= esc(to_currency($period_data['sales_total']['total'])) ?></span><br>
+                    <span dir="ltr"><?= $period_data['sales_total']['lbp_total'] === null ? esc(lang('Reports.overview_lbp_unavailable')) : esc(format_lbp($period_data['sales_total']['lbp_total'])) ?></span>
+                </td>
+            </tr>
+            <?php if ($include_receiving_lines) { ?>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.bought')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['bought_total'])) ?></span></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.expenses')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['expenses_total'])) ?></span></td>
+                </tr>
+                <tr class="receipt-slip-total">
+                    <td><bdi dir="auto"><?= esc(lang('Reports.net')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['net_total'])) ?></span></td>
+                </tr>
+            <?php } ?>
+            <tr class="reports-overview-section-row">
+                <td colspan="2"><strong><?= esc(lang('Reports.payment_types')) ?></strong></td>
+            </tr>
+            <?php foreach ($period_data['payments'] as $payment_type => $payment) { ?>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(localize_payment_type((string) $payment_type)) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($payment['total'])) ?></span></td>
+                </tr>
             <?php } ?>
             <?php if ($include_receiving_lines) { ?>
-                <?php $renderDollarRow(lang('Reports.overview_cash_paid_receivings'), $receipt_data['cash_receivings']['total']); ?>
-                <?php $renderDollarRow(lang('Reports.overview_cash_paid_expenses'), $receipt_data['cash_expenses']['total']); ?>
-                <?php $renderDollarRow(lang('Reports.overview_drawer_cash'), $receipt_data['drawer_cash']['total']); ?>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.drawer_cash_by_user')) ?></strong></td>
+                </tr>
+                <?php foreach ($period_data['cash_accounts'] as $account) { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc($account['name']) ?><?= ! empty($account['username']) ? ' (' . esc($account['username']) . ')' : '' ?></bdi></td>
+                        <td class="total-value"><span dir="ltr"><?= esc($account['total']) ?></span></td>
+                    </tr>
+                <?php } ?>
+                <tr class="receipt-slip-total">
+                    <td><bdi dir="auto"><?= esc(lang('Reports.overview_drawer_cash')) ?></bdi></td>
+                    <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['drawer_cash']['total'])) ?></span></td>
+                </tr>
             <?php } ?>
         </tbody>
     </table>
 </div>
 
+<?= view('partial/print_slip_then_close') ?>
 <script>
     $(window).on('load', function() {
-        printdoc();
-        window.setTimeout(function() {
-            window.location.href = <?= json_encode(site_url('reports')) ?>;
-        }, <?= (int) $config['print_delay_autoreturn'] * 1000 ?>);
+        if (!(window.posApp && typeof window.posApp.print === 'function')) {
+            window.addEventListener('afterprint', function() {
+                window.close();
+            }, {once: true});
+            window.print();
+        }
     });
 </script>
 

@@ -115,10 +115,11 @@ export async function saleScenario(ctx, number) {
         };
     }
     if (number === 27) return temporaryItem(ctx);
-    if (number === 34) return removePaymentScenario(ctx);
+    if (number === 34) return quotePaymentScenario(ctx);
     if (number === 48) return returnSale(ctx);
     if (number === 49) return refundReceipt(ctx);
     if (number === 50) return voidSale(ctx);
+    if (number >= 51) return removeQuestionScenario(ctx, number);
     if (number === 16) return authorizedPriceChange(ctx);
     const itemName =
         number === 24
@@ -138,7 +139,7 @@ export async function saleScenario(ctx, number) {
                         : "Milk";
     let discountRestore = null;
     if (number === 20 || number === 21)
-        discountRestore = await setDiscount(ctx, number === 20 ? "10" : "1", number === 21);
+        discountRestore = await setDiscount(ctx, number === 20 ? "10" : "1");
     const item = await findItem(ctx, itemName);
     if (!item)
         return blocked(
@@ -245,9 +246,10 @@ export async function saleScenario(ctx, number) {
         const second = await findItem(ctx, "Free sample");
         if (!second) return blocked("ITEM-06", "Free sample fixture absent; cannot create two lines");
         await addBarcode(ctx, second.barcode);
-        const remove = page.locator('#register_wrapper a[href*="deleteItem"]').first();
+        const remove = page.locator("#register_wrapper .cart-delete-button").first();
         if (await remove.count()) {
             await ui.click(remove);
+            await ui.click(page.locator("#remove_line_confirm"));
             await page.waitForTimeout(500);
         }
         const remainingRows = await page.locator('#register_wrapper form[id^="cart_"]').count();
@@ -268,6 +270,7 @@ export async function saleScenario(ctx, number) {
         ? (await page.locator("#overall_sale").innerText()).trim()
         : "";
     await ui.focusCheck();
+    if (number === 32) return changeHelperPreview(ctx, displayed);
     if (number === 15) {
         const priceInput = page.locator("#register_wrapper input[name=price]:not([type=hidden])");
         const priceCount = await priceInput.count();
@@ -306,10 +309,10 @@ export async function saleScenario(ctx, number) {
             note: `Out-of-stock fixture added; completion ${completion.status === "pass" ? "succeeded" : "failed"}.`,
         };
     }
-    if ([24, 25, 26, 27, 29, 30, 31, 32, 33, 34, 38, 39, 40, 44, 45, 46, 48, 49, 50].includes(number)) {
-        if ([24, 25, 26, 29, 30, 31, 32, 33, 34, 44, 45].includes(number)) {
+    if ([24, 25, 26, 27, 29, 30, 31, 33, 38, 39, 40, 44, 45, 46, 48, 49, 50].includes(number)) {
+        if ([24, 25, 26, 29, 30, 31, 33, 44, 45].includes(number)) {
             const completed = await completeSale(ctx, number, displayed, item);
-            if (discountRestore) await setDiscount(ctx, discountRestore.value, discountRestore.fixed);
+            if (discountRestore) await setDiscount(ctx, discountRestore.value);
             return completed;
         }
         return {
@@ -330,14 +333,14 @@ export async function saleScenario(ctx, number) {
                   ? "5.55"
                   : number === 30
                     ? "21.10"
-                    : [20, 21].includes(number)
+                    : number === 20
                       ? "9.99"
                       : "11.10";
     const currentTotal = (await page.locator("#sale_total").count())
         ? await page.locator("#sale_total").innerText()
         : "";
     const plausible = currentTotal.replaceAll(",", "").includes(expected);
-    if (discountRestore) await setDiscount(ctx, discountRestore.value, discountRestore.fixed);
+    if (discountRestore) await setDiscount(ctx, discountRestore.value);
     return {
         status: plausible ? "pass" : "fail",
         expected: `Register total $${expected}`,
@@ -348,40 +351,66 @@ export async function saleScenario(ctx, number) {
     };
 }
 
-/** Create and complete an exact cash sale, then compare SQL totals. */
+/** Sets the cash amount used by the change calculator without editing the saved payment. */
+async function useChangeHelper(page, amount) {
+    await page.locator("#change_helper_currency").selectOption("usd");
+    await page.locator("#change_helper_amount").fill(String(amount));
+    await page.waitForTimeout(150);
+}
+
+/** Reads a visible Arabic or Latin money value as a number. */
+function localizedMoney(value) {
+    const normalized = String(value)
+        .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+        .replace(/٬/g, ",")
+        .replace(/٫/g, ".")
+        .replaceAll(",", "")
+        .replace(/[^\d.-]/g, "");
+    return Number(normalized);
+}
+
+/** Confirms the change calculator does not add a payment or change the amount due. */
+async function changeHelperPreview(ctx, display) {
+    const page = ctx.page;
+    await useChangeHelper(page, "5.00");
+    await ctx.ui.press(page.locator("#change_helper_amount"), "Enter");
+    await page.waitForTimeout(500);
+    const tender = page.locator("#complete_sale_form #amount_tendered");
+    const tenderType = await tender.getAttribute("type").catch(() => null);
+    const tenderValue = await tender.inputValue().catch(() => "");
+    const total = localizedMoney(await page.locator("#sale_total").innerText());
+    const due = localizedMoney(await page.locator("#sale_amount_due").innerText());
+    const payments = await page.locator("#payment_contents tr").count();
+    const receipt = await page.locator("#receipt_wrapper").count();
+    const complete = await page.locator("#complete_sale_button").count();
+    const helperChange = await page.locator("#change_helper_dollars").innerText().catch(() => "");
+    const matchesAmountDue = Math.abs(total - due) < 0.005 && Math.abs(Number(tenderValue) - total) < 0.005;
+    return {
+        status: tenderType === "hidden" && matchesAmountDue && payments === 0 && receipt === 0 && complete === 1 && Math.abs(localizedMoney(helperChange) - (5 - total)) <= 0.02 ? "pass" : "fail",
+        expected: "The $5 helper entry shows 5 less the total; Enter there records no payment and the full total stays due",
+        actual: { display, tenderType, tenderValue, total, due, payments, receipt, complete, helperChange },
+        note: "Pressed Enter in the change helper; Complete was not pressed.",
+    };
+}
+
+/** Create and complete a sale using the exact total, then compare SQL totals. */
 async function completeSale(ctx, number, display, item) {
     const page = ctx.page;
     const before = sql(ctx.mysqlContainer, "SELECT COALESCE(MAX(sale_id),0) FROM ospos_sales");
-    if (number === 31) await ctx.ui.fill(page.locator("#amount_tendered"), "20.00");
-    if (number === 32) await ctx.ui.fill(page.locator("#amount_tendered"), "5.00");
-    if (number === 33) await ctx.ui.fill(page.locator("#amount_tendered"), "5.00");
-    if (number !== 24 && (await page.locator("#complete_sale_button").count())) {
-        await Promise.all([
-            page
-                .waitForResponse((response) => response.url().includes("/sales/addPaymentAndComplete"), { timeout: 8000 })
-                .catch(() => null),
-            ctx.ui.click(page.locator("#complete_sale_button")),
-        ]);
-        await page.waitForTimeout(250);
-    }
-    if (number === 32) {
-        const due = (await page.locator("#sale_amount_due").innerText().catch(() => "")).replaceAll(",", "");
-        const receipt = await page.locator("#receipt_wrapper").count();
-        const complete = await page.locator("#complete_sale_button").count();
-
-        return {
-            status: /(^|[^\d.])6\.10$/.test(due.trim()) && receipt === 0 && complete === 1 ? "pass" : "fail",
-            expected: "$6.10 remains due, the Complete button remains available, and no receipt appears",
-            actual: {
-                due,
-                receipt,
-                complete,
-            },
-            note: "The first Complete action recorded a partial cash payment and reloaded the register.",
+    const totalText = await page.locator("#sale_total").innerText().catch(() => "");
+    const parsedSaleTotal = localizedMoney(totalText);
+    const saleTotal = Number.isFinite(parsedSaleTotal) ? parsedSaleTotal.toFixed(2) : "0.00";
+    let helperCalculation = null;
+    if (number === 30) await useChangeHelper(page, saleTotal);
+    if (number === 31) {
+        await useChangeHelper(page, "20.00");
+        helperCalculation = {
+            dollars: await page.locator("#change_helper_dollars").innerText(),
+            pounds: await page.locator("#change_helper_pounds").innerText(),
         };
     }
-    if (number === 33) {
-        await ctx.ui.fill(page.locator("#amount_tendered"), "6.10");
+    if (number === 33) await useChangeHelper(page, "5.00");
+    if (number !== 24 && (await page.locator("#complete_sale_button").count())) {
         await Promise.all([
             page
                 .waitForResponse((response) => response.url().includes("/sales/addPaymentAndComplete"), { timeout: 8000 })
@@ -406,15 +435,26 @@ async function completeSale(ctx, number, display, item) {
             (SELECT GROUP_CONCAT(CONCAT(st.name, ':', st.sale_tax_amount))
                 FROM ospos_sales_taxes st WHERE st.sale_id = s.sale_id),
             (SELECT GROUP_CONCAT(CONCAT(sp.payment_type, ':', sp.payment_amount))
+                FROM ospos_sales_payments sp WHERE sp.sale_id = s.sale_id),
+            (SELECT IFNULL(SUM(sp.payment_amount),0)
+                FROM ospos_sales_payments sp WHERE sp.sale_id = s.sale_id),
+            (SELECT IFNULL(SUM(sp.cash_refund),0)
                 FROM ospos_sales_payments sp WHERE sp.sale_id = s.sale_id)
             FROM ospos_sales s JOIN ospos_sales_items si ON si.sale_id = s.sale_id
             WHERE s.sale_id > ${oldId} ORDER BY s.sale_id DESC LIMIT 1`,
     );
+    const receipt = await page.locator("#receipt_wrapper").innerText().catch(() => "");
+    const receiptChangeRows = await page
+        .locator("#receipt_wrapper tr")
+        .filter({ hasText: /Change Due|الباقي/i })
+        .count()
+        .catch(() => 0);
     const actual = {
         register: display.match(/المجموع المطلوب دفعه\s*\$([\d,.]+)/)?.[1] || display,
-        receipt: (await page.locator("#receipt_wrapper").count())
-            ? await page.locator("#receipt_wrapper").innerText()
-            : "",
+        saleTotal,
+        helperCalculation,
+        receipt,
+        receiptChangeRows,
         sale: sale.rows,
     };
     if (number === 44 && (await page.locator("#show_print_button").count())) {
@@ -446,9 +486,16 @@ async function completeSale(ctx, number, display, item) {
             actual.pairedAssertions.rounding.taxRows?.some((row) => row.includes("$0.02")) &&
             actual.pairedAssertions.rounding.savedSale?.length);
     const saleFields = sale.rows?.[0]?.split("\t") || [];
-    const paymentOk = number === 24 ? saleFields[5] === "NULL" : !!saleFields[5] && saleFields[5] !== "NULL";
+    const paymentAmount = Number(saleFields[6]);
+    const cashRefund = Number(saleFields[7]);
+    const paymentOk = number === 24
+        ? saleFields[5] === "NULL"
+        : saleFields[5] !== "NULL" && Math.abs(paymentAmount - Number(saleTotal)) < 0.005 && cashRefund === 0;
+    const helperOk = number !== 31 ||
+        (Math.abs(localizedMoney(helperCalculation?.dollars) - 8.91) < 0.005 && localizedMoney(helperCalculation?.pounds) === 797000);
     const taxOk = number === 24 ? !actual.taxGroups?.length : !!actual.taxGroups?.length;
     const receiptOk = /POS\s+\d+/.test(actual.receipt);
+    const noChangeReceipt = actual.receiptChangeRows === 0;
     const lineOk = !!actual.saleLines?.length;
     const detailOk =
         number === 25
@@ -456,14 +503,14 @@ async function completeSale(ctx, number, display, item) {
             : number === 26
               ? actual.saleLines?.some((line) => line.split("\t")[4] === "Alternative sale description")
               : true;
-    const coreOk = lineOk && paymentOk && taxOk && receiptOk && detailOk;
+    const coreOk = lineOk && paymentOk && helperOk && taxOk && receiptOk && noChangeReceipt && detailOk;
     return {
         status: sale.ok && sale.rows?.length && pairedOk && coreOk ? "pass" : "fail",
         expected: `Sale ${number} saved with the expected receipt, line, tax, payment, and line-detail values`,
         actual,
         note: sale.rows?.length
             ? `Saved sale checks line=${lineOk}, tax=${taxOk}, payment=${paymentOk}, ` +
-              `receipt=${receiptOk}, detail=${detailOk}, paired=${pairedOk}.`
+              `helper=${helperOk}, receipt=${receiptOk}, noChange=${noChangeReceipt}, detail=${detailOk}, paired=${pairedOk}.`
             : `Sale SQL query did not return new row: ${JSON.stringify(sale)}`,
         sqlEvidence: sale,
     };
@@ -646,7 +693,7 @@ function finding(expected, actual) {
     return { status: "finding", expected, actual, note: "" };
 }
 
-async function setDiscount(ctx, value, fixed) {
+async function setDiscount(ctx, value) {
     const previous = sql(
         ctx.mysqlContainer,
         `SELECT \`key\`, \`value\` FROM ospos_app_config
@@ -658,8 +705,6 @@ async function setDiscount(ctx, value, fixed) {
     await ctx.ui.click(adminPage.locator('a[href="#general_tab"]'));
     const form = adminPage.locator("#general_config_form");
     await form.locator("#default_sales_discount").fill(value);
-    const type = form.locator("#default_sales_discount_type");
-    if ((await type.isChecked()) !== fixed) await type.evaluate((element) => element.closest(".toggle")?.click());
     await Promise.all([
         adminPage
             .waitForResponse((response) => response.url().includes("/config/saveGeneral") && response.status() < 500, {
@@ -671,7 +716,7 @@ async function setDiscount(ctx, value, fixed) {
     await ctx.login("qacashier", "QACashier2026");
     await ctx.ui.goto(`${ctx.base}/sales`);
     const values = Object.fromEntries((previous.rows || []).map((row) => row.split("\t")));
-    return { value: values.default_sales_discount || "0", fixed: values.default_sales_discount_type === "1" };
+    return { value: values.default_sales_discount || "0" };
 }
 
 /** Create a temporary line from the register item modal and check the cart. */
@@ -711,57 +756,140 @@ async function temporaryItem(ctx) {
     };
 }
 
-/** Add and remove a cash payment, then confirm the due amount returns. */
-async function removePaymentScenario(ctx) {
-    const page = ctx.page,
+/** Opens the remove question on one cart line and checks that only the cashier's own answer closes it. */
+async function removeQuestionScenario(ctx, number) {
+    const { page, ui } = ctx,
         milk = await findItem(ctx, "Milk");
     if (!milk) return blocked("ITEM-01", "Milk fixture absent");
     await addBarcode(ctx, milk.barcode);
-    await ctx.ui.fill(page.locator("#amount_tendered"), "5.00");
-    await Promise.all([
-        page
-            .waitForResponse((response) => response.url().includes("/sales/addPaymentAndComplete"), { timeout: 8000 })
-            .catch(() => null),
-        ctx.ui.click(page.locator("#complete_sale_button")),
-    ]);
-    await page.waitForTimeout(300);
-    const link = page.locator('#payment_details a[href*="deletePayment"]').first();
-    const href = await link.getAttribute("href").catch(() => null);
-    let deleteStatus = null;
-    if (await link.count()) {
-        const wait = page
-            .waitForResponse((response) => response.url().includes("/sales/deletePayment"), { timeout: 6000 })
-            .catch(() => null);
-        await ctx.ui.click(link);
-        deleteStatus = (await wait)?.status() || null;
-    }
-    await page.waitForTimeout(350);
-    const due = (
-        await page
-            .locator("#sale_amount_due")
-            .innerText()
-            .catch(() => "")
-    ).replaceAll(",", "");
-    const total = (
-        await page
-            .locator("#sale_total")
-            .innerText()
-            .catch(() => "")
-    ).replaceAll(",", "");
-    return {
-        status:
-            href && deleteStatus !== null && deleteStatus < 500 && (due.includes("11.10") || total.includes("11.10"))
-                ? "pass"
-                : "fail",
-        expected: "A partial payment is removed and the full amount due returns",
-        actual: {
-            deleteRoute: href,
-            deleteStatus,
-            due,
-            registerTotal: total,
-        },
-        note: "Recorded a partial cash payment with Complete, then used the payment row delete route.",
+    const deleteRequests = [];
+    let addRequests = 0;
+    const recordRequest = (request) => {
+        if (request.url().includes("/sales/deleteItem")) deleteRequests.push(request.url());
+        if (request.url().includes("/sales/add")) addRequests++;
     };
+    page.on("request", recordRequest);
+    const question = page.locator("#remove_line_question");
+    const ask = () => ui.click(page.locator("#register_wrapper .cart-delete-button").first());
+    const state = async () => ({
+        open: await question.isVisible(),
+        lines: await page.locator('#register_wrapper form[id^="cart_"]').count(),
+        itemBox: await page.locator("#item").inputValue(),
+        deletes: deleteRequests.length,
+    });
+    const actual = [];
+    const expected = [];
+    const step = async (open, lines, deletes) => {
+        await page.waitForTimeout(400);
+        actual.push(await state());
+        expected.push({ open, lines, itemBox: "", deletes });
+    };
+
+    await ask();
+    await step(true, 1, 0);
+    if (number === 51) {
+        actual.push((await question.innerText()).includes("Milk"));
+        expected.push(true);
+        await page.keyboard.press("Escape");
+        await page.route(/\/sales\/add/, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            await route.continue();
+        });
+        await page.locator("#item").fill(milk.barcode);
+        await page.locator("#item").press("Enter");
+        await ask();
+        await step(false, 1, 0);
+        await page.waitForTimeout(1000);
+        await page.unroute(/\/sales\/add/);
+    } else if (number === 52) {
+        await ui.click(page.locator("#remove_line_cancel"));
+        await step(false, 1, 0);
+        await ask();
+        await page.keyboard.press("Escape");
+        await step(false, 1, 0);
+        actual.push(await page.evaluate(() => document.activeElement.id));
+        expected.push("item");
+    } else if (number === 53) {
+        for (const end of ["Enter", "Tab"]) {
+            await page.keyboard.type(milk.barcode, { delay: 5 });
+            await page.keyboard.press(end);
+            await step(true, 1, 0);
+        }
+        actual.push({ addRequests });
+        expected.push({ addRequests: 0 });
+    } else {
+        await page.keyboard.press("NumpadDecimal");
+        await step(true, 1, 0);
+        await page.keyboard.press("Delete");
+        await page.waitForLoadState("load");
+        await step(false, 0, 1);
+    }
+    page.off("request", recordRequest);
+    return {
+        status: JSON.stringify(actual) === JSON.stringify(expected) ? "pass" : "fail",
+        expected,
+        actual,
+        note: "Remove question on the shop till; deletes counts the delete requests sent, addRequests the scans that reached the server.",
+    };
+}
+
+/** Adds the exact due as a payment in Quote mode, then deletes it and checks the due comes back. */
+async function quotePaymentScenario(ctx) {
+    const page = ctx.page,
+        milk = await findItem(ctx, "Milk");
+    if (!milk) return blocked("ITEM-01", "Milk fixture absent");
+    const mode = page.locator("select[name=mode]");
+    if (!(await mode.count())) return blocked("SALE-46", "Register mode picker absent");
+    await mode.selectOption("sale_quote");
+    await page.waitForTimeout(300);
+    await addBarcode(ctx, milk.barcode);
+    const dueBefore = (await page.locator("#sale_amount_due").innerText()).replaceAll(",", "");
+    const tender = page.locator("#add_payment_form #amount_tendered");
+    const tenderType = await tender.getAttribute("type").catch(() => null);
+    const tenderValue = await tender.inputValue().catch(() => "");
+    const addPayment = page.locator("#add_payment_button");
+    const addPaymentVisible = await addPayment.count();
+    if (addPaymentVisible) {
+        await Promise.all([
+            page.waitForResponse((response) => response.url().includes("/sales/addPayment"), { timeout: 8000 }).catch(() => null),
+            ctx.ui.click(addPayment),
+        ]);
+    }
+    await page.waitForTimeout(300);
+    const dueAfter = (await page.locator("#sale_amount_due").innerText().catch(() => "")).replaceAll(",", "");
+    const paymentRows = await page.locator("#payment_contents tr").count();
+    const paymentText = (await page.locator("#payment_contents").innerText().catch(() => "")).replaceAll(",", "");
+    const dueAmount = localizedMoney(dueBefore);
+    const tenderAmount = localizedMoney(tenderValue);
+    const amountMatches = Math.abs(dueAmount - tenderAmount) < 0.005;
+    const paymentRecorded = paymentRows === 1 && Math.abs(localizedMoney(paymentText) - dueAmount) < 0.005;
+    const dueIsZero = Math.abs(localizedMoney(dueAfter)) < 0.005;
+    const removePayment = page.locator('#payment_details a[href*="deletePayment"]').first();
+    if (await removePayment.count()) {
+        await Promise.all([
+            page.waitForResponse((response) => response.url().includes("/sales/deletePayment"), { timeout: 8000 }).catch(() => null),
+            ctx.ui.click(removePayment),
+        ]);
+        await page.waitForTimeout(300);
+    }
+    const dueAfterDelete = await page.locator("#sale_amount_due").innerText().catch(() => "");
+    const rowsAfterDelete = await page.locator("#payment_contents tr").count();
+    const deleteRestoresDue = rowsAfterDelete === 0 && Math.abs(localizedMoney(dueAfterDelete) - dueAmount) < 0.005;
+    const result = {
+        status: tenderType === "hidden" && addPaymentVisible === 1 && amountMatches && paymentRecorded && dueIsZero && deleteRestoresDue ? "pass" : "fail",
+        expected: "Quote keeps Add Payment; its hidden amount records the exact due and leaves zero due; deleting the payment brings the due back",
+        actual: { tenderType, tenderValue, dueBefore, dueAfter, addPaymentVisible, paymentRows, paymentText, rowsAfterDelete, dueAfterDelete },
+        note: "Added the Quote's default amount without entering a tender value in the change helper.",
+    };
+    if (await page.locator("#cart_contents input[name=quantity]").count()) {
+        await ctx.ui.click(page.locator("#cancel_sale_button"));
+        await page.waitForTimeout(300);
+    }
+    if ((await mode.count()) && (await mode.inputValue()) !== "sale") {
+        await mode.selectOption("sale");
+        await page.waitForTimeout(300);
+    }
+    return result;
 }
 
 /** Complete a sale in return mode and verify the negative return record. */

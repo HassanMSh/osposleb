@@ -87,6 +87,311 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
+     * Rounds each weighed line after using the full dollar amount to calculate its pound unit price.
+     */
+    public function testWeighedLinesUseExactAmountsAndRoundEachLineToThousands(): void
+    {
+        $cart = [
+            1 => ['line' => 1, 'quantity' => '0.950', 'price' => '2.35', 'discounted_total' => '2.2325', 'exact_total' => '2.23250000'],
+            2 => ['line' => 2, 'quantity' => '0.255', 'price' => '0.55', 'discounted_total' => '0.1402', 'exact_total' => '0.14025000'],
+            3 => ['line' => 3, 'quantity' => '0.250', 'price' => '4.50', 'discounted_total' => '1.1250', 'exact_total' => '1.12500000'],
+            4 => ['line' => 4, 'quantity' => '0.250', 'price' => '2.00', 'discounted_total' => '0.5000', 'exact_total' => '0.50000000'],
+        ];
+
+        $totals = get_lbp_cart_totals($cart, [], '90000');
+
+        // 2.35 x 0.950 gives a 212,000 LL unit; 201,400 rounds to 201,000.
+        $this->assertSame(201_000, $totals['lines'][1]['line_total_lbp']);
+        // 0.55 x 0.255 gives a 50,000 LL unit; 12,750 rounds to 13,000.
+        $this->assertSame(13_000, $totals['lines'][2]['line_total_lbp']);
+        // 4.50 x 0.250 gives a 405,000 LL unit; 101,250 rounds to 101,000.
+        $this->assertSame(101_000, $totals['lines'][3]['line_total_lbp']);
+        // 2.00 x 0.250 gives a 180,000 LL unit and an unchanged 45,000 LL line.
+        $this->assertSame(45_000, $totals['lines'][4]['line_total_lbp']);
+        $this->assertSame(360_000, $totals['total']);
+    }
+
+    /**
+     * Adds fractional excluded TVA from the exact amount only when it undoes a four-decimal cut.
+     */
+    public function testWeighedExcludedVatUsesExactTaxBasisWhenItMatchesTheSavedAmount(): void
+    {
+        $cart = [
+            1 => ['line' => 1, 'quantity' => '0.255', 'price' => '0.50', 'discounted_total' => '0.1275', 'exact_total' => '0.12750000'],
+        ];
+        $taxes = [[
+            'line'            => 1,
+            'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+            'item_tax_amount' => '0.0127',
+            'percent'         => '10',
+        ]];
+
+        $totals = get_lbp_cart_totals($cart, $taxes, '90000');
+
+        // The exact 10% VAT is $0.01275, so the taxable $0.55/kg rounds to 50,000 LL/kg.
+        $this->assertSame(50_000, $totals['lines'][1]['customer_unit_lbp']);
+        $this->assertSame(13_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertEqualsWithDelta(0.14025, $totals['lines'][1]['line_total_usd'], 0.00000001);
+
+        $legacy = get_lbp_cart_totals($cart, $taxes, '90000', false);
+        $this->assertSame(49_000, $legacy['lines'][1]['customer_unit_lbp']);
+        $this->assertSame(12_495, $legacy['lines'][1]['line_total_lbp']);
+
+        $taxes[0]['item_tax_amount'] = '0.0200';
+        $amount_based                = get_lbp_cart_totals($cart, $taxes, '90000');
+        $this->assertSame(52_000, $amount_based['lines'][1]['customer_unit_lbp']);
+        $this->assertEqualsWithDelta(0.1475, $amount_based['lines'][1]['line_total_usd'], 0.00000001);
+    }
+
+    /**
+     * Keeps fractional line and whole-sale discounts on the exact amount before rounding each line.
+     */
+    public function testWeighedLineAndWholeSaleDiscountsUseRoundedLinePounds(): void
+    {
+        $line_discount = [1 => [
+            'line'             => 1,
+            'quantity'         => '0.950',
+            'price'            => '2.35',
+            'discount'         => '10',
+            'discount_type'    => PERCENT,
+            'discounted_total' => '2.0125',
+            'exact_total'      => '2.01250000',
+        ]];
+        $sale_discount = [1 => [
+            'line'                => 1,
+            'quantity'            => '0.950',
+            'price'               => '2.35',
+            'discounted_total'    => '2.2325',
+            'exact_total'         => '2.23250000',
+            'sale_discount_value' => '10',
+            'sale_discount_type'  => PERCENT,
+        ]];
+
+        $line_totals = get_lbp_cart_totals($line_discount, [], '90000');
+        $sale_totals = get_lbp_cart_totals($sale_discount, [], '90000');
+
+        // The 10% item discount rounds to $0.22, leaving $2.0125; $190,658/kg rounds to 191,000.
+        $this->assertSame(191_000, $line_totals['lines'][1]['customer_unit_lbp']);
+        $this->assertSame(181_000, $line_totals['total']);
+        // 10% of the 201,000 LL line display is a 20,000 LL sale reduction.
+        $this->assertSame(20_000, $sale_totals['sale_discount_reduction_lbp']);
+        $this->assertSame(181_000, $sale_totals['total']);
+    }
+
+    /**
+     * Preserves the prior unrounded weighed result when a saved sale needs the legacy calculation.
+     */
+    public function testLegacyWeighedTotalsUseDiscountedAmountWithoutLineRounding(): void
+    {
+        $cart = [1 => [
+            'line'             => 1,
+            'quantity'         => '0.255',
+            'price'            => '0.55',
+            'discounted_total' => '0.1402',
+            'exact_total'      => '0.14025000',
+        ]];
+
+        $legacy = get_lbp_cart_totals($cart, [], '90000', false);
+        $new    = get_lbp_cart_totals($cart, [], '90000');
+
+        $this->assertSame(12_495, $legacy['total']);
+        $this->assertSame(13_000, $new['total']);
+
+        $cart[1]['quantity']         = '-0.255';
+        $cart[1]['discounted_total'] = '-0.1402';
+        $cart[1]['exact_total']      = '-0.14025000';
+        $this->assertSame(-13_000, get_lbp_cart_totals($cart, [], '90000')['total']);
+    }
+
+    /**
+     * Keeps whole pieces and sold-whole offers unchanged with the legacy and current weighed rules.
+     */
+    public function testWholePiecesAndOffersKeepTheirPoundTotals(): void
+    {
+        $cart = [
+            1 => ['line' => 1, 'quantity' => '2', 'price' => '1.22', 'discounted_total' => '2.44', 'exact_total' => '2.44000000'],
+            2 => [
+                'line'             => 2,
+                'quantity'         => '6',
+                'price'            => '2.00',
+                'discounted_total' => '10.00',
+                'exact_total'      => '10.00000000',
+                'offer_id'         => 4,
+                'offer_quantity'   => '6',
+                'offer_price'      => '10.00',
+                'offer_discount'   => '2.00',
+            ],
+            3 => [
+                'line'             => 3,
+                'quantity'         => '12',
+                'price'            => '2.00',
+                'discounted_total' => '20.00',
+                'exact_total'      => '20.00000000',
+                'offer_id'         => 5,
+                'offer_quantity'   => '6',
+                'offer_price'      => '10.00',
+                'offer_discount'   => '4.00',
+                'box_kind'         => 'olba',
+            ],
+        ];
+
+        $current = get_lbp_cart_totals($cart, [], '90000');
+        $legacy  = get_lbp_cart_totals($cart, [], '90000', false);
+
+        $this->assertSame(220_000, $current['lines'][1]['line_total_lbp']);
+        $this->assertSame(900_000, $current['lines'][2]['line_total_lbp']);
+        $this->assertSame(1_800_000, $current['lines'][3]['line_total_lbp']);
+        $this->assertSame($legacy['total'], $current['total']);
+        $this->assertSame(
+            array_column($legacy['lines'], 'line_total_lbp'),
+            array_column($current['lines'], 'line_total_lbp'),
+        );
+    }
+
+    /**
+     * Keeps piece and box receipt returns at their saved rate when today's rate rises or falls.
+     */
+    public function testLinkedPieceAndBoxReturnsKeepTheirReceiptRate(): void
+    {
+        $piece = [
+            1 => [
+                'line'             => 1,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discounted_total' => '-10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+        $box = [
+            1 => [
+                'line'             => 1,
+                'price'            => '0.45',
+                'quantity'         => '-12',
+                'discounted_total' => '-20.00',
+                'offer_id'         => 4,
+                'offer_quantity'   => '6',
+                'offer_price'      => '10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+
+        foreach (['100000', '80000'] as $current_rate) {
+            $this->assertSame(89_500.0, get_lbp_cart_rate($piece, $current_rate));
+            $this->assertSame(-895_000, get_lbp_cart_totals($piece, [], $current_rate)['total']);
+            $this->assertSame(-1_790_000, get_lbp_cart_totals($box, [], $current_rate)['total']);
+        }
+    }
+
+    /**
+     * Uses today's rate for a linked receipt without a saved rate and for mixed or different-source carts.
+     */
+    public function testCartRateFallsBackWhenReceiptRatesAreMissingOrMixed(): void
+    {
+        $receipt_line = [
+            'quantity'         => '-1',
+            'price'            => '-10.00',
+            'discounted_total' => '-10.00',
+            'return_sale_id'   => 7,
+            'return_line'      => 1,
+        ];
+        $missing_rate    = [1 => $receipt_line + ['return_lbp_rate' => null]];
+        $loose_line      = [2 => ['quantity' => '-1', 'price' => '10.00', 'discounted_total' => '-10.00']];
+        $different_rates = [
+            1 => $receipt_line + ['return_lbp_rate' => 89_500.0],
+            2 => $receipt_line + ['return_lbp_rate' => 90_000.0],
+        ];
+        $mixed = [1 => $receipt_line + ['return_lbp_rate' => 89_500.0]] + $loose_line;
+
+        $this->assertSame('100000', get_lbp_cart_rate($missing_rate, '100000'));
+        $this->assertSame('100000', get_lbp_cart_rate($mixed, '100000'));
+        $this->assertSame('100000', get_lbp_cart_rate($different_rates, '100000'));
+        $this->assertSame(-1_000_000, get_lbp_cart_totals($missing_rate, [], '100000')['total']);
+        $this->assertSame(-1_895_000, get_lbp_cart_totals($mixed, [], '100000')['total']);
+    }
+
+    /**
+     * Converts item discounts and included or excluded TVA at the linked receipt's rate.
+     */
+    public function testLinkedReturnLineDiscountAndTvaUseTheReceiptRate(): void
+    {
+        $cart = [
+            1 => [
+                'line'             => 1,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discount'         => '10',
+                'discount_type'    => PERCENT,
+                'discounted_total' => '-9.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 1,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+            2 => [
+                'line'             => 2,
+                'price'            => '-10.00',
+                'quantity'         => '-1',
+                'discounted_total' => '-10.00',
+                'return_sale_id'   => 7,
+                'return_line'      => 2,
+                'return_lbp_rate'  => 89_500.0,
+            ],
+        ];
+        $item_taxes = [
+            ['line' => 1, 'tax_type' => Tax_lib::TAX_TYPE_INCLUDED, 'item_tax_amount' => '-0.99', 'percent' => '11'],
+            ['line' => 2, 'tax_type' => Tax_lib::TAX_TYPE_EXCLUDED, 'item_tax_amount' => '-1.00', 'percent' => '10'],
+        ];
+        $totals = get_lbp_cart_totals($cart, $item_taxes, '100000');
+
+        $this->assertSame(-806_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(-985_000, $totals['lines'][2]['line_total_lbp']);
+        $this->assertSame(-1_791_000, $totals['total']);
+        $this->assertSame(-9.0, $totals['lines'][1]['line_total_usd']);
+        $this->assertSame(-11.0, $totals['lines'][2]['line_total_usd']);
+    }
+
+    /**
+     * Applies percent and fixed receipt discounts at the same saved rate as the returned lines.
+     */
+    public function testLinkedReturnWholeSaleDiscountUsesReceiptRateForPoundsAndDollars(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-1',
+                'price'                            => '-10.00',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.50',
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.50',
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.50',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+                'return_sale_id'                   => 7,
+                'return_line'                      => 1,
+                'return_lbp_rate'                  => 89_500.0,
+            ],
+        ];
+        $baseline = [1 => ['line_total_lbp' => -895_000]];
+        $fixed    = get_sale_discount_lbp_reduction($cart, [], '100000', $baseline, -895_000);
+
+        $this->assertSame(-50_000, $fixed['reduction']);
+        $this->assertEqualsWithDelta(-50_000 / 89_500, $fixed['dollars'], 0.000001);
+
+        $cart[1]['sale_discount_return_value'] = '10';
+        $cart[1]['sale_discount_return_type']  = PERCENT;
+        $percent                               = get_sale_discount_lbp_reduction($cart, [], '100000', $baseline, -895_000);
+
+        $this->assertSame(-90_000, $percent['reduction']);
+        $this->assertEqualsWithDelta(-90_000 / 89_500, $percent['dollars'], 0.000001);
+    }
+
+    /**
      * Uses discounted dollars and adds only excluded TVA to the customer unit.
      */
     public function testCartTotalsIncludeDiscountAndExcludedTaxInCustomerUnit(): void
@@ -105,6 +410,126 @@ final class CurrencyHelperTest extends CIUnitTestCase
         $this->assertSame(810_000, $totals['lines'][1]['customer_unit_lbp']);
         $this->assertSame(1_620_000, $totals['lines'][1]['line_total_lbp']);
         $this->assertSame(999_000, $totals['lines'][2]['customer_unit_lbp']);
+    }
+
+    /**
+     * Percentage reductions use the rounded line pounds shown on the till, not raw dollars times the rate.
+     */
+    public function testPercentDiscountUsesShownLinePounds(): void
+    {
+        $cart = [
+            1 => [
+                'line'                => 1,
+                'price'               => '0.28',
+                'quantity'            => '100',
+                'discounted_total'    => '28.00',
+                'sale_discount_value' => '20.1',
+                'sale_discount_type'  => PERCENT,
+            ],
+        ];
+
+        $totals = get_lbp_cart_totals($cart, [], '89500');
+
+        $this->assertSame(2_500_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(503_000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(1_997_000, $totals['total']);
+    }
+
+    /**
+     * A full fixed-LL return scales the saved LL discount to today's rate while preserving its dollar value.
+     */
+    public function testFixedLbpReturnScalesDiscountToCurrentRate(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'price'                            => '-10.00',
+                'quantity'                         => '-1',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.45',
+                'sale_discount_frozen'             => true,
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.45',
+                'sale_discount_return_saved_rate'  => '100000.0000',
+            ],
+        ];
+        $item_taxes = [[
+            'line'            => 1,
+            'tax_type'        => Tax_lib::TAX_TYPE_EXCLUDED,
+            'item_tax_amount' => '-1.05',
+            'name'            => 'VAT',
+            'percent'         => '11',
+        ]];
+
+        $totals = get_lbp_cart_totals($cart, $item_taxes, '110000');
+
+        $this->assertSame(-1_221_000, $totals['lines'][1]['line_total_lbp']);
+        $this->assertSame(-55_000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(-1_166_000, $totals['total']);
+    }
+
+    public function testFixedLbpReturnRoundsToThousandPoundsWhenTheRateChanged(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-1',
+                'price'                            => '-10.00',
+                'discounted_total'                 => '-10.00',
+                'sale_discount_share'              => '-0.45',
+                'sale_discount_frozen'             => true,
+                'sale_discount_return_value'       => '50000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.45',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+            ],
+        ];
+
+        $reduction = get_sale_discount_lbp_reduction($cart, [], '90000', [], -1_000_000)['reduction'];
+
+        $this->assertSame(-50_000, $reduction);
+    }
+
+    public function testPercentReturnLeavesAnAddedLineUndiscounted(): void
+    {
+        $discount = ['sale_discount_return_value' => '10', 'sale_discount_return_type' => PERCENT, 'sale_discount_return_share_total' => '1.00'];
+        $cart     = [
+            1 => ['line' => 1, 'quantity' => '-1', 'price' => '10', 'discounted_total' => '-10', 'sale_discount_share' => '-1.00', 'sale_discount_frozen' => true] + $discount,
+            2 => ['line' => 2, 'quantity' => '-1', 'price' => '5', 'discounted_total' => '-5', 'sale_discount_share' => '0.00', 'sale_discount_frozen' => false] + $discount,
+        ];
+
+        $this->assertSame(-1_400_000, get_lbp_cart_totals($cart, [], '100000')['total']);
+    }
+
+    public function testFullPercentDiscountNeverGoesBelowZeroPounds(): void
+    {
+        $cart = [1 => ['line' => 1, 'quantity' => '0.5', 'price' => '0.01', 'discounted_total' => '0.005', 'sale_discount_share' => '0.01', 'sale_discount_value' => '100', 'sale_discount_type' => PERCENT]];
+
+        $this->assertSame(0, get_lbp_cart_totals($cart, [], '100000')['total']);
+    }
+
+    public function testFractionalFixedLbpReturnProratesByOriginalQuantity(): void
+    {
+        $cart = [
+            1 => [
+                'line'                             => 1,
+                'quantity'                         => '-0.5',
+                'discounted_total'                 => '-5.00',
+                'sale_discount_share'              => '-0.06',
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.11',
+                'sale_discount_return_value'       => '10000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.11',
+                'sale_discount_return_saved_rate'  => '90000.0000',
+            ],
+        ];
+
+        $reduction = get_sale_discount_lbp_reduction($cart, [], '90000', [], -100_000)['reduction'];
+
+        $this->assertSame(-5_000, $reduction);
     }
 
     /**
@@ -146,6 +571,39 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $this->assertSame('0.95', $screen_unit_price);
         $this->assertSame(425_000, $screen_totals['total']);
+    }
+
+    /**
+     * Calculates LL totals in the selected receiving currency and preserves legacy calculations without it.
+     */
+    public function testReceivingCurrencyTotalsUseTypedLbpAndDollarLines(): void
+    {
+        $free_units = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '1.11', 'quantity' => 12, 'free_quantity' => 2, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 0, 'net' => '10.00', 'vat' => '0.00', 'total' => '10.00',
+            ],
+        ], 90_000, 'LBP');
+        $taxed_lbp = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '0.56', 'quantity' => 12, 'free_quantity' => 0, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 11, 'net' => '6.72', 'vat' => '0.74', 'total' => '7.46',
+            ],
+        ], 90_000, 'LBP');
+        $dollar = get_receiving_lbp_totals([
+            1 => [
+                'price'    => '10.00', 'quantity' => 12, 'free_quantity' => 2, 'receiving_quantity' => 1,
+                'discount' => 0, 'discount_type' => FIXED, 'vat_rate' => 11, 'net' => '100.00', 'vat' => '11.00', 'total' => '111.00',
+            ],
+        ], 90_000, 'USD');
+
+        $this->assertSame(1_000_000, $free_units['total']);
+        $this->assertSame(600_000, $taxed_lbp['subtotal']);
+        $this->assertSame(66_000, $taxed_lbp['vat']);
+        $this->assertSame(666_000, $taxed_lbp['total']);
+        $this->assertSame(9_990_000, $dollar['total']);
+        $this->assertSame(9_000_000, $dollar['subtotal']);
+        $this->assertSame(990_000, $dollar['vat']);
     }
 
     /**
@@ -297,7 +755,7 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
-     * Keeps the register change helper read-only and based on the rounded LBP total.
+     * Keeps the register change helper read-only, with both change figures based on the rounded LBP total (#449).
      */
     public function testRegisterChangeHelperUsesRoundedLbpTotalWithoutWriting(): void
     {
@@ -305,8 +763,9 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $this->assertIsString($source);
         $this->assertStringContainsString('id="change_helper_amount"', $source);
+        $this->assertStringContainsString('const tenderedPounds = isPoundTender ? amount : Math.round(amount * rate);', $source);
         $this->assertStringContainsString('const changePounds = tenderedPounds - changeHelperPoundsTotal;', $source);
-        $this->assertStringContainsString('const changeDollars = isPoundTender ? changePounds / rate : amount - changeHelperTotal;', $source);
+        $this->assertStringContainsString('const changeDollars = changePounds / rate;', $source);
         $this->assertStringContainsString('if (!Number.isFinite(rate) || rate <= 0)', $source);
 
         $helper_start = strpos($source, 'function updateChangeHelper');
@@ -320,19 +779,22 @@ final class CurrencyHelperTest extends CIUnitTestCase
     }
 
     /**
-     * Exposes the current sale total on the fragment read by scan updates.
+     * Exposes the current LBP sale total, and no dollar total, on the fragment read by scan updates.
      */
     public function testRegisterChangeHelperTotalUsesOverallSaleAttribute(): void
     {
         $source = file_get_contents(APPPATH . 'Views/sales/register.php');
 
         $this->assertIsString($source);
-        $this->assertStringContainsString('data-change-helper-total="<?= esc((string) (float) $total, \'attr\') ?>"', $source);
-        $this->assertStringContainsString("\$sale.attr('data-change-helper-total')", $source);
-        $this->assertStringContainsString('!Number.isFinite(responseTotal)', $source);
+        $this->assertStringContainsString('data-change-helper-pounds-total="<?= esc((string) $lbp_total, \'attr\') ?>"', $source);
+        $this->assertStringContainsString("\$sale.attr('data-change-helper-pounds-total')", $source);
+        $this->assertStringContainsString('data-change-helper-rate="<?= esc((string) (float) $lbp_rate, \'attr\') ?>"', $source);
+        $this->assertStringContainsString("changeHelperRate = Number(\$sale.attr('data-change-helper-rate'));", $source);
+        $this->assertStringContainsString('const rate = changeHelperRate;', $source);
+        $this->assertStringContainsString('!Number.isFinite(responsePoundsTotal)', $source);
         $this->assertStringContainsString("const changeHelperAmount = \$('#change_helper_amount').val();", $source);
         $this->assertStringContainsString("\$('#change_helper_amount').val(changeHelperAmount);", $source);
-        $this->assertStringNotContainsString('response.match(/let changeHelperTotal', $source);
+        $this->assertStringNotContainsString('changeHelperTotal', $source);
     }
 
     /**
@@ -407,5 +869,53 @@ final class CurrencyHelperTest extends CIUnitTestCase
 
         $this->assertIsInt($item_row_start);
         $this->assertTrue($rate_position > $item_row_start && $rate_position < $item_row_end, 'The exchange rate is read outside get_item_data_row().');
+    }
+
+    /**
+     * An old held return with a loose line still gives back the receipt's fixed LL discount in the pounds of the receipt.
+     */
+    public function testMixedHeldReturnKeepsTheFixedDiscountAtTheReceiptRate(): void
+    {
+        $line = ['line' => 1, 'quantity' => '-1', 'price' => '10', 'discounted_total' => '-10'];
+        $cart = [
+            1 => $line + [
+                'return_sale_id'                   => 5,
+                'return_line'                      => 1,
+                'return_lbp_rate'                  => 89_500.0,
+                'sale_discount_frozen'             => true,
+                'sale_discount_original_quantity'  => '1',
+                'sale_discount_original_share'     => '0.50',
+                'sale_discount_return_value'       => '45000.00',
+                'sale_discount_return_type'        => FIXED,
+                'sale_discount_return_share_total' => '0.50',
+                'sale_discount_return_saved_rate'  => '89500.0000',
+            ],
+            2 => array_merge($line, ['line' => 2]),
+        ];
+
+        // -(895,000 - 45,000) for the receipt line and -1,000,000 for the loose line.
+        $totals = get_lbp_cart_totals($cart, [], '100000');
+        $this->assertSame(-45000, $totals['sale_discount_reduction_lbp']);
+        $this->assertSame(-1_850_000, $totals['total']);
+    }
+
+    /**
+     * The last part of a return keeps the line amounts of its first print, whether it was saved with rounded pounds or before.
+     */
+    public function testSavedLastPartOfAReturnKeepsItsLineAmounts(): void
+    {
+        $line = [
+            'line'             => 1,
+            'quantity'         => '-0.130',
+            'price'            => '0.55',
+            'discounted_total' => '-0.0715',
+            'exact_total'      => '-0.07150000',
+        ];
+
+        // 0.55 x 90,000 = 49,500, so 50,000 LL per kilo; x 0.130 = 6,500, rounded to 7,000. The last part held 5,000.
+        $this->assertSame(-7000, get_saved_sale_lbp_totals([1 => $line], [], '90000', -5000)['lines'][1]['line_total_lbp']);
+        // A return saved before the rounding shows the unrounded 6,500, for a full match and for a last part of 5,495.
+        $this->assertSame(-6500, get_saved_sale_lbp_totals([1 => $line], [], '90000', -6500)['lines'][1]['line_total_lbp']);
+        $this->assertSame(-6500, get_saved_sale_lbp_totals([1 => $line], [], '90000', -5495)['lines'][1]['line_total_lbp']);
     }
 }

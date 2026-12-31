@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\Module;
+use Config\ShopLockdown;
 
 /**
  * @property Module module
@@ -59,7 +60,7 @@ class Employees extends Persons
     }
 
     /**
-     * Loads the employee edit form
+     * Loads an employee form with administrative grants available to the actor.
      */
     public function getView(int $employee_id = NEW_ENTRY): void
     {
@@ -71,14 +72,22 @@ class Employees extends Persons
         $data['person_info'] = $person_info;
         $data['employee_id'] = $employee_id;
 
-        $modules = [];
+        $grantable_administrative_permissions = $this->employee->grantable_administrative_permissions($employee_id);
+        $modules                              = [];
 
         foreach ($this->module->get_all_modules()->getResult() as $module) {
+            if (in_array($module->module_id, ShopLockdown::ADMINISTRATIVE_GRANTS, true)
+                && ! in_array($module->module_id, $grantable_administrative_permissions, true)) {
+                continue;
+            }
+
             $module->grant = $this->employee->has_grant($module->module_id, $person_info->person_id);
 
             $modules[] = $module;
         }
         $data['all_modules'] = $modules;
+        // The form has no Employees box for someone who cannot give it, but the save keeps the permission.
+        $data['keeps_employees'] = $grantable_administrative_permissions === [] && $this->employee->has_grant('employees', $person_info->person_id);
 
         $permissions = [];
 
@@ -94,8 +103,7 @@ class Employees extends Persons
     }
 
     /**
-     * Inserts or updates an employee and returns a JSON success or failure result.
-     * Menu placement is assigned by the employee model policy, not by posted form data.
+     * Saves an employee and returns a translated result for permission refusals.
      */
     public function postSave(int $employee_id = NEW_ENTRY): void
     {
@@ -169,9 +177,13 @@ class Employees extends Persons
                 ]);
             }
         } else { // Failure
-            $message = $this->employee->get_save_failure_reason() === 'last_administrator'
-                ? lang('Employees.cannot_remove_last_administrator')
-                : lang('Employees.error_adding_updating') . ' ' . $first_name . ' ' . $last_name;
+            $failure_reason = $this->employee->get_save_failure_reason();
+            $message        = match ($failure_reason) {
+                'last_administrator'            => lang('Employees.cannot_remove_last_administrator'),
+                'cannot_edit_settings_employee' => lang('Employees.cannot_edit_settings_employee'),
+                'cannot_give_permission'        => lang('Employees.cannot_give_permission'),
+                default                         => lang('Employees.error_adding_updating') . ' ' . $first_name . ' ' . $last_name,
+            };
 
             echo json_encode([
                 'success' => false,
@@ -194,7 +206,10 @@ class Employees extends Persons
                 'message' => lang('Employees.successful_deleted') . ' ' . count($employees_to_delete) . ' ' . lang('Employees.one_or_multiple'),
             ]);
         } else {
-            echo json_encode(['success' => false, 'message' => lang('Employees.cannot_be_deleted')]);
+            $message = $this->employee->get_save_failure_reason() === 'cannot_edit_settings_employee'
+                ? lang('Employees.cannot_edit_settings_employee')
+                : lang('Employees.cannot_be_deleted');
+            echo json_encode(['success' => false, 'message' => $message]);
         }
     }
 

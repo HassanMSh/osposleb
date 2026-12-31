@@ -84,7 +84,7 @@ class Expense extends Model
     }
 
     /**
-     * Searches expenses and matches cash using every stored translated label.
+     * Searches expenses and matches Cash and External using each installed translated label.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'expense_id', ?string $order = 'asc', ?bool $count_only = false): false|ResultInterface|string
     {
@@ -150,31 +150,30 @@ class Expense extends Model
         }
 
         if ($filters['only_debit']) {
-            $builder->like('expenses.payment_type', lang('Expenses.debit'));
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.debit'));
         }
 
         if ($filters['only_credit']) {
-            $builder->like('expenses.payment_type', lang('Expenses.credit'));
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.credit'));
         }
 
         if ($filters['only_cash']) {
-            $cash_labels = array_values(array_unique(array_merge(
-                get_translated_payment_labels('Sales.cash'),
-                [lang('Expenses.cash')],
-            )));
-
             $builder->groupStart();
-            $builder->whereIn('expenses.payment_type', $cash_labels);
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.cash'));
             $builder->orWhere('expenses.payment_type IS NULL');
             $builder->groupEnd();
         }
 
+        if (! empty($filters['only_external'])) {
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.external'));
+        }
+
         if ($filters['only_due']) {
-            $builder->like('expenses.payment_type', lang('Expenses.due'));
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.due'));
         }
 
         if ($filters['only_check']) {
-            $builder->like('expenses.payment_type', lang('Expenses.check'));
+            $builder->whereIn('expenses.payment_type', $this->getPaymentLabels('Expenses.check'));
         }
 
         if ($count_only) {    // TODO: replace this with `if ($count_only)`
@@ -297,7 +296,7 @@ class Expense extends Model
     }
 
     /**
-     * Gets expense payment summaries using every stored translated cash label.
+     * Gets expense payment summaries using translated Cash and External labels when their filters are selected.
      */
     public function get_payments_summary(string $search, array $filters): array    // TODO: $search is passed but never used in the function
     {
@@ -315,28 +314,30 @@ class Expense extends Model
         }
 
         if ($filters['only_cash']) {
-            $cash_labels = array_values(array_unique(array_merge(
-                get_translated_payment_labels('Sales.cash'),
-                [lang('Expenses.cash')],
-            )));
+            $builder->groupStart();
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.cash'));
+            $builder->orWhere('payment_type IS NULL');
+            $builder->groupEnd();
+        }
 
-            $builder->whereIn('payment_type', $cash_labels);
+        if (! empty($filters['only_external'])) {
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.external'));
         }
 
         if ($filters['only_due']) {
-            $builder->like('payment_type', lang('Expenses.due'));
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.due'));
         }
 
         if ($filters['only_check']) {
-            $builder->like('payment_type', lang('Expenses.check'));
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.check'));
         }
 
         if ($filters['only_credit']) {
-            $builder->like('payment_type', lang('Expenses.credit'));
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.credit'));
         }
 
         if ($filters['only_debit']) {
-            $builder->like('payment_type', lang('Expenses.debit'));
+            $builder->whereIn('payment_type', $this->getPaymentLabels('Expenses.debit'));
         }
 
         $builder->groupBy('payment_type');
@@ -345,11 +346,27 @@ class Expense extends Model
     }
 
     /**
-     * Gets the payment options to show in the expense forms
+     * Gets the expense form options, with Cash first as the default and External second.
      */
     public function get_payment_options(): array
     {
-        return get_payment_options();
+        return get_fixed_payment_options([
+            'Sales.cash'        => FIXED_SALE_PAYMENT_TYPES['Sales.cash'],
+            'Expenses.external' => FIXED_EXPENSE_PAYMENT_TYPES['Expenses.external'],
+        ]);
+    }
+
+    /**
+     * Returns every installed Sales and Expenses label for one expense payment type.
+     *
+     * @return list<string>
+     */
+    private function getPaymentLabels(string $line): array
+    {
+        $fixed_value = FIXED_EXPENSE_PAYMENT_TYPES[$line];
+        $sale_line   = array_search($fixed_value, FIXED_SALE_PAYMENT_TYPES, true);
+
+        return get_translated_payment_labels($line, $sale_line === false ? [] : [$sale_line]);
     }
 
     /**

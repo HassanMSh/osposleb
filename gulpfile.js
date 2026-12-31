@@ -155,7 +155,8 @@ gulp.task('debug-js', function() {
         './public/js/imgpreview.full.jquery.js',
         './public/js/manage_tables.js',
         './public/js/nominatim.autocomplete.js',
-        './public/js/restaurant_till.js']).pipe(rev()).pipe(gulp.dest('public/resources/js'));
+        './public/js/restaurant_till.js',
+        './public/js/receivings.js']).pipe(rev()).pipe(gulp.dest('public/resources/js'));
     return gulp.src('./app/Views/partial/header_assets.php').pipe(inject(debugjs,{addRootSlash: false, ignorePath: '/public/', starttag: '<!-- inject:debug:js -->'})).pipe(gulp.dest('./app/Views/partial'));
 });
 
@@ -198,7 +199,8 @@ gulp.task('prod-js', function() {
         './public/js/imgpreview.full.jquery.js',
         './public/js/manage_tables.js',
         './public/js/nominatim.autocomplete.js',
-        './public/js/restaurant_till.js']).pipe(uglify());
+        './public/js/restaurant_till.js',
+        './public/js/receivings.js']).pipe(uglify());
 
 
     var prod1js = series(opensourcepos1js, opensourcepos2js).pipe(concat('opensourcepos.min.js'))
@@ -235,6 +237,7 @@ gulp.task('debug-css', function() {
         './public/css/reports.css',
         './public/css/ospos_rtl.css',
         './public/css/restaurant_till.css',
+        './public/css/receivings.css',
         './public/css/ospos_themes.css',
         './public/css/kitchen_ticket.css'
     ]).pipe(rev()).pipe(gulp.dest('public/resources/css'));
@@ -270,6 +273,7 @@ gulp.task('prod-css', function() {
         './public/css/reports.css',
         './public/css/ospos_rtl.css',
         './public/css/restaurant_till.css',
+        './public/css/receivings.css',
         './public/css/ospos_themes.css',
         './public/css/kitchen_ticket.css'
     ]).pipe(cleanCSS({compatibility: 'ie8'}));

@@ -96,8 +96,9 @@ final class InvoiceNumberEditTest extends CIUnitTestCase
         $saved = [];
         $sale  = $this->createMock(Sale::class);
         $sale->method('get_sale_payments')->willReturn($payments);
+        // The edit is saved through update_with_audit since #389, which writes the audit line in the same transaction.
         $sale->expects($this->once())
-            ->method('update')
+            ->method('update_with_audit')
             ->willReturnCallback(static function ($sale_id, $sale_data) use (&$saved): bool {
                 $saved = $sale_data;
 
@@ -135,10 +136,13 @@ final class InvoiceNumberEditTest extends CIUnitTestCase
 
         $employee = $this->createMock(Employee::class);
         $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 1]);
+        // Editing a completed sale needs sales_delete (#387).
+        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => $permission_id === 'sales_delete');
 
         $controller = (new ReflectionClass(SalesController::class))->newInstanceWithoutConstructor();
         $properties = [
             'request'  => $request,
+            'session'  => session(),
             'sale'     => $sale,
             'employee' => $employee,
             'config'   => ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i:s'],

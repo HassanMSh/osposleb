@@ -78,11 +78,16 @@ class Detailed_sales extends Report
             comment');
         $builder->where('sale_id', $sale_id);
 
-        return $builder->get()->getRowArray();
+        $row = $builder->get()->getRowArray();
+        if ($row !== null && isset($row['payment_type'])) {
+            $row['payment_type'] = localize_payment_type_summary((string) $row['payment_type']);
+        }
+
+        return $row;
     }
 
     /**
-     * Returns one report row per sale, with its item details and reward points.
+     * Returns one report row per sale, with item details, box names in pack quantities, and reward points.
      * Each sale row includes its saved Lebanese pound total as `lbp_total`, which is null for older sales.
      */
     public function getData(array $inputs): array
@@ -119,6 +124,13 @@ class Detailed_sales extends Report
 
         $data            = [];
         $data['summary'] = $builder->get()->getResultArray();
+
+        foreach ($data['summary'] as &$summary_row) {
+            if (isset($summary_row['payment_type'])) {
+                $summary_row['payment_type'] = localize_payment_type_summary((string) $summary_row['payment_type']);
+            }
+        }
+        unset($summary_row);
         $data['details'] = [];
         $data['rewards'] = [];
 
@@ -128,6 +140,9 @@ class Detailed_sales extends Report
                 MAX(name) AS name,
                 MAX(category) AS category,
                 MAX(quantity_purchased) AS quantity_purchased,
+                MAX(offer_id) AS offer_id,
+                MAX(offer_quantity) AS offer_quantity,
+                MAX(box_kind) AS box_kind,
                 MAX(item_location) AS item_location,
                 MAX(item_number) AS item_number,
                 MAX(description) AS description,
@@ -149,9 +164,12 @@ class Detailed_sales extends Report
                 $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
             }
 
+            // A box line stays apart from the piece lines of the same item.
             $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
+            $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
             $builder->where('sales_items_temp.sale_id', $value['sale_id']);
-            $data['details'][$key] = $builder->get()->getResultArray();
+            helper('sale');
+            $data['details'][$key] = add_report_display_quantities($builder->get()->getResultArray());
 
             $builder->select('used, earned');
             $builder = $this->db->table('sales_reward_points');

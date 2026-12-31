@@ -1,0 +1,57 @@
+# key	value	source (server | owner | doc | assumed)	why. owner needs the words and the date; anything else is assumed
+till_layout	shop	doc	AGENTS.md: the shop version is the default
+language	arabic	doc	AGENTS.md: the shop runs in Arabic (Lebanon), decided 2026-09-20
+language_code	ar-LB	doc	AGENTS.md: the shop runs in Arabic (Lebanon), decided 2026-09-20
+lbp_exchange_rate	90000	assumed	round test rate from the brief, no words of the owner
+default_tax_1_name	VAT	doc	#273 handover note
+default_tax_1_rate	11	assumed	test rate from the brief, no words of the owner
+tax_included	1	server	read on the shop computer in the #273 session, 2026-12-29
+use_destination_based_tax	0	assumed	app default
+timezone	Asia/Beirut	doc	#273
+receiving_calculate_average_price	0	doc	#273: "Owner decision (2026-12-21): leave ... unticked at this shop"
+receiving_cost_includes_vat	1	assumed	the owner did not name this setting. The wholesale price has VAT in it: owner, 2026-12-29, "The client will enter the wholesale price vat included by the merchant, then adds the sale price vat precalculated/included" (#523)
+derive_sale_quantity	0	doc	#273
+idle_sign_out_minutes	10	assumed	#357 default
+max_discount_percent	20	owner	"yes 20%", 2026-12-29
+default_sales_discount	0	assumed	app default
+default_sales_discount_type	0	assumed	percent
+default_receivings_discount	0	assumed	app default
+currency_symbol	$	assumed	app default
+currency_code	USD	assumed	app default
+currency_decimals	2	assumed	app default
+cash_decimals	2	assumed	app default
+tax_decimals	2	assumed	app default
+quantity_decimals	0	assumed	app default
+number_locale	en_US	assumed	app default
+thousands_separator	1	assumed	app default
+dateformat	m/d/Y	assumed	app default
+timeformat	H:i:s	assumed	app default
+barcode_type	C128	doc	install guide, labels (#317)
+barcode_width	130	doc	install guide, labels (#317)
+barcode_height	35	doc	install guide, labels (#317)
+barcode_font_size	11	doc	install guide, labels (#317)
+barcode_num_in_row	1	doc	install guide, labels (#317)
+barcode_page_width	100	doc	install guide, labels (#317)
+barcode_page_cellspacing	0	doc	install guide, labels (#317)
+barcode_first_row	name	doc	install guide, labels (#317)
+barcode_second_row	item_code	doc	install guide, labels (#317)
+barcode_third_row	unit_price	doc	install guide, labels (#317)
+barcode_content	number	assumed	app default
+barcode_generate_if_empty	1	assumed	app default since the barcode migration
+allow_duplicate_barcodes	0	assumed	app default
+receipt_template	receipt_default	assumed	app default
+receipt_font_size	12	assumed	app default
+receipt_show_taxes	0	assumed	app default
+receipt_show_total_discount	1	assumed	app default
+receipt_show_description	1	assumed	app default
+receipt_show_company_name	1	assumed	app default
+print_receipt_check_behaviour	last	assumed	app default
+print_delay_autoreturn	0	assumed	app default
+item_form_alt_description	0	assumed	off by default (#367)
+multi_pack_enabled	0	assumed	app default
+category_dropdown	0	assumed	app default
+lines_per_page	25	assumed	app default
+company	QA Shop	assumed	marks the page as a test shop
+return_policy	سياسة الإرجاع: تجربة	assumed	test text
+address	عنوان تجريبي	assumed	test text
+phone	00000000	assumed	test text

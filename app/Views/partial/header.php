@@ -39,6 +39,7 @@ if ($header_assets_built) {
 ?>
 
     <?= view('partial/header_js') ?>
+    <?= view('partial/idle_sign_out') ?>
     <?= view('partial/lang_lines') ?>
 
     <style>

@@ -32,6 +32,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 {
     private $database;
     private ?int $fixture_person_id = null;
+    private mixed $saved_person_id  = null;
 
     /**
      * Connects to the configured test database, or skips database tests when it is unavailable.
@@ -39,6 +40,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saved_person_id = session()->get('person_id');
 
         try {
             $this->database = Database::connect('tests');
@@ -64,6 +66,11 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
 
         $this->database          = null;
         $this->fixture_person_id = null;
+        if ($this->saved_person_id === null) {
+            session()->remove('person_id');
+        } else {
+            session()->set('person_id', $this->saved_person_id);
+        }
         parent::tearDown();
     }
 
@@ -184,7 +191,9 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $property   = (new ReflectionClass($controller))->getProperty('sale_lib');
             $property->setAccessible(true);
             $property->setValue($controller, $sale_library);
-            $controller->change_register_mode($sale_library->get_sale_type());
+            $change_mode = (new ReflectionClass(SalesController::class))->getMethod('change_register_mode');
+            $change_mode->setAccessible(true);
+            $change_mode->invoke($controller, $sale_library->get_sale_type());
 
             $this->assertSame($quote_id, $sale_library->get_sale_id());
             $this->assertSame(SALE_TYPE_QUOTE, $sale_library->get_sale_type());
@@ -242,56 +251,51 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Strips every administrative grant from a new employee and uses the exact cashier home menu.
+     * Lets an administrator give and remove Employees for new and existing staff.
      */
-    public function testNewEmployeeCannotReceiveAdministrativeGrants(): void
+    public function testAdministratorCanGiveAndRemoveEmployeesPermission(): void
     {
         $this->database->transStart();
-        $employee      = new Employee();
-        $person_data   = $this->personData();
-        $employee_data = $this->employeeData('lockdown-' . bin2hex(random_bytes(4)));
-        $grants_data   = [
-            ['permission_id' => 'home', 'menu_group' => 'home'],
-            ['permission_id' => 'items', 'menu_group' => 'home'],
-            ['permission_id' => 'sales', 'menu_group' => 'home'],
-            ['permission_id' => 'config', 'menu_group' => 'home'],
-            ['permission_id' => 'employees', 'menu_group' => 'home'],
-            ['permission_id' => 'taxes', 'menu_group' => 'home'],
-            ['permission_id' => 'attributes', 'menu_group' => 'home'],
-            ['permission_id' => 'office', 'menu_group' => 'home'],
-            ['permission_id' => 'customers', 'menu_group' => 'home'],
-        ];
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
 
         try {
-            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data));
+            $new_person_data   = $this->personData();
+            $new_employee_data = $this->employeeData('employees-new-' . bin2hex(random_bytes(4)));
+            $new_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($new_person_data, $new_employee_data, $new_grants));
+            $new_employee_id = (int) $new_employee_data['person_id'];
 
-            $saved_grants = $this->database->table('grants')
-                ->select('permission_id, menu_group')
-                ->where('person_id', $employee_data['person_id'])
-                ->orderBy('permission_id', 'asc')
-                ->get()
-                ->getResultArray();
-            $expected_grants = [
-                ['permission_id' => 'home', 'menu_group' => 'office'],
-                ['permission_id' => 'items', 'menu_group' => 'home'],
-                ['permission_id' => 'sales', 'menu_group' => 'home'],
-            ];
+            $existing_person_data   = $this->personData();
+            $existing_employee_data = $this->employeeData('employees-existing-' . bin2hex(random_bytes(4)));
+            $existing_grants        = [['permission_id' => 'items']];
+            $this->assertTrue($employee->save_employee($existing_person_data, $existing_employee_data, $existing_grants));
+            $existing_employee_id = (int) $existing_employee_data['person_id'];
+            $existing_grants      = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($existing_person_data, $existing_employee_data, $existing_grants, $existing_employee_id));
 
-            $this->assertSame($expected_grants, $saved_grants);
-            $this->assertSame(['items', 'sales'], array_column(
-                (new Module())->get_allowed_home_modules((int) $employee_data['person_id'])->getResultArray(),
-                'module_id',
-            ));
-            $this->assertNotContains('home', array_column(
-                (new Module())->get_allowed_home_modules((int) $employee_data['person_id'])->getResultArray(),
-                'module_id',
-            ));
-            $this->assertNotContains('config', array_column($saved_grants, 'permission_id'));
-            $this->assertNotContains('employees', array_column($saved_grants, 'permission_id'));
-            $this->assertNotContains('taxes', array_column($saved_grants, 'permission_id'));
-            $this->assertNotContains('attributes', array_column($saved_grants, 'permission_id'));
-            $this->assertNotContains('office', array_column($saved_grants, 'permission_id'));
-            $this->assertNotContains('customers', array_column($saved_grants, 'permission_id'));
+            foreach ([
+                $new_employee_id      => [$new_person_data, $new_employee_data],
+                $existing_employee_id => [$existing_person_data, $existing_employee_data],
+            ] as $employee_id => [$employee_person_data, $employee_row_data]) {
+                $this->assertSame('office', $this->grantGroupByPerson($employee_id, 'employees'));
+                $this->assertContains('office', array_column(
+                    (new Module())->get_allowed_home_modules($employee_id)->getResultArray(),
+                    'module_id',
+                ));
+                $this->assertContains('employees', array_column(
+                    (new Module())->get_allowed_office_modules($employee_id)->getResultArray(),
+                    'module_id',
+                ));
+
+                $remove_grants = [['permission_id' => 'items']];
+                $this->assertTrue($employee->save_employee($employee_person_data, $employee_row_data, $remove_grants, $employee_id));
+                $this->assertSame(0, $this->database->table('grants')
+                    ->where('person_id', $employee_id)
+                    ->whereIn('permission_id', ['employees', 'office'])
+                    ->countAllResults());
+            }
         } finally {
             $this->database->transRollback();
         }
@@ -336,7 +340,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             $this->assertSame(0, $this->database->table('grants')
                 ->join('permissions', 'permissions.permission_id = grants.permission_id')
                 ->where('grants.person_id', $employee_data['person_id'])
-                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'suppliers', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
+                ->whereIn('permissions.module_id', ['customers', 'item_kits', 'giftcards', 'messages', 'expenses', 'expenses_categories', 'cashups'])
                 ->countAllResults());
             $this->assertSame(0, $this->database->table('grants')
                 ->where('person_id', $employee_data['person_id'])
@@ -362,6 +366,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['permission_id' => 'reports'],
             ['permission_id' => 'reports_sales', 'menu_group' => 'both'],
             ['permission_id' => 'sales', 'menu_group' => 'office'],
+            ['permission_id' => 'suppliers', 'menu_group' => 'office'],
         ];
 
         try {
@@ -379,11 +384,39 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
                 ['permission_id' => 'reports', 'menu_group' => 'home'],
                 ['permission_id' => 'reports_sales', 'menu_group' => '--'],
                 ['permission_id' => 'sales', 'menu_group' => 'home'],
+                ['permission_id' => 'suppliers', 'menu_group' => 'home'],
             ], $saved_grants);
-            $this->assertSame(['items', 'reports', 'sales'], array_column(
+            $this->assertSame(['items', 'suppliers', 'reports', 'sales'], array_column(
                 (new Module())->get_allowed_home_modules((int) $employee_data['person_id'])->getResultArray(),
                 'module_id',
             ));
+            $this->assertTrue($employee->has_module_grant('suppliers', (int) $employee_data['person_id']));
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Gives administrators Merchant access by default and lets staff receive it when granted.
+     */
+    public function testSupplierModuleGrantDefaultsToAdminAndCanBeGrantedToStaff(): void
+    {
+        $this->database->transStart();
+        $employee      = new Employee();
+        $admin_id      = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        $person_data   = $this->personData();
+        $employee_data = $this->employeeData('merchant-grant-' . bin2hex(random_bytes(4)));
+        $grants_data   = [];
+
+        try {
+            $this->assertTrue($employee->has_module_grant('suppliers', $admin_id));
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data));
+            $staff_id = (int) $employee_data['person_id'];
+            $this->assertFalse($employee->has_module_grant('suppliers', $staff_id));
+
+            $grants_data = [['permission_id' => 'suppliers', 'menu_group' => 'office']];
+            $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $staff_id));
+            $this->assertTrue($employee->has_module_grant('suppliers', $staff_id));
         } finally {
             $this->database->transRollback();
         }
@@ -412,6 +445,7 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ['person_id' => $admin_id, 'permission_id' => 'employees', 'menu_group' => 'office'],
             ['person_id' => $admin_id, 'permission_id' => 'taxes', 'menu_group' => 'office'],
         ]);
+        session()->set('person_id', $admin_id);
 
         try {
             $this->assertTrue($employee->save_employee($person_data, $employee_data, $grants_data, $admin_id));
@@ -432,12 +466,14 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Refuses to promote an existing non-administrator when the saved form includes Settings.
+     * Refuses an administrative grant request for a user who is not already an administrator.
      */
     public function testEmployeeSaveDoesNotPromoteExistingNonAdministrator(): void
     {
         $this->database->transStart();
-        $employee      = new Employee();
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
         $person_data   = $this->personData();
         $employee_data = $this->employeeData('promote-' . bin2hex(random_bytes(4)));
         $grants_data   = [];
@@ -455,20 +491,246 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
                 ['permission_id' => 'items', 'menu_group' => 'home'],
                 ['permission_id' => 'expenses', 'menu_group' => 'office'],
             ];
-            $this->assertTrue($employee->save_employee($person_data, $employee_data, $posted_grants, $employee_id));
+            $this->assertFalse($employee->save_employee($person_data, $employee_data, $posted_grants, $employee_id));
+            $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
             $this->assertSame(0, $this->database->table('grants')
                 ->where('person_id', $employee_id)
                 ->whereIn('permission_id', ['config', 'employees', 'taxes', 'attributes', 'office'])
                 ->countAllResults());
-            $allowed_home_modules = array_column(
+            $this->assertContains('items', array_column(
                 (new Module())->get_allowed_home_modules($employee_id)->getResultArray(),
                 'module_id',
-            );
-            $this->assertContains('items', $allowed_home_modules);
-            $this->assertContains('expenses', $allowed_home_modules);
-            $this->assertSame(1, $this->database->table('grants')
-                ->where(['person_id' => $employee_id, 'permission_id' => 'expenses', 'menu_group' => 'home'])
-                ->countAllResults());
+            ));
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Lets a manager add cashiers, edit permissions, reset passwords, and keep Employees access.
+     */
+    public function testManagerCanManageStaffWithoutChangingEmployeesAccess(): void
+    {
+        $this->database->transStart();
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
+
+        try {
+            session()->set('person_id', 0);
+            $unidentified_person_data   = $this->personData();
+            $unidentified_employee_data = $this->employeeData('no-actor-' . bin2hex(random_bytes(4)));
+            $unidentified_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertFalse($employee->save_employee($unidentified_person_data, $unidentified_employee_data, $unidentified_grants));
+            $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+            $this->assertSame(0, $this->database->table('employees')->where('username', $unidentified_employee_data['username'])->countAllResults());
+
+            session()->set('person_id', $admin_id);
+            $manager_person_data   = $this->personData();
+            $manager_employee_data = $this->employeeData('manager-' . bin2hex(random_bytes(4)));
+            $manager_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($manager_person_data, $manager_employee_data, $manager_grants));
+            $manager_id = (int) $manager_employee_data['person_id'];
+
+            $other_manager_person_data   = $this->personData();
+            $other_manager_employee_data = $this->employeeData('manager-two-' . bin2hex(random_bytes(4)));
+            $other_manager_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($other_manager_person_data, $other_manager_employee_data, $other_manager_grants));
+            $other_manager_id = (int) $other_manager_employee_data['person_id'];
+
+            session()->set('person_id', $manager_id);
+            $cashier_person_data   = $this->personData();
+            $cashier_employee_data = $this->employeeData('cashier-by-manager-' . bin2hex(random_bytes(4)));
+            $cashier_grants        = [];
+            $this->assertTrue($employee->save_employee($cashier_person_data, $cashier_employee_data, $cashier_grants));
+            $cashier_id = (int) $cashier_employee_data['person_id'];
+            $this->assertContains('items', array_column(
+                $this->database->table('grants')->select('permission_id')->where('person_id', $cashier_id)->get()->getResultArray(),
+                'permission_id',
+            ));
+
+            $cashier_grants = [['permission_id' => 'reports']];
+            $this->assertTrue($employee->save_employee($cashier_person_data, $cashier_employee_data, $cashier_grants, $cashier_id));
+            $this->assertSame(['reports'], array_column(
+                $this->database->table('grants')->select('permission_id')->where('person_id', $cashier_id)->get()->getResultArray(),
+                'permission_id',
+            ));
+
+            $new_password  = 'manager-reset-password';
+            $password_data = [
+                'username'     => $cashier_employee_data['username'],
+                'password'     => password_hash($new_password, PASSWORD_DEFAULT),
+                'hash_version' => 2,
+            ];
+            $this->assertTrue($employee->save_employee($cashier_person_data, $password_data, $cashier_grants, $cashier_id));
+            $saved_password = (string) $this->database->table('employees')->where('person_id', $cashier_id)->get()->getRow('password');
+            $this->assertTrue(password_verify($new_password, $saved_password));
+
+            $manager_grants = [['permission_id' => 'sales']];
+            $this->assertTrue($employee->save_employee($manager_person_data, $manager_employee_data, $manager_grants, $manager_id));
+            $other_manager_grants = [['permission_id' => 'reports']];
+            $this->assertTrue($employee->save_employee($other_manager_person_data, $other_manager_employee_data, $other_manager_grants, $other_manager_id));
+
+            foreach ([$manager_id, $other_manager_id] as $employee_id) {
+                $saved_permissions = array_column(
+                    $this->database->table('grants')->select('permission_id')->where('person_id', $employee_id)->get()->getResultArray(),
+                    'permission_id',
+                );
+                $this->assertContains('employees', $saved_permissions);
+                $this->assertContains('office', $saved_permissions);
+                $this->assertSame(['employees'], array_column(
+                    (new Module())->get_allowed_office_modules($employee_id)->getResultArray(),
+                    'module_id',
+                ));
+            }
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Refuses every administrative grant forged by a manager without changing employee data.
+     */
+    public function testManagerCannotGiveAdministrativeGrantsToNewExistingOrOwnAccounts(): void
+    {
+        $this->database->transStart();
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
+
+        try {
+            $manager_person_data   = $this->personData();
+            $manager_employee_data = $this->employeeData('manager-forge-' . bin2hex(random_bytes(4)));
+            $manager_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($manager_person_data, $manager_employee_data, $manager_grants));
+            $manager_id = (int) $manager_employee_data['person_id'];
+
+            $target_person_data   = $this->personData();
+            $target_employee_data = $this->employeeData('manager-target-' . bin2hex(random_bytes(4)));
+            $target_grants        = [['permission_id' => 'items']];
+            session()->set('person_id', $manager_id);
+            $this->assertTrue($employee->save_employee($target_person_data, $target_employee_data, $target_grants));
+            $target_id = (int) $target_employee_data['person_id'];
+
+            foreach (['config', 'employees', 'taxes', 'attributes', 'office'] as $permission_id) {
+                $new_person_data   = $this->personData();
+                $new_employee_data = $this->employeeData('manager-new-' . $permission_id . '-' . bin2hex(random_bytes(3)));
+                $new_grants        = [['permission_id' => 'items'], ['permission_id' => $permission_id]];
+                $this->assertFalse($employee->save_employee($new_person_data, $new_employee_data, $new_grants));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame(0, $this->database->table('employees')->where('username', $new_employee_data['username'])->countAllResults());
+
+                $before_row     = $this->database->table('employees')->where('person_id', $target_id)->get()->getRowArray();
+                $before_grants  = $this->database->table('grants')->where('person_id', $target_id)->orderBy('permission_id')->get()->getResultArray();
+                $refused_data   = ['username' => $before_row['username'], 'password' => password_hash('blocked-' . $permission_id, PASSWORD_DEFAULT)];
+                $refused_grants = [['permission_id' => 'items'], ['permission_id' => $permission_id]];
+                $this->assertFalse($employee->save_employee($target_person_data, $refused_data, $refused_grants, $target_id));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame($before_row, $this->database->table('employees')->where('person_id', $target_id)->get()->getRowArray());
+                $this->assertSame($before_grants, $this->database->table('grants')->where('person_id', $target_id)->orderBy('permission_id')->get()->getResultArray());
+            }
+
+            foreach (['config', 'taxes', 'attributes'] as $permission_id) {
+                $before_row     = $this->database->table('employees')->where('person_id', $manager_id)->get()->getRowArray();
+                $before_grants  = $this->database->table('grants')->where('person_id', $manager_id)->orderBy('permission_id')->get()->getResultArray();
+                $refused_data   = ['username' => $before_row['username'], 'password' => password_hash('self-blocked-' . $permission_id, PASSWORD_DEFAULT)];
+                $refused_grants = [['permission_id' => 'items'], ['permission_id' => $permission_id]];
+                $this->assertFalse($employee->save_employee($manager_person_data, $refused_data, $refused_grants, $manager_id));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame($before_row, $this->database->table('employees')->where('person_id', $manager_id)->get()->getRowArray());
+                $this->assertSame($before_grants, $this->database->table('grants')->where('person_id', $manager_id)->orderBy('permission_id')->get()->getResultArray());
+            }
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Refuses Settings, Taxes, and Attributes for an employee without administrator access.
+     */
+    public function testAdministratorCannotGiveSettingsTaxesOrAttributesToNonAdministrator(): void
+    {
+        $this->database->transStart();
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
+
+        try {
+            $target_person_data   = $this->personData();
+            $target_employee_data = $this->employeeData('admin-grant-target-' . bin2hex(random_bytes(4)));
+            $target_grants        = [['permission_id' => 'items']];
+            $this->assertTrue($employee->save_employee($target_person_data, $target_employee_data, $target_grants));
+            $target_id = (int) $target_employee_data['person_id'];
+
+            foreach (['config', 'taxes', 'attributes'] as $permission_id) {
+                $before_row       = $this->database->table('employees')->where('person_id', $target_id)->get()->getRowArray();
+                $before_grants    = $this->database->table('grants')->where('person_id', $target_id)->orderBy('permission_id')->get()->getResultArray();
+                $requested_data   = ['username' => $before_row['username'], 'password' => password_hash('blocked-' . $permission_id, PASSWORD_DEFAULT)];
+                $requested_grants = [['permission_id' => 'items'], ['permission_id' => $permission_id]];
+                $this->assertFalse($employee->save_employee($target_person_data, $requested_data, $requested_grants, $target_id));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame($before_row, $this->database->table('employees')->where('person_id', $target_id)->get()->getRowArray());
+                $this->assertSame($before_grants, $this->database->table('grants')->where('person_id', $target_id)->orderBy('permission_id')->get()->getResultArray());
+
+                $new_person_data   = $this->personData();
+                $new_employee_data = $this->employeeData('admin-new-' . $permission_id . '-' . bin2hex(random_bytes(3)));
+                $new_grants        = [['permission_id' => 'items'], ['permission_id' => $permission_id]];
+                $this->assertFalse($employee->save_employee($new_person_data, $new_employee_data, $new_grants));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame(0, $this->database->table('employees')->where('username', $new_employee_data['username'])->countAllResults());
+            }
+
+            $office_only = [['permission_id' => 'items'], ['permission_id' => 'office']];
+            $this->assertFalse($employee->save_employee($target_person_data, $target_employee_data, $office_only, $target_id));
+            $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+        } finally {
+            $this->database->transRollback();
+        }
+    }
+
+    /**
+     * Shows only the administrative permission boxes available to each actor and target.
+     */
+    public function testEmployeeFormShowsOnlyGrantableAdministrativeBoxes(): void
+    {
+        $this->database->transStart();
+        $employee = new Employee();
+        $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+        session()->set('person_id', $admin_id);
+
+        try {
+            $target_person_data   = $this->personData();
+            $target_employee_data = $this->employeeData('form-target-' . bin2hex(random_bytes(4)));
+            $target_grants        = [['permission_id' => 'items']];
+            $this->assertTrue($employee->save_employee($target_person_data, $target_employee_data, $target_grants));
+            $target_id = (int) $target_employee_data['person_id'];
+
+            $admin_form = $this->renderEmployeeForm($target_id);
+            $this->assertStringContainsString('<input type="checkbox" name="grant_employees"', $admin_form);
+
+            foreach (['config', 'taxes', 'attributes', 'office'] as $permission_id) {
+                $this->assertStringNotContainsString('<input type="checkbox" name="grant_' . $permission_id . '"', $admin_form);
+            }
+
+            $manager_person_data   = $this->personData();
+            $manager_employee_data = $this->employeeData('form-manager-' . bin2hex(random_bytes(4)));
+            $manager_grants        = [['permission_id' => 'items'], ['permission_id' => 'employees']];
+            $this->assertTrue($employee->save_employee($manager_person_data, $manager_employee_data, $manager_grants));
+            session()->set('person_id', (int) $manager_employee_data['person_id']);
+            $manager_form = $this->renderEmployeeForm($target_id);
+
+            foreach (['config', 'employees', 'taxes', 'attributes', 'office'] as $permission_id) {
+                $this->assertStringNotContainsString('<input type="checkbox" name="grant_' . $permission_id . '"', $manager_form);
+            }
+            $this->assertStringContainsString('var keepsEmployees = false;', $manager_form);
+            $this->assertStringContainsString('var keepsEmployees = true;', $this->renderEmployeeForm((int) $manager_employee_data['person_id']));
+
+            session()->set('person_id', $admin_id);
+            $administrator_form = $this->renderEmployeeForm($admin_id);
+
+            foreach (['config', 'employees', 'taxes', 'attributes', 'office'] as $permission_id) {
+                $this->assertStringContainsString('<input type="checkbox" name="grant_' . $permission_id . '"', $administrator_form);
+            }
         } finally {
             $this->database->transRollback();
         }
@@ -491,16 +753,31 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $this->database->transStart();
 
         try {
-            $admin_id            = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
+            session()->set('person_id', $admin_id);
             $admin_person_data   = $this->personData();
             $admin_employee_data = $this->employeeData('admin');
-            $admin_grants        = [
-                ['permission_id' => 'sales', 'menu_group' => 'home'],
+
+            foreach (['taxes', 'attributes'] as $permission_id) {
+                $refused_admin_grants = [
+                    ['permission_id' => 'sales'],
+                    ['permission_id' => $permission_id],
+                ];
+                $this->assertFalse($employee->save_employee($admin_person_data, $admin_employee_data, $refused_admin_grants, $admin_id));
+                $this->assertSame('cannot_give_permission', $employee->get_save_failure_reason());
+                $this->assertSame(1, $this->database->table('grants')->where(['person_id' => $admin_id, 'permission_id' => 'config'])->countAllResults());
+            }
+
+            $admin_grants = [
+                ['permission_id' => 'sales'],
+                ['permission_id' => 'employees'],
             ];
 
             $this->assertTrue($employee->save_employee($admin_person_data, $admin_employee_data, $admin_grants, $admin_id));
             $this->assertSame(0, $this->database->table('grants')->where(['person_id' => $admin_id, 'permission_id' => 'config'])->countAllResults());
             $this->assertSame(1, $this->database->table('grants')->where(['person_id' => $admin_id, 'permission_id' => 'sales'])->countAllResults());
+            $this->assertSame('office', $this->grantGroupByPerson($admin_id, 'employees'));
+            $this->assertSame(1, $this->database->table('grants')->where(['person_id' => $admin_id, 'permission_id' => 'office'])->countAllResults());
             $this->assertSame(['config'], array_column(
                 (new Module())->get_allowed_office_modules($second_admin_id)->getResultArray(),
                 'module_id',
@@ -538,6 +815,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
         $person_data   = $this->personData();
         $employee_data = $this->employeeData('admin');
         $grants_data   = [];
+
+        session()->set('person_id', (int) $admin_id);
 
         $this->assertFalse($employee->save_employee($person_data, $employee_data, $grants_data, (int) $admin_id));
         $this->assertSame('last_administrator', $employee->get_save_failure_reason());
@@ -577,7 +856,8 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
     public function testEmployeeControllerReturnsJsonForLastAdministratorRefusal(): void
     {
         $admin_id = (int) $this->database->table('employees')->where('username', 'admin')->get()->getRow('person_id');
-        $request  = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
+        session()->set('person_id', $admin_id);
+        $request = new IncomingRequest(new App(), new URI('/employees/save/' . $admin_id), null, new UserAgent());
         $request->setGlobal('post', [
             'first_name'   => 'Admin',
             'last_name'    => 'User',
@@ -1003,6 +1283,37 @@ final class ShopLockdownDatabaseTest extends CIUnitTestCase
             ->where(['person_id' => $person_id, 'permission_id' => $permission_id])
             ->get()
             ->getRow('menu_group');
+    }
+
+    /**
+     * Renders an employee form through the controller's grant filtering.
+     */
+    private function renderEmployeeForm(int $employee_id): string
+    {
+        $renderer   = service('renderer');
+        $saved_data = $renderer->getData();
+        $renderer->setData([
+            'config'          => ['country_codes' => 'lb'],
+            'controller_name' => 'employees',
+        ]);
+        $controller = (new ReflectionClass(EmployeesController::class))->newInstanceWithoutConstructor();
+        $reflection = new ReflectionClass($controller);
+        $reflection->getProperty('employee')->setValue($controller, new Employee());
+        $reflection->getProperty('module')->setValue($controller, new Module());
+
+        ob_start();
+
+        try {
+            $controller->getView($employee_id);
+
+            return (string) ob_get_clean();
+        } catch (Throwable $exception) {
+            ob_end_clean();
+
+            throw $exception;
+        } finally {
+            $renderer->setData($saved_data);
+        }
     }
 
     /**

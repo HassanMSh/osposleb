@@ -365,6 +365,24 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
     }
 
     /**
+     * Imports "No VAT", the name the app shows, the same as the older "No TVA" (#373).
+     */
+    public function testCsvAcceptsNoVatAndTheOlderNoTva(): void
+    {
+        foreach (['No VAT', 'no vat', 'No TVA'] as $tax_mode) {
+            $this->assertSame(
+                ['taxable' => 0, 'tax_exemption_reason' => 'zero-rated', 'taxes' => []],
+                Items::getCsvStockAndTaxData(['Tax Mode' => $tax_mode, 'Tax Exemption Reason' => 'zero-rated'], false),
+            );
+        }
+
+        $this->assertSame(
+            lang('Items.csv_import_no_tva_destination_based_tax'),
+            Items::getCsvStockAndTaxData(['Tax Mode' => 'No VAT'], true)['error'],
+        );
+    }
+
+    /**
      * Blocks No TVA with destination-based tax and keeps other explicit tax modes taxable.
      */
     public function testDestinationBasedTaxRejectsNoTvaAndAllowsOtherModes(): void
@@ -456,6 +474,58 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
 
         $this->assertFalse($response['success']);
         $this->assertSame(lang('Common.lbp_rate_missing'), $response['message']);
+    }
+
+    /**
+     * Refuses a negative default pack size before any item data is saved.
+     */
+    public function testItemSaveRefusesNegativeReceivingPackSize(): void
+    {
+        $controller = (new ReflectionClass(Items::class))->newInstanceWithoutConstructor();
+        $request    = new IncomingRequest(new App(), new URI('/items/save'), null, new UserAgent());
+        $post       = [
+            'name'               => 'Coffee',
+            'cost_price'         => '100000',
+            'unit_price'         => '110000',
+            'receiving_quantity' => '-12',
+        ];
+        $request->setGlobal('post', $post);
+        $request->setGlobal('request', $post);
+        $this->setControllerProperty($controller, 'request', $request);
+
+        ob_start();
+
+        try {
+            $controller->postSave(NEW_ENTRY);
+            $response = json_decode((string) ob_get_contents(), true);
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertFalse($response['success']);
+        $this->assertSame(lang('Items.pack_size_non_negative'), $response['message']);
+    }
+
+    /**
+     * A refused or lost save shows the error over the open form, enables Save again, and touches nothing else.
+     */
+    public function testRefusedSaveKeepsTheItemFormOpen(): void
+    {
+        $view = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $this->assertSame(1, preg_match('/if \(! response \|\| ! response\.success\) \{(.*?return;)\s+\}/s', $view, $refused, PREG_OFFSET_CAPTURE));
+        $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $lost));
+        $this->assertLessThan(strpos($view, 'table_support.handle_submit('), $refused[0][1]);
+
+        foreach ([$refused[1][0], $lost[1]] as $handler) {
+            $this->assertStringContainsString('z_index: 2000', $handler);
+            $this->assertStringContainsString("$(form).removeData('saving')", $handler);
+            $this->assertStringContainsString("$('#submit').prop('disabled', false)", $handler);
+            $this->assertStringNotContainsString('hide()', $handler);
+            $this->assertStringNotContainsString('load(', $handler);
+        }
+        $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only a refusal may allow another save.');
+        // Without an answer the item may be saved already, so Save must not be offered again.
+        $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400 || xhr.status > 500'));
     }
 
     /**

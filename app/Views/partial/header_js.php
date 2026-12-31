@@ -42,6 +42,56 @@
         $('input[name="<?= esc(config('Security')->tokenName, 'js') ?>"]').val(csrf_token());
     };
 
+    var loginRedirectStarted = false;
+    var redirectForLoginRequired = function(xhr) {
+        if (!xhr || xhr.getResponseHeader('X-OSPOS-Login-Required') !== '1') {
+            return false;
+        }
+
+        if (!loginRedirectStarted) {
+            loginRedirectStarted = true;
+            window.loginRedirectStarted = true;
+            window.location.assign('<?= site_url('login') ?>');
+        }
+
+        return true;
+    };
+
+    $.ajaxPrefilter(function(options) {
+        var error = options.error;
+        options.error = function(xhr) {
+            if (redirectForLoginRequired(xhr)) {
+                return;
+            }
+
+            if (typeof error === 'function') {
+                return error.apply(this, arguments);
+            }
+        };
+
+        if (typeof options.complete === 'function') {
+            var complete = options.complete;
+            options.complete = function(xhr) {
+                if (redirectForLoginRequired(xhr)) {
+                    return;
+                }
+
+                return complete.apply(this, arguments);
+            };
+        }
+
+        if (options.statusCode && typeof options.statusCode[401] === 'function') {
+            var unauthorized = options.statusCode[401];
+            options.statusCode[401] = function(xhr) {
+                if (redirectForLoginRequired(xhr)) {
+                    return;
+                }
+
+                return unauthorized.apply(this, arguments);
+            };
+        }
+    });
+
     var ajax = $.ajax;
 
     $.ajax = function() {

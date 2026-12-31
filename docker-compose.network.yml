@@ -1,0 +1,10 @@
+services:
+    ospos:
+        ports:
+            # Bind all host interfaces so Docker can start before the shop LAN is ready.
+            - "0.0.0.0:${OSPOS_HTTPS_PORT:-443}:443"
+        volumes:
+            - ./docker/https.conf:/etc/apache2/mods-enabled/ospos-https.conf:ro
+            - ${OSPOS_DATA_DIR}/https/private/server:/run/ospos-https:ro
+        labels:
+            lb.ospos.certificate: ${OSPOS_CERTIFICATE_SHA256:-}

@@ -61,10 +61,10 @@
             if ($item['print_option'] == PRINT_YES) {
                 ?>
                 <tr>
-                    <td><?= esc(ucfirst($item['name'] . ' ' . $item['attribute_values'])) ?></td>
-                    <td><?= to_currency($item['price']) ?></td>
-                    <td><?= to_quantity_decimals($item['quantity']) ?></td>
-                    <td style="text-align: right;"><?= to_currency($item[($config['receipt_show_total_discount'] ? 'total' : 'discounted_total')]) ?></td>
+                    <td><?= esc(ucfirst($item['name'] . ' ' . $item['attribute_values'])) ?><?= ($item['offer_id'] ?? null) !== null ? view('sales/offer_summary', ['item' => $item, 'lbp_rate' => $lbp_rate]) : '' ?></td>
+                    <td><?= ($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . sale_line_display_price($item) . '</span>' : sale_line_display_price($item) ?></td>
+                    <td><?= ($item['box_kind'] ?? null) !== null ? '<bdi dir="auto">' . esc(sale_line_display_quantity($item)) . '</bdi>' : (($item['offer_id'] ?? null) !== null ? '<span dir="ltr">' . esc(sale_line_display_quantity($item)) . '</span>' : sale_line_display_quantity($item)) ?></td>
+                    <td style="text-align: right;"><?= to_line_currency($item[($config['receipt_show_total_discount'] ? 'total' : 'discounted_total')]) ?></td>
                 </tr>
                 <tr>
                     <?php if ($config['receipt_show_description']) { ?>
@@ -82,7 +82,7 @@
                         <?php } elseif ($item['discount_type'] == PERCENT) { ?>
                             <td colspan="3" class="discount"><?= to_decimals($item['discount']) . ' ' . lang('Sales.discount_included') ?></td>
                         <?php } ?>
-                        <td class="total-value" style="text-align: right;"><?= to_currency($item['discounted_total']) ?></td>
+                        <td class="total-value" style="text-align: right;"><?= to_line_currency($item['discounted_total']) ?></td>
                     </tr>
         <?php
                 }
@@ -100,6 +100,8 @@
                 <td style="text-align: right;"><?= to_currency($discount * -1) ?></td>
             </tr>
         <?php } ?>
+
+        <?= view('sales/whole_sale_discount_row', ['label_columns' => 3, 'label_class' => 'total-line', 'value_class' => 'total-value', 'sale_discount_value' => $sale_discount_value ?? null, 'sale_discount_type' => $sale_discount_type ?? null, 'sale_discount_dollar_total' => $sale_discount_dollar_total ?? '0.00', 'sale_discount_lbp_reduction' => $sale_discount_lbp_reduction ?? 0, 'sale_discount_before_total' => $sale_discount_before_total ?? '0.00', 'sale_discount_before_lbp_total' => ($lbp_total ?? 0) + ($sale_discount_lbp_reduction ?? 0)]) ?>
 
         <?php if ($config['receipt_show_taxes']) { ?>
             <tr>

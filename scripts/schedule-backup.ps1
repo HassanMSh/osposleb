@@ -1,20 +1,66 @@
-# Usage: .\scripts\schedule-backup.ps1 --time HH:MM [--data-directory <dir>]
-# Use --remove to delete the daily task.
+# Schedule hourly backups or remove both known backup tasks.
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $backupScript = Join-Path $repoRoot 'scripts\backup.ps1'
-$taskName = 'OSPOS daily backup'
-$timeValue = $null
+$hourlyTaskName = if ($env:OSPOS_BACKUP_HOURLY_TASK_NAME) { $env:OSPOS_BACKUP_HOURLY_TASK_NAME } else { 'OSPOS hourly backup' }
+$dailyTaskName = if ($env:OSPOS_BACKUP_DAILY_TASK_NAME) { $env:OSPOS_BACKUP_DAILY_TASK_NAME } else { 'OSPOS daily backup' }
 $dataDirectory = if ($env:OSPOS_DATA_DIR) { $env:OSPOS_DATA_DIR } else { $null }
 $removeTask = $false
+$actionSelected = $false
 $timeSet = $false
 $dataDirectorySet = $false
-$removeSet = $false
 
-# Print the required scheduling commands.
+# Print the scheduling commands.
 function Show-Usage {
-    Write-Output 'Use .\scripts\schedule-backup.ps1 --time HH:MM [--data-directory <dir>] or --remove.'
+    Write-Output 'Use .\scripts\schedule-backup.ps1 [--hourly] [--data-directory <dir>] or --remove.'
+}
+
+# Remove a named task when it exists and return whether it was removed.
+function Remove-BackupTask {
+    param([string]$TaskName)
+
+    $existingTask = Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $TaskName } | Select-Object -First 1
+    if ($null -eq $existingTask) { return $false }
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
+    return $true
+}
+
+# Create a daily trigger with an hourly repetition using Task Scheduler's COM API.
+function Register-HourlyBackupTask {
+    param([string]$TaskName, [string]$Directory, [string]$ActionArguments, [string]$User)
+
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $folder = $service.GetFolder('\')
+    $definition = $service.NewTask(0)
+    $definition.RegistrationInfo.Description = 'OSPOS hourly backup. Scheduled runs are limited to the configured Beirut opening hours.'
+    $definition.RegistrationInfo.Author = $User
+    $definition.Settings.Enabled = $true
+    $definition.Settings.StartWhenAvailable = $true
+    $definition.Settings.MultipleInstances = 2
+    $definition.Settings.ExecutionTimeLimit = 'PT50M'
+    $definition.Settings.DisallowStartIfOnBatteries = $false
+    $definition.Settings.StopIfGoingOnBatteries = $false
+    $definition.Settings.AllowDemandStart = $true
+
+    $trigger = $definition.Triggers.Create(2)
+    $trigger.StartBoundary = [DateTime]::Today.ToString('yyyy-MM-ddT00:00:00')
+    $trigger.DaysInterval = 1
+    $trigger.Enabled = $true
+    $trigger.Repetition.Interval = 'PT1H'
+    $trigger.Repetition.Duration = 'PT23H59M'
+    $trigger.Repetition.StopAtDurationEnd = $false
+
+    $action = $definition.Actions.Create(0)
+    $action.Path = 'powershell.exe'
+    $action.Arguments = $ActionArguments
+    $action.WorkingDirectory = $Directory
+
+    $definition.Principal.UserId = $User
+    $definition.Principal.LogonType = 3
+    $definition.Principal.RunLevel = 0
+    $null = $folder.RegisterTaskDefinition($TaskName, $definition, 6, $User, $null, 3, $null)
 }
 
 for ($index = 0; $index -lt $args.Count; $index++) {
@@ -23,10 +69,14 @@ for ($index = 0; $index -lt $args.Count; $index++) {
             Show-Usage
             exit 0
         }
+        '--hourly' {
+            if ($actionSelected) { throw 'Choose only one action.' }
+            $actionSelected = $true
+        }
         '--time' {
-            if ($index + 1 -ge $args.Count) { throw '--time needs a time in HH:MM format.' }
+            if ($index + 1 -ge $args.Count) { throw '--time needs a value.' }
             if ($timeSet) { throw '--time was given more than once.' }
-            $timeValue = [string]$args[++$index]
+            $null = [string]$args[++$index]
             $timeSet = $true
         }
         '--data-directory' {
@@ -36,36 +86,27 @@ for ($index = 0; $index -lt $args.Count; $index++) {
             $dataDirectorySet = $true
         }
         '--remove' {
-            if ($removeSet) { throw '--remove was given more than once.' }
+            if ($actionSelected) { throw 'Choose only one action.' }
+            $actionSelected = $true
             $removeTask = $true
-            $removeSet = $true
         }
         default { throw "Unknown option: $($args[$index])" }
     }
 }
 
-if ($timeSet -eq $removeSet) {
-    Show-Usage
-    throw 'Choose exactly one action: --time HH:MM or --remove.'
-}
-if ($timeSet -and $timeValue -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$') {
-    Show-Usage
-    throw 'The time must use 24-hour HH:MM format, for example 23:30.'
-}
+if ($timeSet) { Write-Output 'Note: --time is ignored; hourly backups use the opening-hours setting for one release.' }
 
 if ($removeTask) {
-    $existingTask = $null
-    try {
-        $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    } catch {
-        $existingTask = $null
+    $removeErrors = @()
+    foreach ($taskName in @($hourlyTaskName, $dailyTaskName)) {
+        try {
+            if (Remove-BackupTask -TaskName $taskName) { Write-Output "Removed the task '$taskName'." }
+            else { Write-Output "The task '$taskName' does not exist." }
+        } catch {
+            $removeErrors += "${taskName}: $($_.Exception.Message)"
+        }
     }
-    if ($null -eq $existingTask) {
-        Write-Output "The task '$taskName' does not exist."
-        exit 0
-    }
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-    Write-Output "Removed the task '$taskName'."
+    if ($removeErrors.Count -gt 0) { throw "Could not remove every backup task: $($removeErrors -join '; ')" }
     exit 0
 }
 
@@ -81,27 +122,23 @@ if (-not (Test-Path -LiteralPath (Join-Path $dataDirectory 'ospos.conf') -PathTy
     throw "Client data directory has no ospos.conf: $dataDirectory"
 }
 
-$scheduledAt = [DateTime]::ParseExact($timeValue, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
-$quotedBackupScript = '"{0}"' -f $backupScript
-$quotedDataDirectory = '"{0}"' -f $dataDirectory
-$actionArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {0} --data-directory {1} --wait-for-docker 300' -f $quotedBackupScript, $quotedDataDirectory
+$quotedBackupScript = '"' + $backupScript + '"'
+$quotedDataDirectory = '"' + $dataDirectory + '"'
+$actionArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + $quotedBackupScript + ' --data-directory ' + $quotedDataDirectory + ' --scheduled --wait-for-docker 300'
 if ($env:OSPOS_DOCKER_NETWORK) {
-    $quotedNetwork = '"{0}"' -f $env:OSPOS_DOCKER_NETWORK
-    $actionArguments += " --network $quotedNetwork"
+    $quotedNetwork = '"' + $env:OSPOS_DOCKER_NETWORK + '"'
+    $actionArguments += ' --network ' + $quotedNetwork
 }
-
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $actionArguments
-$trigger = New-ScheduledTaskTrigger -Daily -At $scheduledAt
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
 $currentUser = [Environment]::UserName
-try {
-    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-} catch {
-    $currentUser = [Environment]::UserName
-}
-$principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force
+try { $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $currentUser = [Environment]::UserName }
 
-Write-Output "Scheduled '$taskName' every day at $timeValue."
-Write-Output 'Run this script with a new --time HH:MM value to change the time.'
-Write-Output 'Run this script with --remove to delete the task.'
+Register-HourlyBackupTask -TaskName $hourlyTaskName -Directory $repoRoot -ActionArguments $actionArguments -User $currentUser
+try {
+    if (Remove-BackupTask -TaskName $dailyTaskName) { Write-Output "Removed the old task '$dailyTaskName'." }
+} catch {
+    try { $null = Remove-BackupTask -TaskName $hourlyTaskName } catch { Write-Warning 'Could not remove the new hourly task after the old daily task failed to remove.' }
+    throw "Could not remove the old daily task '$dailyTaskName'; the new hourly task was removed."
+}
+Write-Output "Scheduled '$hourlyTaskName' to repeat hourly throughout the day."
+Write-Output 'The backup script skips hours outside OSPOS_BACKUP_FIRST_HOUR through OSPOS_BACKUP_LAST_HOUR.'
+Write-Output 'Run this script with --remove to delete both backup tasks.'

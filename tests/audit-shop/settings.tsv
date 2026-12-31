@@ -1,0 +1,57 @@
+# key	value	source (server = read on a shop, given = in the brief, doc = in a document or issue, assumed)	why. Only a value with a quote and a date is "from the owner".
+till_layout	shop	given	shop version
+language	arabic	given	shop language Arabic (Lebanon)
+language_code	ar-LB	given	shop language Arabic (Lebanon)
+lbp_exchange_rate	90000	given	owner, 2026-12-29: "TVA 11, tax included, 90000 exchange rate"
+default_tax_1_name	VAT	given	#273 handover note
+default_tax_1_rate	11	given	owner, 2026-12-29: "TVA 11, tax included, 90000 exchange rate"
+tax_included	1	server	read on the shop server in #273 on 2026-12-29. Owner, 2026-12-29: "always tax included is ticked"
+use_destination_based_tax	0	assumed	app default
+timezone	Asia/Beirut	doc	#273
+receiving_calculate_average_price	0	doc	#273 says it stays off; no owner quote
+receiving_cost_includes_vat	0	assumed	the owner did not name this setting. The wholesale price has VAT in it: owner, 2026-12-29, quoted in #523 and in ledger.py R12
+derive_sale_quantity	0	doc	#273
+idle_sign_out_minutes	10	assumed	app default (#357)
+max_discount_percent		assumed	no limit; the limit checks set 10 themselves
+default_sales_discount	0	assumed	app default
+default_sales_discount_type	0	assumed	percent
+default_receivings_discount	0	assumed	app default
+currency_symbol	$	assumed	app default
+currency_code	USD	assumed	app default
+currency_decimals	2	assumed	app default
+cash_decimals	2	assumed	app default
+tax_decimals	2	assumed	app default
+quantity_decimals	0	assumed	app default
+number_locale	en_US	assumed	app default
+thousands_separator	1	assumed	app default
+dateformat	m/d/Y	assumed	app default
+timeformat	H:i:s	assumed	app default
+barcode_type	C128	doc	#317
+barcode_width	130	doc	#317
+barcode_height	35	doc	#317
+barcode_font_size	11	doc	#317
+barcode_num_in_row	1	doc	#317
+barcode_page_width	100	doc	#317
+barcode_page_cellspacing	0	doc	#317
+barcode_first_row	name	doc	#317
+barcode_second_row	item_code	doc	#317
+barcode_third_row	unit_price	doc	#317
+barcode_content	number	assumed	app default
+barcode_generate_if_empty	1	assumed	app default since the barcode migration
+allow_duplicate_barcodes	0	assumed	app default
+receipt_template	receipt_default	assumed	app default
+receipt_font_size	12	assumed	app default
+receipt_show_taxes	0	assumed	app default
+receipt_show_total_discount	1	assumed	app default
+receipt_show_description	1	assumed	app default
+receipt_show_company_name	1	assumed	app default
+print_receipt_check_behaviour	last	assumed	app default
+print_delay_autoreturn	0	assumed	app default
+item_form_alt_description	0	assumed	off by default (#367)
+multi_pack_enabled	0	assumed	app default
+category_dropdown	0	assumed	app default
+lines_per_page	25	assumed	app default
+company	Audit shop	given	marks the page as a test shop
+return_policy	سياسة الإرجاع: تجربة	assumed	test text
+address	عنوان تجريبي	given	test text
+phone	00000000	given	test text

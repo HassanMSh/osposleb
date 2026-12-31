@@ -6,24 +6,25 @@ use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
 use stdClass;
+use Throwable;
 
 /**
  * Item_kit class
  */
 class Item_kit extends Model
 {
-    protected $table = 'item_kits';
-    protected $primaryKey = 'item_kit_id';
+    protected $table            = 'item_kits';
+    protected $primaryKey       = 'item_kit_id';
     protected $useAutoIncrement = true;
-    protected $useSoftDeletes = false;
-    protected $allowedFields = [
+    protected $useSoftDeletes   = false;
+    protected $allowedFields    = [
         'item_kit_number',
         'name',
         'description',
         'item_id',
         'kit_discount',
         'kit_discount_type',
-        'price_option'
+        'price_option',
     ];
 
     /**
@@ -34,7 +35,7 @@ class Item_kit extends Model
         $builder = $this->db->table('item_kits');
         $builder->where('item_kit_id', $item_kit_id);
 
-        return ($builder->get()->getNumRows() == 1);    // TODO: ===
+        return $builder->get()->getNumRows() == 1;    // TODO: ===
     }
 
     /**
@@ -42,24 +43,33 @@ class Item_kit extends Model
      */
     public function is_valid_item_kit(string $item_kit_id): bool
     {
-        if (!empty($item_kit_id)) {
+        if (! empty($item_kit_id)) {
             // KIT #
             $pieces = explode(' ', $item_kit_id);
 
             if ((count($pieces) == 2) && preg_match('/(KIT)/i', $pieces[0])) {    // TODO: === ... perhaps think about converting this to ternary notation
                 return $this->exists($pieces[1]);
-            } else {
-                return $this->item_number_exists($item_kit_id);
             }
+
+            return $this->kit_number_exists($item_kit_id);
         }
 
         return false;
     }
 
     /**
-     * Determines if a given item_number exists
+     * Determines whether a barcode has an owner other than this kit.
      */
     public function item_number_exists(string $item_kit_number, string $item_kit_id = ''): bool
+    {
+        return model(Item_offer::class)->get_live_extra_barcode($item_kit_number) !== null
+            || $this->kit_number_exists($item_kit_number, $item_kit_id);
+    }
+
+    /**
+     * Checks kits only, so a scanned offer barcode is never taken for a kit.
+     */
+    private function kit_number_exists(string $item_kit_number, string $item_kit_id = ''): bool
     {
         $config = config(OSPOS::class)->settings;
 
@@ -72,11 +82,11 @@ class Item_kit extends Model
 
         // Check if $item_id is a number and not a string starting with 0
         // because cases like 00012345 will be seen as a number where it is a barcode
-        if (ctype_digit($item_kit_id) && !str_starts_with($item_kit_id, '0')) {
+        if (ctype_digit($item_kit_id) && ! str_starts_with($item_kit_id, '0')) {
             $builder->where('item_kit_id !=', (int) $item_kit_id);
         }
 
-        return ($builder->get()->getNumRows() >= 1);
+        return $builder->get()->getNumRows() >= 1;
     }
 
     /**
@@ -130,17 +140,16 @@ class Item_kit extends Model
 
         if ($query->getNumRows() == 1) {    // TODO: ===
             return $query->getRow();
-        } else {
-            // Get empty base parent object, as $item_kit_id is NOT an item kit
-            $item_obj = new stdClass();
-
-            // Get all the fields from items table
-            foreach ($this->db->getFieldNames('item_kits') as $field) {
-                $item_obj->$field = '';
-            }
-
-            return $item_obj;
         }
+        // Get empty base parent object, as $item_kit_id is NOT an item kit
+        $item_obj = new stdClass();
+
+        // Get all the fields from items table
+        foreach ($this->db->getFieldNames('item_kits') as $field) {
+            $item_obj->{$field} = '';
+        }
+
+        return $item_obj;
     }
 
     /**
@@ -156,28 +165,86 @@ class Item_kit extends Model
     }
 
     /**
-     * Inserts or updates an item kit
+     * Validates shared barcode ownership and inserts or updates an item kit in a transaction or savepoint.
      */
     public function save_value(array &$item_kit_data, int $item_kit_id = NEW_ENTRY): bool
     {
-        $builder = $this->db->table('item_kits');
-        if ($item_kit_id == NEW_ENTRY || !$this->exists($item_kit_id)) {
-            if ($builder->insert($item_kit_data)) {
-                $item_kit_data['item_kit_id'] = $this->db->insertID();
-
-                return true;
+        $barcode = isset($item_kit_data['item_kit_number']) && is_string($item_kit_data['item_kit_number'])
+            ? $item_kit_data['item_kit_number']
+            : '';
+        $has_barcode = $barcode !== '';
+        $depth       = $this->db->transDepth;
+        if ($depth === 0) {
+            if (! $this->db->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') || ! $this->db->transBegin()) {
+                return false;
             }
-
+        } elseif (! $this->db->query('SAVEPOINT item_kit_save_value')) {
             return false;
         }
 
-        $builder->where('item_kit_id', $item_kit_id);
+        try {
+            if ($has_barcode) {
+                if (! model(Item_barcode::class)->lock_barcode_ownership()) {
+                    $this->rollbackKitSave($depth);
 
-        return $builder->update($item_kit_data);
+                    return false;
+                }
+
+                if (model(Item_offer::class)->get_live_extra_barcode($barcode) !== null) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
+            }
+
+            $builder = $this->db->table('item_kits');
+            if ($item_kit_id == NEW_ENTRY || ! $this->exists($item_kit_id)) {
+                if (! $builder->insert($item_kit_data)) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
+                $item_kit_data['item_kit_id'] = $this->db->insertID();
+            } else {
+                $builder->where('item_kit_id', $item_kit_id);
+                if (! $builder->update($item_kit_data)) {
+                    $this->rollbackKitSave($depth);
+
+                    return false;
+                }
+            }
+
+            if ($depth === 0) {
+                return $this->db->transCommit();
+            }
+
+            return (bool) $this->db->query('RELEASE SAVEPOINT item_kit_save_value');
+        } catch (Throwable) {
+            $this->rollbackKitSave($depth);
+
+            return false;
+        }
+    }
+
+    /**
+     * Rolls back the item kit save transaction or nested savepoint.
+     */
+    private function rollbackKitSave(int $depth): void
+    {
+        if ($depth === 0) {
+            $this->db->transRollback();
+
+            return;
+        }
+
+        $this->db->query('ROLLBACK TO SAVEPOINT item_kit_save_value');
+        $this->db->query('RELEASE SAVEPOINT item_kit_save_value');
     }
 
     /**
      * Deletes one item kit
+     *
+     * @param mixed|null $item_kit_id
      */
     public function delete($item_kit_id = null, bool $purge = false): bool
     {
@@ -197,11 +264,6 @@ class Item_kit extends Model
         return $builder->delete();
     }
 
-    /**
-     * @param string $search
-     * @param int $limit
-     * @return array
-     */
     public function get_search_suggestions(string $search, int $limit = 25): array
     {
         $suggestions = [];
@@ -248,11 +310,21 @@ class Item_kit extends Model
     public function search(string $search, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'name', ?string $order = 'asc', ?bool $count_only = false)
     {
         // Set default values
-        if ($rows == null) $rows = 0;
-        if ($limit_from == null) $limit_from = 0;
-        if ($sort == null) $sort = 'name';
-        if ($order == null) $order = 'asc';
-        if ($count_only == null) $count_only = false;
+        if ($rows == null) {
+            $rows = 0;
+        }
+        if ($limit_from == null) {
+            $limit_from = 0;
+        }
+        if ($sort == null) {
+            $sort = 'name';
+        }
+        if ($order == null) {
+            $order = 'asc';
+        }
+        if ($count_only == null) {
+            $count_only = false;
+        }
 
         $builder = $this->db->table('item_kits');
 

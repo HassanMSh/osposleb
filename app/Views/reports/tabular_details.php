@@ -59,7 +59,7 @@
                 showExport: true,
                 exportDataType: 'all',
                 exportTypes: ['json', 'xml', 'csv', 'txt', 'sql', 'excel', 'pdf'],
-                data: <?= json_encode($summary_data) ?>,
+                data: <?= json_encode($summary_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 iconSize: 'sm',
                 paginationVAlign: 'bottom',
                 detailView: true,

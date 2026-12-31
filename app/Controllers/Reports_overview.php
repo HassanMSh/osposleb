@@ -8,18 +8,19 @@ use DateTimeImmutable;
 use DateTimeZone;
 
 /**
- * Serves the Reports overview data and today's receipt.
+ * Serves the Reports overview figures and chart.
  */
 class Reports_overview extends Secure_Controller
 {
     private ?ReportsOverview $overview = null;
 
     /**
-     * Checks access to the Reports module before serving an overview action.
+     * Checks access to the Reports module before serving an overview action, and reads its figures without holding up registers.
      */
     public function __construct()
     {
         parent::__construct('reports');
+        $this->readWithoutLocks();
     }
 
     /**
@@ -57,6 +58,13 @@ class Reports_overview extends Secure_Controller
                 'cash_in'    => to_currency($drawer['cash_in']['total']),
                 'receivings' => to_currency($drawer['receivings']['total']),
                 'expenses'   => to_currency($drawer['expenses']['total']),
+                'accounts'   => $this->getOverviewModel()->formatDrawerAccounts($drawer['accounts'] ?? [], (float) $drawer['total']),
+                'voids'      => array_map(static fn (array $void): array => [
+                    'name'   => $void['name'],
+                    'count'  => $void['count'],
+                    'amount' => to_currency($void['amount']),
+                    'text'   => lang('Audit_logs.voids_line', [$void['count'], to_currency($void['amount'])]),
+                ], $drawer['voids'] ?? []),
             ];
         }
 
@@ -76,28 +84,6 @@ class Reports_overview extends Secure_Controller
         $data   = $this->getOverviewModel()->getGraphData($period, $this->getLocalNow());
 
         return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($data);
-    }
-
-    /**
-     * Renders and auto-prints today's receipt-width sales summary.
-     */
-    public function getPrintToday(): ResponseInterface
-    {
-        if (! $this->hasPermission('reports_sales')) {
-            return $this->deniedResponse();
-        }
-
-        $now                             = $this->getLocalNow();
-        $includeReceivingLines           = $this->hasPermission('reports_receivings');
-        $receiptData                     = $this->getOverviewModel()->getTodayReceiptData($now, $includeReceivingLines);
-        $employeeInfo                    = $this->employee->get_info((int) session('person_id'));
-        $data                            = $this->global_view_data;
-        $data['receipt_data']            = $receiptData;
-        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']              = $now->format($this->global_view_data['config']['dateformat'] . ' ' . $this->global_view_data['config']['timeformat']);
-        $data['include_receiving_lines'] = $includeReceivingLines;
-
-        return $this->response->setBody(view('reports/today_sales_receipt', $data));
     }
 
     /**

@@ -1,6 +1,7 @@
 <?php
 /**
  * @var int             $sale_id_num
+ * @var string|null     $customer_email
  * @var bool            $print_after_sale
  * @var array           $config
  * @var int|string|null $sale_status
@@ -10,6 +11,9 @@
 use App\Libraries\Kitchen_ticket;
 use App\Models\Employee;
 use App\Models\Sale;
+
+// Emailing a saved sale needs Sales Reports, the same as opening an old receipt (#387).
+$can_email_receipt = ! empty($customer_email) && model(Employee::class)->has_grant('reports_sales', session('person_id'));
 
 ?>
 
@@ -34,7 +38,7 @@ if (isset($error_message)) {
 }
 ?>
 
-<?php if (! empty($customer_email)): ?>
+<?php if ($can_email_receipt): ?>
     <script type="text/javascript">
         $(document).ready(function() {
             var send_email = function() {
@@ -64,7 +68,7 @@ if (isset($error_message)) {
     <a href="javascript:printdoc();">
         <div class="btn btn-info btn-sm" id="show_print_button"><?= '<span class="glyphicon glyphicon-print">&nbsp;</span>' . lang('Common.print') ?></div>
     </a>
-    <?php if (! empty($customer_email)): ?>
+    <?php if ($can_email_receipt): ?>
         <a href="javascript:void(0);">
             <div class="btn btn-info btn-sm" id="show_email_button"><?= '<span class="glyphicon glyphicon-envelope">&nbsp;</span>' . lang('Sales.send_receipt') ?></div>
         </a>
@@ -88,6 +92,7 @@ if (Kitchen_ticket::is_eligible($config, $sale_status ?? null, $sale_type ?? nul
         'sale_type'        => $sale_type,
         'ticket_lines'     => model(Sale::class)->get_kitchen_ticket_lines((int) $sale_id_num),
         'transaction_time' => $transaction_time,
+        'reprint_time'     => $reprint_time ?? null,
     ]);
 }
 ?>

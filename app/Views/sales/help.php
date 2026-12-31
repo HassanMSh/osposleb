@@ -1,3 +1,9 @@
+<?php
+
+use App\Libraries\Till_layout;
+
+$restaurant_till = Till_layout::get_layout($config) === 'restaurant';
+?>
 <div class="container-fluid">
 
     <ul class="nav nav-tabs" id="SCTabs" data-toggle="tab">
@@ -41,7 +47,7 @@
                     </tr>
                     <tr>
                         <td><code>ALT + 5</code></td>
-                        <td><?= lang('Sales.key_tendered'); ?></td>
+                        <td><?= lang($restaurant_till ? 'Sales.key_tendered' : 'Sales.key_change_helper'); ?></td>
                     </tr>
                     <tr>
                         <td><code>ALT + 6</code></td>

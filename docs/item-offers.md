@@ -1,0 +1,48 @@
+# Item offers
+
+- Offers are available on the shop till for normal, non-serialized items.
+- Each offer has a whole number of at least two pieces, a price in LL, and its own barcode.
+- Leave an offer barcode blank to have the system make one.
+- Saved boxes share the item barcode table with offers, so a live barcode cannot belong to an item, kit, offer, or box at the same time.
+- An item's extra piece barcodes and how to move one between items are covered in [Item barcodes](item-barcodes.md).
+- Each item can save one small box and one big box, each with its own barcode, whole piece count, cost in LL, and optional selling price in LL.
+- Leave a box barcode blank to have the system make one starting with 22 and show it after saving; clearing a saved box's barcode gives that box a new one.
+- The box section is shown only in the shop item form, and restaurant item forms do not show or edit saved boxes.
+- Offer forms, labels, the quick window, and offer lists read offer rows; tick a saved box in Items to show it in its own group in the shop quick window.
+- Scanning a box barcode on the shop till adds that box, and scanning it again adds another box to the same line.
+- A box with no saved selling price uses the item price shown on the till, rounded to the nearest 1,000 LL per piece and multiplied by the saved piece count.
+- Box sales lower stock by their pieces, use the saved box price for sales totals, and use the item's piece cost for profit.
+- Box lines use offer-style discount, tax, held-sale, and quantity rules while keeping their saved box name, piece count, and price in sale history.
+- In the shop Return mode, a receipt return includes each box's remaining whole-box count and uses its saved box size, price, line discount, and whole-sale discount share.
+- Returning boxes one at a time gives back exactly the saved discount share, with any remainder on the last box.
+- Each return receipt rounds its own VAT and pound total, and the last part gives back exactly what is left, as for pieces.
+- Shop box return quantities can be edited only as a whole number of boxes, from one up to the count still returnable on the receipt.
+- Returning boxes adds their saved piece count to stock, and simultaneous returns use the same receipt locks and limits as piece returns.
+- In shop Return mode, scanning a saved box barcode without a receipt returns one box at its current saved box price or its current rounded piece-price calculation, and another scan adds another box.
+- Returning a shop receipt that contains offers returns its eligible boxes and other eligible lines and leaves the offers out with the existing offer warning.
+- The restaurant till continues to leave box lines out when it returns a shop receipt.
+- On the shop till, positive sold lines and negative returned lines cannot share a cart. This applies to pieces, offers, and boxes; the restaurant till keeps its existing mode behavior.
+- Box names and negative whole-box counts appear on return receipts, reprints, and sales reports.
+- Offer barcodes cannot contain spaces and must not already belong to an item, item ID, kit, another live offer, or a saved box.
+- Numeric offer and box barcodes need at least eight digits.
+- Scan an offer barcode to add the whole offer, scan it again to add another offer to the same line, and scan the regular item barcode to sell single pieces.
+- An offer price stays the same when the single item price changes.
+- Offers do not receive the automatic discount from Settings, but a cashier with discount permission can apply a percent discount and the whole-sale percent discount also applies.
+- Offer lines cannot be changed to a different price or quantity, and the cashier can scan the barcode again or delete the line.
+- An offer can cost more than buying its pieces separately because the till charges its saved offer price.
+- Removing an offer or box stops future scans while keeping its barcode reserved for a message and possible reuse.
+- Deleting an item stops its offers and boxes from scanning, and restoring the item makes its saved offers and boxes work again.
+- Old receipts and reports keep the sold offer or box price and saved box name after an offer or box changes or is removed, and saved box lines remain returnable after the box is changed or removed.
+- The Discounts report lists cashier discounts and does not list the saving built into an offer.
+- Use **Print label** beside a saved offer to choose the number of copies (a whole number from 1 to 500) and print its barcode, item name, pieces, and LL price.
+- Use **Print label** beside a saved box to print its barcode, item name, box type, piece count, and saved or till-calculated LL price.
+- With the 40 × 25 mm settings in [Windows client install](windows-client-install.md), names of one or two lines fit one sticker; a longer name can run onto a second sticker.
+- Test an offer label on the shop's actual scanner before relying on it.
+- Rolling back the offers migration removes offers and their saved sale fields, so old offer sales display and report at their normal item price.
+- Restore a database backup from before rolling back the offers migration to keep offer history, and do not roll it back on a live shop without that backup.
+- Going back to a version without boxes is done with `./shop rollback`, which also restores the database; an older program on the newer database would treat boxes as offers.
+- Rolling back the saved-box migration marks box rows deleted before removing their fields, so a box never becomes an offer.
+- Rolling back the saved-box migration also changes NULL offer prices to zero before making offer prices required again.
+- Restore a database backup from before rolling back the saved-box migration to keep saved boxes and prices.
+- Rolling back the saved sale-box migration removes the saved box marker from sales and makes old box lines appear as ordinary offer lines.
+- Restore a database backup from before rolling back the saved sale-box migration to keep box names in sale history.

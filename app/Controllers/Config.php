@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\Barcode_lib;
+use App\Libraries\Discount_limit;
 use App\Libraries\Mailchimp_lib;
 use App\Libraries\Receiving_lib;
 use App\Libraries\Sale_lib;
@@ -12,6 +13,7 @@ use App\Models\Appconfig;
 use App\Models\Attribute;
 use App\Models\Customer_rewards;
 use App\Models\Dinner_table;
+use App\Models\Employee;
 use App\Models\Enums\Rounding_mode;
 use App\Models\Item;
 use App\Models\Module;
@@ -374,15 +376,31 @@ class Config extends Secure_Controller
      */
     public function postSaveGeneral(): void
     {
+        $max_discount_percent = $this->request->getPost('max_discount_percent');
+        if (! Discount_limit::is_valid_setting($max_discount_percent)) {
+            echo json_encode(['success' => false, 'message' => lang('Config.max_discount_percent_invalid')]);
+
+            return;
+        }
+
+        $idle_sign_out_minutes = Employee::validated_idle_sign_out_minutes($this->request->getPost('idle_sign_out_minutes'));
+        if ($idle_sign_out_minutes === null) {
+            echo json_encode(['success' => false, 'message' => lang('Config.idle_sign_out_minutes_invalid')]);
+
+            return;
+        }
+
         $batch_save_data = [
             'theme'                             => $this->request->getPost('theme'),
             'login_form'                        => $this->request->getPost('login_form'),
-            'default_sales_discount_type'       => $this->request->getPost('default_sales_discount_type') !== null,
+            'default_sales_discount_type'       => PERCENT,
             'default_sales_discount'            => parse_decimals($this->request->getPost('default_sales_discount')),
+            'max_discount_percent'              => Discount_limit::normalize_setting($max_discount_percent),
             'default_receivings_discount_type'  => $this->request->getPost('default_receivings_discount_type') !== null,
             'default_receivings_discount'       => parse_decimals($this->request->getPost('default_receivings_discount')),
             'enforce_privacy'                   => $this->request->getPost('enforce_privacy') !== null,
             'receiving_calculate_average_price' => $this->request->getPost('receiving_calculate_average_price') !== null,
+            'receiving_cost_includes_vat'       => $this->request->getPost('receiving_cost_includes_vat') !== null,
             'lines_per_page'                    => $this->request->getPost('lines_per_page', FILTER_SANITIZE_NUMBER_INT),
             'notify_horizontal_position'        => $this->request->getPost('notify_horizontal_position'),
             'notify_vertical_position'          => $this->request->getPost('notify_vertical_position'),
@@ -401,7 +419,9 @@ class Config extends Secure_Controller
             'multi_pack_enabled'                => $this->request->getPost('multi_pack_enabled') !== null,
             'include_hsn'                       => $this->request->getPost('include_hsn') !== null,
             'category_dropdown'                 => $this->request->getPost('category_dropdown') !== null,
+            'item_form_alt_description'         => $this->request->getPost('item_form_alt_description') !== null,
             'till_layout'                       => Till_layout::normalize($this->request->getPost('till_layout')),
+            'idle_sign_out_minutes'             => $idle_sign_out_minutes,
             'till_click_sound'                  => $this->request->getPost('till_click_sound') !== null,
             'till_addon_category'               => trim((string) $this->request->getPost('till_addon_category')),
             'till_kitchen_stock_category'       => trim((string) $this->request->getPost('till_kitchen_stock_category')),

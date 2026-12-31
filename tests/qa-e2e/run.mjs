@@ -67,6 +67,11 @@ const ctx = {
                 page.waitForLoadState("domcontentloaded").catch(() => {}),
                 page.locator("button[type=submit],input[type=submit]").first().click(),
             ]);
+            // An earlier run that did not log out leaves the account open, and the app then asks first.
+            const continueHere = page.locator("button[name=login_action][value=continue]");
+            if (await continueHere.count()) {
+                await Promise.all([page.waitForLoadState("domcontentloaded").catch(() => {}), continueHere.click()]);
+            }
         }
     },
     execSql(query) {
@@ -184,7 +189,7 @@ function instrumentLocators(page) {
 const allIds = [
     "SETUP",
     ...Array.from({ length: 40 }, (_, i) => `ITEM-${String(i + 1).padStart(2, "0")}`),
-    ...Array.from({ length: 50 }, (_, i) => `SALE-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 54 }, (_, i) => `SALE-${String(i + 1).padStart(2, "0")}`),
     ...Array.from({ length: 5 }, (_, i) => `PERF-${String(i + 1).padStart(2, "0")}`),
 ];
 const patterns = selection ? selection.split(",") : allIds;

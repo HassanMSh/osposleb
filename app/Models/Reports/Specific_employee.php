@@ -5,17 +5,10 @@ namespace App\Models\Reports;
 use App\Models\Sale;
 
 /**
- *
- *
- * @property sale sale
- *
+ * @property Sale sale
  */
 class Specific_employee extends Report
 {
-    /**
-     * @param array $inputs
-     * @return void
-     */
     public function create(array $inputs): void
     {
         // Create our temp tables to work with the data in our report
@@ -23,14 +16,11 @@ class Specific_employee extends Report
         $sale->create_temp_table($inputs);
     }
 
-    /**
-     * @return array
-     */
     public function getDataColumns(): array
     {
         return [
             'summary' => [
-                ['id'            => lang('Reports.sale_id')],
+                ['id' => lang('Reports.sale_id')],
                 ['type_code'     => lang('Reports.code_type')],
                 ['sale_time'     => lang('Reports.date'), 'sortable' => false],
                 ['quantity'      => lang('Reports.quantity')],
@@ -41,7 +31,7 @@ class Specific_employee extends Report
                 ['cost'          => lang('Reports.cost'), 'sorter' => 'number_sorter'],
                 ['profit'        => lang('Reports.profit'), 'sorter' => 'number_sorter'],
                 ['payment_type'  => lang('Reports.payment_type'), 'sortable' => false],
-                ['comment'       => lang('Reports.comments')]
+                ['comment'       => lang('Reports.comments')],
             ],
             'details' => [
                 lang('Reports.name'),
@@ -54,19 +44,15 @@ class Specific_employee extends Report
                 lang('Reports.total'),
                 lang('Reports.cost'),
                 lang('Reports.profit'),
-                lang('Reports.discount')
+                lang('Reports.discount'),
             ],
             'details_rewards' => [
                 lang('Reports.used'),
-                lang('Reports.earned')
-            ]
+                lang('Reports.earned'),
+            ],
         ];
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
@@ -136,16 +122,24 @@ class Specific_employee extends Report
         $builder->groupBy('sale_id');
         $builder->orderBy('MAX(sale_time)');
 
-        $data = [];
+        $data            = [];
         $data['summary'] = $builder->get()->getResultArray();
+
+        foreach ($data['summary'] as &$summary_row) {
+            if (isset($summary_row['payment_type'])) {
+                $summary_row['payment_type'] = localize_payment_type_summary((string) $summary_row['payment_type']);
+            }
+        }
+        unset($summary_row);
         $data['details'] = [];
         $data['rewards'] = [];
 
         foreach ($data['summary'] as $key => $value) {
             $builder = $this->db->table('sales_items_temp');
-            $builder->select('name, category, item_number, description, quantity_purchased, subtotal, tax, total, cost, profit, discount, discount_type');
+            $builder->select('name, category, item_number, description, quantity_purchased, offer_id, offer_quantity, box_kind, subtotal, tax, total, cost, profit, discount, discount_type');
             $builder->where('sale_id', $value['sale_id']);
-            $data['details'][$key] = $builder->get()->getResultArray();
+            helper('sale');
+            $data['details'][$key] = add_report_display_quantities($builder->get()->getResultArray());
 
             $builder = $this->db->table('sales_reward_points');
             $builder->select('used, earned');
@@ -156,10 +150,6 @@ class Specific_employee extends Report
         return $data;
     }
 
-    /**
-     * @param array $inputs
-     * @return array
-     */
     public function getSummaryData(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');

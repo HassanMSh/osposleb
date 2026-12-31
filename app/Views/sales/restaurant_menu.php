@@ -54,18 +54,12 @@ $section_colours       = Till_layout::section_colour_numbers(array_keys($restaur
             >
                 <div class="restaurant-menu-grid">
                     <?php foreach ($category_items as $restaurant_menu_item) { ?>
-                        <button
-                            type="submit"
-                            class="btn btn-default restaurant-menu-item<?= Till_layout::is_addon_category($restaurant_menu_item['category'] ?? null, $config) ? ' restaurant-menu-item-addon' : '' ?>"
-                            name="item"
-                            value="<?= (int) $restaurant_menu_item['item_id'] ?>"
-                        >
-                            <span class="restaurant-menu-item-name"><?= esc($restaurant_menu_item['name']) ?></span>
-                            <span class="restaurant-menu-item-price" dir="ltr">
-                                <?= esc(format_lbp(round_lbp_to_thousand((float) $restaurant_menu_item['unit_price'] * $lbp_rate))) ?>
-                                <small><?= to_currency($restaurant_menu_item['unit_price']) ?></small>
-                            </span>
-                        </button>
+                        <?= rtrim(view('sales/item_button', [
+                            'button_type'          => 'submit',
+                            'button_class'         => 'btn btn-default restaurant-menu-item' . (Till_layout::is_addon_category($restaurant_menu_item['category'] ?? null, $config) ? ' restaurant-menu-item-addon' : ''),
+                            'restaurant_menu_item' => $restaurant_menu_item,
+                            'lbp_rate'             => $lbp_rate,
+                        ], ['debug' => false])) ?>
                     <?php } ?>
                 </div>
             </section>

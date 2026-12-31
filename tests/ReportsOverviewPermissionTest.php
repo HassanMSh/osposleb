@@ -31,19 +31,34 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
         helper('currency');
         $ospos           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $ospos->settings = [
-            'currency_decimals'   => 2,
-            'currency_symbol'     => '$',
-            'lbp_exchange_rate'   => '90000',
-            'language_code'       => 'en',
-            'number_locale'       => 'en_US',
-            'thousands_separator' => '1',
-            'theme'               => 'flatly',
+            'address'                    => 'Test address',
+            'company'                    => 'Test shop',
+            'currency_decimals'          => 2,
+            'currency_symbol'            => '$',
+            'dateformat'                 => 'Y-m-d',
+            'lbp_exchange_rate'          => '90000',
+            'language_code'              => 'en',
+            'number_locale'              => 'en_US',
+            'notify_horizontal_position' => 'right',
+            'notify_vertical_position'   => 'top',
+            'print_bottom_margin'        => '0',
+            'print_footer'               => false,
+            'print_header'               => false,
+            'print_left_margin'          => '0',
+            'print_right_margin'         => '0',
+            'print_silently'             => false,
+            'print_top_margin'           => '0',
+            'receipt_font_size'          => 12,
+            'receipt_show_company_name'  => true,
+            'thousands_separator'        => '1',
+            'theme'                      => 'flatly',
+            'timeformat'                 => 'H:i:s',
         ];
         Factories::injectMock('config', OSPOS::class, $ospos);
     }
 
     /**
-     * Refuses the graph and receipt endpoints without Sales Reports access.
+     * Refuses the graph and totals endpoints without Sales Reports access.
      */
     public function testSalesReportPermissionIsRequiredForNewEndpoints(): void
     {
@@ -54,9 +69,6 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
 
         $totalsResponse = $controller->getTotals();
         $this->assertDeniedWithoutData($totalsResponse);
-
-        $receiptResponse = $controller->getPrintToday();
-        $this->assertDeniedWithoutData($receiptResponse);
     }
 
     /**
@@ -128,8 +140,17 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
                     'cash_in'    => ['total' => 6.0],
                     'receivings' => ['total' => 1.0],
                     'expenses'   => ['total' => 1.0],
+                    'accounts'   => [
+                        ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => 4.0, 'cash_in' => 6.0, 'receivings' => 1.0, 'expenses' => 1.0],
+                    ],
+                    'voids' => [
+                        ['employee_id' => 42, 'name' => 'Cashier One', 'count' => 2, 'amount' => '55.50000000'],
+                    ],
                 ],
             ]);
+        $overview->method('formatDrawerAccounts')->willReturn([
+            ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => '$4.00', 'cash_in' => '$6.00', 'receivings' => '$1.00', 'expenses' => '$1.00'],
+        ]);
         $controller = $this->makeController(['reports_sales' => true, 'reports_receivings' => true], $overview);
 
         $response = $controller->getTotals();
@@ -143,135 +164,90 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
             'cash_in'    => '$6.00',
             'receivings' => '$1.00',
             'expenses'   => '$1.00',
+            'accounts'   => [
+                ['id' => 42, 'name' => 'Cashier One', 'username' => null, 'total' => '$4.00', 'cash_in' => '$6.00', 'receivings' => '$1.00', 'expenses' => '$1.00'],
+            ],
+            'voids' => [
+                ['name' => 'Cashier One', 'count' => 2, 'amount' => '$55.50', 'text' => lang('Audit_logs.voids_line', [2, '$55.50'])],
+            ],
         ], $data['drawer_cash']);
     }
 
     /**
-     * Hides drawer cash on the printed receipt without Receiving Reports access.
+     * Reconciles account amounts to the whole drawer after display rounding, including zero currency decimals.
      */
-    public function testReceiptHidesDrawerWhenReceivingReportPermissionIsMissing(): void
+    public function testAccountTotalsReconcileAtZeroCurrencyDecimals(): void
     {
-        $response = $this->makeReceiptResponse([
-            'sales_total'     => ['total' => 2.0, 'lbp_total' => 180000],
-            'sales_count'     => 1,
-            'returns_count'   => 0,
-            'payments'        => ['Cash' => ['total' => 2.0]],
-            'drawer_cash'     => ['total' => 2.0],
-            'cash_receivings' => ['total' => 0.0],
-            'cash_expenses'   => ['total' => 0.0],
-        ], false, 'shop');
-        $body = $response->getBody();
-
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertStringContainsString(lang('Reports.overview_total_sales'), $body);
-        $this->assertStringNotContainsString(lang('Reports.overview_drawer_cash'), $body);
-        $this->assertStringNotContainsString(lang('Reports.overview_cash_paid_receivings'), $body);
-        $this->assertStringNotContainsString(lang('Reports.overview_cash_paid_expenses'), $body);
-    }
-
-    /**
-     * Prints saved pounds only for Total sales and one dollar amount for payment and drawer rows in both till layouts.
-     */
-    public function testPrintedReceiptShowsPoundsOnlyForTotalSalesInBothTillLayouts(): void
-    {
-        $savedSettings = config(OSPOS::class)->settings;
-
-        try {
-            foreach (['shop', 'restaurant'] as $layout) {
-                config(OSPOS::class)->settings['till_layout'] = $layout;
-                $receiptData                                  = [
-                    'sales_total'   => ['total' => 4.0, 'lbp_total' => 360000],
-                    'sales_count'   => 2,
-                    'returns_count' => 0,
-                    'payments'      => [
-                        'Cash' => ['total' => 6.0],
-                        'Card' => ['total' => 2.0],
-                    ],
-                    'drawer_cash'     => ['total' => 4.0],
-                    'cash_receivings' => ['total' => 1.0],
-                    'cash_expenses'   => ['total' => 1.0],
-                ];
-                $response = $this->makeReceiptResponse($receiptData, true, $layout);
-                $body     = $response->getBody();
-
-                $this->assertSame(200, $response->getStatusCode(), $layout);
-                preg_match_all('/<tr\b[^>]*>.*?<\/tr>/s', $body, $rowMatches);
-                $salesRows   = array_values(array_filter($rowMatches[0], static fn (string $row): bool => str_contains($row, esc(lang('Reports.overview_total_sales')))));
-                $poundFigure = esc(format_lbp(360000));
-
-                $this->assertCount(1, $salesRows, $layout);
-                $this->assertStringContainsString($poundFigure, $salesRows[0], $layout);
-                $this->assertSame(2, substr_count($salesRows[0], '<span dir="ltr">'), $layout);
-
-                $dollarOnlyLabels = array_merge(
-                    array_keys($receiptData['payments']),
-                    [
-                        lang('Reports.overview_cash_paid_receivings'),
-                        lang('Reports.overview_cash_paid_expenses'),
-                        lang('Reports.overview_drawer_cash'),
-                    ],
-                );
-
-                foreach ($dollarOnlyLabels as $label) {
-                    $labelMarkup  = '<bdi dir="auto">' . esc($label) . '</bdi>';
-                    $matchingRows = array_values(array_filter($rowMatches[0], static fn (string $row): bool => str_contains($row, $labelMarkup)));
-
-                    $this->assertCount(1, $matchingRows, $layout . ': ' . $label);
-                    $this->assertSame(1, substr_count($matchingRows[0], '<span dir="ltr">'), $layout . ': ' . $label);
-                    $this->assertStringNotContainsString($poundFigure, $matchingRows[0], $layout . ': ' . $label);
-                }
-
-                $this->assertSame(1, substr_count($body, $poundFigure), $layout);
-            }
-        } finally {
-            config(OSPOS::class)->settings = $savedSettings;
-        }
-    }
-
-    /**
-     * Renders today's receipt through a mocked report model for the selected permissions and till layout.
-     *
-     * @param array<string, mixed> $receiptData Receipt rows returned by the report model.
-     */
-    private function makeReceiptResponse(array $receiptData, bool $includeReceivingLines, string $tillLayout): ResponseInterface
-    {
-        $viewEmployee = $this->createMock(Employee::class);
-        $viewEmployee->method('is_logged_in')->willReturn(false);
-        Factories::injectMock('models', Employee::class, $viewEmployee);
-
-        $overview = $this->createMock(ReportsOverview::class);
-        $overview->expects($this->once())
-            ->method('getTodayReceiptData')
-            ->with($this->isInstanceOf(DateTimeImmutable::class), $includeReceivingLines)
-            ->willReturn($receiptData);
-        $controller                   = $this->makeController(['reports_sales' => true, 'reports_receivings' => $includeReceivingLines], $overview);
-        $controller->global_view_data = [
-            'allowed_modules' => [],
-            'user_info'       => (object) ['person_id' => 42, 'first_name' => 'Test', 'last_name' => 'Employee'],
-            'config'          => [
-                'address'                    => 'Test address',
-                'company'                    => 'Test shop',
-                'dateformat'                 => 'Y-m-d',
-                'notify_horizontal_position' => 'right',
-                'notify_vertical_position'   => 'top',
-                'print_bottom_margin'        => '0',
-                'print_delay_autoreturn'     => 0,
-                'print_footer'               => false,
-                'print_header'               => false,
-                'print_left_margin'          => '0',
-                'print_right_margin'         => '0',
-                'print_silently'             => false,
-                'print_top_margin'           => '0',
-                'receipt_font_size'          => 12,
-                'receipt_show_company_name'  => true,
-                'theme'                      => 'flatly',
-                'timeformat'                 => 'H:i',
-                'till_layout'                => $tillLayout,
+        config(OSPOS::class)->settings['currency_decimals'] = 0;
+        $overview                                           = $this->getMockBuilder(ReportsOverview::class)->disableOriginalConstructor()->onlyMethods(['getOverview'])->getMock();
+        $overview->method('getOverview')->willReturn([
+            'sales_today' => ['total' => 0.8, 'lbp_total' => null],
+            'sales_week'  => ['total' => 0.8, 'lbp_total' => null],
+            'sales_month' => ['total' => 0.8, 'lbp_total' => null],
+            'comparisons' => [
+                'today' => ['status' => 'same', 'difference' => 0.0],
+                'week'  => ['status' => 'same', 'difference' => 0.0],
+                'month' => ['status' => 'same', 'difference' => 0.0],
             ],
-        ];
-        view('viewData', $controller->global_view_data);
+            'best_sales'  => ['day' => null, 'week' => null, 'month' => null],
+            'drawer_cash' => [
+                'total'      => 0.8,
+                'cash_in'    => ['total' => 0.8],
+                'receivings' => ['total' => 0.0],
+                'expenses'   => ['total' => 0.0],
+                'accounts'   => [
+                    ['id' => 42, 'name' => 'A', 'username' => null, 'total' => 0.4, 'cash_in' => 0.4, 'receivings' => 0.0, 'expenses' => 0.0],
+                    ['id' => 43, 'name' => 'B', 'username' => null, 'total' => 0.4, 'cash_in' => 0.4, 'receivings' => 0.0, 'expenses' => 0.0],
+                ],
+            ],
+        ]);
+        $controller = $this->makeController(['reports_sales' => true, 'reports_receivings' => true], $overview);
+        $data       = json_decode($controller->getTotals()->getBody(), true);
 
-        return $controller->getPrintToday();
+        $drawerTotal = $this->formattedAmount($data['drawer_cash']['total']);
+        $accountSum  = array_sum(array_map(fn (array $account): float => $this->formattedAmount($account['total']), $data['drawer_cash']['accounts']));
+
+        $this->assertEqualsWithDelta($drawerTotal, $accountSum, 0.001);
+        $this->assertSame('$1', $data['drawer_cash']['total']);
+    }
+
+    /**
+     * Shows the Reports button only when the listing's Sales module grant lookup allows it.
+     */
+    public function testReportsButtonRequiresSalesModuleGrant(): void
+    {
+        helper('report');
+        $shown  = $this->renderReportsListingWithSalesGrant(true);
+        $hidden = $this->renderReportsListingWithSalesGrant(false);
+
+        $this->assertStringContainsString('id="reports-overview-show-sales"', $shown);
+        $this->assertStringContainsString('href="' . site_url('sales/manage') . '"', $shown);
+        $this->assertStringNotContainsString('reports-overview-show-sales', $hidden);
+    }
+
+    /**
+     * Renders the Reports listing with the actual Employee sales-module grant lookup.
+     */
+    private function renderReportsListingWithSalesGrant(bool $allowed): string
+    {
+        $employee = $this->createMock(Employee::class);
+        $employee->expects($this->once())
+            ->method('has_module_grant')
+            ->with('sales', 42)
+            ->willReturn($allowed);
+        Factories::injectMock('models', Employee::class, $employee);
+
+        $data = [
+            'allowed_modules' => [],
+            'config'          => array_replace(config(OSPOS::class)->settings, ['dateformat' => 'Y-m-d', 'timeformat' => 'H:i:s']),
+            'grants'          => [],
+            'permission_ids'  => ['reports_sales'],
+            'person_id'       => 42,
+            'user_info'       => (object) ['person_id' => 42, 'first_name' => 'Test', 'last_name' => 'Employee'],
+        ];
+        view('viewData', $data);
+
+        return view('reports/listing', $data);
     }
 
     /**
@@ -298,6 +274,14 @@ final class ReportsOverviewPermissionTest extends CIUnitTestCase
         }
 
         return $controller;
+    }
+
+    /**
+     * Reads the numeric amount from a localized currency string for reconciliation assertions.
+     */
+    private function formattedAmount(string $formatted): float
+    {
+        return (float) preg_replace('/[^0-9.\-]/', '', $formatted);
     }
 
     /**

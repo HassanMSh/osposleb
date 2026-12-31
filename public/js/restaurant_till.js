@@ -285,11 +285,4 @@ document.addEventListener("DOMContentLoaded", () => {
             cartForm.requestSubmit();
         }
     });
-
-    register.addEventListener("change", (event) => {
-        const discountInput = event.target.closest('input[name="discount"]');
-        if (discountInput) {
-            document.getElementById(discountInput.getAttribute("form"))?.requestSubmit();
-        }
-    });
 });

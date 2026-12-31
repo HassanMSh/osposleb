@@ -62,7 +62,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
-        helper(['currency', 'locale']);
+        helper(['cart_validation', 'currency', 'locale']);
         $this->saved_settings  = config(OSPOS::class)->settings;
         $this->saved_person_id = session()->get('person_id');
         $this->saved_bcscale   = bcscale();
@@ -1102,6 +1102,105 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Checks saved quantity and percent precision, cart totals, and held-sale reopen in both till layouts.
+     */
+    public function testAddedWeightsAndDefaultPercentAreSavedAtColumnPrecisionInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $this->database->table('items')->where('item_id', $this->item_id)->update(['unit_price' => '25.00']);
+
+            foreach ([
+                ['0.2402', '0.240', '6.00', 540_000],
+                ['0.2405', '0.241', '6.03', 542_000],
+            ] as [$typed, $saved_quantity, $expected_total, $expected_lbp]) {
+                foreach ([0, 3] as $quantity_decimals) {
+                    config(OSPOS::class)->settings['quantity_decimals'] = $quantity_decimals;
+                    $library                                            = new Sale_lib();
+                    $library->empty_cart();
+                    $item_id  = (string) $this->item_id;
+                    $discount = '0';
+                    $this->assertTrue($library->add_item($item_id, $this->location_id, $typed, $discount, PERCENT), $layout . ' ' . $typed);
+
+                    $line = $library->get_cart()[1];
+                    $this->assertSame($saved_quantity, $line['quantity'], $layout . ' quantity display ' . $quantity_decimals);
+                    $this->assertSame(0, bccomp($typed === '0.2402' ? '6.00' : '6.025', (string) $line['discounted_total'], 8), $layout . ' line total ' . $typed);
+                    $totals = $library->get_totals([]);
+                    $this->assertSame($expected_total, (string) $totals['total'], $layout . ' charged total ' . $typed);
+                    $this->assertSame($expected_lbp, get_lbp_cart_totals($library->get_cart(), [], 90000)['total'], $layout . ' charged pounds ' . $typed);
+
+                    // 240 g x 2,500 cents / 1,000 = 600 cents; 241 g gives 602.5 cents, displayed as 603.
+                    $sale_id = $this->saveSale([
+                        [
+                            'quantity'      => (string) $line['quantity'],
+                            'price'         => (string) $line['price'],
+                            'discount'      => (string) $line['discount'],
+                            'discount_type' => (int) $line['discount_type'],
+                        ],
+                    ], $expected_total, '2036-02-01', null, $expected_lbp, 90000.0);
+                    $saved_line = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+                    $saved_sale = (new Sale())->get_info($sale_id)->getRowArray();
+                    $this->assertSame($saved_quantity, (string) $saved_line['quantity_purchased'], $layout . ' saved quantity ' . $typed);
+                    $this->assertSame(0, bccomp($expected_total, (string) $saved_sale['amount_due'], 2), $layout . ' saved total ' . $typed);
+                    $this->assertSame($expected_lbp, (int) $saved_sale['lbp_total'], $layout . ' saved pounds ' . $typed);
+                }
+            }
+
+            $this->database->table('items')->where('item_id', $this->item_id)->update(['unit_price' => '1000.00']);
+            config(OSPOS::class)->settings['default_sales_discount']      = '12.344';
+            config(OSPOS::class)->settings['default_sales_discount_type'] = PERCENT;
+            $library                                                      = new Sale_lib();
+            $library->empty_cart();
+            $item_id  = (string) $this->item_id;
+            $discount = (string) config(OSPOS::class)->settings['default_sales_discount'];
+            $this->assertTrue($library->add_item($item_id, $this->location_id, '1', $discount, PERCENT), $layout . ' default percent');
+            $line = $library->get_cart()[1];
+            $this->assertSame('12.344', $discount, 'The caller keeps the default setting value.');
+            $this->assertSame('12.34', $line['discount'], $layout . ' applied default percent');
+            $this->assertSame(0, bccomp('876.60', (string) $line['discounted_total'], 8), $layout . ' default discount total');
+            $sale_id = $this->saveSale([
+                [
+                    'quantity'      => (string) $line['quantity'],
+                    'price'         => (string) $line['price'],
+                    'discount'      => (string) $line['discount'],
+                    'discount_type' => (int) $line['discount_type'],
+                ],
+            ], '876.60', '2036-02-01', null, 78_894_000, 90000.0);
+            $saved_line = $this->database->table('sales_items')->where('sale_id', $sale_id)->get()->getRowArray();
+            $saved_sale = (new Sale())->get_info($sale_id)->getRowArray();
+            $this->assertSame('12.34', (string) $saved_line['discount'], $layout . ' saved default discount');
+            $this->assertSame(0, bccomp('876.60', (string) $saved_sale['amount_due'], 2), $layout . ' saved default total');
+        }
+    }
+
+    public function testHeldSaleReopensWithSavedWeightAndPercentAndKeepsFixedDiscount(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $this->database->table('items')->where('item_id', $this->item_id)->update(['unit_price' => '50.00']);
+            $sale_id = $this->saveSale([
+                ['quantity' => '0.240', 'price' => '50.00', 'discount' => '12.35'],
+            ], '10.52', '2036-02-01', null, 947_000, 90000.0, status: SUSPENDED);
+
+            $library = new Sale_lib();
+            $library->copy_entire_sale($sale_id);
+            $line = $library->get_cart()[1];
+            $this->assertSame('0.240', $line['quantity'], $layout . ' held quantity');
+            $this->assertSame('12.35', $line['discount'], $layout . ' held percent');
+            $this->assertSame('10.52', (string) $library->get_totals([])['total'], $layout . ' held total');
+
+            $this->database->table('items')->where('item_id', $this->item_id)->update(['unit_price' => '10.00']);
+            $fixed_sale_id = $this->saveSale([
+                ['quantity' => '1', 'price' => '10.00', 'discount' => '1.23', 'discount_type' => FIXED],
+            ], '8.77', '2036-02-01', null, 789_000, 90000.0, status: SUSPENDED);
+            $library->copy_entire_sale($fixed_sale_id);
+            $fixed_line = $library->get_cart()[1];
+            $this->assertSame('1.23', $fixed_line['discount'], $layout . ' copied fixed discount');
+            $this->assertSame(FIXED, (int) $fixed_line['discount_type'], $layout . ' copied fixed discount type');
+        }
+    }
+
+    /**
      * Creates a no-tax item fixture for cart and saved-report calculations.
      */
     private function createItem(): int
@@ -1188,6 +1287,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
      * @param string                                                                                                                                $cash_refund        Saved cash change excluded from the customer's paid amount.
      * @param string|null                                                                                                                           $sale_discount      Saved whole-sale discount value.
      * @param int|null                                                                                                                              $sale_discount_type Saved whole-sale discount type.
+     * @param int                                                                                                                                   $status             Saved sale status.
      */
     private function saveSale(
         array $lines,
@@ -1199,6 +1299,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
         string $cash_refund = '0.00',
         ?string $sale_discount = null,
         ?int $sale_discount_type = null,
+        int $status = COMPLETED,
     ): int {
         $items      = [];
         $line_taxes = [];
@@ -1256,7 +1357,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             'cash_refund'     => $cash_refund,
             'cash_adjustment' => 0,
         ]];
-        $status  = (string) COMPLETED;
+        $status  = (string) $status;
         $sale_id = (new Sale())->save_value(
             NEW_ENTRY,
             $status,

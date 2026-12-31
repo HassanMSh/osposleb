@@ -14,12 +14,12 @@ css.textContent=`.day-grid{display:grid;max-width:760px;margin:14px auto 0;color
 .day-find{margin-bottom:10px;height:42px;font-size:15px}
 .day-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:60px;padding:8px 12px;text-align:start;color:inherit;background:none;border:1px solid var(--ospos-border,#ddd);border-top-width:0}
 .day-list>:first-child .day-row{border-top-width:1px}.day-row[aria-expanded=true]{background:var(--ospos-surface-raised,#eef3f6);box-shadow:inset 0 0 0 2px #3498db}.day-row:focus-visible{outline:3px solid #3498db;outline-offset:2px}
-.day-row small,.day-row b{display:block}.day-row b{font-size:16px}.day-items{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.day-money{text-align:end}
+.day-row small,.day-row b{display:block}.day-row b{font-size:16px}.day-money{text-align:end}
 .day-tag{border:1px solid currentColor;border-radius:3px;padding:0 6px;font-size:12px;margin-inline-end:6px}
 .day-side h4{margin:0 0 10px}.day-side .btn{width:100%;min-height:44px;font-size:15px}.day-mark{display:inline-block;border:1px dashed currentColor;padding:0 6px;margin:6px 0}
 .day-paper{background:#fff;color:#222;border:1px solid #ccc;padding:16px 14px;margin-top:10px;font-size:13px}.day-paper header{text-align:center;margin-bottom:8px}.day-paper table{width:100%}.day-paper th,.day-paper td{padding:3px 0;text-align:start}.day-paper .end{text-align:end}
 .day-paper tfoot tr:first-child td{border-top:1px solid #999;padding-top:6px}.day-paper .sum td{font-weight:bold;font-size:15px}.day-stamp{border:2px solid #222;display:inline-block;padding:0 10px;font-weight:bold;margin-top:4px}
-.day-side{max-width:380px;margin:auto;padding:14px 12px 22px}@media(max-width:800px){.day-items{white-space:normal}}`;
+.day-side{max-width:380px;margin:auto;padding:14px 12px 22px}`;
 document.head.append(css);
 const el=(tag,cls,...kids)=>{const e=document.createElement(tag); if(cls) e.className=cls; e.append(...kids); return e};
 const ltr=t=>{const b=el('bdi','',t); b.dir='ltr'; return b}, name=t=>{const b=el('bdi','',t); b.dir='auto'; return b};
@@ -41,9 +41,8 @@ const receipt=s=>{const print=el('button','btn btn-info',el('span','glyphicon gl
    el('table','',el('thead','',el('tr','',el('th','',T.item),el('th','',T.qty),el('th','end',T.sum))),el('tbody','',...s.items.map(([n,q,m])=>cells(name(n),ltr(q),ltr(m)))),
     el('tfoot','',foot(T.vat,s.vat),foot(T.total,s.usd,'sum'),foot('',s.lbp),foot(T[s.pay],s.usd)))))};
 const choose=s=>{const shut=s.row.getAttribute('aria-expanded')==='true'; sales.forEach(x=>x.row.setAttribute('aria-expanded',x===s&&!shut)); side.remove(); if(!shut){receipt(s); s.box.append(side)}};
-sales.forEach(s=>{const what=el('div','day-items'); s.items.forEach(([n,q],i)=>what.append(i?(ar?'، ':', '):'',name(n),' ×',ltr(q.replace('-',''))));
- const low=el('small',''); if(s.from) low.append(el('span','day-tag',`${T.ret} ${T.from} ${s.from}`)); low.append(T.no+' ',ltr(String(s.no)),' · ',T[s.pay]);
- s.row=el('button','day-row',el('b','',ltr(s.time)),el('div','',what,low),el('div','day-money',el('b','',ltr(s.usd)),el('small','',ltr(s.lbp)))); s.row.type='button'; s.row.setAttribute('aria-expanded',false); s.row.addEventListener('click',()=>choose(s));
+sales.forEach(s=>{const low=el('small','',T[s.pay]); if(s.from) low.append(' ',el('span','day-tag',`${T.ret} ${T.from} ${s.from}`));
+ s.row=el('button','day-row',el('b','',ltr(s.time)),el('div','',T.no+' ',ltr(String(s.no)),low),el('div','day-money',el('b','',ltr(s.usd)),el('small','',ltr(s.lbp)))); s.row.type='button'; s.row.setAttribute('aria-expanded',false); s.row.addEventListener('click',()=>choose(s));
  s.box=el('div','',s.row); list.append(s.box)});
 find.addEventListener('input',()=>{const q=find.value.trim().replace(/[$,]/g,''); const hits=sales.filter(s=>{const hit=[s.no,s.time,s.usd.replace('$',''),s.lbp.replace(/,/g,''),...s.items.map(i=>i[0])].some(v=>String(v).includes(q)); s.box.hidden=!hit; return hit});
  none.hidden=hits.length>0;});

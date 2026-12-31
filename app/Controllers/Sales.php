@@ -1399,6 +1399,7 @@ class Sales extends Secure_Controller
      * Edit an item in the sale. Used in app/Views/sales/register.php
      *
      * Converts posted LBP prices, restaurant fixed discounts, and amount-entry totals to dollars before editing a cart line.
+     * Rounds regular quantities and posted percent discounts to the decimals kept on saved sale lines.
      * Rejects percent discounts above 100, and negative discounts on every line that does not come from a receipt.
      * Refuses the edit when the LBP exchange rate is missing or invalid.
      * Rejects missing or non-string price and quantity values before validation.
@@ -1494,7 +1495,9 @@ class Sales extends Secure_Controller
             $price_lbp    = $linked_return       || $offer_line ? null : parse_decimals($this->request->getPost('price'));
             $quantity     = $offer_pack_editable || $box_return_pack_editable
                 ? bcmul($posted_offer_count, (string) $line_item['offer_quantity'], quantity_decimals())
-                : ($offer_line ? (string) $line_item['quantity'] : parse_decimals($this->request->getPost('quantity')));
+                : ($offer_line
+                    ? (string) $line_item['quantity']
+                    : round_to_saved_decimals(parse_decimals($this->request->getPost('quantity')), 3));
             if ($box_return_pack_editable) {
                 $quantity = bcsub('0', $quantity, quantity_decimals());
             }
@@ -1519,7 +1522,20 @@ class Sales extends Secure_Controller
                     : parse_decimals($discount_input);
             }
 
-            if (((int) $discount_type === PERCENT && (float) $discount > 100) || (! $linked_return && (float) $discount < 0)) {
+            $result_discount_type = $discount_type !== null
+                ? (int) $discount_type
+                : (int) ($line_item['discount_type'] ?? PERCENT);
+            if (! $linked_return && (float) $discount < 0) {
+                $data['error'] = lang('Sales.error_editing_item');
+                $this->_reload($data);
+
+                return;
+            }
+            if (! $linked_return && $discount_posted && $result_discount_type === PERCENT) {
+                $discount = round_to_saved_decimals($discount, 2);
+            }
+
+            if ($result_discount_type === PERCENT && (float) $discount > 100) {
                 $data['error'] = lang('Sales.error_editing_item');
                 $this->_reload($data);
 
@@ -1594,9 +1610,6 @@ class Sales extends Secure_Controller
                 }
             }
 
-            $result_discount_type = $discount_type !== null
-                ? (int) $discount_type
-                : (int) ($line_item['discount_type'] ?? PERCENT);
             $person_id        = $this->session->get('person_id');
             $may_change_price = $this->employee->has_grant('items', $person_id)
                 && $this->employee->has_grant('sales_change_price', $person_id);

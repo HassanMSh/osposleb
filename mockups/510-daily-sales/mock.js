@@ -39,6 +39,12 @@ if(daily){
  $('.sales-period-controls').remove(); $('#sales-period-item-profit-title').nextElementSibling.remove(); $('#sales-period-item-profit-title').remove(); $('#sales-period-totals-title').remove();
  const tile=$('#sales-period-bought').closest('.sales-period-tile'); tile.style.display=''; tile.querySelector('span').textContent=T.drawer; set('sales-period-bought',F[c1].drawer);
  ['expenses','net'].forEach(k=>$('#sales-period-'+k).closest('.sales-period-tile').remove());
+ // Proposal, question 2: how the drawer amount is worked out.
+ const how=document.createElement('small'); how.id='drawer-working';
+ const words=ar?['نقد مقبوض','مشتريات','مصاريف']:['cash in','merchants','expenses'];
+ ['$88.25','$0.00','$8.00'].forEach((v,i)=>{if(i) how.append(' − '); const b=document.createElement('bdi'); b.dir='ltr'; b.textContent=v; how.append(b,' '+words[i])});
+ const mark=document.createElement('small'); mark.textContent=ar?'اقتراح - السؤال 2':'Proposal - question 2'; mark.style.cssText='display:inline-block;border:1px dashed currentColor;padding:0 6px;margin-top:4px';
+ tile.append(how,mark);
  $('.sales-period-drawer').remove(); $('#toolbar').remove();
  const head=[...$('#table').tHead.rows[0].cells], drop=head.map((h,i)=>['checkbox','invoice','receipt','edit'].includes(h.dataset.field)?i:-1).filter(i=>i>=0).reverse();
  [...$('#table').rows].forEach(r=>drop.forEach(i=>r.cells[i]?.remove()));

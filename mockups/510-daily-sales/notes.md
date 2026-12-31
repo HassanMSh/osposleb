@@ -11,3 +11,6 @@
 
 ## Open
 Seven questions stand under the mockup, each with a recommendation.
+
+## Changes
+- 2026-12-31: the drawer line of question 2 ($88.25 cash in - $0.00 merchants - $8.00 expenses) is in Daily Sales, marked as a proposal. Not decided.

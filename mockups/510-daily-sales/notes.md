@@ -14,3 +14,5 @@ Seven questions stand under the mockup, each with a recommendation.
 
 ## Changes
 - 2026-12-31: the drawer line of question 2 ($88.25 cash in - $0.00 merchants - $8.00 expenses) is in Daily Sales, marked as a proposal. Not decided.
+
+- 2026-12-31: owner, in the worker tab: "The cashier can't print a selected receipt from the daily" and "check how the old till daily sales worked and suggest a better design for it". Added a suggested Daily Sales (`suggest-*.html`, `suggest.js`) next to the first mockup: short list, a sale opens to show its items and one button that prints a copy. The first sentence can mean "this is missing" or "this is not allowed": asked the owner, not decided.

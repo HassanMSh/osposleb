@@ -13,7 +13,7 @@ p,li{max-width:75ch}
 .bar{display:flex;flex-wrap:wrap;gap:12px 20px}
 fieldset{border:0;padding:0;margin:0;display:flex}
 legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-.bar button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;margin-inline-start:-1px}
+fieldset{flex-wrap:wrap}.bar button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;margin-inline-start:-1px}
 .bar button[aria-pressed=true]{background:var(--on);color:var(--onink)}
 button:focus-visible{outline:3px solid #2f8fd0;outline-offset:2px}
 iframe{display:block;width:100%;height:min(86vh,1050px);border:1px solid var(--line);background:#fff;margin-top:14px}
@@ -23,11 +23,17 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 <header><h1>Daily Sales and Show sales</h1>
 <p>Mockup for #510, made from the real OSPOS pages. The sales are made up. On Show sales, try the list of users above the table. Only today's figures are in the mockup, so the period buttons, search and Print do nothing here.</p>
 <div class="bar">
-<fieldset id="page"><legend>Page</legend><button data-v="daily" aria-pressed="true">Daily Sales (till)</button><button data-v="show" aria-pressed="false">Show sales (Reports)</button></fieldset>
+<fieldset id="page"><legend>Page</legend><button data-v="suggest" aria-pressed="true">Daily Sales, suggested</button><button data-v="daily" aria-pressed="false">Daily Sales, first mockup</button><button data-v="show" aria-pressed="false">Show sales (Reports)</button></fieldset>
 <fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
 <fieldset id="look"><legend>Colours</legend><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></fieldset>
 </div></header>
-<main style="padding-top:0"><iframe id="frame" title="Mockup of the chosen page" src="daily-ar.html#light"></iframe>
+<main style="padding-top:0"><iframe id="frame" title="Mockup of the chosen page" src="suggest-ar.html#light"></iframe>
+<h2>How Daily Sales worked before, and the suggestion</h2>
+<ul>
+<li><b>Before:</b> only people with the reports permission could open it. They ticked sales in the list. In the till app, Print then printed those receipts, and with nothing ticked it printed a list of the day. One button did two different jobs, and the $ icon that opened a receipt did not look like a receipt.</li>
+<li><b>Suggested:</b> a short list with receipt number, time, amount and payment. Tap a sale to see its items and one button, Print a copy of the receipt. A separate button at the top prints the summary of the day.</li>
+<li><b>Left out:</b> tick boxes, the user column, amount paid, change, invoice number, and the export and column buttons.</li>
+</ul>
 <h2>What changes</h2>
 <ul>
 <li><b>Daily Sales:</b> the signed-in user's own sales of today, with two totals: sales and drawer cash. No period buttons, cost, profit, purchases, or other users. This is also what a manager sees from the till.</li>
@@ -36,8 +42,8 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 </ul>
 <h2>Questions</h2>
 <ol>
-<li><b>Can a cashier without the reports permission open or print a receipt from their own list?</b> Example: sale 7, $55.50 at 08:12. A second print of it could be handed to the next customer who also pays $55.50 in cash, and that sale is never entered (#390).
-<span class="rec">Recommended: no, they only read the row, as in the mockup. Printing right after a sale still works. People with the reports permission keep the receipt button on their own rows.</span></li>
+<li><b>May a cashier print a copy of their own receipts of today?</b> Example: the paper runs out during sale 7, $55.50 at 08:12, and the customer waits for the receipt.
+<span class="rec">Recommended: yes, from the opened sale, one at a time. The copy is marked COPY with the time, and each print is logged with the user's name. Both exist since #390. The risk that stays: a customer who does not read the word COPY can still be handed one. If you say no, the button goes and the cashier only reads the items.</span></li>
 <li><b>Should Daily Sales show how the drawer cash is worked out?</b> Example: cash $88.25, but drawer $80.25, because the cashier paid $8.00 for cleaning supplies. Without the $8.00 on screen, it looks like a mistake.
 <span class="rec">Recommended: yes, one small line under the drawer amount: 88.25 − 0.00 merchants − 8.00 expenses. The mockup shows this line, marked as a proposal.</span></li>
 <li><b>Whose drawer pays for a return?</b> Example: cashier one sells for $55.50, and cashier two gives back $5.55 of it.
@@ -53,7 +59,7 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 </ol></main>
 <script>
 {
-const state={page:'daily',lang:'ar',look:'light'},frame=document.getElementById('frame');
+const state={page:'suggest',lang:'ar',look:'light'},frame=document.getElementById('frame');
 for(const k in state)document.getElementById(k).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state[k]=b.dataset.v;for(const x of b.parentNode.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);frame.src=`${state.page}-${state.lang}.html#${state.look}`});
 }
 </script></body></html>

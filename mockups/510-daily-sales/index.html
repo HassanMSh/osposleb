@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Daily Sales and Show sales</title>
-<meta name="claude:search" content="Mockup of two shop till pages: Daily Sales for one cashier and Show sales for all users with a filter by user. Switch page, Arabic or English, light or dark. Numbered design questions with number examples below.">
+<html lang="en"><head><meta charset="utf-8"><title>Daily Sales on the till</title>
+<meta name="claude:search" content="Mockup of a shop till page: one cashier sees their own sales of today, two totals, and a list where a sale opens to show its items. Arabic or English, light or dark. Numbered design questions with number examples below.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#14202b);--ink:light-dark(#1c2b39,#e8eef3);--soft:light-dark(#eaf0f4,#1f303f);--line:light-dark(#b9c7d2,#40566a);--on:light-dark(#1c2b39,#9fd4f5);--onink:light-dark(#fff,#10202c)}
@@ -20,26 +20,22 @@ iframe{display:block;width:100%;height:min(86vh,1050px);border:1px solid var(--l
 ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 .rec{display:block;background:var(--soft);padding:8px 12px;margin-top:6px}
 </style></head><body>
-<header><h1>Daily Sales and Show sales</h1>
-<p>Mockup for #510, made from the real OSPOS pages. The sales are made up. On Show sales, try the list of users above the table. Only today's figures are in the mockup, so the period buttons, search and Print do nothing here.</p>
+<header><h1>Daily Sales on the till</h1>
+<p>Mockup for #510, made from the real OSPOS page. The sales are made up. Tap a sale to open it, or search by receipt number. The print buttons do nothing here.</p>
 <div class="bar">
-<fieldset id="page"><legend>Page</legend><button data-v="suggest" aria-pressed="true">Daily Sales, suggested</button><button data-v="daily" aria-pressed="false">Daily Sales, first mockup</button><button data-v="show" aria-pressed="false">Show sales (Reports)</button></fieldset>
 <fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
 <fieldset id="look"><legend>Colours</legend><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></fieldset>
 </div></header>
-<main style="padding-top:0"><iframe id="frame" title="Mockup of the chosen page" src="suggest-ar.html#light"></iframe>
+<main style="padding-top:0"><iframe id="frame" title="Mockup of the page" src="daily-ar.html#light"></iframe>
 <h2>How Daily Sales worked before, and the suggestion</h2>
 <ul>
 <li><b>Before:</b> only people with the reports permission could open it. They ticked sales in the list. In the till app, Print then printed those receipts, and with nothing ticked it printed a list of the day. One button did two different jobs, and the $ icon that opened a receipt did not look like a receipt.</li>
 <li><b>Suggested:</b> a short list with receipt number, time, amount and payment. Tap a sale to see its items and one button, Print a copy of the receipt. A separate button at the top prints the summary of the day.</li>
 <li><b>Left out:</b> tick boxes, the user column, amount paid, change, invoice number, and the export and column buttons.</li>
 </ul>
-<h2>What changes</h2>
-<ul>
-<li><b>Daily Sales:</b> the signed-in user's own sales of today, with two totals: sales and drawer cash. No period buttons, cost, profit, purchases, or other users. This is also what a manager sees from the till.</li>
-<li><b>Show sales:</b> all users, with a list of users in place of the payment type list. The chosen user changes the rows, the totals, the drawer table and the printed slip.</li>
-<li><b>Both:</b> a title says whose sales and which dates are shown.</li>
-</ul>
+<h2>What it shows</h2>
+<ul><li>Only the signed-in user's own sales of today, with two totals: sales and drawer cash. A manager who opens it from the till also sees only their own.</li>
+<li>No period buttons, cost, profit, purchases, or other users.</li></ul>
 <h2>Questions</h2>
 <ol>
 <li><b>May a cashier print a copy of their own receipts of today?</b> Example: the paper runs out during sale 7, $55.50 at 08:12, and the customer waits for the receipt.
@@ -48,18 +44,12 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 <span class="rec">Recommended: yes, one small line under the drawer amount: 88.25 − 0.00 merchants − 8.00 expenses. The mockup shows this line, marked as a proposal.</span></li>
 <li><b>Whose drawer pays for a return?</b> Example: cashier one sells for $55.50, and cashier two gives back $5.55 of it.
 <span class="rec">Recommended: cashier two's drawer goes down by $5.55, because the money left that drawer. The page counts it this way today.</span></li>
-<li><b>In Show sales, what happens to purchases, expenses and the net line when one user is chosen?</b> Example: the manager sold $66.60 and entered a $60.00 purchase. A net of $6.60 looks like a bad day, but the goods are for the whole shop.
-<span class="rec">Recommended: hide these three for one user, as in the mockup. Cash the user paid out still shows in the drawer table.</span></li>
-<li><b>Can the invoices and selected customer choices go too?</b> They are in the same list as the payment types. Example: today's 8 sales have no invoice number, so the invoices choice would show an empty list.
-<span class="rec">Recommended: remove both. The search box still finds a customer by name, and the totals per payment type stay under the table.</span></li>
-<li><b>Should deleted users be in the list of users?</b> Example: a cashier sold $500 this month and was deleted on the 20th. Without that name, the users add up to $500 less than the total.
-<span class="rec">Recommended: yes, marked as deleted, and only when they have sales in the chosen dates.</span></li>
-<li><b>Is this for the shop only, or also the restaurant?</b> Example: a restaurant cashier with $120 of sales today would also see only that $120, not the $400 of everyone.
+<li><b>Is this for the shop only, or also the restaurant? (Also decides it for Show sales.)</b> Example: a restaurant cashier with $120 of sales today would also see only that $120, not the $400 of everyone.
 <span class="rec">Recommended: both, because the page is shared, and the last changes to it (#452) were for both.</span></li>
 </ol></main>
 <script>
 {
-const state={page:'suggest',lang:'ar',look:'light'},frame=document.getElementById('frame');
-for(const k in state)document.getElementById(k).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state[k]=b.dataset.v;for(const x of b.parentNode.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);frame.src=`${state.page}-${state.lang}.html#${state.look}`});
+const state={lang:'ar',look:'light'},frame=document.getElementById('frame');
+for(const k in state)document.getElementById(k).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state[k]=b.dataset.v;for(const x of b.parentNode.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);frame.src=`daily-${state.lang}.html#${state.look}`});
 }
 </script></body></html>

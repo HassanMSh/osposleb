@@ -1,18 +1,24 @@
-# Daily Sales on the till, separate from Show sales in Reports
+# Daily Sales on the till
 
 - Issue: HassanMSh/osposleb#510
 - Page: https://claude.ai/artifact/YWx9MsenKEeFVFBUu3vS1a
-- Made: 2026-12-31, from the real OSPOS pages of a test shop with made-up sales. Arabic first, with switches for English, light and dark.
-- Status: waiting for the owner.
+- Made: 2026-12-31, from the real OSPOS page of a test shop with made-up sales. Arabic first, with switches for English and for light and dark.
+- Status: waiting for the owner. The design is not approved.
+- The other screen, Show sales in Reports, is in `../510-show-sales/`.
 
-## Decided before the mockup (owner)
-- 2026-12-29: "daily sales are per user only", and Show sales "should be filtered per user not per sale type".
-- 2026-12-31, "Yes": every cashier opens their own Daily Sales without the reports permission and sees their own totals.
+## Decided (owner)
+- 2026-12-29: "daily sales are per user only".
+- 2026-12-31, "Yes": every cashier opens their own Daily Sales without the reports permission, sees only their own sales of today, and cannot open old receipts.
+- 2026-12-31, "Yes": the cashier sees their own totals.
+- 2027-01-01, planner tab: "Why are mockups being mixed??", then "Yes for the mockup flow": one page per screen. This is not an approval of the design.
 
 ## Open
-Seven questions stand under the mockup, each with a recommendation.
+1. May a cashier print a copy of their own receipts of today? The owner wrote "The cashier can't print a selected receipt from the daily" (2026-12-31). It can mean "missing" or "not allowed": asked, not answered.
+2. Show how the drawer cash is worked out?
+3. Whose drawer pays for a return?
+4. Shop only, or also the restaurant? Counts for Show sales too.
 
 ## Changes
-- 2026-12-31: the drawer line of question 2 ($88.25 cash in - $0.00 merchants - $8.00 expenses) is in Daily Sales, marked as a proposal. Not decided.
-
-- 2026-12-31: owner, in the worker tab: "The cashier can't print a selected receipt from the daily" and "check how the old till daily sales worked and suggest a better design for it". Added a suggested Daily Sales (`suggest-*.html`, `suggest.js`) next to the first mockup: short list, a sale opens to show its items and one button that prints a copy. The first sentence can mean "this is missing" or "this is not allowed": asked the owner, not decided.
+- 2026-12-31: first mockup, close to the old page. The owner asked: "check how the old till daily sales worked and suggest a better design for it".
+- 2026-12-31: suggested design: short list, a sale opens to show its items and one button that prints a copy.
+- 2027-01-01: the suggested design replaced the first mockup, and Show sales moved to its own page.

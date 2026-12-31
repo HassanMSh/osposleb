@@ -40,8 +40,8 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
             'date_or_time_format' => '',
             'till_layout'         => 'shop',
         ]);
-        $this->prefix                  = 'Items list ' . bin2hex(random_bytes(5));
-        $location                      = $this->database->table('stock_locations')->select('location_id')->where('deleted', 0)->orderBy('location_id')->get()->getRow();
+        $this->prefix = 'Items list ' . bin2hex(random_bytes(5));
+        $location     = $this->database->table('stock_locations')->select('location_id')->where('deleted', 0)->orderBy('location_id')->get()->getRow();
         if ($location !== null) {
             $this->location_id = (int) $location->location_id;
         }
@@ -83,14 +83,14 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         $this->addMovement($ids['multiple'], '2026-05-11 10:00:00');
         $this->addMovement($ids['multiple'], '2026-05-12 20:00:00');
 
-        $expected = [$ids['start'], $ids['end'], $ids['multiple']];
+        $expected                                             = [$ids['start'], $ids['end'], $ids['multiple']];
         config(OSPOS::class)->settings['date_or_time_format'] = '';
-        $filters                                                        = $this->filters('2026-05-10', '2026-05-12');
+        $filters                                              = $this->filters('2026-05-10', '2026-05-12');
         $this->assertSame($expected, $this->resultIds($filters));
         $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
 
         config(OSPOS::class)->settings['date_or_time_format'] = 'Y-m-d H:i:s';
-        $filters                                                  = $this->filters(rawurlencode('2026-05-10 00:00:00'), rawurlencode('2026-05-12 23:59:59'));
+        $filters                                              = $this->filters(rawurlencode('2026-05-10 00:00:00'), rawurlencode('2026-05-12 23:59:59'));
         $this->assertSame($expected, $this->resultIds($filters));
         $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
     }
@@ -98,6 +98,7 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
     public function testEqualSortValuesKeepItemIdOrderAcrossPagesAndDirections(): void
     {
         $ids = [];
+
         for ($index = 0; $index < 60; $index++) {
             $item_id = $this->createItem(' Equal', ['category' => $this->prefix . ' Category']);
             $this->addMovement($item_id, '2026-05-11 12:00:00');
@@ -107,6 +108,7 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         foreach (['items.name', 'items.category'] as $sort) {
             foreach (['asc', 'desc'] as $direction) {
                 $actual = [];
+
                 foreach ([0, 25, 50] as $offset) {
                     $actual = array_merge($actual, $this->resultIds($this->filters('2026-05-11', '2026-05-11'), 25, $offset, $sort, $direction));
                 }
@@ -126,6 +128,7 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
             'no_description' => $this->createItem(' No description', ['description' => '']),
             'stock'          => $this->createItem(' Second location'),
         ];
+
         foreach ($filter_items as $item_id) {
             $this->addMovement($item_id, '2026-05-11 12:00:00');
         }
@@ -135,11 +138,11 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         $this->database->table('item_quantities')->insert(['item_id' => $filter_items['stock'], 'location_id' => $second_location, 'quantity' => 3]);
 
         foreach (['empty_upc', 'is_deleted', 'temporary', 'is_serialized', 'no_description'] as $filter) {
-            $filters                 = $this->filters('2026-05-11', '2026-05-11');
-            $filters[$filter]       = true;
+            $filters          = $this->filters('2026-05-11', '2026-05-11');
+            $filters[$filter] = true;
             $this->assertSame([$filter_items[$filter]], $this->resultIds($filters), $filter);
         }
-        $filters                       = $this->filters('2026-05-11', '2026-05-11');
+        $filters                      = $this->filters('2026-05-11', '2026-05-11');
         $filters['stock_location_id'] = $second_location;
         $this->assertSame([$filter_items['stock']], $this->resultIds($filters), 'stock_location_id');
     }
@@ -222,7 +225,7 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
     {
         return array_map(
             static fn (array $row): int => (int) $row['item_id'],
-            $this->items()->search($this->prefix, $filters, $rows, $offset, $sort, $order)->getResultArray()
+            $this->items()->search($this->prefix, $filters, $rows, $offset, $sort, $order)->getResultArray(),
         );
     }
 

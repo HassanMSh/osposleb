@@ -126,7 +126,7 @@ return [
     'scan_added'                    => 'Added',
     'scan_quantity_raised'          => 'Quantity raised',
     'not_saved'                     => 'Not saved',
-    'no_answer'                     => 'Not saved. No answer from the server.',
+    'no_answer'                     => 'The last change was not saved. Press Try again to continue.',
     'try_again'                     => 'Try again',
     'saving'                        => 'Saving…',
     'line_not_saved'                => 'line is not saved',

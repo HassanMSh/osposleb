@@ -13,6 +13,7 @@ use App\Models\Receiving;
 use App\Models\Stock_location;
 use CodeIgniter\Session\Session;
 use Config\OSPOS;
+use Throwable;
 
 /**
  * Receiving library
@@ -324,15 +325,6 @@ class Receiving_lib
         }
 
         $this->session->set(self::PROCESSED_OPS_KEY, array_slice($ops, -self::MAX_PROCESSED_OPS));
-    }
-
-    /**
-     * Forgets an operation that was refused, so sending it again is checked again.
-     */
-    public function forget_processed_op(int $op): void
-    {
-        $ops = array_filter($this->processed_ops(), static fn (int $processed): bool => $processed !== $op);
-        $this->session->set(self::PROCESSED_OPS_KEY, array_values($ops));
     }
 
     /**
@@ -832,6 +824,7 @@ class Receiving_lib
 
     /**
      * Adds a prior receiving to the return cart by its ID or reference with reversed quantities.
+     * When a line is refused or fails, the open receiving stays as it was, with its lines, comment, merchant, currency and rate.
      */
     public function return_entire_receiving(int|string $receipt_receiving_id): bool
     {
@@ -852,22 +845,28 @@ class Receiving_lib
             }
         }
 
-        $original_cart = $this->get_cart();
+        $receiving    = $this->receiving->get_info((int) $receiving_id)->getRowArray();
+        $open_session = $_SESSION ?? [];
         $this->empty_cart();
         $this->clear_comment();
 
-        $receiving = $this->receiving->get_info((int) $receiving_id)->getRowArray();
         $this->set_supplier_id(isset($receiving['supplier_id']) ? (int) $receiving['supplier_id'] : null);
         $this->set_currency(in_array($receiving['currency'] ?? null, ['USD', 'LBP'], true) ? $receiving['currency'] : 'USD');
         $this->set_exchange_rate(isset($receiving['lbp_exchange_rate']) ? (float) $receiving['lbp_exchange_rate'] : null);
 
-        foreach ($receiving_items as $row) {
-            $discount = $row->discount_type == FIXED ? -$row->discount : $row->discount;
-            if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null, null, false, ! empty($row->price_includes_vat))) {
-                $this->set_cart($original_cart);
+        try {
+            foreach ($receiving_items as $row) {
+                $discount = $row->discount_type == FIXED ? -$row->discount : $row->discount;
+                if (! $this->add_item($row->item_id, -$row->quantity_purchased, $row->item_location, $discount, $row->discount_type, $row->item_unit_price, $row->description, $row->serialnumber, $row->receiving_quantity, $receiving_id, true, -((float) ($row->free_quantity ?? 0)), (float) ($row->vat_rate ?? 0), $row->pack_unit ?? null, isset($row->pack_price) ? (float) $row->pack_price : null, null, false, ! empty($row->price_includes_vat))) {
+                    $_SESSION = $open_session;
 
-                return false;
+                    return false;
+                }
             }
+        } catch (Throwable $exception) {
+            $_SESSION = $open_session;
+
+            throw $exception;
         }
 
         return true;
@@ -882,12 +881,18 @@ class Receiving_lib
 
         $original_cart = $this->get_cart();
 
-        foreach ($kit_items as $item_kit_item) {
-            if (! $this->add_item($item_kit_item['item_id'], $item_kit_item['quantity'], $item_location, $discount, $discount_type)) {
-                $this->set_cart($original_cart);
+        try {
+            foreach ($kit_items as $item_kit_item) {
+                if (! $this->add_item($item_kit_item['item_id'], $item_kit_item['quantity'], $item_location, $discount, $discount_type)) {
+                    $this->set_cart($original_cart);
 
-                return false;
+                    return false;
+                }
             }
+        } catch (Throwable $exception) {
+            $this->set_cart($original_cart);
+
+            throw $exception;
         }
 
         return true;

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Receive by the box mockup</title>
+<meta name="claude:search" content="Mockup screenshots of a shop receiving page where a line can be received by the box or by the piece. Opens in Arabic with an English switch.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16191c);--ink:light-dark(#101418,#eef1f3);--line:light-dark(#c9d0d5,#3a4147)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:20px 16px 48px}
+h1{font-size:clamp(26px,5vw,36px);line-height:1.15;margin:0}h2{font-size:20px;margin:32px 0 8px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+button{min-height:44px;padding:8px 18px;font:600 16px system-ui,sans-serif;border:2px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid #ffd84a;outline-offset:2px}
+img{display:block;max-width:100%;height:auto;border:1px solid var(--line)}
+.phone{width:390px}li{margin:4px 0}
+[lang=ar] .en,[lang=en] .ar{display:none}
+</style></head><body><main>
+<header><h1><span class="ar">الاستلام بالكرتونة</span><span class="en">Receive by the box</span></h1>
+<button id="sw" type="button"><span class="ar" lang="en">English</span><span class="en">العربية</span></button></header>
+<ol class="ar"><li>كرتونة: 1 × 120 قطعة، سعر الكرتونة <bdi>$60</bdi>، القطعة <bdi>$0.50</bdi></li><li>علب: 3 × 10 قطع، سعر العلبة <bdi>$5.50</bdi>، القطعة <bdi>$0.55</bdi></li><li>بالقطعة كما هو اليوم: 24 × <bdi>$0.60</bdi></li></ol>
+<ol class="en"><li>Carton (big box): 1 × 120 pieces, $60 per carton, $0.50 per piece</li><li>Boxes (small): 3 × 10 pieces, $5.50 per box, $0.55 per piece</li><li>By the piece, as today: 24 × $0.60</li></ol>
+<a class="ar" href="col-ar-1366.png"><img src="col-ar-1366.png" alt="صفحة الاستلام مع الحالات الثلاث"></a>
+<a class="en" href="col-en-1366.png"><img src="col-en-1366.png" alt="Receivings page with the three cases"></a>
+<p class="ar">عمود الوحدة: قطعة أو علبة أو كرتونة، والقائمة مفتوحة في السطر الأخير. عمود «عدد القطع» للعلبة والكرتونة فقط. صور تجريبية، لا شيء يُحفظ بعد.</p>
+<p class="en">The Unit column chooses Piece, Box or Carton; its list is shown open on the last line. Pieces is used only for boxes and cartons. Mockup pictures only; nothing is saved yet.</p>
+<h2><span class="ar">شاشة 1024</span><span class="en">1024-pixel screen (Arabic)</span></h2><img src="col-ar-1024.png" alt="Receivings at 1024 pixels wide, in Arabic">
+<h2><span class="ar">الهاتف</span><span class="en">Phone (Arabic)</span></h2><img class="phone" src="col-ar-390.png" alt="Receivings lines on a phone, in Arabic">
+</main><script>{const r=document.documentElement;document.getElementById('sw').addEventListener('click',()=>{const en=r.lang==='ar';r.lang=en?'en':'ar';r.dir=en?'ltr':'rtl'})}</script></body></html>

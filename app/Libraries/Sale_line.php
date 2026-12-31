@@ -5,9 +5,10 @@ namespace App\Libraries;
 class Sale_line
 {
     /**
-     * Returns a saved row's cashier discount, never more than the line is worth through rounding; 100% takes the exact worth.
+     * Returns a saved row's cashier discount, never more than the line is worth through rounding; 100% takes the exact worth by default.
+     * Pass false to use the earlier plain rounded discount for a saved document.
      */
-    public static function sql_discount_expression(string $table, int $decimals): string
+    public static function sql_discount_expression(string $table, int $decimals, bool $exact_free = true): string
     {
         $quantity      = "{$table}.quantity_purchased";
         $price         = "{$table}.item_unit_price";
@@ -15,8 +16,8 @@ class Sale_line
         $type          = "{$table}.discount_type";
         $gross         = "({$quantity} * {$price} - {$table}.offer_discount)";
         $plain_gross   = "({$quantity} * {$price})";
-        $offer_percent = self::sql_percent_discount_expression($gross, $price, $discount, $decimals);
-        $plain_percent = self::sql_percent_discount_expression($plain_gross, $price, $discount, $decimals);
+        $offer_percent = self::sql_percent_discount_expression($gross, $price, $discount, $decimals, $exact_free);
+        $plain_percent = self::sql_percent_discount_expression($plain_gross, $price, $discount, $decimals, $exact_free);
 
         return '(CASE WHEN ' . $table . '.offer_id IS NOT NULL THEN CASE WHEN ' . $type . ' = ' . PERCENT
             . " THEN {$offer_percent} ELSE ({$quantity} / {$table}.offer_quantity) * LEAST({$discount}, {$gross} / ({$quantity} / {$table}.offer_quantity)) END"
@@ -25,15 +26,16 @@ class Sale_line
     }
 
     /**
-     * Returns a saved line amount after cashier and whole-sale discounts for reports.
+     * Returns a saved line amount after cashier and whole-sale discounts. Exact 100% discounts use the line's worth by default;
+     * pass false to read the amount saved under the earlier rounded-discount rule.
      */
-    public static function sql_total_expression(string $table, int $decimals): string
+    public static function sql_total_expression(string $table, int $decimals, bool $exact_free = true): string
     {
         $quantity       = "{$table}.quantity_purchased";
         $price          = "{$table}.item_unit_price";
-        $discount       = self::sql_discount_expression($table, $decimals);
+        $discount       = self::sql_discount_expression($table, $decimals, $exact_free);
         $gross          = "({$quantity} * {$price} - {$table}.offer_discount)";
-        $plain_discount = self::sql_percent_discount_expression("({$quantity} * {$price})", $price, "{$table}.discount", $decimals);
+        $plain_discount = self::sql_percent_discount_expression("({$quantity} * {$price})", $price, "{$table}.discount", $decimals, $exact_free);
 
         return '(CASE WHEN ' . $table . '.offer_id IS NOT NULL THEN ' . $gross . ' - ' . $discount
             . " ELSE CASE WHEN {$table}.discount_type = " . PERCENT
@@ -43,11 +45,12 @@ class Sale_line
 
     /**
      * Returns the exact worth of a group of sale lines, like at the till: less than one cent below zero on sold lines, or
-     * above zero on returned lines, is only the rest of a rounded discount and counts as zero.
+     * above zero on returned lines, is only the rest of a rounded discount and counts as zero. Pass false to use the
+     * earlier rounded-discount rule for saved documents.
      */
-    public static function sql_goods_expression(string $table, int $decimals): string
+    public static function sql_goods_expression(string $table, int $decimals, bool $exact_free = true): string
     {
-        $line_total = self::sql_total_expression($table, $decimals);
+        $line_total = self::sql_total_expression($table, $decimals, $exact_free);
         $sold       = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0)";
         $returned   = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0)";
         $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
@@ -71,8 +74,12 @@ class Sale_line
     /**
      * Returns the percent discount rounded to cents, never more than the line is worth; 100% takes the exact worth.
      */
-    private static function sql_percent_discount_expression(string $gross, string $price, string $discount, int $decimals): string
+    private static function sql_percent_discount_expression(string $gross, string $price, string $discount, int $decimals, bool $exact_free = true): string
     {
+        if (! $exact_free) {
+            return "ROUND({$gross} * {$discount} / 100, {$decimals})";
+        }
+
         $unrounded = "({$gross} * {$discount} / 100)";
         $rounded   = "ROUND({$gross} * {$discount} / 100, {$decimals})";
 

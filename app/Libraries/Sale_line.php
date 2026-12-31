@@ -5,7 +5,7 @@ namespace App\Libraries;
 class Sale_line
 {
     /**
-     * Returns a saved row's cashier discount, capping percent rounding only when it exceeds a positive-price line's worth.
+     * Returns a saved row's cashier discount, never more than the line is worth through rounding; 100% takes the exact worth.
      */
     public static function sql_discount_expression(string $table, int $decimals): string
     {
@@ -25,7 +25,7 @@ class Sale_line
     }
 
     /**
-     * Returns the line amount after cashier and whole-sale discounts using the capped percent amount for reports.
+     * Returns a saved line amount after cashier and whole-sale discounts for reports.
      */
     public static function sql_total_expression(string $table, int $decimals): string
     {
@@ -69,7 +69,7 @@ class Sale_line
     }
 
     /**
-     * Returns a rounded percent discount, capped only when rounding exceeds a same-sign, nonnegative-price line amount.
+     * Returns the percent discount rounded to cents, never more than the line is worth; 100% takes the exact worth.
      */
     private static function sql_percent_discount_expression(string $gross, string $price, string $discount, int $decimals): string
     {
@@ -77,7 +77,7 @@ class Sale_line
         $rounded   = "ROUND({$gross} * {$discount} / 100, {$decimals})";
 
         return "CASE WHEN {$price} >= 0 AND (({$gross} >= 0 AND {$unrounded} >= 0) OR ({$gross} < 0 AND {$unrounded} < 0))"
-            . " AND ABS({$rounded}) > ABS({$gross}) AND ABS({$unrounded}) <= ABS({$gross}) THEN {$gross} ELSE {$rounded} END";
+            . " AND ABS({$rounded}) > ABS({$gross}) AND ABS({$unrounded}) <= ABS({$gross}) THEN {$gross} WHEN {$discount} = 100 THEN {$gross} ELSE {$rounded} END";
     }
 
     /**

@@ -2956,7 +2956,7 @@ class Sale_lib
     }
 
     /**
-     * Returns a cart line's rounded discount, capped only when percent rounding exceeds a positive-price line's worth.
+     * Returns the cart line's discount rounded to cents, never more than the line is worth through rounding; 100% takes the exact worth.
      */
     public function get_cart_item_discount(array $item, ?int $scale = null): string
     {
@@ -2965,20 +2965,18 @@ class Sale_lib
             $number_of_offers  = bcdiv((string) $item['quantity'], (string) $item['offer_quantity'], $calculation_scale);
             $offer_price       = (string) $item['offer_price'];
             if ((int) $item['discount_type'] === PERCENT) {
-                $discount = bcmul(bcmul($number_of_offers, $offer_price, $calculation_scale), bcdiv((string) $item['discount'], '100', $calculation_scale), $calculation_scale);
+                $percent  = (string) $item['discount'];
+                $discount = bcmul(bcmul($number_of_offers, $offer_price, $calculation_scale), bcdiv($percent, '100', $calculation_scale), $calculation_scale);
             } else {
                 $per_offer_discount = bccomp((string) $item['discount'], $offer_price, $calculation_scale) > 0 ? $offer_price : (string) $item['discount'];
                 $discount           = bcmul($number_of_offers, $per_offer_discount, $calculation_scale);
             }
 
             $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);
-            if ((int) $item['discount_type'] === PERCENT && bccomp((string) $item['price'], '0', $calculation_scale) >= 0) {
-                $gross      = bcsub(bcmul((string) $item['quantity'], (string) $item['price'], $calculation_scale), (string) ($item['offer_discount'] ?? '0'), $calculation_scale);
-                $gross_sign = bccomp($gross, '0', $calculation_scale);
-                if (($gross_sign > 0 && bccomp($discount, $gross, $calculation_scale) <= 0 && bccomp($rounded_discount, $gross, $calculation_scale) > 0)
-                    || ($gross_sign < 0 && bccomp($discount, $gross, $calculation_scale) >= 0 && bccomp($rounded_discount, $gross, $calculation_scale) < 0)) {
-                    return $gross;
-                }
+            if ((int) $item['discount_type'] === PERCENT) {
+                $gross = bcsub(bcmul((string) $item['quantity'], (string) $item['price'], $calculation_scale), (string) ($item['offer_discount'] ?? '0'), $calculation_scale);
+
+                return $this->get_capped_percent_discount($percent, $discount, $rounded_discount, $gross, (string) $item['price'], $calculation_scale);
             }
 
             return $rounded_discount;
@@ -3024,23 +3022,41 @@ class Sale_lib
     }
 
     /**
-     * Returns the rounded line discount, capped only when percent rounding exceeds a positive-price line's worth.
+     * Returns the line's discount rounded to cents, never more than the line is worth through rounding; 100% takes the exact worth.
      */
     public function get_item_discount(string $quantity, string $price, string $discount, int $discount_type, ?int $scale = null): string
     {
         $calculation_scale = $scale ?? bcscale();
         $total             = bcmul($quantity, $price, $calculation_scale);
         if ($discount_type == PERCENT) {    // TODO: === ?.  Also, ternary notation
+            $percent  = $discount;
             $discount = bcmul($total, bcdiv($discount, '100', $calculation_scale), $calculation_scale);
         } else {
             $discount = bcmul($quantity, $discount, $calculation_scale);
         }
 
         $rounded_discount = (string) round((float) $discount, totals_decimals(), PHP_ROUND_HALF_UP);    // TODO: is this safe with monetary amounts?
-        $total_sign       = bccomp($total, '0', $calculation_scale);
-        if ($discount_type == PERCENT && bccomp($price, '0', $calculation_scale) >= 0
-            && (($total_sign > 0 && bccomp($discount, $total, $calculation_scale) <= 0 && bccomp($rounded_discount, $total, $calculation_scale) > 0)
-                || ($total_sign < 0 && bccomp($discount, $total, $calculation_scale) >= 0 && bccomp($rounded_discount, $total, $calculation_scale) < 0))) {
+
+        if ($discount_type == PERCENT) {
+            return $this->get_capped_percent_discount($percent, $discount, $rounded_discount, $total, $price, $calculation_scale);
+        }
+
+        return $rounded_discount;
+    }
+
+    /**
+     * Returns the rounded percent discount, or the exact line worth at 100% or when rounding would take more than that.
+     */
+    private function get_capped_percent_discount(string $percent, string $discount, string $rounded_discount, string $total, string $price, int $scale): string
+    {
+        if (bccomp($percent, '100', 8) === 0 && bccomp($rounded_discount, $total, $scale) !== 0) {
+            return $total;
+        }
+
+        $total_sign = bccomp($total, '0', $scale);
+        if (bccomp($price, '0', $scale) >= 0
+            && (($total_sign > 0 && bccomp($discount, $total, $scale) <= 0 && bccomp($rounded_discount, $total, $scale) > 0)
+                || ($total_sign < 0 && bccomp($discount, $total, $scale) >= 0 && bccomp($rounded_discount, $total, $scale) < 0))) {
             return $total;
         }
 

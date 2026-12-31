@@ -4,7 +4,7 @@
 - Page: https://claude.ai/artifact/PZqbtFodhZ9SWWu6jZeyA2
 - Branch: `feat/shop-shutdown-updates`
 - Made: 2027-01-01, from the real Configuration page of a test shop with made-up names, times and versions. Arabic first, with a switch for English, and all four colour themes.
-- Status: waiting for the owner. Not approved, nothing is built.
+- Status: mockup approved by the owner on 2027-01-01. The five questions are not answered yet. Nothing is built.
 
 ## Decided (owner)
 - 2026-12-31: "Yes we should use SemVer" (clients get only numbered releases that the owner approves).
@@ -13,9 +13,10 @@
 - 2026-12-31: "No windows tests untill I say so".
 - 2027-01-01: the first version, a link in the top bar beside Sign out, was refused: "the update flow and the UI is not" (approved).
 - 2027-01-01: "Agreed move it to the office". Answer to: move "Update the shop" out of the top bar to its own page under Office > Configuration, and keep the steps after the click.
+- 2027-01-01: "Mockup approved", after the changed page with the Updates tab was shown.
 
 ## Open
 Five questions stand on the page, each with a recommendation. The recommendations are proposals, not decisions.
 
 ## Next step
-Wait for the owner's approval and answers. No code for this part before that.
+Get the answers to the five questions, above all the GitHub changes, then build in the order on the page.

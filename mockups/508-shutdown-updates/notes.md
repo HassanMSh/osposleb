@@ -24,4 +24,4 @@
 2. Should `./shop stop` later stop the same clean way? Recommended: yes, after the Windows test. The shop then comes back at the next PC start.
 
 ## Next step
-Build the shutdown part: pull request 1, the clean stop in `./shop`, beside today's `./shop stop`.
+Step 1, `./shop close`, is merged (PR #606). Step 2, the two Windows tasks, waits for the answer to open question 1.

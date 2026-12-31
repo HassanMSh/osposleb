@@ -685,7 +685,9 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     }
                     $(form).data('saving', true);
                     const stay_open = dialog_support.clicked_id() != 'submit';
+                    const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer();
                     $(form).ajaxSubmit({
+                        timeout: scan_again ? 30000 : 0,
                         success: function(response) {
                             if (! response || ! response.success) {
                                 $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
@@ -722,6 +724,13 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                         error: function(xhr) {
                             // Without an answer from the app itself the item may be saved already, and saving again could count its stock twice.
                             if (xhr.status < 400 || xhr.status > 500) {
+                                if (scan_again && document.contains(form)) {
+                                    $('#submit').prop('disabled', true).css('opacity', 0.5);
+                                    var notice = $.notify("<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>", {type: 'danger', delay: 0, z_index: 2000});
+                                    $(form).closest('.modal').one('hidden.bs.modal', function() {
+                                        notice.close();
+                                    });
+                                }
                                 return;
                             }
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});

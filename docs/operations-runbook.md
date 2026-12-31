@@ -163,7 +163,8 @@ To close the shop for the night, so that it comes back with the PC:
 ```
 
 - It waits for a running backup, stops the app, then the database, and checks that the database ended cleanly.
-- The containers and data stay, so the shop comes back when Docker starts, or with `./shop start`.
+- The containers and data stay, so the shop comes back when Docker starts.
+- If an update is unfinished, finish it before running `./shop start`; `./shop status` shows how.
 - `close` has not been tested on Windows with Docker Desktop yet.
 
 To keep the shop stopped until `./shop start`:

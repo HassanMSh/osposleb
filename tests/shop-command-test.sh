@@ -9,6 +9,9 @@ test_root=$(mktemp -d "$test_tmp_dir/shop-command-test.XXXXXX") || {
 }
 real_git=$(type -P git)
 real_uname=$(type -P uname)
+real_cat=$(type -P cat)
+real_mkdir=$(type -P mkdir)
+export REAL_CAT="$real_cat" REAL_MKDIR="$real_mkdir"
 trap cleanup EXIT
 
 # Remove the throwaway repositories and stub commands after the test run.
@@ -167,9 +170,9 @@ fi
 if [[ $1 == ps ]]; then
     if [[ " $* " == *' -a '* ]]; then
         if [[ " $* " == *'service=ospos'* ]]; then
-            [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf 'app-container\n'
+            [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf '%s\n' "${OSPOS_CONTAINER_IDS:-app-container}"
         elif [[ " $* " == *'service=mysql'* ]]; then
-            [[ ${NO_MYSQL_CONTAINER:-0} == 1 ]] || printf 'mysql-container\n'
+            [[ ${NO_MYSQL_CONTAINER:-0} == 1 ]] || printf '%s\n' "${MYSQL_CONTAINER_IDS:-mysql-container}"
         fi
     else
         [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf 'container1\n'
@@ -200,7 +203,15 @@ if [[ $1 == inspect ]]; then
                 mysql-container) state_file="$STATE_DIR/mysql_running" ;;
                 *) exit 1 ;;
             esac
-            if [[ -f $state_file ]]; then cat "$state_file"; else printf 'true\n'; fi
+            if [[ $format == *State.Paused* ]]; then
+                running=true paused=false restarting=false
+                [[ ! -f $state_file ]] || running=$(<"$state_file")
+                if [[ $target == app-container ]]; then
+                    [[ ! -f $STATE_DIR/ospos_paused ]] || paused=$(<"$STATE_DIR/ospos_paused")
+                    [[ ! -f $STATE_DIR/ospos_restarting ]] || restarting=$(<"$STATE_DIR/ospos_restarting")
+                fi
+                printf '%s|%s|%s\n' "$running" "$paused" "$restarting"
+            elif [[ -f $state_file ]]; then cat "$state_file"; else printf 'true\n'; fi
             ;;
         *State.ExitCode*)
             case $target in
@@ -370,9 +381,11 @@ Nothing was changed.}"
                 if [[ " $* " == *' ospos '* ]]; then
                     [[ ${APP_STOP_FAIL:-0} != 1 ]] || exit 1
                     printf 'false\n' > "$STATE_DIR/ospos_running"
+                    printf '%s\n' "${APP_PAUSED_AFTER_STOP:-false}" > "$STATE_DIR/ospos_paused"
+                    printf '%s\n' "${APP_RESTARTING_AFTER_STOP:-false}" > "$STATE_DIR/ospos_restarting"
                     printf '0\n' > "$STATE_DIR/ospos_exit_code"
                 elif [[ " $* " == *' mysql '* ]]; then
-                    printf 'false\n' > "$STATE_DIR/mysql_running"
+                    [[ ${MYSQL_STOP_STILL_RUNNING:-0} == 1 ]] || printf 'false\n' > "$STATE_DIR/mysql_running"
                     printf '%s\n' "${MYSQL_EXIT_CODE:-0}" > "$STATE_DIR/mysql_exit_code"
                 fi
                 ;;
@@ -400,7 +413,15 @@ if [[ ${1:-} == switch ]]; then printf 'GIT_SWITCH %s\n' "$*" >> "$EVENTS"; fi
 if [[ ${1:-} == checkout && ${2:-} == --detach && ${GIT_CHECKOUT_FAIL:-0} == 1 ]]; then exit 1; fi
 exec "$REAL_GIT" "$@"
 GIT
-    chmod +x "$bin_dir/docker" "$bin_dir/curl" "$bin_dir/git"
+    cat > "$bin_dir/cat" <<'CAT'
+#!/usr/bin/env bash
+if [[ ${VANISH_OWNER_FILE:-0} == 1 && ${1:-} == "${OSPOS_DATA_DIR:-}/.shop-command.lock/command" ]]; then
+    rm -f -- "$1"
+    exit 1
+fi
+exec "$REAL_CAT" "$@"
+CAT
+    chmod +x "$bin_dir/docker" "$bin_dir/curl" "$bin_dir/git" "$bin_dir/cat"
     cat > "$bin_dir/powershell.exe" <<'POWERSHELL'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -714,7 +735,7 @@ run_shop() {
     shift
     (
         cd "$checkout"
-        REAL_GIT="$real_git" REAL_UNAME="$real_uname" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
+        REAL_GIT="$real_git" REAL_UNAME="$real_uname" REAL_CAT="$real_cat" REAL_MKDIR="$real_mkdir" STATE_DIR="$state_dir" DOCKER_LOG="$docker_log" EVENTS="$event_file" \
             REMOTE_DIGEST="$remote_digest" PULLED_IMAGE_ID="${PULLED_IMAGE_ID_OVERRIDE:-$new_image_id}" \
             OSPOS_DATA_DIR="$data_dir" HOME="$case_root/home" PATH="${SHOP_TEST_PATH:-$bin_dir:$PATH}" \
             ./shop "$target" "$@"
@@ -3789,6 +3810,163 @@ test_close_rejects_database_exit_137() {
     assert_contains "$output_file" './shop start'
 }
 
+# Keep reporting an unclean database exit until a later clean start and close.
+test_close_rejects_database_exit_137_again() {
+    make_case close-db-timeout-again
+    if MYSQL_EXIT_CODE=137 run_shop close; then
+        printf 'close accepted database exit code 137.\n' >&2
+        exit 1
+    fi
+    if run_shop close; then
+        printf 'second close accepted the previous database exit code 137.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database did not end cleanly the last time (exit code: 137).'
+    [[ $(grep -cE '^compose .* stop -t 60 mysql$' "$docker_log") == 1 ]] \
+        || { printf 'second close tried to stop the database again.\n' >&2; cat "$docker_log" >&2; exit 1; }
+}
+
+# Return success on a second close only when the previous database exit was clean.
+test_close_second_clean_close_is_successful() {
+    make_case close-clean-again
+    if ! run_shop close; then cat "$output_file" >&2; exit 1; fi
+    if ! run_shop close; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'The shop is already closed. The database ended cleanly.'
+    [[ $(grep -cE '^compose .* stop -t 60 mysql$' "$docker_log") == 1 ]] \
+        || { printf 'second clean close tried to stop the database again.\n' >&2; cat "$docker_log" >&2; exit 1; }
+}
+
+# Refuse missing or duplicate service containers before stopping anything.
+test_close_requires_one_database_and_at_most_one_app() {
+    make_case close-no-database
+    if NO_MYSQL_CONTAINER=1 run_shop close; then
+        printf 'close accepted a missing database container.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database container was not found.'
+    assert_contains "$output_file" './shop start'
+    assert_no_close_stop
+
+    make_case close-no-containers
+    if NO_OSPOS_CONTAINER=1 NO_MYSQL_CONTAINER=1 run_shop close; then
+        printf 'close accepted a shop with no containers.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database container was not found.'
+    assert_no_close_stop
+
+    make_case close-multiple-apps
+    printf 'false\n' > "$state_dir/ospos_running"
+    if OSPOS_CONTAINER_IDS=$'app-container\napp-container-2' run_shop close; then
+        printf 'close accepted two app containers.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'More than one app container was found.'
+    assert_no_close_stop
+}
+
+# Refuse a database that remains active or an app that stays paused or restarting after stop.
+test_close_rechecks_running_paused_and_restarting_states() {
+    make_case close-database-still-running
+    if MYSQL_STOP_STILL_RUNNING=1 run_shop close; then
+        printf 'close accepted a database that remained running after stop.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database container is still running, paused, or restarting.'
+
+    make_case close-app-paused-after-stop
+    if APP_PAUSED_AFTER_STOP=true run_shop close; then
+        printf 'close accepted an app container that remained paused after stop.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The app container did not stop.'
+    assert_not_contains "$docker_log" 'stop -t 60 mysql'
+
+    make_case close-app-restarting-after-stop
+    if APP_RESTARTING_AFTER_STOP=true run_shop close; then
+        printf 'close accepted an app container that remained restarting after stop.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The app container did not stop.'
+    assert_not_contains "$docker_log" 'stop -t 60 mysql'
+}
+
+# Retry acquisition when a backup claims the lock between close attempts.
+test_close_backup_takes_lock_between_retries() {
+    local lock_directory lock_count backup_job
+    make_case close-backup-lock-race
+    lock_directory="$data_dir/.shop-command.lock"
+    mkdir -p -- "$lock_directory"
+    printf 'backup\n' > "$lock_directory/command"
+    cat > "$bin_dir/mkdir" <<'MKDIR'
+#!/usr/bin/env bash
+lock_directory="$OSPOS_DATA_DIR/.shop-command.lock"
+if [[ ${*: -1} == "$lock_directory" ]]; then
+    count=0
+    [[ ! -f $SHOP_TEST_CASE/lock-mkdir-count ]] || count=$(<"$SHOP_TEST_CASE/lock-mkdir-count")
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$SHOP_TEST_CASE/lock-mkdir-count"
+    if (( count == 2 )) && [[ ! -d $lock_directory ]]; then
+        "$REAL_MKDIR" -p -- "$lock_directory"
+        printf 'backup\n' > "$lock_directory/command"
+        (sleep 1; rm -f -- "$lock_directory/command"; rmdir -- "$lock_directory") >/dev/null 2>&1 &
+    fi
+fi
+exec "$REAL_MKDIR" "$@"
+MKDIR
+    chmod +x "$bin_dir/mkdir"
+    (
+        sleep 0.2
+        rm -f -- "$lock_directory/command"
+        rmdir -- "$lock_directory"
+    ) &
+    backup_job=$!
+    if ! SHOP_TEST_CASE="$case_root" OSPOS_CLOSE_WAIT_SECONDS=4 OSPOS_CLOSE_POLL_SECONDS=1 run_shop close; then
+        wait "$backup_job" || true
+        cat "$output_file" >&2
+        exit 1
+    fi
+    wait "$backup_job"
+    assert_contains "$output_file" 'Waiting for the running backup to finish.'
+    assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+    lock_count=$(<"$case_root/lock-mkdir-count")
+    [[ $lock_count == 3 ]] || { printf 'close made %s lock attempts; expected 3.\n' "$lock_count" >&2; exit 1; }
+}
+
+# Strip CR and newline from backup ownership and survive the owner file vanishing while read.
+test_close_backup_owner_file_edges() {
+    local backup_job lock_directory
+    make_case close-backup-owner-cr
+    lock_directory="$data_dir/.shop-command.lock"
+    mkdir -p -- "$lock_directory"
+    printf 'backup\r\n' > "$lock_directory/command"
+    (
+        sleep 0.2
+        rm -f -- "$lock_directory/command"
+        rmdir -- "$lock_directory"
+    ) &
+    backup_job=$!
+    if ! OSPOS_CLOSE_WAIT_SECONDS=2 OSPOS_CLOSE_POLL_SECONDS=1 run_shop close; then
+        wait "$backup_job" || true
+        cat "$output_file" >&2
+        exit 1
+    fi
+    wait "$backup_job"
+    assert_contains "$output_file" 'Waiting for the running backup to finish.'
+    assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+
+    make_case close-owner-vanishes
+    lock_directory="$data_dir/.shop-command.lock"
+    mkdir -p -- "$lock_directory"
+    printf 'backup\n' > "$lock_directory/command"
+    if VANISH_OWNER_FILE=1 run_shop close; then
+        printf 'close accepted a lock whose owner file vanished while being read.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'command: unknown'
+    assert_no_close_stop
+}
+
 # Leave the database running when the app does not stop.
 test_close_app_stop_failure_keeps_database_running() {
     make_case close-app-failure
@@ -3975,6 +4153,12 @@ test_stop_still_runs_down() {
 run_close_tests() {
     test_close_and_start_after_close
     test_close_rejects_database_exit_137
+    test_close_rejects_database_exit_137_again
+    test_close_second_clean_close_is_successful
+    test_close_requires_one_database_and_at_most_one_app
+    test_close_rechecks_running_paused_and_restarting_states
+    test_close_backup_takes_lock_between_retries
+    test_close_backup_owner_file_edges
     test_close_app_stop_failure_keeps_database_running
     test_close_waits_for_backup_lock
     test_close_refuses_other_and_incomplete_locks
@@ -3988,6 +4172,7 @@ run_close_tests() {
 }
 
 run_all_tests() {
+    run_close_tests
     test_default_branch_remains_develop
     test_mislmani_ordinary_update
     test_develop_to_mislmani_from_develop_checkout

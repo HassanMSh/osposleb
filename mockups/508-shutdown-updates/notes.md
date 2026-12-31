@@ -1,10 +1,10 @@
-# Shut down the shop button, and updates by approved releases
+# Shut down the shop button
 
-- Issue: HassanMSh/osposleb#508, parts 1 and 3 (with #318)
+- Issue: HassanMSh/osposleb#508, part 1
 - Page: https://claude.ai/artifact/8BMfwpFZnv1Tj2CDfsUv1E
 - Branch: `feat/shop-shutdown-updates`
-- Made: 2026-12-31, from the real OSPOS pages of a test shop with made-up names and versions. Arabic first, with a switch for English. The top bar is shown in all four colour themes. The design and the build order stand on the same page.
-- Status: shutdown button, flow and warnings approved 2027-01-01. Update flow and screens NOT approved, waiting for what the owner wants changed. Nothing is built.
+- Made: 2026-12-31, from the real OSPOS pages of a test shop with made-up names. Arabic first, with a switch for English. The top bar is shown in all four colour themes.
+- Status: approved 2027-01-01 (button, flow and warnings). Being built. The update part moved to `mockups/508-updates/`.
 
 ## Decided (owner, 2026-12-31)
 - "Don't catch windows shutdown just add a shutdown shop button."
@@ -20,8 +20,8 @@
 - The page says what stays unproven without the Windows test, what can be checked on the laptop, and that the buttons stay hidden at clients until the test.
 
 ## Open
-1. What should change in the update flow and its screens? The owner has not said yet.
-2. Question 7 (`./shop stop`) and question 8 (the GitHub changes, including the Windows check for the two tasks) have no answer. Questions 4, 5 and 6 belong to the update part.
+1. May GitHub's own Windows machine test the two Windows tasks? Recommended: yes, because step 2 has no other check.
+2. Should `./shop stop` later stop the same clean way? Recommended: yes, after the Windows test. The shop then comes back at the next PC start.
 
 ## Next step
-Build the shutdown part: pull request 1, the clean stop in `./shop`, beside today's `./shop stop`. No code for the update part before its approval.
+Build the shutdown part: pull request 1, the clean stop in `./shop`, beside today's `./shop stop`.

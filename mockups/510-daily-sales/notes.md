@@ -17,8 +17,10 @@
 2. Show how the drawer cash is worked out?
 3. Whose drawer pays for a return?
 4. Shop only, or also the restaurant? Counts for Show sales too.
+5. Start a return from this page? Recommended: not now.
 
 ## Changes
 - 2026-12-31: first mockup, close to the old page. The owner asked: "check how the old till daily sales worked and suggest a better design for it".
 - 2026-12-31: suggested design: short list, a sale opens to show its items and one button that prints a copy.
 - 2027-01-01: the suggested design replaced the first mockup, and Show sales moved to its own page.
+- 2027-01-01: the owner: "Could be better, more thoughtful on what would the cashier wants from the daily sales receipts". Redrawn: last receipt open and ready to print, items in every row, search by item or amount, receipt beside the list, returns linked to their receipt, card total. Cash given and change are left out, because the shop till does not save them (#463).

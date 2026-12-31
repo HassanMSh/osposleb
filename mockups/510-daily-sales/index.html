@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Daily Sales on the till</title>
-<meta name="claude:search" content="Mockup of a shop till page: one cashier sees their own sales of today, two totals, and a list where a sale opens to show its items. Arabic or English, light or dark. Numbered design questions with number examples below.">
+<meta name="claude:search" content="Mockup of a shop till page: one cashier sees their own sales of today, two totals, a search, and a list of sales with the chosen receipt beside it. Arabic or English, light or dark. Numbered design questions with number examples below.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#14202b);--ink:light-dark(#1c2b39,#e8eef3);--soft:light-dark(#eaf0f4,#1f303f);--line:light-dark(#b9c7d2,#40566a);--on:light-dark(#1c2b39,#9fd4f5);--onink:light-dark(#fff,#10202c)}
@@ -21,21 +21,21 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 .rec{display:block;background:var(--soft);padding:8px 12px;margin-top:6px}
 </style></head><body>
 <header><h1>Daily Sales on the till</h1>
-<p>Mockup for #510, made from the real OSPOS page. The sales are made up. Tap a sale to open it, or search by receipt number. The print buttons do nothing here.</p>
+<p>Mockup for #510, made from the real OSPOS page. The sales are made up. Tap a sale to see its receipt, or search. The print buttons do nothing here.</p>
 <div class="bar">
 <fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
 <fieldset id="look"><legend>Colours</legend><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></fieldset>
 </div></header>
 <main style="padding-top:0"><iframe id="frame" title="Mockup of the page" src="daily-ar.html#light"></iframe>
-<h2>How Daily Sales worked before, and the suggestion</h2>
+<h2>What a cashier needs, and where it is</h2>
 <ul>
-<li><b>Before:</b> only people with the reports permission could open it. They ticked sales in the list. In the till app, Print then printed those receipts, and with nothing ticked it printed a list of the day. One button did two different jobs, and the $ icon that opened a receipt did not look like a receipt.</li>
-<li><b>Suggested:</b> a short list with receipt number, time, amount and payment. Tap a sale to see its items and one button, Print a copy of the receipt. A separate button at the top prints the summary of the day.</li>
-<li><b>Left out:</b> tick boxes, the user column, amount paid, change, invoice number, and the export and column buttons.</li>
+<li><b>The receipt did not print.</b> The last sale is already open with its print button. One tap.</li>
+<li><b>A customer comes back without a receipt.</b> They know what they bought or about how much they paid, not the number. Each sale shows its items, and the search finds an item, an amount or a number. Try 33.30.</li>
+<li><b>"Was this scanned twice?"</b> The receipt is on the screen, so nothing has to be printed to check it.</li>
+<li><b>"Was this already returned?"</b> A sale with a return is marked, and the return names its receipt. Example: return 14 came from receipt 7.</li>
+<li><b>End of the shift.</b> Drawer cash to count, card total to compare with the card slips, and one button for the day summary.</li>
 </ul>
-<h2>What it shows</h2>
-<ul><li>Only the signed-in user's own sales of today, with two totals: sales and drawer cash. A manager who opens it from the till also sees only their own.</li>
-<li>No period buttons, cost, profit, purchases, or other users.</li></ul>
+<p>Not possible: the cash the customer gave and the change. The shop till does not save them since #463.</p>
 <h2>Questions</h2>
 <ol>
 <li><b>May a cashier print a copy of their own receipts of today?</b> Example: the paper runs out during sale 7, $55.50 at 08:12, and the customer waits for the receipt.
@@ -46,6 +46,8 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 <span class="rec">Recommended: cashier two's drawer goes down by $5.55, because the money left that drawer. The page counts it this way today.</span></li>
 <li><b>Is this for the shop only, or also the restaurant? (Also decides it for Show sales.)</b> Example: a restaurant cashier with $120 of sales today would also see only that $120, not the $400 of everyone.
 <span class="rec">Recommended: both, because the page is shared, and the last changes to it (#452) were for both.</span></li>
+<li><b>Should a cashier be able to start a return from this page?</b> Example: a customer brings back 1 rice from receipt 7, $5.55.
+<span class="rec">Recommended: not now. The copy has the receipt number, and typing it in Return mode already works. A button here would also make a false return easier. Not in the mockup.</span></li>
 </ol></main>
 <script>
 {

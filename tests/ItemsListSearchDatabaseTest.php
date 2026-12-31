@@ -1,0 +1,233 @@
+<?php
+
+namespace Tests;
+
+use App\Models\Item;
+use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Test\CIUnitTestCase;
+use Config\Database;
+use Config\OSPOS;
+use Throwable;
+
+/**
+ * Covers Items list date filtering, stable paging, filters, and query shape.
+ *
+ * @internal
+ */
+final class ItemsListSearchDatabaseTest extends CIUnitTestCase
+{
+    private ?BaseConnection $database = null;
+    private array $saved_settings     = [];
+    private string $prefix            = '';
+    private int $location_id          = -1;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        try {
+            $this->database = Database::connect('tests');
+            $this->database->initialize();
+            $this->database->query('SELECT 1');
+        } catch (Throwable $exception) {
+            $this->database = null;
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
+
+        $this->assertTrue($this->database->transBegin());
+        $this->saved_settings          = config(OSPOS::class)->settings;
+        config(OSPOS::class)->settings = array_replace($this->saved_settings, [
+            'date_or_time_format' => '',
+            'till_layout'         => 'shop',
+        ]);
+        $this->prefix                  = 'Items list ' . bin2hex(random_bytes(5));
+        $location                      = $this->database->table('stock_locations')->select('location_id')->where('deleted', 0)->orderBy('location_id')->get()->getRow();
+        if ($location !== null) {
+            $this->location_id = (int) $location->location_id;
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            if ($this->database !== null) {
+                $this->database->transRollback();
+            }
+        } finally {
+            if ($this->saved_settings !== []) {
+                config(OSPOS::class)->settings = $this->saved_settings;
+            }
+            $this->database = null;
+            parent::tearDown();
+        }
+    }
+
+    public function testDateFilterIncludesRangeBoundariesAndListsItemsOnceForBothDateFormats(): void
+    {
+        $ids = [
+            'start'    => $this->createItem(' Start'),
+            'end'      => $this->createItem(' End'),
+            'before'   => $this->createItem(' Before'),
+            'after'    => $this->createItem(' After'),
+            'outside'  => $this->createItem(' Outside both'),
+            'multiple' => $this->createItem(' Several inside'),
+            'none'     => $this->createItem(' No movement'),
+        ];
+        $this->addMovement($ids['start'], '2026-05-10 00:00:00');
+        $this->addMovement($ids['end'], '2026-05-12 23:59:59');
+        $this->addMovement($ids['before'], '2026-05-09 23:59:59');
+        $this->addMovement($ids['after'], '2026-05-13 00:00:00');
+        $this->addMovement($ids['outside'], '2026-05-09 22:00:00');
+        $this->addMovement($ids['outside'], '2026-05-13 02:00:00');
+        $this->addMovement($ids['multiple'], '2026-05-10 10:00:00');
+        $this->addMovement($ids['multiple'], '2026-05-11 10:00:00');
+        $this->addMovement($ids['multiple'], '2026-05-12 20:00:00');
+
+        $expected = [$ids['start'], $ids['end'], $ids['multiple']];
+        config(OSPOS::class)->settings['date_or_time_format'] = '';
+        $filters                                                        = $this->filters('2026-05-10', '2026-05-12');
+        $this->assertSame($expected, $this->resultIds($filters));
+        $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
+
+        config(OSPOS::class)->settings['date_or_time_format'] = 'Y-m-d H:i:s';
+        $filters                                                  = $this->filters(rawurlencode('2026-05-10 00:00:00'), rawurlencode('2026-05-12 23:59:59'));
+        $this->assertSame($expected, $this->resultIds($filters));
+        $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
+    }
+
+    public function testEqualSortValuesKeepItemIdOrderAcrossPagesAndDirections(): void
+    {
+        $ids = [];
+        for ($index = 0; $index < 60; $index++) {
+            $item_id = $this->createItem(' Equal', ['category' => $this->prefix . ' Category']);
+            $this->addMovement($item_id, '2026-05-11 12:00:00');
+            $ids[] = $item_id;
+        }
+
+        foreach (['items.name', 'items.category'] as $sort) {
+            foreach (['asc', 'desc'] as $direction) {
+                $actual = [];
+                foreach ([0, 25, 50] as $offset) {
+                    $actual = array_merge($actual, $this->resultIds($this->filters('2026-05-11', '2026-05-11'), 25, $offset, $sort, $direction));
+                }
+                $this->assertSame($ids, $actual, $sort . ' ' . $direction);
+                $this->assertSame(60, (int) $this->items()->get_found_rows($this->prefix, $this->filters('2026-05-11', '2026-05-11')));
+            }
+        }
+    }
+
+    public function testExistingFiltersAndStockLocationStillSelectOnlyTheirItem(): void
+    {
+        $filter_items = [
+            'empty_upc'      => $this->createItem(' Empty UPC', ['item_number' => null]),
+            'is_deleted'     => $this->createItem(' Deleted', ['deleted' => 1]),
+            'temporary'      => $this->createItem(' Temporary', ['item_type' => ITEM_TEMP]),
+            'is_serialized'  => $this->createItem(' Serialized', ['is_serialized' => 1]),
+            'no_description' => $this->createItem(' No description', ['description' => '']),
+            'stock'          => $this->createItem(' Second location'),
+        ];
+        foreach ($filter_items as $item_id) {
+            $this->addMovement($item_id, '2026-05-11 12:00:00');
+        }
+
+        $this->database->table('stock_locations')->insert(['location_name' => $this->prefix, 'deleted' => 0]);
+        $second_location = (int) $this->database->insertID();
+        $this->database->table('item_quantities')->insert(['item_id' => $filter_items['stock'], 'location_id' => $second_location, 'quantity' => 3]);
+
+        foreach (['empty_upc', 'is_deleted', 'temporary', 'is_serialized', 'no_description'] as $filter) {
+            $filters                 = $this->filters('2026-05-11', '2026-05-11');
+            $filters[$filter]       = true;
+            $this->assertSame([$filter_items[$filter]], $this->resultIds($filters), $filter);
+        }
+        $filters                       = $this->filters('2026-05-11', '2026-05-11');
+        $filters['stock_location_id'] = $second_location;
+        $this->assertSame([$filter_items['stock']], $this->resultIds($filters), 'stock_location_id');
+    }
+
+    public function testListAndCountQueriesDoNotJoinInventoryAndItemIdCanSortDescending(): void
+    {
+        $first = $this->createItem(' Query A');
+        $last  = $this->createItem(' Query B');
+        $this->addMovement($first, '2026-05-11 12:00:00');
+        $this->addMovement($last, '2026-05-11 12:00:00');
+        $filters = $this->filters('2026-05-11', '2026-05-11');
+
+        $this->items()->search($this->prefix, $filters)->getResult();
+        $this->assertDoesNotMatchRegularExpression('/\bJOIN\s+`?\w*inventory\b/i', (string) $this->database->getLastQuery());
+        $this->items()->get_found_rows($this->prefix, $filters);
+        $this->assertDoesNotMatchRegularExpression('/\bJOIN\s+`?\w*inventory\b/i', (string) $this->database->getLastQuery());
+        $this->assertSame([$last, $first], $this->resultIds($filters, 0, 0, 'items.item_id', 'desc'));
+    }
+
+    private function createItem(string $suffix, array $overrides = []): int
+    {
+        $this->database->table('items')->insert(array_merge([
+            'name'                  => $this->prefix . $suffix,
+            'category'              => $this->prefix . ' Category',
+            'supplier_id'           => null,
+            'item_number'           => 'IL' . bin2hex(random_bytes(5)),
+            'description'           => $this->prefix . ' description',
+            'cost_price'            => '1.00',
+            'unit_price'            => '2.00',
+            'reorder_level'         => 0,
+            'receiving_quantity'    => 1,
+            'allow_alt_description' => 0,
+            'is_serialized'         => 0,
+            'deleted'               => 0,
+            'stock_type'            => HAS_NO_STOCK,
+            'item_type'             => ITEM,
+            'tax_category_id'       => null,
+            'taxable'               => 0,
+            'tax_exemption_reason'  => 'exempt',
+            'pic_filename'          => '',
+            'qty_per_pack'          => 1,
+            'pack_name'             => 'Each',
+            'low_sell_item_id'      => 0,
+            'hsn_code'              => '',
+        ], $overrides));
+
+        return (int) $this->database->insertID();
+    }
+
+    private function addMovement(int $item_id, string $date): void
+    {
+        $this->database->table('inventory')->insert([
+            'trans_date'      => $date,
+            'trans_items'     => $item_id,
+            'trans_user'      => $this->database->table('employees')->select('person_id')->orderBy('person_id')->get()->getRow('person_id'),
+            'trans_location'  => max(0, $this->location_id),
+            'trans_comment'   => $this->prefix,
+            'trans_inventory' => 1,
+        ]);
+    }
+
+    private function filters(string $start, string $end): array
+    {
+        return [
+            'stock_location_id' => NEW_ENTRY,
+            'start_date'        => $start,
+            'end_date'          => $end,
+            'definition_ids'    => [],
+            'search_custom'     => false,
+            'is_deleted'        => false,
+            'empty_upc'         => false,
+            'low_inventory'     => false,
+            'is_serialized'     => false,
+            'no_description'    => false,
+            'temporary'         => false,
+        ];
+    }
+
+    private function resultIds(array $filters, int $rows = 0, int $offset = 0, string $sort = 'items.item_id', string $order = 'asc'): array
+    {
+        return array_map(
+            static fn (array $row): int => (int) $row['item_id'],
+            $this->items()->search($this->prefix, $filters, $rows, $offset, $sort, $order)->getResultArray()
+        );
+    }
+
+    private function items(): Item
+    {
+        return new Item();
+    }
+}

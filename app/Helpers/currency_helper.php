@@ -141,20 +141,21 @@ function get_receipt_lbp_rate(array $cart, float|int|string|null $fallback_rate)
 }
 
 /**
- * Builds display prices for cart lines and the sum of their rounded pound totals, using saved return rates per linked line.
+ * Builds display prices for cart lines and sums their pound totals, rounding fractional-quantity lines to 1,000 LL by default.
  * Linked return lines refund no more pounds than their receipt still holds, and the last part refunds exactly what is left.
  *
  * The customer unit includes the discounted line amount and only excluded tax.
  * The separate price unit is the line's editable base price. Zero-quantity lines
  * keep that base price for display and have a zero line total.
  *
- * @param array            $cart       Cart lines keyed by line id.
- * @param array            $item_taxes Per-line tax rows returned by Tax_lib::get_taxes().
- * @param float|int|string $rate       Lebanese pounds per dollar.
+ * @param array            $cart          Cart lines keyed by line id.
+ * @param array            $item_taxes    Per-line tax rows returned by Tax_lib::get_taxes().
+ * @param float|int|string $rate          Lebanese pounds per dollar.
+ * @param bool             $round_weighed Whether to round fractional-quantity lines to 1,000 LL and use their exact dollar totals.
  *
  * @return array{lines: array, total: int, sale_discount_reduction_lbp: int} Rounded line values and sale total.
  */
-function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $rate): array
+function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $rate, bool $round_weighed = true): array
 {
     $exchange_rate = is_numeric($rate) ? (float) $rate : 0.0;
     $tax_data      = Tax_lib::get_excluded_tax_data_by_line($item_taxes);
@@ -163,17 +164,25 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
     $total = 0;
 
     foreach ($cart as $line_key => $item) {
-        $line_rate              = lbp_rate_to_save($item['return_lbp_rate'] ?? null) ?? $exchange_rate;
-        $quantity               = (float) ($item['quantity'] ?? 0);
-        $price                  = (float) ($item['price'] ?? 0);
-        $offer_line             = ($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0;
-        $line_units             = $offer_line ? $quantity / (float) $item['offer_quantity'] : $quantity;
-        $display_price          = $offer_line ? (float) ($item['offer_price'] ?? 0) : $price;
-        $discounted_total       = (float) ($item['discounted_total'] ?? 0);
-        $sale_discount_share    = (float) ($item['sale_discount_share'] ?? 0);
-        $excluded_tax_total     = (float) ($tax_data['amounts'][(string) ($item['line'] ?? $line_key)] ?? 0);
-        $excluded_tax_rate      = (float) ($tax_data['rates'][(string) ($item['line'] ?? $line_key)] ?? 0);
-        $baseline_total_usd     = $discounted_total + $excluded_tax_total + ($sale_discount_share * $excluded_tax_rate / 100);
+        $line_rate           = lbp_rate_to_save($item['return_lbp_rate'] ?? null) ?? $exchange_rate;
+        $quantity            = (float) ($item['quantity'] ?? 0);
+        $price               = (float) ($item['price'] ?? 0);
+        $offer_line          = ($item['offer_id'] ?? null) !== null && (float) ($item['offer_quantity'] ?? 0) > 0;
+        $line_units          = $offer_line ? $quantity / (float) $item['offer_quantity'] : $quantity;
+        $display_price       = $offer_line ? (float) ($item['offer_price'] ?? 0) : $price;
+        $discounted_total    = (float) ($item['discounted_total'] ?? 0);
+        $exact_total         = $round_weighed ? (float) ($item['exact_total'] ?? $discounted_total) : $discounted_total;
+        $sale_discount_share = (float) ($item['sale_discount_share'] ?? 0);
+        $excluded_tax_total  = (float) ($tax_data['amounts'][(string) ($item['line'] ?? $line_key)] ?? 0);
+        $excluded_tax_rate   = (float) ($tax_data['rates'][(string) ($item['line'] ?? $line_key)] ?? 0);
+        $fractional_quantity = abs($quantity - round($quantity)) > 0.000000001;
+        if ($round_weighed && $fractional_quantity && $excluded_tax_rate != 0.0) {
+            $exact_tax_total = ($exact_total - $sale_discount_share) * $excluded_tax_rate / 100;
+            if (abs($exact_tax_total - $excluded_tax_total) <= 0.0002) {
+                $excluded_tax_total = $exact_tax_total;
+            }
+        }
+        $baseline_total_usd     = $exact_total + $excluded_tax_total + ($sale_discount_share * $excluded_tax_rate / 100);
         $customer_paid_unit_usd = $line_units == 0.0
             ? $display_price
             : $baseline_total_usd / $line_units;
@@ -182,7 +191,9 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
         $customer_unit_lbp       = round_lbp_to_thousand($customer_paid_unit_usd * $line_rate);
         $line_total_lbp          = $line_units == 0.0
             ? 0
-            : (int) round($customer_unit_lbp * $line_units, 0, PHP_ROUND_HALF_UP);
+            : ($round_weighed
+                ? round_lbp_to_thousand($customer_unit_lbp * $line_units)
+                : (int) round($customer_unit_lbp * $line_units, 0, PHP_ROUND_HALF_UP));
 
         $lines[$line_key] = [
             'price_unit_lbp'         => $price_unit_lbp,
@@ -205,6 +216,32 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
         'total'                       => $total - $reduction,
         'sale_discount_reduction_lbp' => $reduction,
     ], $item_taxes, $rate);
+}
+
+/**
+ * Rebuilds the pounds of a saved sale with the rule it was saved with, so a reprint shows the same line amounts.
+ *
+ * Pounds saved before weighed lines were rounded can end between two thousands; later ones cannot.
+ *
+ * @param array                 $cart        Cart lines rebuilt from the stored sale.
+ * @param array                 $item_taxes  Per-line tax rows returned by Tax_lib::get_taxes().
+ * @param float|int|string      $rate        Lebanese pounds per dollar saved with the receipt.
+ * @param float|int|string|null $saved_total Saved pound total, or null for a sale without one.
+ *
+ * @return array Totals with rounded weighed lines, or with unrounded ones for a sale saved that way.
+ */
+function get_saved_sale_lbp_totals(array $cart, array $item_taxes, float|int|string $rate, float|int|string|null $saved_total): array
+{
+    $current_totals = get_lbp_cart_totals($cart, $item_taxes, $rate);
+    if (! is_numeric($saved_total) || (int) $saved_total === $current_totals['total']) {
+        return $current_totals;
+    }
+
+    $unrounded_totals = get_lbp_cart_totals($cart, $item_taxes, $rate, false);
+    // The last part of a return holds what was left on its receipt, so its total can match neither.
+    $rounded = (int) $saved_total !== $unrounded_totals['total'] && (int) $saved_total % 1000 === 0;
+
+    return $rounded ? $current_totals : $unrounded_totals;
 }
 
 /**
@@ -461,7 +498,7 @@ function get_stored_sale_lbp_totals(array $cart, array $item_taxes, ?array $sale
     $saved_total = $sale_info['lbp_total'] ?? null;
     $has_saved   = $saved_rate !== null && is_numeric($saved_total);
     $rate        = $has_saved ? $saved_rate : ($config_rate ?? 0);
-    $lbp_totals  = get_lbp_cart_totals($cart, $item_taxes, $rate);
+    $lbp_totals  = get_saved_sale_lbp_totals($cart, $item_taxes, $rate, $has_saved ? $saved_total : null);
 
     // A saved receipt return can hold a settled last part, so its discount row follows the saved total.
     if ($has_saved && array_filter(array_column($cart, 'sale_discount_return_value')) !== [] && count(array_filter(array_column($cart, 'return_sale_id'))) === count($cart)) {
@@ -554,6 +591,35 @@ function format_lbp(float|int|string|null $pound_amount): string
 function format_receipt_tax_marker(?string $taxed_flag): string
 {
     return trim((string) $taxed_flag) === '' ? '' : '*';
+}
+
+/**
+ * Rounds a cart line amount half up to currency precision before formatting it for display.
+ *
+ * @param float|int|string|null $amount Cart line amount to display.
+ *
+ * @return string Formatted currency amount rounded half up.
+ */
+function to_line_currency(float|int|string|null $amount): string
+{
+    return to_currency((string) round((float) $amount, totals_decimals(), PHP_ROUND_HALF_UP));
+}
+
+/**
+ * Formats whole-piece till lines with the existing currency rule and weighed lines half up.
+ *
+ * @param float|int|string $amount   Line amount to display.
+ * @param float|int|string $quantity Quantity represented by the line.
+ *
+ * @return string Formatted till line amount.
+ */
+function to_till_line_currency(float|int|string $amount, float|int|string $quantity): string
+{
+    if (bccomp((string) $quantity, (string) (int) $quantity, quantity_decimals()) === 0) {
+        return to_currency((string) $amount);
+    }
+
+    return to_line_currency($amount);
 }
 
 /**

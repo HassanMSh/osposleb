@@ -315,10 +315,10 @@ if ($restaurant_till) {
                                 <?php
                     if ((int) $item['item_type'] === ITEM_AMOUNT_ENTRY && empty($item['return_sale_id'])) {
                         echo form_input(['name' => 'discounted_total', 'class' => 'form-control input-sm', 'dir' => 'ltr', 'value' => format_lbp_input($lbp_line['line_total_lbp']), 'tabindex' => ++$tabindex, 'onClick' => 'this.select();', 'form' => "cart_{$line}"]);
-                        echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['line_total_usd']) . '</small>';
+                        echo '<small class="text-muted" dir="ltr">' . to_till_line_currency($lbp_line['line_total_usd'], $item['quantity']) . '</small>';
                     } else {
                         echo '<strong class="till-line-total" dir="ltr">' . esc(format_lbp($lbp_line['line_total_lbp'])) . '</strong>';
-                        echo '<small class="text-muted" dir="ltr">' . to_currency($lbp_line['line_total_usd']) . '</small>';
+                        echo '<small class="text-muted" dir="ltr">' . to_till_line_currency($lbp_line['line_total_usd'], $item['quantity']) . '</small>';
                     }
                     ?>
                             </td>

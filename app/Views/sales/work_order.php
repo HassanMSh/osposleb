@@ -134,7 +134,7 @@ if (isset($error_message)) {
                     } ?></td>
                     <td style="text-align: center;"><?= ($item['discount_type'] == FIXED) ? to_currency($item['discount']) : to_decimals($item['discount']) . '%' ?></td>
                     <td style="border-right: solid 1px; text-align: right;"><?php if ($print_price_info) {
-                        echo to_currency($item['discounted_total']);
+                        echo to_line_currency($item['discounted_total']);
                     } ?></td>
                 </tr>
 

@@ -152,7 +152,7 @@ if ($include_hsn) {
                     <?php if ($discount > 0): ?>
                         <td style="text-align: center;"><?= to_currency($item['discounted_total'] / (($item['offer_id'] ?? null) !== null ? (float) $item['quantity'] / (float) $item['offer_quantity'] : $item['quantity'])) ?></td>
                     <?php endif; ?>
-                    <td style="border-right: solid 1px; text-align: right;"><?= to_currency($item['discounted_total']) ?></td>
+                    <td style="border-right: solid 1px; text-align: right;"><?= to_line_currency($item['discounted_total']) ?></td>
                 </tr>
                 <?php if ($item['is_serialized']) { ?>
                     <tr class="item-row">

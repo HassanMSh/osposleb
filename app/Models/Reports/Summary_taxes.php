@@ -24,7 +24,7 @@ class Summary_taxes extends Summary_report
     }
 
     /**
-     * Reports TVA allocated from each receipt's saved sale-level tax amount.
+     * Reports TVA allocated from each receipt's saved sale-level tax amount and its cent allocated line base.
      *
      * Returns are shown as the combined figure minus sales, so that sales and returns always add up to the
      * combined figure to the cent. Decided by the owner on 2026-12-13.
@@ -46,7 +46,14 @@ class Summary_taxes extends Summary_report
             $where,
             $decimals,
         );
-        $sale_base     = '(' . Sale_line::sql_total_expression('sales_items', $decimals) . ')';
+        $paid_lines = Sale_line::sql_paid_lines(
+            $this->db->prefixTable('sales'),
+            $this->db->prefixTable('sales_items'),
+            $where,
+            $decimals,
+        );
+
+        $sale_base     = 'paid_lines.paid';
         $tax_amount    = 'IFNULL(allocated.tax_amount, 0)';
         $sale_subtotal = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} - {$tax_amount} ELSE {$sale_base} END)";
         $sale_total    = '(CASE WHEN allocated.tax_type = ' . Tax_lib::TAX_TYPE_INCLUDED . " THEN {$sale_base} ELSE {$sale_base} + {$tax_amount} END)";
@@ -54,6 +61,12 @@ class Summary_taxes extends Summary_report
         $subquery_builder = $this->db->table('sales_items AS sales_items');
         $subquery_builder->select("allocated.name AS name, CONCAT(IFNULL(ROUND(allocated.percent, {$decimals}), 0), '%') AS percent, sales.sale_id AS sale_id, sales.sale_type AS sale_type, {$sale_subtotal} AS subtotal, {$tax_amount} AS tax, {$sale_total} AS total", false);
         $subquery_builder->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
+        $subquery_builder->join(
+            '(' . $paid_lines . ') AS paid_lines',
+            'sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line',
+            'inner',
+            false,
+        );
         $subquery_builder->join(
             '(' . $tax_allocation . ') AS allocated',
             'sales_items.sale_id = allocated.sale_id AND sales_items.item_id = allocated.item_id AND sales_items.line = allocated.line',
@@ -96,11 +109,11 @@ class Summary_taxes extends Summary_report
 
         $rows = $builder->get()->getResultArray();
 
-        $adjustment_line = 'sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
+        $adjustment_line = 'COALESCE(payments.sale_cash_adjustment, 0) <> 0 AND sales_items.line = (SELECT MIN(adjustment_line.line) FROM ' . $this->db->prefixTable('sales_items') . ' AS adjustment_line WHERE adjustment_line.sale_id = sales.sale_id)';
         $payments        = '(SELECT sale_id, SUM(CASE WHEN cash_adjustment = 1 THEN payment_amount ELSE 0 END) AS sale_cash_adjustment FROM ' . $this->db->prefixTable('sales_payments') . ' GROUP BY sale_id) AS payments';
         $adjustments     = $this->db->table('sales_items AS sales_items');
         $adjustments->select("ROUND(SUM(CASE WHEN {$adjustment_line} THEN payments.sale_cash_adjustment ELSE 0 END), {$decimals}) AS amount", false);
-        $adjustments->select("COUNT(DISTINCT CASE WHEN {$adjustment_line} AND payments.sale_cash_adjustment != 0 THEN sales.sale_id END) AS count", false);
+        $adjustments->select("COUNT(DISTINCT CASE WHEN {$adjustment_line} THEN sales.sale_id END) AS count", false);
         $adjustments->join('sales AS sales', 'sales_items.sale_id = sales.sale_id', 'inner');
         $adjustments->join($payments, 'sales.sale_id = payments.sale_id', 'left outer', false);
         $adjustment_inputs              = $inputs;

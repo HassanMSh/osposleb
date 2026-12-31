@@ -79,6 +79,43 @@ final class SaleLbpTotalTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps old weighed receipt lines and their saved whole-sale discount row on the prior calculation.
+     */
+    public function testStoredLegacyWeighedReceiptKeepsItsLineAndDiscountAmounts(): void
+    {
+        $cart = [
+            1 => [
+                'line'             => 1,
+                'quantity'         => '0.950',
+                'price'            => '2.35',
+                'discounted_total' => '2.2325',
+                'exact_total'      => '2.23250000',
+            ],
+            2 => [
+                'line'             => 2,
+                'quantity'         => '1.000',
+                'price'            => '0.50',
+                'discounted_total' => '0.5000',
+                'exact_total'      => '0.50000000',
+            ],
+        ];
+        $old_receipt = get_stored_sale_lbp_totals($cart, [], ['lbp_total' => '246400', 'lbp_exchange_rate' => '90000'], '100000');
+
+        // The old line amounts are 201,400 and 45,000, which add to the saved 246,400 LL.
+        $this->assertSame(246_400, $old_receipt['total']);
+        $this->assertSame([201_400, 45_000], array_column($old_receipt['lbp_totals']['lines'], 'line_total_lbp'));
+
+        $cart[1]['sale_discount_value'] = '10';
+        $cart[1]['sale_discount_type']  = PERCENT;
+        $discounted                     = get_stored_sale_lbp_totals($cart, [], ['lbp_total' => '221400', 'lbp_exchange_rate' => '90000'], '100000');
+
+        // The old line amounts stay 201,400 and 45,000; the 10% sale reduction rounds to 25,000.
+        $this->assertSame(221_400, $discounted['total']);
+        $this->assertSame([201_400, 45_000], array_column($discounted['lbp_totals']['lines'], 'line_total_lbp'));
+        $this->assertSame(25_000, $discounted['lbp_totals']['sale_discount_reduction_lbp']);
+    }
+
+    /**
      * Shows a sale from before the pound total was saved at the current rate, as before.
      */
     public function testOlderSaleUsesCurrentRate(): void

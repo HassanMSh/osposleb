@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Reports\Detailed_receivings;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Summary_payments;
 use App\Models\Reports\Summary_sales;
 use CodeIgniter\Model;
@@ -199,6 +200,10 @@ class ReportsOverview extends Model
     public function getReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer): array
     {
         return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer): array {
+            // Every figure below comes from the same sales, also when a register finishes a sale meanwhile.
+            $snapshot = model(Sales_snapshot::class);
+            $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end));
+
             $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
             $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer]);
             $salesSummary = [
@@ -237,6 +242,8 @@ class ReportsOverview extends Model
                 $data['cash_expenses']   = $drawer['expenses'];
                 $data['cash_accounts']   = $drawer['accounts'];
             }
+
+            $snapshot->drop();
 
             return $data;
         });

@@ -5,36 +5,58 @@ namespace App\Libraries;
 class Sale_line
 {
     /**
-     * Returns the cashier discount for a saved row while keeping old-row SQL unchanged.
+     * Returns a saved row's cashier discount, and with a price of zero or more never more than the line is worth; 100% takes the exact worth by default.
+     * Pass false to use the earlier plain rounded discount for a saved document.
      */
-    public static function sql_discount_expression(string $table, int $decimals): string
+    public static function sql_discount_expression(string $table, int $decimals, bool $exact_free = true): string
     {
-        $quantity = "{$table}.quantity_purchased";
-        $price    = "{$table}.item_unit_price";
-        $discount = "{$table}.discount";
-        $type     = "{$table}.discount_type";
-        $gross    = "({$quantity} * {$price} - {$table}.offer_discount)";
+        $quantity      = "{$table}.quantity_purchased";
+        $price         = "{$table}.item_unit_price";
+        $discount      = "{$table}.discount";
+        $type          = "{$table}.discount_type";
+        $gross         = "({$quantity} * {$price} - {$table}.offer_discount)";
+        $plain_gross   = "({$quantity} * {$price})";
+        $offer_percent = self::sql_percent_discount_expression($gross, $price, $discount, $decimals, $exact_free);
+        $plain_percent = self::sql_percent_discount_expression($plain_gross, $price, $discount, $decimals, $exact_free);
 
         return '(CASE WHEN ' . $table . '.offer_id IS NOT NULL THEN CASE WHEN ' . $type . ' = ' . PERCENT
-            . " THEN ROUND({$gross} * {$discount} / 100, {$decimals}) ELSE ({$quantity} / {$table}.offer_quantity) * LEAST({$discount}, {$gross} / ({$quantity} / {$table}.offer_quantity)) END"
+            . " THEN {$offer_percent} ELSE ({$quantity} / {$table}.offer_quantity) * LEAST({$discount}, {$gross} / ({$quantity} / {$table}.offer_quantity)) END"
             . " ELSE CASE WHEN {$type} = " . PERCENT
-            . " THEN ROUND({$quantity} * {$price} * {$discount} / 100, {$decimals}) ELSE {$quantity} * {$discount} END END)";
+            . " THEN {$plain_percent} ELSE {$quantity} * {$discount} END END)";
     }
 
     /**
-     * Returns the line amount after cashier and whole-sale discounts.
+     * Returns a saved line amount after cashier and whole-sale discounts. Exact 100% discounts use the line's worth by default;
+     * pass false to read the amount saved under the earlier rounded-discount rule.
      */
-    public static function sql_total_expression(string $table, int $decimals): string
+    public static function sql_total_expression(string $table, int $decimals, bool $exact_free = true): string
     {
-        $quantity = "{$table}.quantity_purchased";
-        $price    = "{$table}.item_unit_price";
-        $discount = self::sql_discount_expression($table, $decimals);
-        $gross    = "({$quantity} * {$price} - {$table}.offer_discount)";
+        $quantity       = "{$table}.quantity_purchased";
+        $price          = "{$table}.item_unit_price";
+        $discount       = self::sql_discount_expression($table, $decimals, $exact_free);
+        $gross          = "({$quantity} * {$price} - {$table}.offer_discount)";
+        $plain_discount = self::sql_percent_discount_expression("({$quantity} * {$price})", $price, "{$table}.discount", $decimals, $exact_free);
 
         return '(CASE WHEN ' . $table . '.offer_id IS NOT NULL THEN ' . $gross . ' - ' . $discount
             . " ELSE CASE WHEN {$table}.discount_type = " . PERCENT
-            . " THEN {$quantity} * {$price} - ROUND({$quantity} * {$price} * {$table}.discount / 100, {$decimals})"
+            . " THEN {$quantity} * {$price} - {$plain_discount}"
             . " ELSE {$quantity} * ({$price} - {$table}.discount) END END) - {$table}.sale_discount_share";
+    }
+
+    /**
+     * Returns the exact worth of a group of sale lines, like at the till: less than one cent below zero on sold lines, or
+     * above zero on returned lines, is only the rest of a rounded discount and counts as zero. Pass false to use the
+     * earlier rounded-discount rule for saved documents.
+     */
+    public static function sql_goods_expression(string $table, int $decimals, bool $exact_free = true): string
+    {
+        $line_total = self::sql_total_expression($table, $decimals, $exact_free);
+        $sold       = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased >= 0 THEN {$line_total} ELSE 0 END), 0)";
+        $returned   = "COALESCE(SUM(CASE WHEN {$table}.quantity_purchased < 0 THEN {$line_total} ELSE 0 END), 0)";
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
+
+        return "(CASE WHEN {$sold} < 0 AND {$sold} > -{$cent} THEN 0 ELSE {$sold} END"
+            . " + CASE WHEN {$returned} > 0 AND {$returned} < {$cent} THEN 0 ELSE {$returned} END)";
     }
 
     /**
@@ -47,6 +69,22 @@ class Sale_line
         return $costIncludesVat
             ? 'SUM(' . $cost . ' / (1 + IFNULL(sales_items_taxes.percent, 0) / 100))'
             : 'SUM(' . $cost . ')';
+    }
+
+    /**
+     * Returns the percent discount rounded to cents and with a price of zero or more never more than the line is worth; 100% takes the exact worth.
+     */
+    private static function sql_percent_discount_expression(string $gross, string $price, string $discount, int $decimals, bool $exact_free = true): string
+    {
+        if (! $exact_free) {
+            return "ROUND({$gross} * {$discount} / 100, {$decimals})";
+        }
+
+        $unrounded = "({$gross} * {$discount} / 100)";
+        $rounded   = "ROUND({$gross} * {$discount} / 100, {$decimals})";
+
+        return "CASE WHEN {$price} >= 0 AND (({$gross} >= 0 AND {$unrounded} >= 0) OR ({$gross} < 0 AND {$unrounded} < 0))"
+            . " AND ABS({$rounded}) > ABS({$gross}) AND ABS({$unrounded}) <= ABS({$gross}) THEN {$gross} WHEN {$discount} = 100 THEN {$gross} ELSE {$rounded} END";
     }
 
     /**
@@ -93,12 +131,53 @@ class Sale_line
                 ) AS grouped
             ) AS running
             LEFT JOIN (
-                SELECT sale_id, name, tax_rate AS percent, SUM(sale_tax_amount) AS saved_amount
-                FROM ' . $sales_taxes_table . '
-                GROUP BY sale_id, name, tax_rate
+                SELECT sale_taxes.sale_id, sale_taxes.name, sale_taxes.tax_rate AS percent, SUM(sale_taxes.sale_tax_amount) AS saved_amount
+                FROM ' . $sales_taxes_table . ' AS sale_taxes
+                INNER JOIN ' . $sales_table . ' AS sales ON sales.sale_id = sale_taxes.sale_id
+                WHERE ' . $where . '
+                GROUP BY sale_taxes.sale_id, sale_taxes.name, sale_taxes.tax_rate
             ) AS saved_tax
                 ON saved_tax.sale_id = running.sale_id
                 AND saved_tax.name = running.name
                 AND saved_tax.percent = running.percent';
+    }
+
+    /**
+     * Returns a query for each line's share of the rounded receipt total, in whole cents, so the lines of a sale add to
+     * what was paid. It covers every line of the sales that match $where.
+     *
+     * A line gets the difference between the rounded total up to it and the rounded total before it. A line that is
+     * already in whole cents keeps its amount when no line of the sale is returned or below zero.
+     */
+    public static function sql_paid_lines(string $sales_table, string $sales_items_table, string $where, int $decimals): string
+    {
+        $line_total = self::sql_total_expression('sales_items', $decimals);
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
+        $order      = 'calculated.line, calculated.item_id';
+
+        // Less than one cent below zero on sold lines, or above zero on returned lines, counts as zero, like at the till.
+        $goods = static fn (string $part): string => "(CASE WHEN running.sold_{$part} < 0 AND running.sold_{$part} > -{$cent} THEN 0 ELSE running.sold_{$part} END"
+            . " + CASE WHEN running.returned_{$part} > 0 AND running.returned_{$part} < {$cent} THEN 0 ELSE running.returned_{$part} END)";
+
+        return 'SELECT running.sale_id, running.item_id, running.line,
+                CASE
+                    WHEN running.line_total = ROUND(running.line_total, ' . $decimals . ') AND running.below = 0 THEN running.line_total
+                    ELSE ROUND(' . $goods('through') . ', ' . $decimals . ') - ROUND(' . $goods('before') . ', ' . $decimals . ')
+                END AS paid
+            FROM (
+                SELECT calculated.*,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased >= 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) AS sold_through,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased >= 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS sold_before,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased < 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) AS returned_through,
+                    COALESCE(SUM(CASE WHEN calculated.quantity_purchased < 0 THEN calculated.line_total ELSE 0 END) OVER (PARTITION BY calculated.sale_id ORDER BY ' . $order . ' ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS returned_before,
+                    MAX(CASE WHEN calculated.quantity_purchased < 0 OR calculated.line_total < 0 THEN 1 ELSE 0 END) OVER (PARTITION BY calculated.sale_id) AS below
+                FROM (
+                    SELECT sales_items.sale_id, sales_items.item_id, sales_items.line, sales_items.quantity_purchased,
+                        CAST(' . $line_total . ' AS DECIMAL(65,30)) AS line_total
+                    FROM ' . $sales_table . ' AS sales
+                    INNER JOIN ' . $sales_items_table . ' AS sales_items ON sales.sale_id = sales_items.sale_id
+                    WHERE ' . $where . '
+                ) AS calculated
+            ) AS running';
     }
 }

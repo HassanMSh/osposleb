@@ -6,6 +6,7 @@ use App\Libraries\Barcode_lib;
 use App\Libraries\Discount_limit;
 use App\Libraries\Email_lib;
 use App\Libraries\Item_expiry;
+use App\Libraries\Return_settlement;
 use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
@@ -22,6 +23,7 @@ use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
 use App\Models\Item_offer;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Stock_location;
@@ -138,6 +140,7 @@ class Sales extends Secure_Controller
             return;
         }
 
+        $this->readWithoutLocks();
         $sale_info = $this->sale->get_info($row_id)->getRow();
         $data_row  = get_sale_data_row($sale_info);
 
@@ -146,6 +149,7 @@ class Sales extends Secure_Controller
 
     /**
      * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
+     * The rows, their number and the payment summary come from the same sales, also while registers sell.
      */
     public function getSearch(): void
     {
@@ -153,9 +157,17 @@ class Sales extends Secure_Controller
             return;
         }
 
-        $limit           = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
-        $offset          = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $query           = $this->getSalesSearchParameters();
+        $this->readWithoutLocks();
+        $limit      = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $offset     = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $query      = $this->getSalesSearchParameters();
+        $start_date = (string) $query['filters']['start_date'];
+        $end_date   = (string) $query['filters']['end_date'];
+
+        if ($start_date !== '' && $end_date !== '') {
+            model(Sales_snapshot::class)->take($start_date, $end_date);
+        }
+
         $sales           = $this->sale->search($query['search'], $query['filters'], $limit, $offset, $query['sort'], $query['order']);
         $total_rows      = $this->sale->get_found_rows($query['search'], $query['filters']);
         $payments        = $this->sale->get_payments_summary($query['search'], $query['filters']);
@@ -420,7 +432,10 @@ class Sales extends Secure_Controller
      */
     private function getPeriodReportsModel(): ReportsOverview
     {
-        $this->periodReports ??= model(ReportsOverview::class);
+        if ($this->periodReports === null) {
+            $this->readWithoutLocks();
+            $this->periodReports = model(ReportsOverview::class);
+        }
 
         return $this->periodReports;
     }
@@ -987,7 +1002,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Validates and records the current payment, then returns any errors or warnings.
+     * Validates and records the current payment, rounding typed cash to the configured currency precision.
      */
     private function recordPayment(): array
     {
@@ -1065,7 +1080,7 @@ class Sales extends Secure_Controller
             } elseif ($payment_type === lang('Sales.cash')) {
                 $amount_due      = $this->sale_lib->get_total();
                 $sales_total     = $this->sale_lib->get_total(false);
-                $amount_tendered = parse_decimals($this->request->getPost('amount_tendered'));
+                $amount_tendered = Return_settlement::round(parse_decimals($this->request->getPost('amount_tendered')), totals_decimals());
                 $this->sale_lib->add_payment($payment_type, $amount_tendered);
                 $cash_adjustment_amount = $amount_due - $sales_total;
                 if ($cash_adjustment_amount != 0) {
@@ -2265,6 +2280,7 @@ class Sales extends Secure_Controller
     private function _load_sale_data(int $sale_id, bool $receipt_datetime = false): array    // TODO: Hungarian notation
     {
         $open_session = $_SESSION ?? [];
+        $this->readWithoutLocks();
 
         try {
             return $this->readSaleDataThroughSession($sale_id, $receipt_datetime);
@@ -2274,7 +2290,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Replaces the till's session values with a saved sale and reads its rounded LBP totals and optional day-first dates.
+     * Replaces till session values with a saved sale and reads saved tax, paid-gap, LBP, and date values.
      * Only _load_sale_data may call this, because it puts the open sale back.
      * Sales saved with a pound total show that total and its exchange rate; older sales use the current rate.
      *
@@ -2324,7 +2340,7 @@ class Sales extends Secure_Controller
         $data['include_hsn'] = (bool) $this->config['include_hsn'];
 
         // Returns 'subtotal', 'total', 'cash_total', 'payment_total', 'amount_due', 'cash_amount_due', 'payments_cover_total'
-        $totals = $this->sale_lib->get_totals($tax_details[0]);
+        $totals = $this->sale_lib->get_totals($tax_details[0], $this->sale->get_paid_difference($sale_id) === '0.00');
         $this->session->set('cash_adjustment_amount', $totals['cash_adjustment_amount']);
         $data['subtotal']             = $totals['subtotal'];
         $data['payments_total']       = $totals['payment_total'];
@@ -2591,6 +2607,7 @@ class Sales extends Secure_Controller
             return $refusal;
         }
 
+        $this->readWithoutLocks();
         $data = [];
 
         $sale_info                      = $this->sale->get_info($sale_id)->getRowArray();

@@ -8,6 +8,7 @@ use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Inventory_low;
 use App\Models\Reports\Inventory_summary;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Specific_customer;
 use App\Models\Reports\Specific_discount;
 use App\Models\Reports\Specific_employee;
@@ -50,12 +51,18 @@ class Reports extends Secure_Controller
     private Detailed_receivings $detailed_receivings;
     private Inventory_summary $inventory_summary;
 
+    /**
+     * Checks access to the opened report. Its figures are read without holding up registers, and a report over a
+     * period of sales uses the sales as they were when it was opened.
+     */
     public function __construct()
     {
         parent::__construct('reports');
-        $request     = Services::request();
-        $method_name = $request->getUri()->getSegment(2);
-        $exploder    = explode('_', $method_name);
+        $this->readWithoutLocks();
+        $request        = Services::request();
+        $method_name    = $request->getUri()->getSegment(2);
+        $exploder       = explode('_', $method_name);
+        $has_permission = true;
 
         $this->attribute                   = config(Attribute::class);
         $this->config                      = config(OSPOS::class)->settings;
@@ -85,7 +92,20 @@ class Reports extends Secure_Controller
             // Check access to report submodule
             if (! $this->employee->has_grant('reports_' . $submodule_id, $this->employee->get_logged_in_employee_info()->person_id)) {
                 redirect('no_access/reports/reports_' . $submodule_id);
+                $has_permission = false;
             }
+        }
+
+        $reads_sales_period = str_starts_with($method_name, 'summary_')
+            || str_starts_with($method_name, 'graphical_summary_')
+            || str_starts_with($method_name, 'specific_')
+            || $method_name === 'detailed_sales';
+
+        if ($has_permission && $reads_sales_period && ! str_contains($method_name, 'expenses') && $request->getUri()->getTotalSegments() >= 4) {
+            model(Sales_snapshot::class)->take(
+                (string) $request->getUri()->getSegment(3),
+                (string) $request->getUri()->getSegment(4),
+            );
         }
 
         helper('report');

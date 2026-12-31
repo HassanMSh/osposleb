@@ -82,7 +82,8 @@ The database once made the Daily Sales list for one day in 0.6 s instead of abou
 
 ## Good habits
 
-- Open long reports only when nobody is selling. A sales summary for a whole year made registers wait up to 24 s to finish a sale (issue #575).
+- Reports, Daily Sales and receipts can be opened while registers sell. They no longer make a register wait to finish a sale. A long report still uses the server for as long as it runs, so open several long reports one after another.
+- A report over a period shows the sales as they were when it was opened. Open it again to see newer sales.
 - A backup during sales is fine.
 - Keep deliveries short until issue #543 is fixed: up to about 20 lines on an old register and 50 on a newer one. Enter the rest of the invoice as a second delivery with the same reference.
 - For Detailed Sales, choose a few days instead of a month.

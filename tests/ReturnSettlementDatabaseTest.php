@@ -1256,6 +1256,12 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
             '96 grams in six parts' => [false, null, [['1.00', '11.0000', '0.096', '0']],
                 [[1 => '0.019'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.005']],
                 [['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.01', 0, '-0.01']]],
+            // 0.55 x 90,000 = 49,500, so 50,000 LL per kilo: 13,000 paid. Half is 6,500, given back as 7,000, which leaves 6,000.
+            '260 grams in halves' => [true, null, [['0.55', null, '0.260', '0']],
+                [[1 => '0.130'], [1 => '0.130']], [['-0.07', -7000, '0.00'], ['-0.07', -6000, '0.00']]],
+            // 1.000 kg is 50,000 LL. Three parts of 0.250 are 12,500, given back as 13,000 each, which leaves 11,000 for the last one.
+            'one kilo in quarters' => [true, null, [['0.55', null, '1.000', '0']],
+                [[1 => '0.250'], [1 => '0.250'], [1 => '0.250'], [1 => '0.250']], [['-0.14', -13000, '0.00'], ['-0.14', -13000, '0.00'], ['-0.14', -13000, '0.00'], ['-0.13', -11000, '0.00']]],
             'free pieces' => [true, '100', [['1.05', null, '4', '10']],
                 [[1 => '1'], [1 => '1'], [1 => '1'], [1 => '1']], [['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00']]],
         ];
@@ -1321,6 +1327,28 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
                 $this->assertSame('0.00', array_reduce($given, static fn (string $left, array $part): string => bcadd($left, $part[0], 2), $paid), $layout . ': ' . $name);
                 $this->assertSame(0, (int) $lbp + array_sum(array_column($given, 1)), $layout . ': ' . $name);
             }
+        }
+    }
+
+    /**
+     * A weighed line with VAT on top and a discount that rounds on half a cent takes its pounds from the exact amount.
+     */
+    public function testWeighedLineWithVatOnTopAndDiscountUsesTheExactAmount(): void
+    {
+        config(OSPOS::class)->settings['tax_included'] = false;
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $library                                      = new Sale_lib();
+            $library->clear_all();
+            $item_id  = (string) $this->createTaxedItem('11.0000', '1.25');
+            $discount = '80.00';
+            $this->assertTrue($library->add_item($item_id, $this->location_id, '0.955', $discount, PERCENT));
+            $cart  = $library->get_cart();
+            $taxes = (new Tax_lib())->get_taxes($cart);
+
+            // 1.19375 less 80% (0.955, so 0.96) = 0.23375, with VAT 0.2594625, per kilo 0.27169 x 90,000 = 24,452: 24,000 x 0.955 = 22,920.
+            $this->assertSame(23000, get_lbp_cart_totals($cart, $taxes[1], '90000')['total'], $layout);
         }
     }
 

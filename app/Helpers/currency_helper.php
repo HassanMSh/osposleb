@@ -178,7 +178,8 @@ function get_lbp_cart_totals(array $cart, array $item_taxes, float|int|string $r
         $fractional_quantity = abs($quantity - round($quantity)) > 0.000000001;
         if ($round_weighed && $fractional_quantity && $excluded_tax_rate != 0.0) {
             $exact_tax_total = ($exact_total - $sale_discount_share) * $excluded_tax_rate / 100;
-            if (abs($exact_tax_total - $excluded_tax_total) <= 0.0002) {
+            // The saved VAT is cut to four decimals, and its line discount can be rounded one cent apart.
+            if (abs($exact_tax_total - $excluded_tax_total) <= 0.0002 + 0.01 * abs($excluded_tax_rate) / 100) {
                 $excluded_tax_total = $exact_tax_total;
             }
         }

@@ -168,6 +168,17 @@ if [[ $1 == buildx ]]; then
     exit 0
 fi
 if [[ $1 == ps ]]; then
+    project_filter=''
+    for argument in "$@"; do
+        case $argument in
+            label=com.docker.compose.project=*) project_filter=${argument#label=com.docker.compose.project=} ;;
+        esac
+    done
+    if [[ -n $project_filter ]]; then
+        container_project=checkout
+        [[ ! -f $STATE_DIR/container_project ]] || container_project=$(<"$STATE_DIR/container_project")
+        [[ $project_filter == "$container_project" ]] || exit 0
+    fi
     if [[ " $* " == *' -a '* ]]; then
         if [[ " $* " == *'service=ospos'* ]]; then
             [[ ${NO_OSPOS_CONTAINER:-0} == 1 ]] || printf '%s\n' "${OSPOS_CONTAINER_IDS:-app-container}"
@@ -197,6 +208,24 @@ if [[ $1 == inspect ]]; then
         if [[ $1 == --format ]]; then format=$2; shift 2; else target=$1; shift; fi
     done
     case $format in
+        *State.Status*State.ExitCode*)
+            [[ $target == mysql-container ]] || exit 1
+            if [[ -n ${MYSQL_FINAL_STATE:-} ]]; then
+                container_state=$MYSQL_FINAL_STATE
+            elif [[ -f $STATE_DIR/mysql_running ]] && [[ $(<"$STATE_DIR/mysql_running") == true ]]; then
+                container_state=running
+            else
+                container_state=exited
+            fi
+            if [[ -f $STATE_DIR/mysql_exit_code ]]; then
+                container_exit_code=$(<"$STATE_DIR/mysql_exit_code")
+            else
+                container_exit_code=0
+            fi
+            final_state="$container_state|$container_exit_code"
+            [[ ${MYSQL_FINAL_STATUS_CR:-0} != 1 ]] || final_state+=$'\r'
+            printf '%s\n' "$final_state"
+            ;;
         *State.Running*)
             case $target in
                 app-container) state_file="$STATE_DIR/ospos_running" ;;
@@ -3826,6 +3855,69 @@ test_close_rejects_database_exit_137_again() {
         || { printf 'second close tried to stop the database again.\n' >&2; cat "$docker_log" >&2; exit 1; }
 }
 
+# Reject a database that is not exited even when Docker reports exit code zero.
+test_close_rejects_database_without_clean_exit_state() {
+    make_case close-db-created-state
+    if MYSQL_FINAL_STATE=created run_shop close; then
+        printf 'close accepted a database container that never ran.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database is not cleanly stopped (state: created).'
+    assert_not_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+    [[ $(grep -Fc 'inspect --format {{.State.Status}}|{{.State.ExitCode}} mysql-container' "$docker_log") == 1 ]] \
+        || { printf 'close did not make exactly one combined final database inspect.\n' >&2; cat "$docker_log" >&2; exit 1; }
+    assert_not_contains "$docker_log" 'inspect --format {{.State.ExitCode}} mysql-container'
+
+    make_case close-db-running-final-state
+    if MYSQL_FINAL_STATE=running run_shop close; then
+        printf 'close accepted a database that was running during the final check.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database is not cleanly stopped (state: running).'
+    assert_not_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+
+    make_case close-db-exited-cr
+    if ! MYSQL_FINAL_STATUS_CR=1 run_shop close; then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+}
+
+# Refuse to check containers under the checkout name when Compose is configured with another project name.
+test_close_checks_configured_compose_project_name() {
+    make_case close-compose-name-mismatch
+    printf 'COMPOSE_PROJECT_NAME=other\n' >> "$data_dir/ospos.conf"
+    printf 'false\n' > "$state_dir/ospos_running"
+    printf 'false\n' > "$state_dir/mysql_running"
+    if (unset COMPOSE_PROJECT_NAME; run_shop close); then
+        printf 'close accepted an ospos.conf project name that differs from the default.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'COMPOSE_PROJECT_NAME in ospos.conf is "other", but this checkout uses "checkout".'
+    assert_not_contains "$docker_log" 'ps -a'
+    assert_no_close_stop
+
+    make_case close-compose-name-matches
+    printf 'COMPOSE_PROJECT_NAME=checkout\n' >> "$data_dir/ospos.conf"
+    if ! (unset COMPOSE_PROJECT_NAME; run_shop close); then cat "$output_file" >&2; exit 1; fi
+    assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
+    assert_contains "$docker_log" 'stop -t 60 mysql'
+}
+
+# Prefer status guidance over start guidance while an update recovery marker exists.
+test_close_exit_137_with_update_marker_has_one_next_step() {
+    make_case close-db-timeout-update-marker
+    : > "$data_dir/update.in-progress"
+    if MYSQL_EXIT_CODE=137 run_shop close; then
+        printf 'close accepted database exit code 137 with an update marker.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'The database did not end cleanly (exit code: 137).'
+    assert_contains "$output_file" 'Run ./shop status for the next step.'
+    assert_not_contains "$output_file" 'Start the shop with ./shop start.'
+    assert_not_contains "$output_file" 'Recovery command:'
+    [[ $(grep -Fc 'Run ./shop status for the next step.' "$output_file") == 1 ]] \
+        || { printf 'close printed more than one next step.\n' >&2; cat "$output_file" >&2; exit 1; }
+}
+
 # Return success on a second close only when the previous database exit was clean.
 test_close_second_clean_close_is_successful() {
     make_case close-clean-again
@@ -3893,7 +3985,7 @@ test_close_rechecks_running_paused_and_restarting_states() {
 
 # Retry acquisition when a backup claims the lock between close attempts.
 test_close_backup_takes_lock_between_retries() {
-    local lock_directory lock_count backup_job
+    local lock_directory lock_count
     make_case close-backup-lock-race
     lock_directory="$data_dir/.shop-command.lock"
     mkdir -p -- "$lock_directory"
@@ -3906,27 +3998,28 @@ if [[ ${*: -1} == "$lock_directory" ]]; then
     [[ ! -f $SHOP_TEST_CASE/lock-mkdir-count ]] || count=$(<"$SHOP_TEST_CASE/lock-mkdir-count")
     count=$((count + 1))
     printf '%s\n' "$count" > "$SHOP_TEST_CASE/lock-mkdir-count"
-    if (( count == 2 )) && [[ ! -d $lock_directory ]]; then
+    if (( count == 2 )); then
+        rm -f -- "$lock_directory/command"
+        rmdir -- "$lock_directory"
         "$REAL_MKDIR" -p -- "$lock_directory"
         printf 'backup\n' > "$lock_directory/command"
-        (sleep 1; rm -f -- "$lock_directory/command"; rmdir -- "$lock_directory") >/dev/null 2>&1 &
+    elif (( count == 3 )); then
+        rm -f -- "$lock_directory/command"
+        rmdir -- "$lock_directory"
     fi
 fi
 exec "$REAL_MKDIR" "$@"
 MKDIR
     chmod +x "$bin_dir/mkdir"
-    (
-        sleep 0.2
-        rm -f -- "$lock_directory/command"
-        rmdir -- "$lock_directory"
-    ) &
-    backup_job=$!
+    cat > "$bin_dir/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+exit 0
+SLEEP
+    chmod +x "$bin_dir/sleep"
     if ! SHOP_TEST_CASE="$case_root" OSPOS_CLOSE_WAIT_SECONDS=4 OSPOS_CLOSE_POLL_SECONDS=1 run_shop close; then
-        wait "$backup_job" || true
         cat "$output_file" >&2
         exit 1
     fi
-    wait "$backup_job"
     assert_contains "$output_file" 'Waiting for the running backup to finish.'
     assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
     lock_count=$(<"$case_root/lock-mkdir-count")
@@ -3935,23 +4028,36 @@ MKDIR
 
 # Strip CR and newline from backup ownership and survive the owner file vanishing while read.
 test_close_backup_owner_file_edges() {
-    local backup_job lock_directory
+    local lock_directory
     make_case close-backup-owner-cr
     lock_directory="$data_dir/.shop-command.lock"
     mkdir -p -- "$lock_directory"
     printf 'backup\r\n' > "$lock_directory/command"
-    (
-        sleep 0.2
+    cat > "$bin_dir/mkdir" <<'MKDIR'
+#!/usr/bin/env bash
+lock_directory="$OSPOS_DATA_DIR/.shop-command.lock"
+if [[ ${*: -1} == "$lock_directory" ]]; then
+    count=0
+    [[ ! -f $SHOP_TEST_CASE/lock-mkdir-count ]] || count=$(<"$SHOP_TEST_CASE/lock-mkdir-count")
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$SHOP_TEST_CASE/lock-mkdir-count"
+    if (( count == 2 )); then
         rm -f -- "$lock_directory/command"
         rmdir -- "$lock_directory"
-    ) &
-    backup_job=$!
-    if ! OSPOS_CLOSE_WAIT_SECONDS=2 OSPOS_CLOSE_POLL_SECONDS=1 run_shop close; then
-        wait "$backup_job" || true
+    fi
+fi
+exec "$REAL_MKDIR" "$@"
+MKDIR
+    chmod +x "$bin_dir/mkdir"
+    cat > "$bin_dir/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+exit 0
+SLEEP
+    chmod +x "$bin_dir/sleep"
+    if ! SHOP_TEST_CASE="$case_root" OSPOS_CLOSE_WAIT_SECONDS=2 OSPOS_CLOSE_POLL_SECONDS=1 run_shop close; then
         cat "$output_file" >&2
         exit 1
     fi
-    wait "$backup_job"
     assert_contains "$output_file" 'Waiting for the running backup to finish.'
     assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'
 
@@ -4154,6 +4260,9 @@ run_close_tests() {
     test_close_and_start_after_close
     test_close_rejects_database_exit_137
     test_close_rejects_database_exit_137_again
+    test_close_rejects_database_without_clean_exit_state
+    test_close_checks_configured_compose_project_name
+    test_close_exit_137_with_update_marker_has_one_next_step
     test_close_second_clean_close_is_successful
     test_close_requires_one_database_and_at_most_one_app
     test_close_rechecks_running_paused_and_restarting_states

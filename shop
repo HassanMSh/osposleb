@@ -1940,11 +1940,15 @@ close_container_is_stopped() {
 }
 # Stop the app and database while keeping both containers available for the next Docker start.
 run_close() {
-    local ospos_list mysql_list container ospos_container mysql_container mysql_exit_code='' already_closed=0 app_was_stopped=0 database_was_stopped=0
+    local ospos_list mysql_list container ospos_container mysql_container mysql_state='' mysql_status='' mysql_exit_code='' already_closed=0 app_was_stopped=0 database_was_stopped=0
     local ospos_containers=() mysql_containers=()
     read_rollback_config
     refuse_unfinished_restore
     refuse_unfinished_rollback
+    read_config_value "$data_dir/ospos.conf" COMPOSE_PROJECT_NAME optional
+    if [[ ! ${COMPOSE_PROJECT_NAME+x} ]] && (( config_matches == 1 )) && [[ $config_value != "$project_name" ]]; then
+        refuse_without_changes "COMPOSE_PROJECT_NAME in ospos.conf is \"$config_value\", but this checkout uses \"$project_name\"." './shop status'
+    fi
     select_image_tag
     ospos_list=$(project_service_containers ospos) || close_failure 'Could not list app containers.'
     mysql_list=$(project_service_containers mysql) || close_failure 'Could not list database containers.'
@@ -1983,9 +1987,12 @@ run_close() {
     fi
     close_container_is_stopped "$mysql_container" \
         || close_failure 'The database container is still running, paused, or restarting.'
-    mysql_exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$mysql_container" 2>/dev/null | tr -d '\r') \
+    mysql_state=$(docker inspect --format '{{.State.Status}}|{{.State.ExitCode}}' "$mysql_container" 2>/dev/null | tr -d '\r') \
         || close_failure 'Could not verify how the database container ended.'
-    if [[ ! $mysql_exit_code =~ ^[0-9]+$ ]] || (( mysql_exit_code != 0 )); then
+    IFS='|' read -r mysql_status mysql_exit_code <<< "$mysql_state"
+    if [[ $mysql_state != 'exited|0' ]]; then
+        [[ $mysql_status == exited ]] \
+            || close_failure "The database is not cleanly stopped (state: ${mysql_status:-unknown})."
         if (( already_closed == 1 )); then
             close_failure "The database did not end cleanly the last time (exit code: ${mysql_exit_code:-unknown})."
         fi
@@ -1999,7 +2006,12 @@ run_close() {
 }
 # Report a close failure while keeping the containers and data available to start again.
 close_failure() {
-    printf 'Error: %s\nThe containers and data are kept. Start the shop with ./shop start.\n' "$1" >&2
+    local next_step='Start the shop with ./shop start.'
+    if [[ -e $data_dir/update.in-progress ]]; then
+        next_step='Run ./shop status for the next step.'
+        recovery_advice_printed=1
+    fi
+    printf 'Error: %s\nThe containers and data are kept. %s\n' "$1" "$next_step" >&2
     exit 1
 }
 # Show container and recovery state, the last backup line, and the Windows backup task.

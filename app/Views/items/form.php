@@ -724,7 +724,8 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                         error: function(xhr) {
                             // Without an answer from the app itself the item may be saved already, and saving again could count its stock twice.
                             if (xhr.status < 400 || xhr.status > 500) {
-                                if (scan_again) {
+                                if (scan_again && document.contains(form)) {
+                                    $('#submit').prop('disabled', true).css('opacity', 0.5);
                                     var notice = $.notify("<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>", {type: 'danger', delay: 0, z_index: 2000});
                                     $(form).closest('.modal').one('hidden.bs.modal', function() {
                                         notice.close();

@@ -171,7 +171,7 @@ class Sale_lib
     }
 
     /**
-     * Recalculates live discount shares, then reapplies saved receipt balances to linked return lines.
+     * Sets each line's exact discounted amount, recalculates live discount shares, and applies saved receipt balances.
      */
     public function set_cart(array $cart_data): void
     {
@@ -189,17 +189,12 @@ class Sale_lib
 
         foreach ($cart_data as $line => $item) {
             $item['sale_discount_share'] = (string) ($item['sale_discount_share'] ?? '0.00');
+            $total_item                  = $item + ['quantity' => '0', 'price' => '0.00', 'discount' => '0.00', 'discount_type' => PERCENT];
+            $item['exact_total']         = $this->get_cart_item_total($total_item, true, 8);
             $cart[$line]                 = $item;
         }
 
         $this->recalculate_sale_discount_shares($cart);
-
-        foreach ($cart as &$item) {
-            if (isset($item['return_settlement'])) {
-                $item['return_settlement_total'] = $this->get_cart_item_total($item, true, 8);
-            }
-        }
-        unset($item);
         $cart = Return_settlement::applyToCart($cart);
         $this->session->set('sales_cart', $cart);
     }
@@ -443,6 +438,7 @@ class Sale_lib
                 'box_kind'            => $offer['box_kind'] ?? null,
             ];
             $item['discounted_total'] = $this->get_cart_item_total($item, true);
+            $item['exact_total']      = $this->get_cart_item_total($item, true, 8);
             if ($discount_data['sale_discount'] !== null && $discount_data['sale_discount_type'] !== null) {
                 $item['sale_discount_value'] = (string) $discount_data['sale_discount'];
                 $item['sale_discount_type']  = (int) $discount_data['sale_discount_type'];
@@ -450,7 +446,7 @@ class Sale_lib
             $cart[(int) $row->line] = $item;
         }
 
-        $lbp_totals     = get_lbp_cart_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate);
+        $lbp_totals     = get_saved_sale_lbp_totals($cart, $this->sale->get_saved_item_taxes($sale_id), $rate, $discount_data['lbp_total'] ?? null);
         $line_totals    = array_map(static fn (array $line): int => $line['line_total_lbp'], $lbp_totals['lines']);
         $baseline_total = array_sum($line_totals);
         $saved_total    = is_numeric($discount_data['lbp_total'] ?? null) ? (int) $discount_data['lbp_total'] : $lbp_totals['total'];
@@ -524,6 +520,7 @@ class Sale_lib
             'box_kind'                        => $offer['box_kind'] ?? null,
         ];
         $item['discounted_total']        = $this->get_cart_item_total($item, true);
+        $item['exact_total']             = $this->get_cart_item_total($item, true, 8);
         [$source_discount, $share_total] = $this->return_source_discount((int) $original['sale_id']);
         if (($source_discount['sale_discount'] ?? null) !== null && ($source_discount['sale_discount_type'] ?? null) !== null) {
             $item['sale_discount_return_value']       = (string) $source_discount['sale_discount'];
@@ -534,7 +531,10 @@ class Sale_lib
 
         $this->return_settlement_tax_cache[$row['sale_id']] ??= $this->sale->get_saved_item_taxes((int) $row['sale_id']);
 
-        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate)['total'];
+        $saved_total   = $row['lbp_total'] ?? null;
+        $round_weighed = ! is_numeric($saved_total) || (int) $saved_total % 1000 === 0;
+
+        return (int) get_lbp_cart_totals([(int) $row['line'] => $item], $this->return_settlement_tax_cache[$row['sale_id']], $return_rate, $round_weighed)['total'];
     }
 
     /**
@@ -3029,7 +3029,7 @@ class Sale_lib
     public function get_item_discount(string $quantity, string $price, string $discount, int $discount_type, ?int $scale = null): string
     {
         $calculation_scale = $scale ?? bcscale();
-        $total              = bcmul($quantity, $price, $calculation_scale);
+        $total             = bcmul($quantity, $price, $calculation_scale);
         if ($discount_type == PERCENT) {    // TODO: === ?.  Also, ternary notation
             $discount = bcmul($total, bcdiv($discount, '100', $calculation_scale), $calculation_scale);
         } else {

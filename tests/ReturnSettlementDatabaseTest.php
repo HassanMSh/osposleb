@@ -690,6 +690,145 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps an old mixed receipt's 201,400 LL weighed line intact while returning its piece and weighed line in parts.
+     */
+    public function testOldMixedReceiptReturnsKeepItsSavedLbpAcrossParts(): void
+    {
+        $weight_item = $this->createItem('5', '2.35', '1.20');
+        $piece_item  = $this->createItem('5', '0.50', '0.20');
+        $sale_id     = $this->createSaleWithLines([
+            $this->saleLine($weight_item, 1, '0.950', '2.35', '0.00', PERCENT, '1.20'),
+            $this->saleLine($piece_item, 2, '1.000', '0.50', '0.00', PERCENT, '0.20'),
+        ], 246400, 90000.0);
+
+        $piece_return = $this->returnSpecificLine($sale_id, 2, '-1.000');
+        $piece_cart   = $piece_return->get_cart();
+        $piece_taxes  = (new Tax_lib())->get_taxes($piece_cart);
+        $piece_lbp    = get_lbp_cart_totals($piece_cart, $piece_taxes[1], '90000');
+        $piece_id     = $this->saveReturn($piece_return, $piece_cart, $piece_taxes, $piece_lbp, true);
+        $this->assertSame(-45_000, $piece_lbp['total']);
+
+        $first_return = $this->returnSpecificLine($sale_id, 1, '-0.500');
+        $first_cart   = $first_return->get_cart();
+        $first_taxes  = (new Tax_lib())->get_taxes($first_cart);
+        $first_lbp    = get_lbp_cart_totals($first_cart, $first_taxes[1], '90000');
+        $first_id     = $this->saveReturn($first_return, $first_cart, $first_taxes, $first_lbp, true);
+        $this->assertSame(-106_000, $first_lbp['total']);
+
+        $last_return = $this->returnSpecificLine($sale_id, 1, '-0.450');
+        $last_cart   = $last_return->get_cart();
+        $last_taxes  = (new Tax_lib())->get_taxes($last_cart);
+        $last_lbp    = get_lbp_cart_totals($last_cart, $last_taxes[1], '90000');
+        $last_id     = $this->saveReturn($last_return, $last_cart, $last_taxes, $last_lbp, true);
+        $this->assertSame(-95_400, $last_lbp['total']);
+
+        $saved_total = $this->database->table('sales')->selectSum('lbp_total', 'total')->whereIn('sale_id', [$sale_id, $piece_id, $first_id, $last_id])->get()->getRow();
+        $this->assertSame(0, (int) $saved_total->total);
+
+        $full_sale_id = $this->createSaleWithLines([
+            $this->saleLine($weight_item, 1, '0.950', '2.35', '0.00', PERCENT, '1.20'),
+            $this->saleLine($piece_item, 2, '1.000', '0.50', '0.00', PERCENT, '0.20'),
+        ], 246400, 90000.0);
+        $full_return = new Sale_lib();
+        $full_return->set_mode('return');
+        $full_return->set_sale_type(SALE_TYPE_RETURN);
+        $this->assertTrue($full_return->return_entire_sale('POS ' . $full_sale_id));
+        $full_cart  = $full_return->get_cart();
+        $full_taxes = (new Tax_lib())->get_taxes($full_cart);
+        $full_lbp   = get_lbp_cart_totals($full_cart, $full_taxes[1], '90000');
+        $full_id    = $this->saveReturn($full_return, $full_cart, $full_taxes, $full_lbp, true);
+        $full_lines = [];
+
+        foreach ($full_cart as $key => $item) {
+            $full_lines[(int) $item['return_line']] = $full_lbp['lines'][$key]['line_total_lbp'];
+        }
+        ksort($full_lines);
+
+        $this->assertSame(-246_400, $full_lbp['total']);
+        $this->assertSame([1 => -201_400, 2 => -45_000], $full_lines);
+        $full_saved_total = $this->database->table('sales')->selectSum('lbp_total', 'total')->whereIn('sale_id', [$full_sale_id, $full_id])->get()->getRow();
+        $this->assertSame(0, (int) $full_saved_total->total);
+    }
+
+    /**
+     * Settles a new weighed receipt in two parts so the final return takes the exact remaining LL and dollars.
+     */
+    public function testNewWeighedReceiptPartsFinishAtZeroPoundsAndDollars(): void
+    {
+        $item_id = $this->createItem('5', '2.35', '1.20');
+        $sale_id = $this->createSale($item_id, '0.950', '2.35', '0.00', PERCENT, 201000, 90000.0);
+
+        $first    = $this->returnSpecificLine($sale_id, 1, '-0.500');
+        $cart     = $first->get_cart();
+        $taxes    = (new Tax_lib())->get_taxes($cart);
+        $lbp      = get_lbp_cart_totals($cart, $taxes[1], '90000');
+        $first_id = $this->saveReturn($first, $cart, $taxes, $lbp, true);
+        $this->assertSame(-106_000, $lbp['total']);
+
+        $last    = $this->returnSpecificLine($sale_id, 1, '-0.450');
+        $cart    = $last->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+        $last_id = $this->saveReturn($last, $cart, $taxes, $lbp, true);
+        $this->assertSame(-95_000, $lbp['total']);
+
+        $saved_lbp = $this->database->table('sales')->selectSum('lbp_total', 'total')->whereIn('sale_id', [$sale_id, $first_id, $last_id])->get()->getRow();
+        $this->assertSame(0, (int) $saved_lbp->total);
+        $line_amounts = $this->database->query(
+            'SELECT ' . \App\Libraries\Sale_line::sql_total_expression('sales_items', 2) . ' AS line_amount FROM ' . $this->database->prefixTable('sales_items') . ' AS sales_items WHERE sale_id IN (?, ?, ?)',
+            [$sale_id, $first_id, $last_id],
+        )->getResultArray();
+        $this->assertSame('0.00', array_reduce($line_amounts, static fn (string $total, array $row): string => bcadd($total, (string) $row['line_amount'], 2), '0.00'));
+    }
+
+    /**
+     * Uses a saved legacy partial return before setting the final part of that weighed line to its remaining LL value.
+     */
+    public function testOldPartialWeighedReturnIsAccountedForBeforeTheLastPart(): void
+    {
+        $item_id  = $this->createItem('5', '0.55', '0.20');
+        $sale_id  = $this->createSale($item_id, '0.255', '0.55', '0.00', PERCENT, 12495, 90000.0);
+        $old_item = $this->saleLine($item_id, 1, '-0.055', '0.55', '0.00', PERCENT, '0.20') + [
+            'return_sale_id' => $sale_id,
+            'return_line'    => 1,
+        ];
+        $old_status = (string) COMPLETED;
+        $old_items  = [$old_item];
+        $old_taxes  = [[], []];
+        // The old calculation used 50,000 LL/kg x 0.055 kg = 2,750 LL for this saved partial return.
+        $old_id = (new Sale())->save_value(
+            NEW_ENTRY,
+            $old_status,
+            $old_items,
+            NEW_ENTRY,
+            $this->employee_id,
+            'Old partial weighed return',
+            null,
+            null,
+            null,
+            SALE_TYPE_RETURN,
+            [],
+            null,
+            $old_taxes,
+            -2750,
+            90000.0,
+        );
+        $this->assertGreaterThan(0, $old_id);
+        $this->sale_ids[] = $old_id;
+
+        $last    = $this->returnSpecificLine($sale_id, 1, '-0.200');
+        $cart    = $last->get_cart();
+        $taxes   = (new Tax_lib())->get_taxes($cart);
+        $lbp     = get_lbp_cart_totals($cart, $taxes[1], '90000');
+        $last_id = $this->saveReturn($last, $cart, $taxes, $lbp, true);
+
+        // The source held 12,495 LL and the old return took 2,750, so its last 0.200 kg refunds 9,745 LL.
+        $this->assertSame(-9_745, $lbp['total']);
+        $saved_lbp = $this->database->table('sales')->selectSum('lbp_total', 'total')->whereIn('sale_id', [$sale_id, $old_id, $last_id])->get()->getRow();
+        $this->assertSame(0, (int) $saved_lbp->total);
+    }
+
+    /**
      * Rebuilds an old unsettled partial return from its saved row, then caps the new last part at the true source remainder.
      */
     public function testOldPartialReturnAmountsAreIncludedInTheRemainingBalance(): void
@@ -1113,9 +1252,10 @@ final class ReturnSettlementDatabaseTest extends CIUnitTestCase
         $receipts = [
             'one VAT cent left on two lines' => [true, null, [['0.05', '11.0000', '3', '0'], ['12.49', null, '4', '10'], ['7.77', '11.0000', '2', '0']],
                 [[1 => '1', 3 => '2'], [1 => '2'], [2 => '4']], [['-15.59', -1403000, '-1.54'], ['-0.10', -10000, '-0.01'], ['-44.96', -4048000, '0.00']]],
+            // 1.11 x 90,000 = 99,900, so 100,000 LL per kilo: 9,600 is paid as 10,000. Each of the first five parts (1,900 or 1,800) gives back 2,000, which leaves 0.
             '96 grams in six parts' => [false, null, [['1.00', '11.0000', '0.096', '0']],
                 [[1 => '0.019'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.018'], [1 => '0.005']],
-                [['-0.02', -1900, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.02', -1800, '0.00'], ['-0.01', -500, '-0.01']]],
+                [['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.02', -2000, '0.00'], ['-0.01', 0, '-0.01']]],
             'free pieces' => [true, '100', [['1.05', null, '4', '10']],
                 [[1 => '1'], [1 => '1'], [1 => '1'], [1 => '1']], [['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00'], ['0.00', 0, '0.00']]],
         ];

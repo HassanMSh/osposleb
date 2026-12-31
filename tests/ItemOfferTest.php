@@ -1426,7 +1426,8 @@ final class ItemOfferTest extends CIUnitTestCase
 
             $this->invokeUntilRegisterReload($controller, $reload_exception, 'postEditItem', ['1']);
 
-            $this->assertSame($line, $sale_lib->get_cart()[1], $case);
+            // 6 x $0.45 - $0.46 for the offers = $2.24.
+            $this->assertSame($line + ['exact_total' => '2.24000000'], $sale_lib->get_cart()[1], $case);
         }
     }
 

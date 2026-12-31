@@ -27,7 +27,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Checks half-cent totals, report allocations, and linked refunds without changing the money helpers.
+ * Checks half-cent totals, report allocations, and linked refunds.
  *
  * @internal
  */
@@ -202,6 +202,23 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Stores the full line amount before discount sharing and uses the weighed pound rule in both till layouts.
+     */
+    public function testExactWeighedPoundTotalsAreSetInBothLayouts(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $library                                      = new Sale_lib();
+            $library->set_cart([1 => $this->cartLine($this->item_id, '0.255', '0.55', 1)]);
+            $cart = $library->get_cart();
+            $lbp  = get_lbp_cart_totals($cart, [], '90000');
+
+            $this->assertSame('0.14025000', $cart[1]['exact_total'], $layout);
+            $this->assertSame(13_000, $lbp['lines'][1]['line_total_lbp'], $layout);
+        }
+    }
+
+    /**
      * Keeps a return's rounded goods total at zero when discount shares make its exact amount slightly positive.
      */
     public function testReturnGoodsDoNotRoundUpPastZero(): void
@@ -255,7 +272,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
 
         foreach (['shop', 'restaurant'] as $layout) {
             config(OSPOS::class)->settings['till_layout'] = $layout;
-            $layout_library                              = new Sale_lib();
+            $layout_library                               = new Sale_lib();
             $this->assertSame('0.12500000', $layout_library->get_cart_item_discount($free, 8), $layout);
             session()->set('sales_cart', [1 => $free]);
             $this->assertSame('0.00', (string) $layout_library->get_totals([])['total'], $layout);
@@ -294,7 +311,7 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
         // A negative unit price keeps today's -$0.13 discount; a fixed $0.60 discount still exceeds the $0.50 price.
         $this->assertSame('-0.13', $library->get_item_discount('0.250', '-0.50', '100.00', PERCENT, 8));
         $this->assertSame('0.00500000', $library->get_item_total('0.250', '-0.50', '100.00', PERCENT, true, 8));
-        $this->assertSame('0.15000000', $library->get_item_discount('0.250', '0.50', '0.60', FIXED, 8));
+        $this->assertSame('0.15', $library->get_item_discount('0.250', '0.50', '0.60', FIXED, 8));
 
         $sale_id = $this->saveSale([
             ['quantity' => '0.250', 'price' => '0.50', 'discount' => '100.00'],
@@ -366,9 +383,9 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Checks the four stated weighed examples, line and whole-sale discounts, included TVA, and unchanged LBP outputs.
+     * Checks weighed examples, line and whole-sale discounts, included TVA, and rounded pound lines.
      */
-    public function testExamplesDiscountBasketsVatAndAsTodayLbpValues(): void
+    public function testExamplesDiscountBasketsVatAndRoundedLbpValues(): void
     {
         config(OSPOS::class)->settings['till_layout'] = 'shop';
         $library                                      = new Sale_lib();
@@ -441,12 +458,12 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
             }
         }
 
-        // These LL values are the existing helper's unit-price rounding times quantity, computed from its old 4-decimal line amounts.
+        // Fractional lines round their unit-price product to the nearest 1,000 LL; whole quantities keep their current values.
         $lbp_cases = [
-            [$this->cartLine($this->item_id, '0.250', '0.50', 1, ['discounted_total' => '0.1250']), 11250],
-            [$this->cartLine($this->item_id, '0.255', '15.00', 1, ['discounted_total' => '3.8250']), 344250],
-            [$this->cartLine($this->item_id, '0.250', '4.50', 1, ['discounted_total' => '1.1250']), 101250],
-            [$this->cartLine($this->item_id, '0.375', '1.00', 1, ['discounted_total' => '0.3750']), 33750],
+            [$this->cartLine($this->item_id, '0.250', '0.50', 1, ['discounted_total' => '0.1250']), 11000],
+            [$this->cartLine($this->item_id, '0.255', '15.00', 1, ['discounted_total' => '3.8250']), 344000],
+            [$this->cartLine($this->item_id, '0.250', '4.50', 1, ['discounted_total' => '1.1250']), 101000],
+            [$this->cartLine($this->item_id, '0.375', '1.00', 1, ['discounted_total' => '0.3750']), 34000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discount' => '15.00', 'discounted_total' => '8.5000']), 765000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discounted_total' => '10.0000', 'sale_discount_value' => '10', 'sale_discount_type' => PERCENT]), 810000],
             [$this->cartLine($this->item_id, '1.000', '10.00', 1, ['discounted_total' => '10.0000', 'sale_discount_value' => '5000', 'sale_discount_type' => FIXED]), 895000],
@@ -788,8 +805,8 @@ final class HalfCentDatabaseTest extends CIUnitTestCase
     /**
      * Saves a completed receipt with optional included TVA, saved cash change, pound total, and report date.
      *
-     * @param list<array{quantity: string, price: string, line_tax?: string, discount?: string, discount_type?: int}> $lines Receipt lines to save.
-     * @param string                                                          $cash_refund Saved cash change excluded from the customer's paid amount.
+     * @param list<array{quantity: string, price: string, line_tax?: string, discount?: string, discount_type?: int}> $lines       Receipt lines to save.
+     * @param string                                                                                                  $cash_refund Saved cash change excluded from the customer's paid amount.
      */
     private function saveSale(
         array $lines,

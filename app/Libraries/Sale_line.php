@@ -9,14 +9,14 @@ class Sale_line
      */
     public static function sql_discount_expression(string $table, int $decimals): string
     {
-        $quantity        = "{$table}.quantity_purchased";
-        $price           = "{$table}.item_unit_price";
-        $discount        = "{$table}.discount";
-        $type            = "{$table}.discount_type";
-        $gross           = "({$quantity} * {$price} - {$table}.offer_discount)";
-        $plain_gross     = "({$quantity} * {$price})";
-        $offer_percent   = self::sql_percent_discount_expression($gross, $price, $discount, $decimals);
-        $plain_percent   = self::sql_percent_discount_expression($plain_gross, $price, $discount, $decimals);
+        $quantity      = "{$table}.quantity_purchased";
+        $price         = "{$table}.item_unit_price";
+        $discount      = "{$table}.discount";
+        $type          = "{$table}.discount_type";
+        $gross         = "({$quantity} * {$price} - {$table}.offer_discount)";
+        $plain_gross   = "({$quantity} * {$price})";
+        $offer_percent = self::sql_percent_discount_expression($gross, $price, $discount, $decimals);
+        $plain_percent = self::sql_percent_discount_expression($plain_gross, $price, $discount, $decimals);
 
         return '(CASE WHEN ' . $table . '.offer_id IS NOT NULL THEN CASE WHEN ' . $type . ' = ' . PERCENT
             . " THEN {$offer_percent} ELSE ({$quantity} / {$table}.offer_quantity) * LEAST({$discount}, {$gross} / ({$quantity} / {$table}.offer_quantity)) END"

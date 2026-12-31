@@ -24,3 +24,4 @@
 - 2026-12-31: suggested design: short list, a sale opens to show its items and one button that prints a copy.
 - 2027-01-01: the suggested design replaced the first mockup, and Show sales moved to its own page.
 - 2027-01-01: the owner: "Could be better, more thoughtful on what would the cashier wants from the daily sales receipts". Redrawn: last receipt open and ready to print, items in every row, search by item or amount, receipt beside the list, returns linked to their receipt, card total. Cash given and change are left out, because the shop till does not save them (#463).
+- 2027-01-01: the owner: "Not sure what I'm seeing it's confusing". Cut down to one list: two totals, search, tap a sale to open its receipt under it. Side panel, card total, drawer line and labels removed; the questions are folded away and asked one at a time.

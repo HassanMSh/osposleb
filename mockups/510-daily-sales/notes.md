@@ -11,9 +11,9 @@
 - 2026-12-31, "Yes": every cashier opens their own Daily Sales without the reports permission, sees only their own sales of today, and cannot open old receipts.
 - 2026-12-31, "Yes": the cashier sees their own totals.
 - 2027-01-01, planner tab: "Why are mockups being mixed??", then "Yes for the mockup flow": one page per screen. This is not an approval of the design.
+- 2027-01-01, asked "may a cashier print a copy of their own receipts of today?": "Yes they can". The copy is marked COPY with the time and logged (#390).
 
 ## Open
-1. May a cashier print a copy of their own receipts of today? The owner wrote "The cashier can't print a selected receipt from the daily" (2026-12-31). It can mean "missing" or "not allowed": asked, not answered.
 2. Show how the drawer cash is worked out?
 3. Whose drawer pays for a return?
 4. Shop only, or also the restaurant? Counts for Show sales too.

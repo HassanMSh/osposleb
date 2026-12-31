@@ -27,7 +27,6 @@ const ltr=t=>{const b=el('bdi','',t); b.dir='ltr'; return b}, name=t=>{const b=e
 document.getElementById('sales-print-button').lastChild.textContent=T.day;
 document.getElementById('payment_summary').remove();
 document.querySelectorAll('.sales-period-tile').forEach(t=>t.parentNode.style.cssText='max-width:760px;margin:12px auto');
-document.getElementById('drawer-working').nextElementSibling.remove(); document.getElementById('drawer-working').remove();
 
 const find=el('input','form-control day-find'); find.type='search'; find.id='find-sale'; find.placeholder=T.find; find.setAttribute('aria-label',T.find);
 const list=el('div','day-list'), none=el('p','',T.none), side=el('div','day-side'), grid=el('div','day-grid',find,list,none); none.hidden=true;

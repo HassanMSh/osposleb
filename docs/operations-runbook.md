@@ -156,6 +156,18 @@ The web page is available on the shop computer at `http://localhost/` or at the 
 
 ## Stop the shop
 
+To close the shop for the night, so that it comes back with the PC:
+
+```bash
+./shop close
+```
+
+- It waits for a running backup, stops the app, then the database, and checks that the database ended cleanly.
+- The containers and data stay, so the shop comes back when Docker starts, or with `./shop start`.
+- `close` has not been tested on Windows with Docker Desktop yet.
+
+To keep the shop stopped until `./shop start`:
+
 ```bash
 ./shop stop
 ```

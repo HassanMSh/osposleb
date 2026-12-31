@@ -178,6 +178,7 @@ The top bar has a theme switch with four colour themes: the default light theme,
 
 ## Mockups and redesigns
 
+- Save every mockup in `mockups/<issue>-<topic>/` with a `notes.md`, and push it on your branch as soon as the owner sees it, so any agent can pick the work up after a change of account. Rules: `mockups/README.md`. Owner, 2026-12-31.
 - When the owner says "keep the core design", change only the parts that were named. List other ideas as separate questions, without changing the mockup, and let the owner opt in. Decided 2026-12-20, after a Receivings mockup (#255) was rejected for changing too much.
 - Mockups, screenshots and demos for the owner open in Arabic (right to left) first, with English as a toggle, because the shop works in Arabic. Check mixed Arabic and Latin text in both directions before showing it. Decided 2026-12-20.
 

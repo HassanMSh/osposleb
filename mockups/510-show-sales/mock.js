@@ -40,4 +40,20 @@ const figures=who=>{const f=F[who]; set('sales-period-sales-before-vat',f.before
  $('#toolbar .bootstrap-select').replaceWith(sel);
  const go=()=>{setTitle(sel.value); list(sel.value); figures(sel.value)}; sel.addEventListener('change',go); go();
 }
+{
+ // No $ button: a tap on a row opens its receipt under it. The edit button stays.
+ const t=$('#table'); [...t.rows].forEach(r=>{const c=r.querySelector('.glyphicon-usd')?.closest('td')||r.cells[10]; c?.remove()});
+ const W=ar?{no:'إيصال رقم',item:'الصنف',qty:'الكمية',sum:'المجموع',vat:'الضريبة',copy:'طباعة نسخة',mark:'نسخة'}:{no:'Receipt no.',item:'Item',qty:'Qty',sum:'Total',vat:'VAT',copy:'Print a copy',mark:'COPY'};
+ const sold={7:['أرز فاخر','10','$50.00','$5.50'],8:['أرز فاخر','20','$100.00','$11.00'],9:['زيت زيتون','5','$30.00','$3.30'],10:['زيت زيتون','10','$60.00','$6.60'],11:['قهوة عربية','4','$14.00','$1.54'],12:['لبن كامل الدسم','10','$20.00','$2.20'],13:['ماء معفى من الضريبة','10','$5.00','$0.00'],14:['أرز فاخر','-1','-$5.00','-$0.55']};
+ const css=document.createElement('style'); css.textContent='.sale-row{cursor:pointer}.sale-row:focus-visible{outline:3px solid #3498db;outline-offset:-3px}.sale-paper{background:#fff;color:#222;border:1px solid #ccc;max-width:360px;margin:10px auto;padding:14px;text-align:start}.sale-paper table{width:100%}.sale-paper td,.sale-paper th{padding:3px 0!important;text-align:start!important;color:#222!important;border:0!important;background:none!important}.sale-paper th:last-child,.sale-paper td:last-child{text-align:end!important}.sale-paper b.copy-mark{border:2px solid #222;padding:0 10px}'; document.head.append(css);
+ const line=(tag,...v)=>{const r=document.createElement('tr'); v.forEach(x=>{const c=document.createElement(tag), b=document.createElement('bdi'); b.dir='auto'; b.textContent=x; c.append(b); r.append(c)}); return r};
+ const open=r=>{const was=r.nextElementSibling?.classList.contains('sale-open'); $('.sale-open')?.remove(); if(was) return;
+  const no=r.cells[1].textContent.trim(), [name,q,sum,vat]=sold[no], box=document.createElement('tr'), td=document.createElement('td'), p=document.createElement('div'), table=document.createElement('table'), print=document.createElement('button');
+  print.type='button'; print.className='btn btn-info btn-block'; print.innerHTML='<span class="glyphicon glyphicon-print"></span> '; print.append(W.copy);
+  const head=document.createElement('p'); head.style.textAlign='center'; head.innerHTML='<strong>OSPOS Test Shop</strong><br>'; head.append(`${W.no} ${no}`,document.createElement('br'),r.cells[2].textContent.trim(),document.createElement('br'),r.cells[3].textContent.trim(),document.createElement('br')); const m=document.createElement('b'); m.className='copy-mark'; m.textContent=W.mark; head.append(m);
+  table.append(line('th',W.item,W.qty,W.sum),line('td',name,q,sum),line('td',W.vat,'',vat),line('th',W.sum,'',r.cells[4].textContent.trim()));
+  p.className='sale-paper'; p.dir=table.dir=ar?'rtl':'ltr'; p.append(print,head,table); td.colSpan=r.cells.length; td.append(p); box.className='sale-open'; box.append(td); r.after(box)};
+ body.forEach(r=>{r.classList.add('sale-row'); r.tabIndex=0; r.addEventListener('click',e=>{if(!e.target.closest('input,a,label,.bs-checkbox')) open(r)}); r.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===r) open(r)})});
+ $('#user-filter').addEventListener('change',()=>$('.sale-open')?.remove());
+}
 }

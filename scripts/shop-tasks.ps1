@@ -1,0 +1,295 @@
+$ErrorActionPreference = 'Stop'
+
+# Return an account name for an ACL identity, or its SID when no name resolves.
+function Get-IdentityName {
+    param([string]$Identity)
+
+    if ($Identity -match '^S-\d-') {
+        try {
+            return ([System.Security.Principal.SecurityIdentifier]::new($Identity)).Translate([System.Security.Principal.NTAccount]).Value
+        } catch {
+            return $Identity
+        }
+    }
+    try {
+        $sid = ([System.Security.Principal.NTAccount]::new($Identity)).Translate([System.Security.Principal.SecurityIdentifier])
+        return $sid.Translate([System.Security.Principal.NTAccount]).Value
+    } catch {
+        return $Identity
+    }
+}
+
+# Refuse when an account outside the fixed task principals can alter a protected path.
+function Assert-RepoPathProtected {
+    param([string]$Path, [string[]]$AllowedSids)
+
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Required task path is missing: $Path" }
+    $acl = Get-Acl -LiteralPath $Path
+    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($ownerSid -notin $AllowedSids) {
+        $ownerName = Get-IdentityName -Identity $acl.Owner
+        throw "$Path can be changed by $ownerName because that account owns it. Nothing was changed."
+    }
+    $writeMask = [int][System.Security.AccessControl.FileSystemRights]::WriteData -bor
+        [int][System.Security.AccessControl.FileSystemRights]::AppendData -bor
+        [int][System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [int][System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+        [int][System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+        [int][System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+        [int][System.Security.AccessControl.FileSystemRights]::Delete -bor
+        [int][System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+        if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        if ($rule.IdentityReference.Value -in $AllowedSids) { continue }
+        if (([int]$rule.FileSystemRights -band $writeMask) -ne 0) {
+            $accountName = Get-IdentityName -Identity $rule.IdentityReference.Value
+            throw "$Path can be changed by $accountName. Nothing was changed."
+        }
+    }
+}
+
+# Refuse an unsafe existing progress folder before any task or folder is changed.
+function Assert-ProgressFolderSafe {
+    param([string]$Path, [string[]]$AllowedOwnerSids)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
+    if (-not $item.PSIsContainer) { throw "Progress path is not a folder: $Path. Nothing was changed." }
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Progress folder is a link or junction: $Path. Nothing was changed."
+    }
+    $acl = Get-Acl -LiteralPath $Path
+    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($ownerSid -notin $AllowedOwnerSids) {
+        $ownerName = Get-IdentityName -Identity $acl.Owner
+        throw "Progress folder $Path is owned by $ownerName. Nothing was changed."
+    }
+}
+
+# Build the exact task descriptor expected after Task Scheduler reads it back.
+function Assert-TaskSecurityDescriptor {
+    param([string]$Sddl, [string]$ShopSid)
+
+    $expectedSddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$ShopSid)(A;;GRGX;;;IU)"
+    $expected = [System.Security.AccessControl.RawSecurityDescriptor]::new($expectedSddl)
+    $actual = [System.Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
+    if (($actual.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -eq 0) {
+        throw 'Task security descriptor allows inherited rights.'
+    }
+    if ($null -eq $actual.DiscretionaryAcl -or $actual.DiscretionaryAcl.Count -ne 4) {
+        throw 'Task security descriptor has an unexpected number of access rules.'
+    }
+    $expectedRules = @{}
+    foreach ($ace in $expected.DiscretionaryAcl) {
+        if ($ace -isnot [System.Security.AccessControl.CommonAce] -or
+            $ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
+            $ace.AceFlags -ne [System.Security.AccessControl.AceFlags]::None) {
+            throw 'The expected task access rules could not be read.'
+        }
+        $expectedRules[$ace.SecurityIdentifier.Value] = $ace.AccessMask
+    }
+    foreach ($ace in $actual.DiscretionaryAcl) {
+        if ($ace -isnot [System.Security.AccessControl.CommonAce] -or
+            $ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
+            $ace.AceFlags -ne [System.Security.AccessControl.AceFlags]::None) {
+            throw 'Task security descriptor contains a deny, inherited, or unsupported access rule.'
+        }
+        $sid = $ace.SecurityIdentifier.Value
+        if (-not $expectedRules.ContainsKey($sid) -or $expectedRules[$sid] -ne $ace.AccessMask) {
+            throw "Task security descriptor gives unexpected rights to $sid."
+        }
+        $expectedRules.Remove($sid)
+    }
+    if ($expectedRules.Count -ne 0) { throw 'Task security descriptor is missing an expected access rule.' }
+}
+
+# Verify the registered task definition and its returned security descriptor.
+function Assert-RegisteredShopTask {
+    param([object]$Folder, [string]$TaskName, [string]$Mode, [string]$RepoRoot, [string]$ShopAccount, [string]$ShopSid)
+
+    $task = $Folder.GetTask($TaskName)
+    $definition = $task.Definition
+    if ($definition.Principal.UserId -notin @($ShopAccount, $ShopSid)) { throw "Task '$TaskName' has the wrong account." }
+    if ([int]$definition.Principal.LogonType -ne 3) { throw "Task '$TaskName' does not use an interactive token." }
+    if ([int]$definition.Principal.RunLevel -ne 0) { throw "Task '$TaskName' is not limited to the standard run level." }
+    if ($definition.Triggers.Count -ne 0) { throw "Task '$TaskName' unexpectedly has a trigger." }
+    if (-not $definition.Settings.AllowDemandStart) { throw "Task '$TaskName' does not allow demand starts." }
+    if ([int]$definition.Settings.MultipleInstances -ne 2) { throw "Task '$TaskName' does not ignore new instances." }
+    if ([string]$definition.Settings.ExecutionTimeLimit -notin @('PT20M', '00:20:00')) { throw "Task '$TaskName' has the wrong execution time limit." }
+    if ($definition.Settings.DisallowStartIfOnBatteries -or $definition.Settings.StopIfGoingOnBatteries) {
+        throw "Task '$TaskName' is restricted on battery power."
+    }
+    if ($definition.Actions.Count -ne 1) { throw "Task '$TaskName' does not have exactly one action." }
+    $action = $definition.Actions.Item(1)
+    $taskScript = Join-Path $RepoRoot 'scripts\shop-task.ps1'
+    $expectedArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $taskScript + '" ' + $Mode
+    if ($action.Path -ne 'powershell.exe' -or $action.Arguments -ne $expectedArguments -or $action.WorkingDirectory -ne $RepoRoot) {
+        throw "Task '$TaskName' has an unexpected action."
+    }
+    $sddl = $task.GetSecurityDescriptor(4)
+    Assert-TaskSecurityDescriptor -Sddl $sddl -ShopSid $ShopSid
+}
+
+# Remove a task by name and ignore only Task Scheduler's missing-task result.
+function Remove-ShopTask {
+    param([object]$Folder, [string]$TaskName)
+
+    try {
+        $null = $Folder.GetTask($TaskName)
+    } catch {
+        if (($_.Exception.HResult -band 0xFFFF) -eq 0x130F) { return }
+        throw
+    }
+    $Folder.DeleteTask($TaskName, 0)
+}
+
+# Replace the progress folder ACL with the exact task account, system, administrator, and user rules.
+function Set-ProgressFolderAccess {
+    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
+
+    if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -ItemType Directory -Path $Path -Force }
+    $acl = Get-Acl -LiteralPath $Path
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($rule) }
+    $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+        [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $fullControl = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $readAndExecute = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
+    foreach ($sid in @($SystemSid, $AdministratorsSid, $ShopSid)) {
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+            ([System.Security.Principal.SecurityIdentifier]::new($sid)), $fullControl, $inheritance,
+            [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
+        $acl.AddAccessRule($rule)
+    }
+    $usersRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        ([System.Security.Principal.SecurityIdentifier]::new($UsersSid)), $readAndExecute, $inheritance,
+        [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
+    $acl.AddAccessRule($usersRule)
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+# Throw unless the progress folder has exactly the four required explicit access rules.
+function Assert-ProgressFolderAccess {
+    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
+
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected) { throw "Progress folder still inherits access rules: $Path" }
+    $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    if ($rules.Count -ne 4) { throw "Progress folder has an unexpected number of access rules: $Path" }
+    $expected = @{}
+    $expected[$SystemSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $expected[$AdministratorsSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $expected[$ShopSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $expected[$UsersSid] = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
+    $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+        [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    foreach ($rule in $rules) {
+        $sid = $rule.IdentityReference.Value
+        if (-not $expected.ContainsKey($sid) -or
+            $rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow -or
+            $rule.IsInherited -or $rule.FileSystemRights -ne $expected[$sid] -or
+            $rule.InheritanceFlags -ne $inheritance -or
+            $rule.PropagationFlags -ne [System.Security.AccessControl.PropagationFlags]::None) {
+            throw "Progress folder has an unexpected access rule for ${sid}: $Path"
+        }
+        $expected.Remove($sid)
+    }
+    if ($expected.Count -ne 0) { throw "Progress folder is missing an expected access rule: $Path" }
+}
+
+# Register one interactive, demand-start task and remove it if its read-back check fails.
+function Register-ShopTask {
+    param([object]$Folder, [string]$TaskName, [string]$Mode, [string]$RepoRoot, [string]$ShopAccount, [string]$ShopSid)
+
+    $definition = $script:taskService.NewTask(0)
+    $definition.RegistrationInfo.Description = "OSPOS fixed $Mode shop task."
+    $definition.Settings.Enabled = $true
+    $definition.Settings.AllowDemandStart = $true
+    $definition.Settings.MultipleInstances = 2
+    $definition.Settings.ExecutionTimeLimit = 'PT20M'
+    $definition.Settings.DisallowStartIfOnBatteries = $false
+    $definition.Settings.StopIfGoingOnBatteries = $false
+    $definition.Principal.UserId = $ShopAccount
+    $definition.Principal.LogonType = 3
+    $definition.Principal.RunLevel = 0
+    $taskScript = Join-Path $RepoRoot 'scripts\shop-task.ps1'
+    $action = $definition.Actions.Create(0)
+    $action.Path = 'powershell.exe'
+    $action.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $taskScript + '" ' + $Mode
+    $action.WorkingDirectory = $RepoRoot
+    $sddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$ShopSid)(A;;GRGX;;;IU)"
+    $null = $Folder.RegisterTaskDefinition($TaskName, $definition, 6, $ShopAccount, $null, 3, $sddl)
+    try {
+        Assert-RegisteredShopTask -Folder $Folder -TaskName $TaskName -Mode $Mode -RepoRoot $RepoRoot -ShopAccount $ShopAccount -ShopSid $ShopSid
+    } catch {
+        try { Remove-ShopTask -Folder $Folder -TaskName $TaskName } catch { Write-Warning "Could not remove task '$TaskName' after read-back failed." }
+        throw
+    }
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    $removeTasks = $false
+    if ($args.Count -eq 1 -and $args[0] -eq '--remove') { $removeTasks = $true }
+    elseif ($args.Count -ne 0) { throw 'Use this script with no arguments or --remove.' }
+
+    $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+    $closeTaskName = if ($env:OSPOS_CLOSE_TASK_NAME) { $env:OSPOS_CLOSE_TASK_NAME } else { 'OSPOS close shop' }
+    $openTaskName = if ($env:OSPOS_OPEN_TASK_NAME) { $env:OSPOS_OPEN_TASK_NAME } else { 'OSPOS open shop' }
+    if ([string]::IsNullOrWhiteSpace($closeTaskName) -or [string]::IsNullOrWhiteSpace($openTaskName) -or
+        $closeTaskName -match '[\\/]' -or $openTaskName -match '[\\/]') {
+        throw 'The shop task names must be non-empty names in the Task Scheduler root folder.'
+    }
+    if ($closeTaskName -eq $openTaskName) { throw 'The close and open task names must be different.' }
+    $progressDirectory = if ($env:OSPOS_PROGRESS_DIR) { [System.IO.Path]::GetFullPath($env:OSPOS_PROGRESS_DIR) } else { 'C:\ProgramData\OSPOS' }
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $shopAccount = $identity.Name
+    $shopSid = $identity.User.Value
+    $systemSid = 'S-1-5-18'
+    $administratorsSid = 'S-1-5-32-544'
+    $usersSid = 'S-1-5-32-545'
+    $trustedInstallerSid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $creatorOwnerSid = 'S-1-3-0'
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $folder = $service.GetFolder('\')
+
+    if ($removeTasks) {
+        $errors = @()
+        foreach ($taskName in @($closeTaskName, $openTaskName)) {
+            try { Remove-ShopTask -Folder $folder -TaskName $taskName } catch { $errors += "$taskName`: $($_.Exception.Message)" }
+        }
+        if ($errors.Count -gt 0) { throw "Could not remove every shop task: $($errors -join '; ')" }
+        exit 0
+    }
+
+    $allowedRepoSids = @($systemSid, $administratorsSid, $trustedInstallerSid, $creatorOwnerSid, $shopSid)
+    foreach ($path in @(
+        $repoRoot,
+        (Join-Path $repoRoot 'shop'),
+        (Join-Path $repoRoot 'scripts'),
+        (Join-Path $repoRoot 'scripts\shop-task.ps1'),
+        (Join-Path $repoRoot 'scripts\shop-tasks.ps1')
+    )) {
+        Assert-RepoPathProtected -Path $path -AllowedSids $allowedRepoSids
+    }
+    Assert-ProgressFolderSafe -Path $progressDirectory -AllowedOwnerSids @($systemSid, $administratorsSid, $shopSid)
+
+    Set-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    Assert-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    $script:taskService = $service
+    $registeredNames = @()
+    try {
+        Register-ShopTask -Folder $folder -TaskName $closeTaskName -Mode 'close' -RepoRoot $repoRoot -ShopAccount $shopAccount -ShopSid $shopSid
+        $registeredNames += $closeTaskName
+        Register-ShopTask -Folder $folder -TaskName $openTaskName -Mode 'open' -RepoRoot $repoRoot -ShopAccount $shopAccount -ShopSid $shopSid
+        $registeredNames += $openTaskName
+    } catch {
+        foreach ($taskName in $registeredNames) {
+            try { Remove-ShopTask -Folder $folder -TaskName $taskName } catch { Write-Warning "Could not remove task '$taskName' after registration failed." }
+        }
+        throw
+    }
+    Write-Output "Registered '$closeTaskName' and '$openTaskName'."
+}

@@ -177,6 +177,15 @@ Stop brings the containers down without removing the database volume.
 
 Never remove volumes when stopping the shop.
 
+### Shutdown from the staff account
+
+The shop account owns `OSPOS close shop`, which closes the shop and schedules Windows shutdown in 60 seconds, and `OSPOS open shop`, which cancels a pending shutdown and starts the shop.
+Staff can start either task, but cannot edit, disable, or delete it, and cannot write to the progress folder.
+Sign in to the shop Windows account and run `./shop shop-tasks` to register the tasks, or `./shop shop-tasks --remove` to remove them.
+The tasks report `closing`, `closed`, `refused`, `failed`, `starting`, or `open` with a Unix time in `C:\ProgramData\OSPOS\shop-progress.json`.
+The close and open command output overwrites `C:\OSPOS\Client\shop-task.log` each time.
+**Do not set this up on a client before the owner has completed the Windows test.**
+
 ## Check shop health
 
 ```bash

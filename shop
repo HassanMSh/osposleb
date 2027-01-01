@@ -16,6 +16,7 @@ backup_destination='' backup_archive='' handover_reset_problem='' handover_app_s
 backup_keep_hourly=24 backup_keep_daily=7 backup_keep_weekly=4 backup_keep_monthly=6 backup_manual_days=30
 backup_legacy_keep=1 backup_first_hour=8 backup_last_hour=23
 time_ignored=0
+progress_state='' progress_time=''
 database_name='' database_user='' database_password='' database_prefix='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
 rollback_from_commit='' rollback_from_digest='' rollback_from_image_id='' remote_image_digest='' update_source_image_id=''
@@ -68,6 +69,9 @@ Targets:
   correct-delivery-vat  Show deliveries with VAT added twice; --apply backs up and corrects matching deliveries.
                    This is a hand-run command. ./shop update never runs it.
   schedule-backup  Schedule or remove Windows backups; Linux prints the cron line.
+  run-request      Internal Windows task target; consume one staff shutdown request.
+  open-request     Internal Windows task target; reopen the shop after cancellation.
+  shop-tasks       Create or remove the fixed Windows close and open tasks.
 
 Network settings in ospos.conf:
   OSPOS_NETWORK_IP  Empty means this computer only; set a private shop LAN IPv4 to enable HTTPS.
@@ -117,7 +121,7 @@ detect_platform() {
 }
 # Read one setting without running the client configuration file.
 read_config_value() {
-    local file=$1 key=$2 required=${3:-optional}
+    local file=$1 key=$2 required=${3:-optional} allow_export=${4:-0}
     local line raw pattern
     config_value=''
     config_matches=0
@@ -125,11 +129,15 @@ read_config_value() {
         [[ $required == optional ]] || fail "Config file does not exist: $file"
         return 0
     }
-    pattern="^[[:space:]]*${key//./\\.}[[:space:]]*=[[:space:]]*(.*)$"
+    if (( allow_export == 1 )); then
+        pattern="^[[:space:]]*(export[[:space:]]+)?${key//./\\.}[[:space:]]*=[[:space:]]*(.*)$"
+    else
+        pattern="^[[:space:]]*${key//./\\.}[[:space:]]*=[[:space:]]*(.*)$"
+    fi
     while IFS= read -r line || [[ -n $line ]]; do
         if [[ $line =~ $pattern ]]; then
             config_matches=$((config_matches + 1))
-            raw=${BASH_REMATCH[1]}
+            if (( allow_export == 1 )); then raw=${BASH_REMATCH[2]}; else raw=${BASH_REMATCH[1]}; fi
             raw="${raw#"${raw%%[![:space:]]*}"}"
             raw="${raw%"${raw##*[![:space:]]}"}"
             if [[ ${raw:0:1} == "'" ]]; then
@@ -904,6 +912,133 @@ wait_for_app() {
 project_ospos_container() {
     docker ps --filter "label=com.docker.compose.project=$project_name" \
         --filter 'label=com.docker.compose.service=ospos' --format '{{.ID}}' 2>/dev/null | sed -n '1p'
+}
+# Resolve the protected Windows progress folder or its test override.
+shop_progress_directory() {
+    if [[ -n ${OSPOS_PROGRESS_DIR:-} ]]; then
+        printf '%s\n' "$OSPOS_PROGRESS_DIR"
+    else
+        cygpath -u 'C:\ProgramData\OSPOS' 2>/dev/null | tr -d '\r'
+    fi
+}
+# Atomically publish one fixed progress state, warning without stopping the caller.
+write_shop_progress() {
+    local state=$1 directory now temporary attempt
+    case $state in
+        closing|closed|refused|failed|starting|open) ;;
+        *) printf 'Warning: invalid shop progress state.\n' >&2; return 0 ;;
+    esac
+    directory=$(shop_progress_directory) || directory=''
+    now=$(date +%s)
+    if [[ -z $directory || ! $now =~ ^[0-9]{1,12}$ || ! -d $directory ]]; then
+        printf 'Warning: could not write the shop progress file.\n' >&2
+        return 0
+    fi
+    temporary="$directory/.shop-progress.json.$$.$RANDOM"
+    if ! printf '{"state":"%s","time":%s}\n' "$state" "$now" > "$temporary"; then
+        rm -f -- "$temporary"
+        printf 'Warning: could not write the shop progress file.\n' >&2
+        return 0
+    fi
+    for attempt in 1 2 3 4 5; do
+        if mv -f -- "$temporary" "$directory/shop-progress.json"; then return 0; fi
+        (( attempt == 5 )) || sleep 1
+    done
+    rm -f -- "$temporary"
+    printf 'Warning: could not save the shop progress file.\n' >&2
+    return 0
+}
+# Read only the exact fixed progress JSON format written by the shop command.
+read_shop_progress() {
+    local directory contents pattern
+    progress_state=''
+    progress_time=''
+    directory=$(shop_progress_directory) || return 1
+    contents=$(cat -- "$directory/shop-progress.json" 2>/dev/null) || return 1
+    pattern='^\{"state":"(closing|closed|refused|failed|starting|open)","time":([0-9]{1,12})\}$'
+    [[ $contents =~ $pattern ]] || return 1
+    progress_state=${BASH_REMATCH[1]}
+    progress_time=${BASH_REMATCH[2]}
+}
+# Consume one fresh shutdown request, close the shop, and request Windows shutdown.
+run_request() {
+    local container_list container request_output request_line container_now requested_time age status=0
+    local -a request_lines=() containers=()
+    [[ $platform == windows ]] || refuse_without_changes 'run-request is available only on Windows.' './shop status'
+    container_list=$(docker ps --filter "label=com.docker.compose.project=$project_name" \
+        --filter 'label=com.docker.compose.service=ospos' --format '{{.ID}}' 2>/dev/null) || return 1
+    while IFS= read -r container; do [[ -z $container ]] || containers+=("$container"); done <<< "$container_list"
+    (( ${#containers[@]} == 1 )) || return 1
+    container=${containers[0]}
+    request_output=$(docker exec "$container" sh -c '
+request=/app/writable/cache/shop-request
+claimed="$request.claimed.$$"
+[ -f "$request" ] || exit 1
+mv "$request" "$claimed" || exit 1
+trap '\''rm -f -- "$claimed"'\'' EXIT
+cat "$claimed" || exit 1
+printf "\\n"
+date +%s
+') || return 1
+    mapfile -t request_lines <<< "$request_output"
+    (( ${#request_lines[@]} == 2 || ${#request_lines[@]} == 3 )) || {
+        write_shop_progress refused
+        return 1
+    }
+    request_line=${request_lines[0]//$'\r'/}
+    if (( ${#request_lines[@]} == 3 )); then
+        [[ -z ${request_lines[1]//$'\r'/} ]] || { write_shop_progress refused; return 1; }
+        container_now=${request_lines[2]//$'\r'/}
+    else
+        container_now=${request_lines[1]//$'\r'/}
+    fi
+    if [[ $request_line =~ ^shutdown\ ([0-9]{1,12})$ ]]; then
+        requested_time=${BASH_REMATCH[1]}
+    else
+        write_shop_progress refused
+        return 1
+    fi
+    if [[ ! $container_now =~ ^[0-9]{1,12}$ ]]; then
+        write_shop_progress refused
+        return 1
+    fi
+    age=$((10#$container_now - 10#$requested_time))
+    if (( age < 0 || age > 120 )); then
+        write_shop_progress refused
+        return 1
+    fi
+    write_shop_progress closing
+    "$repo_root/shop" close > "$data_dir/shop-task.log" 2>&1 || status=$?
+    if (( status != 0 )); then
+        if [[ -n $(project_ospos_container || true) ]]; then write_shop_progress refused; else write_shop_progress failed; fi
+        return 1
+    fi
+    if shutdown.exe -s -t 60; then
+        write_shop_progress closed
+        return 0
+    fi
+    write_shop_progress failed
+    return 1
+}
+# Cancel pending shutdown and reopen the shop unless a recent close is still running.
+run_open_request() {
+    local now age status=0
+    [[ $platform == windows ]] || refuse_without_changes 'open-request is available only on Windows.' './shop status'
+    if read_shop_progress && [[ $progress_state == closing ]]; then
+        now=$(date +%s)
+        if [[ $now =~ ^[0-9]{1,12}$ ]]; then
+            age=$((10#$now - 10#$progress_time))
+            (( age >= 900 )) || return 1
+        else
+            return 1
+        fi
+    fi
+    shutdown.exe -a >/dev/null 2>&1 || true
+    write_shop_progress starting
+    "$repo_root/shop" start > "$data_dir/shop-task.log" 2>&1 || status=$?
+    if (( status == 0 )); then write_shop_progress open; return 0; fi
+    write_shop_progress failed
+    return 1
 }
 # Find this project's container for one Compose service, including stopped containers.
 project_service_container() {
@@ -1940,12 +2075,12 @@ close_container_is_stopped() {
 }
 # Stop the app and database while keeping both containers available for the next Docker start.
 run_close() {
-    local ospos_list mysql_list container ospos_container mysql_container mysql_state='' mysql_status='' mysql_exit_code='' already_closed=0 app_was_stopped=0 database_was_stopped=0
+    local ospos_list mysql_list container ospos_container mysql_container mysql_state='' mysql_status='' mysql_exit_code='' ospos_initial_state='' already_closed=0 app_was_stopped=0 database_was_stopped=0
     local ospos_containers=() mysql_containers=()
     read_rollback_config
     refuse_unfinished_restore
     refuse_unfinished_rollback
-    read_config_value "$data_dir/ospos.conf" COMPOSE_PROJECT_NAME optional
+    read_config_value "$data_dir/ospos.conf" COMPOSE_PROJECT_NAME optional 1
     if [[ ! ${COMPOSE_PROJECT_NAME+x} ]] && (( config_matches == 1 )) && [[ $config_value != "$project_name" ]]; then
         refuse_without_changes "COMPOSE_PROJECT_NAME in ospos.conf is \"$config_value\", but this checkout uses \"$project_name\"." './shop status'
     fi
@@ -1959,7 +2094,13 @@ run_close() {
     (( ${#mysql_containers[@]} == 1 )) || close_failure 'The database container was not found.'
     ospos_container=${ospos_containers[0]:-}
     mysql_container=${mysql_containers[0]}
-    if [[ -z $ospos_container ]] || close_container_is_stopped "$ospos_container"; then
+    [[ -n $ospos_container ]] \
+        || refuse_without_changes 'The app container is missing, so it would not come back with the PC.' './shop start'
+    ospos_initial_state=$(docker inspect --format '{{.State.Status}}' "$ospos_container" 2>/dev/null | tr -d '\r') \
+        || close_failure 'Could not check the app container state.'
+    [[ $ospos_initial_state != created ]] \
+        || refuse_without_changes 'The app container has never started, so it would not come back with the PC.' './shop start'
+    if close_container_is_stopped "$ospos_container"; then
         app_was_stopped=1
     else
         run_compose stop -t 60 ospos || true
@@ -2007,8 +2148,9 @@ run_close() {
 # Report a close failure while keeping the containers and data available to start again.
 close_failure() {
     local next_step='Start the shop with ./shop start.'
-    if [[ -e $data_dir/update.in-progress ]]; then
-        next_step='Run ./shop status for the next step.'
+    if ! (refuse_incomplete_update_start) >/dev/null 2>&1; then
+        if [[ -e $data_dir/update.in-progress ]]; then next_step='Run ./shop status for the next step.'
+        else next_step='Run ./shop rollback for the recovery step.'; fi
         recovery_advice_printed=1
     fi
     printf 'Error: %s\nThe containers and data are kept. %s\n' "$1" "$next_step" >&2
@@ -2420,10 +2562,25 @@ run_schedule_backup() {
     else print_cron_line
     fi
 }
+# Register or remove the two Windows tasks used by the staff shutdown button.
+run_shop_tasks() {
+    [[ $platform == windows ]] || refuse_without_changes 'shop-tasks is available only on Windows.' './shop status'
+    if (( remove_flag == 1 )); then run_launcher shop-tasks --remove
+    else run_launcher shop-tasks
+    fi
+}
 # Parse the target and its optional key-value settings.
 parse_arguments() {
     target=${1:-help}
     (( $# )) && shift
+    case $target in
+        run-request|open-request) (( $# == 0 )) || fail "$target does not accept arguments." ;;
+    esac
+    if [[ $target == shop-tasks ]]; then
+        if (( $# == 0 )); then return 0; fi
+        if (( $# == 1 )) && [[ $1 == --remove ]]; then remove_flag=1; return 0; fi
+        fail 'shop-tasks accepts no arguments or --remove.'
+    fi
     while (( $# > 0 )); do
         case $1 in
             --yes) (( yes_flag == 0 )) || fail '--yes was given more than once.'; yes_flag=1 ;;
@@ -2478,6 +2635,9 @@ main() {
     parse_arguments "$@"
     case $target in
         help|-h|--help) show_help; return 0 ;;
+        run-request) run_request ;;
+        open-request) run_open_request ;;
+        shop-tasks) run_shop_tasks ;;
         install) run_install ;;
         status)
             read_client_settings

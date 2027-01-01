@@ -152,7 +152,19 @@ class Item extends Model
     }
 
     /**
-     * Searches items that have a stock movement in the selected date range, with item ID as the fixed tie-break order.
+     * Returns a date sent by the Items page with only the characters of a date, and without its time when the shop filters by whole days.
+     */
+    private function clean_filter_date(string $date, array $config): string
+    {
+        $date = preg_replace('/[^0-9 :-]/', '', rawurldecode($date));
+
+        // A page opened before the time setting was turned off still sends a time.
+        return empty($config['date_or_time_format']) ? substr($date, 0, 10) : $date;
+    }
+
+    /**
+     * Searches items that have a stock movement in the selected date range, by their standard fields or by the shown attributes.
+     * Item ID is the fixed tie-break order. Returns the number of matching items when only the count is asked for.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'items.name', ?string $order = 'asc', ?bool $count_only = false)
     {
@@ -173,30 +185,33 @@ class Item extends Model
             $count_only = false;
         }
 
-        $config         = config(OSPOS::class)->settings;
-        $extra_barcodes = '';
-        if ($search !== '' && Till_layout::get_layout($config) !== 'restaurant') {
-            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
-        }
+        $config     = config(OSPOS::class)->settings;
+        $start_date = $this->clean_filter_date($filters['start_date'] ?? '', $config);
+        $end_date   = $this->clean_filter_date($filters['end_date'] ?? '', $config);
         // The date filter lists items whose newest movement up to the end date is not before the start date. MariaDB turns EXISTS into a read of all movements; this looks up one per item.
         // Built before the main query, because each new builder clears the table names the previous one knows.
         $movements = $this->db->table('inventory AS movements')
             ->select('movements.trans_date')
             ->where('movements.trans_items = items.item_id', null, false);
         if (empty($config['date_or_time_format'])) {
-            $start_date = substr($filters['start_date'] ?? '', 0, 10);    // A page opened before the time setting was turned off still sends a time.
-            $movements->where('movements.trans_date < ' . $this->db->escape(substr($filters['end_date'] ?? '', 0, 10)) . ' + INTERVAL 1 DAY', null, false);
+            $movements->where('movements.trans_date < ' . $this->db->escape($end_date) . ' + INTERVAL 1 DAY', null, false);
         } else {
-            $start_date = rawurldecode($filters['start_date'] ?? '');
-            $movements->where('movements.trans_date <= ' . $this->db->escape(rawurldecode($filters['end_date'] ?? '')), null, false);
+            $movements->where('movements.trans_date <= ' . $this->db->escape($end_date), null, false);
         }
         $newest_movement = $movements->orderBy('movements.trans_date', 'desc')->limit(1)->getCompiledSelect();
 
         $builder = $this->db->table('items AS items');    // TODO: I'm not sure if it's needed to write items AS items... I think you can just get away with items
 
+        $attributes_enabled = count($filters['definition_ids']) > 0;
+        $search_attributes  = ! empty($search) && $attributes_enabled && $filters['search_custom'];
+
         // get_found_rows case
         if ($count_only) {
-            $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            if ($search_attributes) {
+                $builder->select('items.item_id');
+            } else {
+                $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            }
         } else {
             $builder->select('MAX(items.item_id) AS item_id');
             $builder->select('MAX(items.name) AS name');
@@ -238,25 +253,24 @@ class Item extends Model
         }
         $builder->where('(' . $newest_movement . ') >= ' . $this->db->escape($start_date), null, false);
 
-        $attributes_enabled = count($filters['definition_ids']) > 0;
-
-        if (! empty($search)) {
-            if ($attributes_enabled && $filters['search_custom']) {
-                $builder->having("attribute_values LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dtvalues LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dvalues LIKE '%{$search}%'");
-            } else {
-                $builder->groupStart();
-                $builder->like('name', $search);
-                $builder->orLike('item_number', $search);
-                $builder->orLike('items.item_id', $search);
-                if (Till_layout::get_layout($config) !== 'restaurant') {
-                    $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
-                }
-                $builder->orLike('company_name', $search);
-                $builder->orLike('items.category', $search);
-                $builder->groupEnd();
+        if ($search_attributes) {
+            // The query builder leaves these three characters with a special meaning: here they are found as typed.
+            $typed_word = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $builder->havingLike('attribute_values', $typed_word);
+            $builder->orHavingLike('attribute_dtvalues', $typed_word);
+            $builder->orHavingLike('attribute_dvalues', $typed_word);
+        } elseif (! empty($search)) {
+            $builder->groupStart();
+            $builder->like('name', $search);
+            $builder->orLike('item_number', $search);
+            $builder->orLike('items.item_id', $search);
+            if (Till_layout::get_layout($config) !== 'restaurant') {
+                // :name: is the search word that like('name') above gave to this query.
+                $builder->orWhere('items.item_id IN (SELECT item_id FROM ' . $this->db->prefixTable('item_barcodes') . " WHERE barcode LIKE :name: ESCAPE '!')", null, false);
             }
+            $builder->orLike('company_name', $search);
+            $builder->orLike('items.category', $search);
+            $builder->groupEnd();
         }
 
         if ($attributes_enabled) {
@@ -292,6 +306,13 @@ class Item extends Model
 
         // get_found_rows case
         if ($count_only) {
+            if ($search_attributes) {
+                $builder->groupBy('items.item_id');
+                $sql = $builder->getCompiledSelect();
+
+                return $this->db->query('SELECT COUNT(*) AS count FROM (' . $sql . ') AS found_items')->getRow()->count;
+            }
+
             return $builder->get()->getRow()->count;
         }
 

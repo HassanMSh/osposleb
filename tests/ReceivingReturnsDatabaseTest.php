@@ -591,7 +591,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $source_id = $this->saveDirectReceiving($source_lines);
 
         foreach (['shop', 'restaurant'] as $layout) {
-            $library                                            = $this->prepareReceiving('return', 'USD', $layout);
+            $library = $this->prepareReceiving('return', 'USD', $layout);
             $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
             $before = $library->get_cart();
             $this->assertCount(100, $before, $layout);
@@ -1652,7 +1652,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->createSecondLocation();
         $item_id  = $this->createItem('5.00', 1, 0, 10, 'By number item');
         $sentinel = $this->createItem('1.00', 1, 0, 0, 'Open return cart item');
-        $delivery                                           = $this->prepareReceiving('receive', 'USD', 'shop');
+        $delivery = $this->prepareReceiving('receive', 'USD', 'shop');
         $delivery->add_item((string) $item_id, 1, $this->location_id, 0, PERCENT, 5, '', '', 1, null, false, 0, 0);
         $delivery->set_reference($this->newReference('plain-delivery'));
         $delivery_id = $this->complete($delivery);
@@ -1791,7 +1791,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
 
         config(OSPOS::class)->settings['lbp_exchange_rate'] = '70000';
         $item_id                                            = $this->createItem('1.00', 1, 11, 0, 'Equal return rate item');
-        $delivery = $this->prepareReceiving('receive', 'USD', 'shop');
+        $delivery                                           = $this->prepareReceiving('receive', 'USD', 'shop');
         $delivery->add_item((string) $item_id, 10, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 11);
         $delivery_id = $this->complete($delivery);
         $return      = $this->prepareReceiving('return', 'USD', 'shop');
@@ -1881,7 +1881,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $delivery_id = $this->complete($delivery);
 
             config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
-            $library = $this->prepareReceiving('return', 'USD', $layout);
+            $library                                            = $this->prepareReceiving('return', 'USD', $layout);
             $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
             $this->changeMode($library, 'receive');
             $added = $this->captureAction($this->makeController($library, ['item' => (string) $new_item]), 'postAdd');
@@ -1893,6 +1893,17 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $refused, $layout);
             $this->assertSame($before, [$library->get_cart(), $library->get_mode(), $library->get_exchange_rate(100_000), $library->get_reference()], $layout);
 
+            // The same item scanned again stays apart from the loaded line, so it cannot go back at the old rate either.
+            $same = $this->prepareReceiving('return', 'USD', $layout);
+            $this->captureAction($this->makeController($same, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $this->changeMode($same, 'receive');
+            $this->captureAction($this->makeController($same, ['item' => (string) $saved_item]), 'postAdd');
+            $this->assertSame([1.0, 1.0], array_map(static fn (array $line): float => (float) $line['quantity'], array_values($same->get_cart())), $layout);
+            $this->changeMode($same, 'return');
+            $this->assertSame('receive', $same->get_mode(), $layout);
+
+            $library = $this->prepareReceiving('receive', 'USD', $layout);
+            $library->set_cart($before[0]);
             $library->delete_item(1);
             $this->assertSame(100_000, (int) $library->get_exchange_rate(100_000), $layout . ' after deleting loaded line');
             $allowed = $this->captureAction($this->makeController($library, ['mode' => 'return']), 'postChangeMode');

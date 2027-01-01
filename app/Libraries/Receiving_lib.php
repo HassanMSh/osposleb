@@ -421,10 +421,9 @@ class Receiving_lib
 
             $same_unit = ($item['pack_unit'] ?? null) === $packUnit
                 && (float) ($item['receiving_quantity'] ?? 1) === (float) ($receivingQuantity ?? 1);
-            // A returned line saved with VAT in its price keeps its own VAT rate, so a new scan never joins it.
-            $same_vat_rule = (bool) ($item['price_includes_vat'] ?? false) === $priceIncludesVat
-                && ! ($priceIncludesVat && ! empty($item['saved_receiving']));
-            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit && $same_vat_rule) {
+            $same_vat_rule = (bool) ($item['price_includes_vat'] ?? false) === $priceIncludesVat;
+            // A line of a saved delivery keeps its own price, VAT rate and exchange rate, so a new scan never joins it.
+            if ($receivingId === null && empty($item['saved_receiving']) && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit && $same_vat_rule) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }

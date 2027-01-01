@@ -240,29 +240,29 @@
     }
 </style>
 
-<main id="daily-sales" class="daily-sales-shell" data-list-url="<?= esc($daily_url, 'attr') ?>" data-summary-url="<?= esc(site_url('sales/dailySummary'), 'attr') ?>" data-date="<?= esc($date, 'attr') ?>" data-next-midnight="<?= esc((string) $next_midnight, 'attr') ?>">
+<main id="daily-sales" class="daily-sales-shell" data-list-url="<?= esc($daily_url, 'attr') ?>" data-summary-url="<?= esc(site_url('sales/dailySummary'), 'attr') ?>" data-date="<?= esc($date, 'attr') ?>">
     <header class="daily-sales-heading print_hide">
-        <h2><bdi><?= esc(lang('Sales.daily_sales')) ?></bdi> — <bdi dir="auto"><?= esc($employee_name) ?></bdi> — <bdi dir="ltr" id="daily-sales-date"><?= esc($date) ?></bdi></h2>
+        <h2><bdi><?= esc(lang('Sales.takings')) ?></bdi> — <bdi dir="auto"><?= esc($employee_name) ?></bdi> — <?= esc(lang('Reports.sales_period_today')) ?> <bdi dir="ltr" id="daily-sales-date"><?= esc($date) ?></bdi></h2>
         <div class="daily-sales-actions">
             <?= anchor('sales', '<span class="glyphicon glyphicon-shopping-cart" aria-hidden="true"></span> ' . esc(lang('Sales.register')), ['class' => 'btn btn-info', 'id' => 'daily-sales-register']) ?>
             <button type="button" class="btn btn-info" id="daily-sales-summary"><span class="glyphicon glyphicon-print" aria-hidden="true"></span> <?= esc(lang('Sales.daily_sales_day_summary')) ?></button>
         </div>
     </header>
 
-    <section class="daily-sales-tiles" aria-label="<?= esc(lang('Sales.daily_sales')) ?>">
+    <section class="daily-sales-tiles" aria-label="<?= esc(lang('Sales.takings')) ?>">
         <div class="daily-sales-tile">
-            <span><?= esc(lang('Sales.daily_sales_sold')) ?></span>
+            <span><?= esc(lang('Reports.sold')) ?></span>
             <strong><bdi dir="ltr" id="daily-sales-sold">—</bdi></strong>
             <small><bdi dir="ltr" id="daily-sales-sold-lbp">—</bdi></small>
         </div>
         <div class="daily-sales-tile">
-            <span><?= esc(lang('Sales.daily_sales_drawer')) ?></span>
+            <span><?= esc(lang('Reports.overview_drawer_cash')) ?></span>
             <strong><bdi dir="ltr" id="daily-sales-drawer">—</bdi></strong>
-            <small class="daily-sales-note" id="daily-sales-drawer-note" hidden><bdi dir="ltr"></bdi></small>
+            <small class="daily-sales-note" id="daily-sales-drawer-note" hidden></small>
         </div>
     </section>
 
-    <section class="print_hide" aria-label="<?= esc(lang('Sales.daily_sales')) ?>">
+    <section class="print_hide" aria-label="<?= esc(lang('Sales.takings')) ?>">
         <label class="sr-only" for="daily-sales-search"><?= esc(lang('Sales.daily_sales_search')) ?></label>
         <input type="search" class="form-control daily-sales-search" id="daily-sales-search" placeholder="<?= esc(lang('Sales.daily_sales_search'), 'attr') ?>">
         <p id="daily-sales-status" role="status" aria-live="polite"><?= esc(lang('Sales.daily_sales_loading')) ?></p>
@@ -298,7 +298,13 @@
             document.getElementById('daily-sales-sold-lbp').textContent = figures.sold_lbp;
             document.getElementById('daily-sales-drawer').textContent = figures.drawer;
             var note = document.getElementById('daily-sales-drawer-note');
-            note.firstElementChild.textContent = figures.drawer_note || '';
+            note.replaceChildren();
+            (figures.drawer_note || []).forEach(function(part) {
+                var amount = document.createElement('bdi');
+                amount.dir = 'ltr';
+                amount.textContent = part.amount;
+                note.append(part.sign ? ' ' + part.sign + ' ' : '', amount, ' ' + part.label);
+            });
             note.hidden = !figures.drawer_note;
         }
 
@@ -336,7 +342,6 @@
 
                 list.innerHTML = data.html;
                 currentPage = data.page;
-                root.dataset.nextMidnight = String(data.next_midnight);
                 titleDate.textContent = data.date;
                 var dateChanged = data.date !== shownDate;
                 shownDate = data.date;
@@ -355,18 +360,6 @@
             }
         }
 
-        function scheduleMidnightRefresh() {
-            var nextMidnight = Number(root.dataset.nextMidnight);
-            window.setTimeout(function() {
-                loadList(currentPage, true).finally(function() {
-                    if (Number(root.dataset.nextMidnight) <= Date.now()) {
-                        root.dataset.nextMidnight = String(Date.now() + 60000);
-                    }
-                    scheduleMidnightRefresh();
-                });
-            }, Math.max(1000, nextMidnight - Date.now()));
-        }
-
         document.getElementById('daily-sales-summary').addEventListener('click', function() {
             printCopy(root.dataset.summaryUrl);
         });
@@ -377,7 +370,6 @@
             window.clearTimeout(debounce);
             debounce = window.setTimeout(function() {
                 loadList(1, false);
-                search.focus();
             }, 250);
         });
         list.addEventListener('click', async function(event) {
@@ -434,7 +426,10 @@
                 button.type = 'button';
                 button.className = 'btn btn-info daily-sales-copy';
                 button.dataset.printUrl = row.dataset.printUrl;
-                button.textContent = <?= json_encode(lang('Sales.daily_sales_print_copy')) ?>;
+                var icon = document.createElement('span');
+                icon.className = 'glyphicon glyphicon-print';
+                icon.setAttribute('aria-hidden', 'true');
+                button.append(icon, ' ' + <?= json_encode(lang('Sales.daily_sales_print_copy')) ?>);
                 var paper = document.createElement('div');
                 paper.className = 'daily-sales-receipt-paper';
                 paper.innerHTML = receipt;
@@ -448,9 +443,8 @@
                     retry.className = 'btn btn-default daily-sales-receipt-retry';
                     retry.textContent = <?= json_encode(lang('Sales.daily_sales_retry')) ?>;
                     retry.addEventListener('click', function() {
-                        row.setAttribute('aria-expanded', 'false');
-                        slot.remove();
-                        row.click();
+                        // After midnight the sale is no longer one of today, so the whole list is loaded again.
+                        loadList(currentPage, true);
                     });
                     slot.replaceChildren(message, retry);
                 }
@@ -458,7 +452,6 @@
         });
 
         loadList(1, true);
-        scheduleMidnightRefresh();
     }());
 </script>
 

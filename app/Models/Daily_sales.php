@@ -19,14 +19,14 @@ class Daily_sales extends Model
      */
     public function getPage(DateTimeImmutable $start, DateTimeImmutable $end, int $employee_id, string $search, int $page, int $per_page): array
     {
-        $per_page = max(1, $per_page);
-        $search   = trim($search);
-        $settings = config(OSPOS::class)->settings;
-        $hadMode  = array_key_exists('date_or_time_format', $settings);
+        $per_page  = max(1, $per_page);
+        $search    = trim($search);
+        $settings  = config(OSPOS::class)->settings;
+        $hadMode   = array_key_exists('date_or_time_format', $settings);
         $savedMode = $settings['date_or_time_format'] ?? null;
 
         config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
-        $snapshot = model(Sales_snapshot::class);
+        $snapshot                                             = model(Sales_snapshot::class);
 
         try {
             $snapshot->take($start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), $employee_id);
@@ -44,10 +44,10 @@ class Daily_sales extends Model
                 'is_valid_receipt'  => false,
             ];
 
-            $saleModel = model(Sale::class);
-            $itemIds   = $this->getItemMatches($search);
-            $receiptId = $this->getReceiptSearchId($search);
-            $amount    = $this->getAmountSearchPrefix($search);
+            $saleModel   = model(Sale::class);
+            $itemIds     = $this->getItemMatches($search);
+            $receiptId   = $this->getReceiptSearchId($search);
+            $amount      = $this->getAmountSearchPrefix($search);
             $matchingIds = null;
             if ($amount !== null) {
                 $allRows = $saleModel->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
@@ -60,6 +60,7 @@ class Daily_sales extends Model
                 }
 
                 $matchingIds = [];
+
                 foreach ($allRows as $row) {
                     $saleId = (int) $row['sale_id'];
                     if (($receiptId !== null && $saleId === $receiptId)
@@ -223,34 +224,38 @@ class Daily_sales extends Model
 
         $saleIds = array_map(static fn (array $sale): int => (int) $sale['sale_id'], $sales);
         $pounds  = [];
+
         foreach ($this->db->table('sales')->select('sale_id, lbp_total')->whereIn('sale_id', $saleIds)->get()->getResultArray() as $row) {
             $pounds[(int) $row['sale_id']] = $row['lbp_total'] === null ? null : (int) $row['lbp_total'];
         }
 
         $paymentTypes = [];
+
         foreach ($this->db->table('sales_payments')->select('sale_id, payment_type')->whereIn('sale_id', $saleIds)->groupBy(['sale_id', 'payment_type'])->get()->getResultArray() as $row) {
             $paymentTypes[(int) $row['sale_id']][] = (string) $row['payment_type'];
         }
 
         $returnLinks = [];
+
         foreach ($this->db->table('sales_items')->select('sale_id, return_sale_id')->whereIn('sale_id', $saleIds)->where('return_sale_id IS NOT NULL', null, false)->groupBy(['sale_id', 'return_sale_id'])->get()->getResultArray() as $row) {
             $returnLinks[(int) $row['sale_id']][] = (int) $row['return_sale_id'];
         }
 
         $formatted = [];
+
         foreach ($sales as $sale) {
-            $saleId = (int) $sale['sale_id'];
-            $types  = $paymentTypes[$saleId] ?? [];
+            $saleId  = (int) $sale['sale_id'];
+            $types   = $paymentTypes[$saleId] ?? [];
             $payment = count($types) === 1
                 ? localize_payment_type($types[0])
                 : localize_payment_type_summary((string) ($sale['payment_type'] ?? ''));
             $formatted[] = [
-                'sale_id'     => $saleId,
-                'sale_time'   => (string) $sale['sale_time'],
-                'total'       => (float) ($sale['total'] ?? 0),
-                'lbp_total'   => $pounds[$saleId] ?? null,
+                'sale_id'      => $saleId,
+                'sale_time'    => (string) $sale['sale_time'],
+                'total'        => (float) ($sale['total'] ?? 0),
+                'lbp_total'    => $pounds[$saleId] ?? null,
                 'payment_type' => $payment,
-                'return_of'   => $returnLinks[$saleId] ?? [],
+                'return_of'    => $returnLinks[$saleId] ?? [],
             ];
         }
 

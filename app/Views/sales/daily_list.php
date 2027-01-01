@@ -1,12 +1,11 @@
 <?php
 /**
  * @var list<array{sale_id: int, sale_time: string, total: float, lbp_total: int|null, payment_type: string, return_of: list<int>}> $sales
- * @var int    $page
- * @var int    $pages
- * @var int    $total
- * @var string $date_format
+ * @var int                                                                                                                         $page
+ * @var int                                                                                                                         $pages
+ * @var int                                                                                                                         $total
+ * @var string                                                                                                                      $date_format
  */
-
 $pageNumbers = [];
 if ($pages > 1) {
     for ($number = 1; $number <= $pages; $number++) {
@@ -41,7 +40,9 @@ if ($pages > 1) {
     <?php if ($pages > 1) { ?>
         <nav class="daily-sales-pages" aria-label="<?= esc(lang('Sales.daily_sales_pages')) ?>">
             <button type="button" class="btn btn-default daily-sales-page" data-page="<?= esc((string) max(1, $page - 1), 'attr') ?>" aria-label="<?= esc(lang('Sales.daily_sales_previous'), 'attr') ?>" <?= $page <= 1 ? 'disabled' : '' ?>><span class="daily-sales-arrow" aria-hidden="true">‹</span></button>
-            <?php $previous = 0; foreach ($pageNumbers as $number) { ?>
+            <?php $previous = 0;
+
+        foreach ($pageNumbers as $number) { ?>
                 <?php if ($previous !== 0 && $number > $previous + 1) { ?>
                     <span aria-hidden="true">…</span>
                 <?php } ?>

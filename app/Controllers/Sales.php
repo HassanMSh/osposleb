@@ -96,12 +96,11 @@ class Sales extends Secure_Controller
     public function getDaily(): void
     {
         $this->readWithoutLocks();
-        $now              = $this->getSalesLocalNow();
-        $employeeInfo     = $this->employee->get_info((int) $this->session->get('person_id'));
-        $data             = $this->global_view_data;
-        $data['daily_url'] = site_url('sales/dailyList');
-        $data['date']      = $now->format($this->config['dateformat']);
-        $data['next_midnight'] = $now->modify('tomorrow')->setTime(0, 0)->getTimestamp() * 1000;
+        $now                   = $this->getSalesLocalNow();
+        $employeeInfo          = $this->employee->get_info((int) $this->session->get('person_id'));
+        $data                  = $this->global_view_data;
+        $data['daily_url']     = site_url('sales/dailyList');
+        $data['date']          = $now->format($this->config['dateformat']);
         $data['employee_name'] = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
 
         echo view('sales/daily', $data);
@@ -113,50 +112,61 @@ class Sales extends Secure_Controller
     public function getDailyList(): ResponseInterface
     {
         $this->readWithoutLocks();
-        [$start, $end] = $this->getPeriodDateBounds('today', '', '');
-        $requestedSearch = $this->request->getGet('search');
-        $requestedPage   = $this->request->getGet('page', FILTER_SANITIZE_NUMBER_INT);
-        $search          = is_string($requestedSearch) ? trim($requestedSearch) : '';
-        $page            = max(1, is_string($requestedPage) ? (int) $requestedPage : 1);
-        $perPage         = max(1, (int) ($this->config['lines_per_page'] ?? 25));
-        $employeeId      = (int) $this->session->get('person_id');
-        $result          = model(Daily_sales::class)->getPage($start, $end, $employeeId, $search, $page, $perPage);
+        [$start, $end]    = $this->getPeriodDateBounds('today', '', '');
+        $requestedSearch  = $this->request->getGet('search');
+        $requestedPage    = $this->request->getGet('page', FILTER_SANITIZE_NUMBER_INT);
+        $search           = is_string($requestedSearch) ? trim($requestedSearch) : '';
+        $page             = max(1, is_string($requestedPage) ? (int) $requestedPage : 1);
+        $perPage          = max(1, (int) ($this->config['lines_per_page'] ?? 25));
+        $employeeId       = (int) $this->session->get('person_id');
+        $result           = model(Daily_sales::class)->getPage($start, $end, $employeeId, $search, $page, $perPage);
         $requestedFigures = $this->request->getGet('figures');
-        $figures         = null;
+        $figures          = null;
 
         if ($requestedFigures === '1') {
             $receipt = $this->getPeriodReportsModel()->getEmployeeReceiptData($start, $end, $employeeId);
-            $cashPaidOut = (float) $receipt['cash_expenses']['total'] !== 0.0 || (float) $receipt['cash_receivings']['total'] !== 0.0;
-            $noteParts   = [];
-            if ((float) $receipt['cash_in']['total'] !== 0.0) {
-                $noteParts[] = to_currency($receipt['cash_in']['total']) . ' ' . lang('Sales.daily_sales_cash');
-            }
-            if ((float) $receipt['cash_expenses']['total'] !== 0.0) {
-                $noteParts[] = to_currency(abs((float) $receipt['cash_expenses']['total'])) . ' ' . lang('Sales.daily_sales_expenses');
-            }
-            if ((float) $receipt['cash_receivings']['total'] !== 0.0) {
-                $noteParts[] = to_currency(abs((float) $receipt['cash_receivings']['total'])) . ' ' . lang('Sales.daily_sales_deliveries');
-            }
-            if ($cashPaidOut && (float) $receipt['cash_in']['total'] === 0.0 && $noteParts !== []) {
-                $noteParts[0] = '− ' . $noteParts[0];
-            }
             $figures = [
                 'sold'        => to_currency($receipt['sales_total']['total']),
                 'sold_lbp'    => $receipt['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($receipt['sales_total']['lbp_total']),
                 'drawer'      => to_currency($receipt['drawer_cash']['total']),
-                'drawer_note' => ! $cashPaidOut ? null : implode(' − ', $noteParts),
+                'drawer_note' => $this->getDrawerNote($receipt),
             ];
         }
 
         return $this->response->setHeader('Cache-Control', 'no-store')->setJSON([
-            'date'          => $start->format($this->config['dateformat']),
-            'next_midnight' => $end->modify('+1 second')->getTimestamp() * 1000,
-            'total'         => $result['total'],
-            'page'          => $result['page'],
-            'pages'         => $result['pages'],
-            'html'          => view('sales/daily_list', $result + ['date_format' => $this->config['timeformat']]),
-            'figures'       => $figures,
+            'date'    => $start->format($this->config['dateformat']),
+            'total'   => $result['total'],
+            'page'    => $result['page'],
+            'pages'   => $result['pages'],
+            'html'    => view('sales/daily_list', $result + ['date_format' => $this->config['timeformat']]),
+            'figures' => $figures,
         ]);
+    }
+
+    /**
+     * Explains a drawer total as signed amounts with their names, or returns null when no cash was paid out.
+     *
+     * @param array<string, mixed> $receipt Figures of one employee from ReportsOverview::getEmployeeReceiptData().
+     *
+     * @return list<array{sign: string, amount: string, label: string}>|null
+     */
+    private function getDrawerNote(array $receipt): ?array
+    {
+        $paidOut = array_filter([
+            'daily_sales_expenses'   => (float) $receipt['cash_expenses']['total'],
+            'daily_sales_deliveries' => (float) $receipt['cash_receivings']['total'],
+        ], static fn (float $amount): bool => $amount !== 0.0);
+        if ($paidOut === []) {
+            return null;
+        }
+
+        $note = [['sign' => '', 'amount' => to_currency($receipt['cash_in']['total']), 'label' => lang('Sales.daily_sales_cash')]];
+
+        foreach ($paidOut as $label => $amount) {
+            $note[] = ['sign' => $amount > 0 ? '−' : '+', 'amount' => to_currency(abs($amount)), 'label' => lang('Sales.' . $label)];
+        }
+
+        return $note;
     }
 
     /**
@@ -170,7 +180,7 @@ class Sales extends Secure_Controller
             throw PageNotFoundException::forPageNotFound();
         }
 
-        return $this->response->setBody($this->renderCustomerReceipt($sale_id, false, false, true, true));
+        return $this->response->setBody($this->renderCustomerReceipt($sale_id, false));
     }
 
     /**
@@ -185,7 +195,7 @@ class Sales extends Secure_Controller
         }
 
         $data             = $this->global_view_data;
-        $data['receipts'] = [$this->renderCustomerReceipt($sale_id, true, false, false, true)];
+        $data['receipts'] = [$this->renderCustomerReceipt($sale_id, true)];
 
         return $this->response->setBody($this->renderReceiptBatch($data));
     }
@@ -196,22 +206,22 @@ class Sales extends Secure_Controller
     public function getDailySummary(): ResponseInterface
     {
         $this->readWithoutLocks();
-        [$start, $end] = $this->getPeriodDateBounds('today', '', '');
-        $employeeId    = (int) $this->session->get('person_id');
-        $figures       = $this->getPeriodReportsModel()->getEmployeeReceiptData($start, $end, $employeeId);
-        $employeeInfo  = $this->employee->get_info($employeeId);
-        $now           = $this->getSalesLocalNow();
-        $data          = $this->global_view_data;
+        [$start, $end]       = $this->getPeriodDateBounds('today', '', '');
+        $employeeId          = (int) $this->session->get('person_id');
+        $figures             = $this->getPeriodReportsModel()->getEmployeeReceiptData($start, $end, $employeeId);
+        $employeeInfo        = $this->employee->get_info($employeeId);
+        $now                 = $this->getSalesLocalNow();
+        $data                = $this->global_view_data;
         $data['period_data'] = $figures;
         $data['date_range']  = [
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
-        $data['include_receiving_lines'] = false;
+        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['include_receiving_lines']     = false;
         $data['receiving_cost_includes_vat'] = false;
-        $data['employee_drawer'] = [
+        $data['employee_drawer']             = [
             'cash_in'    => $figures['cash_in']['total'],
             'receivings' => $figures['cash_receivings']['total'],
             'expenses'   => $figures['cash_expenses']['total'],
@@ -650,7 +660,7 @@ class Sales extends Secure_Controller
     /**
      * Renders the copy-marked customer receipt, recording a reprint only when the caller prints it.
      */
-    protected function renderCustomerReceipt(int $saleId, bool $recordReprint, bool $includeKitchenTicket = true, bool $embedded = false, bool $dailySalesCopy = false): string
+    protected function renderCustomerReceipt(int $saleId, bool $recordReprint): string
     {
         $this->dropSaleReceiptTemporaryTables();
 
@@ -662,9 +672,6 @@ class Sales extends Secure_Controller
             }
 
             $saleData['reprint_time'] = to_receipt_datetime(time());
-            $saleData['include_kitchen_ticket'] = $includeKitchenTicket;
-            $saleData['daily_sales_embedded'] = $embedded;
-            $saleData['daily_sales_copy'] = $dailySalesCopy;
 
             return view('sales/' . $this->config['receipt_template'], $saleData);
         } finally {

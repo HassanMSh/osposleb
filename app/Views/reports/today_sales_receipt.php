@@ -1,12 +1,12 @@
 <?php
 /**
- * @var array  $config
- * @var array  $period_data
- * @var array  $date_range
- * @var string $printed_by
- * @var string $printed_at
- * @var bool   $include_receiving_lines
- * @var bool   $receiving_cost_includes_vat
+ * @var array                                                                        $config
+ * @var array                                                                        $period_data
+ * @var array                                                                        $date_range
+ * @var string                                                                       $printed_by
+ * @var string                                                                       $printed_at
+ * @var bool                                                                         $include_receiving_lines
+ * @var bool                                                                         $receiving_cost_includes_vat
  * @var array{cash_in: float, receivings: float, expenses: float, total: float}|null $employee_drawer
  */
 ?>

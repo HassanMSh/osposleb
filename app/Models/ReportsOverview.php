@@ -289,11 +289,11 @@ class ReportsOverview extends Model
                 $data['cash_expenses']   = $drawer['expenses'];
                 $data['cash_accounts']   = $drawer['accounts'];
             } elseif ($includeDrawer) {
-                $drawer                    = $this->getDrawerFigures($start, $end, $employeeId);
-                $data['drawer_cash']       = ['total' => $drawer['total']];
-                $data['cash_in']           = $drawer['cash_in'];
-                $data['cash_receivings']   = $drawer['receivings'];
-                $data['cash_expenses']     = $drawer['expenses'];
+                $drawer                  = $this->getDrawerFigures($start, $end, $employeeId);
+                $data['drawer_cash']     = ['total' => $drawer['total']];
+                $data['cash_in']         = $drawer['cash_in'];
+                $data['cash_receivings'] = $drawer['receivings'];
+                $data['cash_expenses']   = $drawer['expenses'];
             }
 
             $snapshot->drop();

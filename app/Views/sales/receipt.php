@@ -6,7 +6,6 @@
  * @var array           $config
  * @var int|string|null $sale_status
  * @var int|string|null $sale_type
- * @var bool            $include_kitchen_ticket
  */
 
 use App\Libraries\Kitchen_ticket;
@@ -15,13 +14,12 @@ use App\Models\Sale;
 
 // Emailing a saved sale needs Sales Reports, the same as opening an old receipt (#387).
 $can_email_receipt = ! empty($customer_email) && model(Employee::class)->has_grant('reports_sales', session('person_id'));
-$can_show_sales    = empty($daily_sales_copy) && ! empty($reprint_time) && model(Employee::class)->has_grant('reports_sales', session('person_id'));
+// A copy opened from Show sales goes back there; right after a sale the button opens the cashier's own Daily Sales.
+$can_show_sales = ! empty($reprint_time) && model(Employee::class)->has_grant('reports_sales', session('person_id'));
 
 ?>
 
-<?php if (empty($daily_sales_embedded)) { ?>
-    <?= view('partial/header') ?>
-<?php } ?>
+<?= view('partial/header') ?>
 
 <style media="print">
     @page {
@@ -68,7 +66,6 @@ if (isset($error_message)) {
 
 <?= view('partial/print_receipt', ['print_after_sale' => $print_after_sale, 'selected_printer' => 'receipt_printer']) ?>
 
-<?php if (empty($daily_sales_embedded)) { ?>
 <div class="print_hide" id="control_buttons" style="text-align: right;">
     <a href="javascript:printdoc();">
         <div class="btn btn-info btn-sm" id="show_print_button"><?= '<span class="glyphicon glyphicon-print">&nbsp;</span>' . lang('Common.print') ?></div>
@@ -81,10 +78,9 @@ if (isset($error_message)) {
     <?= anchor('sales', '<span class="glyphicon glyphicon-shopping-cart">&nbsp;</span>' . lang('Sales.register'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_sales_button']) ?>
     <?= anchor($can_show_sales ? 'sales/manage' : 'sales/daily', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang($can_show_sales ? 'Reports.period_show_sales' : 'Sales.takings'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_takings_button']) ?>
 </div>
-<?php } ?>
 
 <?= view('sales/' . $config['receipt_template']) ?><?php
-if (($include_kitchen_ticket ?? true) && Kitchen_ticket::is_eligible($config, $sale_status ?? null, $sale_type ?? null)) {
+if (Kitchen_ticket::is_eligible($config, $sale_status ?? null, $sale_type ?? null)) {
     echo view('sales/kitchen_ticket', [
         'config'           => $config,
         'comments'         => $comments,
@@ -99,6 +95,4 @@ if (($include_kitchen_ticket ?? true) && Kitchen_ticket::is_eligible($config, $s
 }
 ?>
 
-<?php if (empty($daily_sales_embedded)) { ?>
-    <?= view('partial/footer') ?>
-<?php } ?>
+<?= view('partial/footer') ?>

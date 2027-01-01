@@ -35,9 +35,9 @@ class Sales_snapshot extends Model
      */
     public function takeSales(array $sale_ids): void
     {
-        $sale_ids = array_values(array_unique(array_map('intval', $sale_ids)));
-        $where    = $sale_ids === [] ? '1 = 0' : 'sale_id IN (' . implode(',', $sale_ids) . ')';
-        $sales_table  = $this->db->prefixTable('sales');
+        $sale_ids      = array_values(array_unique(array_map('intval', $sale_ids)));
+        $where         = $sale_ids === [] ? '1 = 0' : 'sale_id IN (' . implode(',', $sale_ids) . ')';
+        $sales_table   = $this->db->prefixTable('sales');
         $working_table = $this->db->prefixTable('sales_daily_snapshot');
         $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $working_table);
         $this->db->query('CREATE TEMPORARY TABLE ' . $working_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $sales_table . ' WHERE ' . $where);

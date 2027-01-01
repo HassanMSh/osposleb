@@ -37,23 +37,23 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     private const DAY = '2031-03-03';
 
     private ?BaseConnection $database = null;
-    private array $settings = [];
-    private array $savedSession = [];
-    private array $sessionKeys = [
+    private array $settings           = [];
+    private array $savedSession       = [];
+    private array $sessionKeys        = [
         'person_id',
         'sale_id', 'sales_cart', 'sales_mode', 'sale_type', 'sales_payments', 'sales_location', 'dinner_table',
         'held_version', 'suspended_id', 'suspended_version', 'sales_return_sale_discount',
         'sales_return_sale_discount_type', 'sales_return_sale_discount_share_total', 'sales_return_sale_discount_saved_rate',
     ];
-    private array $saleIds = [];
-    private array $itemIds = [];
-    private array $expenseIds = [];
-    private array $employees = [];
-    private array $savedMarkers = [];
-    private int $locationId = 0;
-    private int $expenseCategoryId = 0;
+    private array $saleIds               = [];
+    private array $itemIds               = [];
+    private array $expenseIds            = [];
+    private array $employees             = [];
+    private array $savedMarkers          = [];
+    private int $locationId              = 0;
+    private int $expenseCategoryId       = 0;
     private bool $createdExpenseCategory = false;
-    private int $savedScale = 0;
+    private int $savedScale              = 0;
 
     /**
      * Connects to the test database and prepares three employees, one stock-free location, and stable money settings.
@@ -79,9 +79,10 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             ->whereIn('key', ['return_link_sale_id_at_update', 'return_link_sale_time_at_update'])
             ->get()
             ->getResultArray();
-        $this->settings      = config(OSPOS::class)->settings;
-        $this->savedScale    = bcscale();
-        $this->savedSession  = [];
+        $this->settings     = config(OSPOS::class)->settings;
+        $this->savedScale   = bcscale();
+        $this->savedSession = [];
+
         foreach ($this->sessionKeys as $key) {
             $this->savedSession[$key] = session()->get($key);
         }
@@ -98,18 +99,14 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         ]);
         bcscale(8);
 
-        $this->employees = array_map('intval', array_column(
-            $this->database->table('employees')
-                ->select('person_id')
-                ->where('deleted', 0)
-                ->orderBy('person_id', 'asc')
-                ->limit(3)
-                ->get()
-                ->getResultArray(),
-            'person_id',
-        ));
-        if (count($this->employees) < 3) {
-            throw new RuntimeException('Daily sales tests need three active employees.');
+        foreach (['one', 'two', 'three'] as $name) {
+            $this->database->table('people')->insert([
+                'first_name' => 'Cashier', 'last_name' => $name, 'phone_number' => '', 'email' => '', 'address_1' => '', 'address_2' => '',
+                'city'       => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '',
+            ]);
+            $personId          = (int) $this->database->insertID();
+            $this->employees[] = $personId;
+            $this->database->table('employees')->insert(['username' => 'daily-' . bin2hex(random_bytes(5)), 'password' => 'unused', 'person_id' => $personId, 'hash_version' => 2]);
         }
 
         $location = $this->database->table('stock_locations')->where('deleted', 0)->orderBy('location_id', 'asc')->get()->getRow();
@@ -126,12 +123,11 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 'category_description' => '',
                 'deleted'              => 0,
             ]);
-            $this->expenseCategoryId     = (int) $this->database->insertID();
+            $this->expenseCategoryId      = (int) $this->database->insertID();
             $this->createdExpenseCategory = true;
         } else {
             $this->expenseCategoryId = (int) $category->expense_category_id;
         }
-
     }
 
     /**
@@ -146,6 +142,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
 
             if ($this->saleIds !== []) {
                 $this->database->table('audit_log')->where('record_type', 'sale')->whereIn('record_id', $this->saleIds)->delete();
+
                 foreach (['sales_payments', 'sales_items_taxes', 'sales_taxes', 'sales_items', 'sales'] as $table) {
                     $this->database->table($table)->whereIn('sale_id', $this->saleIds)->delete();
                 }
@@ -154,6 +151,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             if ($this->expenseIds !== []) {
                 $this->database->table('expenses')->whereIn('expense_id', $this->expenseIds)->delete();
             }
+
             foreach ($this->itemIds as $itemId) {
                 $this->database->table('inventory')->where('trans_items', $itemId)->delete();
                 $this->database->table('item_quantities')->where('item_id', $itemId)->delete();
@@ -161,11 +159,17 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 $this->database->table('item_offers')->where('item_id', $itemId)->delete();
                 $this->database->table('items')->where('item_id', $itemId)->delete();
             }
+            if ($this->employees !== []) {
+                $this->database->table('employees')->whereIn('person_id', $this->employees)->delete();
+                $this->database->table('people')->whereIn('person_id', $this->employees)->delete();
+            }
             if ($this->createdExpenseCategory) {
                 $this->database->table('expense_categories')->where('expense_category_id', $this->expenseCategoryId)->delete();
             }
+
             foreach (['return_link_sale_id_at_update', 'return_link_sale_time_at_update'] as $key) {
                 $saved = null;
+
                 foreach ($this->savedMarkers as $marker) {
                     if ($marker['key'] === $key) {
                         $saved = $marker;
@@ -182,6 +186,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
 
         config(OSPOS::class)->settings = $this->settings;
         bcscale($this->savedScale);
+
         foreach ($this->savedSession as $key => $value) {
             if ($value === null) {
                 session()->remove($key);
@@ -199,7 +204,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     public function testEmployeeFiguresAndDrawerFollowTheCashierOnEachSaleAndReturn(): void
     {
         [$rice, $milk, $cardItem] = [$this->createItem('أرز يومي', '5.00'), $this->createItem('حليب يومي', '2.00'), $this->createItem('قهوة يومية', '10.00')];
-        $sale = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+        $sale                     = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
             $this->line($rice, 1, '8.000', '5.00', '0.00', '4.40'),
             $this->line($milk, 2, '5.000', '2.00', '0.00', '1.10'),
         ], 55.50, 4_995_000);
@@ -242,7 +247,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertSame(29.97, $after['payments'][lang('Sales.credit')]['total']);
         $this->assertSame(8.00, $after['cash_expenses']['total']);
         $this->assertSame(0.0, $two['cash_expenses']['total']);
-        $this->assertSame($discounted, $this->database->table('sales')->select('sale_id')->where('employee_id', $this->employees[0])->where('sale_time', self::DAY . ' 11:30:00')->get()->getRow()->sale_id);
+        $this->assertSame($discounted, (int) $this->database->table('sales')->select('sale_id')->where('employee_id', $this->employees[0])->where('sale_time', self::DAY . ' 11:30:00')->get()->getRow()->sale_id);
 
         $all = $reports->getReceiptData($start, $end, true);
         $this->assertSame(29.97, $all['sales_total']['total']);
@@ -259,17 +264,17 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      */
     public function testSearchUsesReceiptItemAmountAndPoundPrefixesAcrossTheWholeDay(): void
     {
-        $special = $this->createItem('أرز%_جاهز!', '33.30');
-        $large   = $this->createItem('صندوق كبير', '330.00');
-        $five    = $this->createItem('عصير مرتجع', '5.00');
-        $sale33  = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [$this->line($special, 1, '1.000', '33.30', '0.00', '0.00')], 33.30, 2_997_000);
-        $sale330 = $this->saveSale($this->employees[0], self::DAY . ' 08:10:00', [$this->line($large, 1, '1.000', '330.00', '0.00', '0.00')], 330.00, 29_700_000);
-        $fiveSale = $this->saveSale($this->employees[0], self::DAY . ' 08:20:00', [$this->line($five, 1, '1.000', '5.00', '0.00', '0.55')], 5.55, 499_500);
+        $special    = $this->createItem('أرز%_جاهز!', '33.30');
+        $large      = $this->createItem('صندوق كبير', '330.00');
+        $five       = $this->createItem('عصير مرتجع', '5.00');
+        $sale33     = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [$this->line($special, 1, '1.000', '33.30', '0.00', '0.00')], 33.30, 2_997_000);
+        $sale330    = $this->saveSale($this->employees[0], self::DAY . ' 08:10:00', [$this->line($large, 1, '1.000', '330.00', '0.00', '0.00')], 330.00, 29_700_000);
+        $fiveSale   = $this->saveSale($this->employees[0], self::DAY . ' 08:20:00', [$this->line($five, 1, '1.000', '5.00', '0.00', '0.55')], 5.55, 499_500);
         $fiveReturn = $this->savePartReturn($fiveSale, 1, '-1.000', $this->employees[0], self::DAY . ' 08:30:00', -5.55, -499_500);
-        $daily = new Daily_sales();
-        $start = $this->bound(self::DAY, '00:00:00');
-        $end   = $this->bound(self::DAY, '23:59:59');
-        $idsFor = static fn (array $page): array => array_column($page['sales'], 'sale_id');
+        $daily      = new Daily_sales();
+        $start      = $this->bound(self::DAY, '00:00:00');
+        $end        = $this->bound(self::DAY, '23:59:59');
+        $idsFor     = static fn (array $page): array => array_column($page['sales'], 'sale_id');
 
         $this->assertContains($sale33, $idsFor($daily->getPage($start, $end, $this->employees[0], (string) $sale33, 1, 25)));
         $this->assertContains($sale33, $idsFor($daily->getPage($start, $end, $this->employees[0], 'POS ' . $sale33, 1, 25)));
@@ -293,28 +298,30 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      */
     public function testDayBoundariesStatusesPagingAndSnapshotEmployeeFilter(): void
     {
-        $item = $this->createItem('Paging fixture', '1.00');
+        $item  = $this->createItem('Paging fixture', '1.00');
         $today = '2031-03-04';
         $this->saveSale($this->employees[0], '2031-03-03 23:59:59', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000);
         $midnight = $this->saveSale($this->employees[0], $today . ' 00:00:00', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000);
-        $late = $this->saveSale($this->employees[0], $today . ' 23:59:59', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000);
+        $late     = $this->saveSale($this->employees[0], $today . ' 23:59:59', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000);
         $this->saveSale($this->employees[0], $today . ' 12:00:00', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000, lang('Sales.cash'), SUSPENDED);
-        $this->saveSale($this->employees[0], $today . ' 12:01:00', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000, lang('Sales.cash'), CANCELLED);
+        $this->saveSale($this->employees[0], $today . ' 12:01:00', [$this->line($item, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000, lang('Sales.cash'), CANCELED);
 
         $start = $this->bound($today, '00:00:00');
         $end   = $this->bound($today, '23:59:59');
         $daily = new Daily_sales();
+
         foreach (['shop', 'restaurant'] as $layout) {
             config(OSPOS::class)->settings['till_layout'] = $layout;
+
             foreach (['', 'H:i:s'] as $dateMode) {
                 config(OSPOS::class)->settings['date_or_time_format'] = $dateMode;
-                $page = $daily->getPage($start, $end, $this->employees[0], '', 1, 25);
+                $page                                                 = $daily->getPage($start, $end, $this->employees[0], '', 1, 25);
                 $this->assertSame(2, $page['total'], $layout . ' / ' . $dateMode);
                 $this->assertSame([$late, $midnight], array_column($page['sales'], 'sale_id'), $layout . ' / ' . $dateMode);
             }
         }
 
-        $snapshot = new Sales_snapshot();
+        $snapshot                                             = new Sales_snapshot();
         config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
         $snapshot->take($start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), $this->employees[0]);
         $this->assertSame(4, $this->database->table('sales')->countAllResults());
@@ -326,6 +333,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $pagingDay    = '2031-03-05';
         $sameTime     = $pagingDay . ' 10:00:00';
         $saleIds      = [];
+
         for ($index = 1; $index <= 60; $index++) {
             $pagingItem = $index === 60 ? $lastPageItem : $item;
             $saleIds[]  = $this->saveSale($this->employees[0], $sameTime, [$this->line($pagingItem, 1, '1.000', '1.00', '0.00', '0.00')], 1.00, 90_000);
@@ -353,32 +361,33 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      */
     public function testReceiptOwnershipAndPrintAuditKeepTheOpenCart(): void
     {
-        $item = $this->createItem('Today receipt item', '4.00');
-        $today = (new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get())))->format('Y-m-d');
-        $ownId = $this->saveSale($this->employees[0], $today . ' 10:00:00', [$this->line($item, 1, '1.000', '4.00', '0.00', '0.00')], 4.00, 360_000);
-        $otherId = $this->saveSale($this->employees[1], $today . ' 10:01:00', [$this->line($item, 1, '1.000', '4.00', '0.00', '0.00')], 4.00, 360_000);
+        $item        = $this->createItem('Today receipt item', '4.00');
+        $today       = (new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get())))->format('Y-m-d');
+        $ownId       = $this->saveSale($this->employees[0], $today . ' 10:00:00', [$this->line($item, 1, '1.000', '4.00', '0.00', '0.00')], 4.00, 360_000);
+        $otherId     = $this->saveSale($this->employees[1], $today . ' 10:01:00', [$this->line($item, 1, '1.000', '4.00', '0.00', '0.00')], 4.00, 360_000);
         $yesterdayId = $this->saveSale($this->employees[0], $this->bound($today, '00:00:00')->modify('-1 second')->format('Y-m-d H:i:s'), [$this->line($item, 1, '1.000', '4.00', '0.00', '0.00')], 4.00, 360_000);
         $sessionCart = ['open' => 'keep me'];
         session()->set('sales_cart', $sessionCart);
         config(OSPOS::class)->settings['till_layout'] = 'shop';
-        $controller = $this->makeController($this->employees[0]);
-        $start = $this->bound($today, '00:00:00');
-        $end = $this->bound($today, '23:59:59');
-        $ownerCheck = (new ReflectionClass(SalesController::class))->getMethod('isOwnCompletedDailySale');
+        $controller                                   = $this->makeController($this->employees[0]);
+        $start                                        = $this->bound($today, '00:00:00');
+        $end                                          = $this->bound($today, '23:59:59');
+        $ownerCheck                                   = (new ReflectionClass(SalesController::class))->getMethod('isOwnCompletedDailySale');
         $this->assertTrue($ownerCheck->invoke($controller, $ownId, $this->employees[0], $start, $end));
         $this->assertFalse($ownerCheck->invoke($controller, $otherId, $this->employees[0], $start, $end));
 
         $before = (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0);
+
         foreach (['shop', 'restaurant'] as $layout) {
             config(OSPOS::class)->settings['till_layout'] = $layout;
-            $controller = $this->makeController($this->employees[0]);
+            $controller                                   = $this->makeController($this->employees[0]);
             $this->assertSame('receipt view', $controller->getDailyReceipt($ownId)->getBody(), $layout);
         }
-        $this->assertSame([[false, false, true, true]], $controller->receiptRenderOptions);
+        $this->assertSame([false], $controller->recordedPrints);
         $this->assertSame($before, (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0));
         $this->assertSame($sessionCart, session()->get('sales_cart'));
         $this->assertSame('printed receipt', $controller->getDailyPrint($ownId)->getBody());
-        $this->assertSame([[false, false, true, true], [true, false, false, true]], $controller->receiptRenderOptions);
+        $this->assertSame([false, true], $controller->recordedPrints);
         $line = $this->database->table('audit_log')->where('audit_id >', $before)->get()->getRowArray();
         $this->assertNotNull($line);
         $this->assertSame(1, $this->database->table('audit_log')->where('audit_id >', $before)->countAllResults());
@@ -386,6 +395,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertSame('reprint', $line['action']);
         $this->assertSame('receipt', json_decode($line['new_values'], true)['document']);
         $this->assertSame($sessionCart, session()->get('sales_cart'));
+
         foreach ([$otherId, $yesterdayId, $ownId + 1_000_000] as $refusedId) {
             $this->assertNotFound(static fn () => $controller->getDailyReceipt($refusedId));
             $this->assertNotFound(static fn () => $controller->getDailyPrint($refusedId));
@@ -465,13 +475,13 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      */
     private function saveSale(int $employeeId, string $saleTime, array $lines, float $total, ?int $lbpTotal, string $paymentType = 'Cash', int $status = COMPLETED): int
     {
-        $items        = [];
-        $taxRows      = [];
-        $taxByRate    = [];
-        $saleStatus   = (string) $status;
+        $items      = [];
+        $taxRows    = [];
+        $taxByRate  = [];
+        $saleStatus = (string) $status;
 
         foreach ($lines as $line) {
-            $itemId = (int) $line['item_id'];
+            $itemId  = (int) $line['item_id'];
             $items[] = [
                 'item_id'             => $itemId,
                 'line'                => (int) $line['line'],
@@ -512,7 +522,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 'tax_group'         => 'TVA',
                 'sale_tax_basis'    => '0.0000',
                 'sale_tax_amount'   => '0.00',
-                'print_sequence'   => 1,
+                'print_sequence'    => 1,
                 'name'              => 'TVA',
                 'tax_rate'          => '11',
                 'sales_tax_code_id' => null,
@@ -554,13 +564,13 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 $library->delete_item((int) $lineNumber);
             }
         }
-        $cart = $library->get_cart();
+        $cart       = $library->get_cart();
         $lineNumber = array_key_first($cart);
         $cartItem   = $cart[$lineNumber];
         $this->assertSame($sourceLine, (int) ($cartItem['return_line'] ?? 0));
         $library->edit_item((string) $lineNumber, (string) $cartItem['description'], (string) $cartItem['serialnumber'], $quantity, (string) $cartItem['discount'], (string) $cartItem['discount_type'], (string) $cartItem['price']);
-        $cart  = $library->get_cart();
-        $taxes = (new Tax_lib())->get_taxes($cart);
+        $cart     = $library->get_cart();
+        $taxes    = (new Tax_lib())->get_taxes($cart);
         $discount = $library->get_sale_discount_details('90000');
         $status   = (string) COMPLETED;
         $returnId = (new Sale())->save_value(NEW_ENTRY, $status, $cart, NEW_ENTRY, $employeeId, 'Daily sales return fixture', null, null, null, SALE_TYPE_RETURN, [], null, $taxes, $lbpTotal, 90000.0, $discount['value'], $discount['type']);
@@ -638,6 +648,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     private function setProperty(object $object, string $name, mixed $value): void
     {
         $class = new ReflectionClass($object);
+
         while (! $class->hasProperty($name) && $class->getParentClass() !== false) {
             $class = $class->getParentClass();
         }
@@ -665,14 +676,14 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
  */
 final class DailySalesControllerHarness extends SalesController
 {
-    public array $receiptRenderOptions = [];
+    public array $recordedPrints = [];
 
     /**
      * Returns test receipt HTML and writes the same reprint audit entry as the real renderer on print.
      */
-    protected function renderCustomerReceipt(int $saleId, bool $recordReprint, bool $includeKitchenTicket = true, bool $embedded = false, bool $dailySalesCopy = false): string
+    protected function renderCustomerReceipt(int $saleId, bool $recordReprint): string
     {
-        $this->receiptRenderOptions[] = [$recordReprint, $includeKitchenTicket, $embedded, $dailySalesCopy];
+        $this->recordedPrints[] = $recordReprint;
 
         if ($recordReprint && ! $this->recordReprint($saleId, 'receipt')) {
             return 'print failed';

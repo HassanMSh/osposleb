@@ -36,7 +36,6 @@ final class DailySalesTest extends CIUnitTestCase
             $this->assertStringContainsString("'sales/daily'", $source, $view);
             $this->assertStringContainsString("'sales/manage'", $source, $view);
             $this->assertStringContainsString("'id' => 'show_takings_button'", $source, $view);
-            $this->assertStringContainsString('empty($daily_sales_copy)', $source, $view);
             $this->assertStringContainsString('! empty($reprint_time)', $source, $view);
             $this->assertStringContainsString("has_grant('reports_sales'", $source, $view);
         }
@@ -48,8 +47,8 @@ final class DailySalesTest extends CIUnitTestCase
     public function testDailyListDoesNotReadRequestedDateOrEmployeeFilters(): void
     {
         $controller = file_get_contents(APPPATH . 'Controllers/Sales.php');
-        $start = strpos($controller, 'public function getDailyList(): ResponseInterface');
-        $end = strpos($controller, 'public function getDailyReceipt(', $start);
+        $start      = strpos($controller, 'public function getDailyList(): ResponseInterface');
+        $end        = strpos($controller, 'public function getDailyReceipt(', $start);
 
         $this->assertIsString($controller);
         $this->assertNotFalse($start);
@@ -57,6 +56,7 @@ final class DailySalesTest extends CIUnitTestCase
         $action = substr($controller, $start, $end - $start);
         $this->assertStringContainsString("getPeriodDateBounds('today', '', '')", $action);
         $this->assertStringContainsString('$this->session->get(\'person_id\')', $action);
+
         foreach (['employee_id', 'start_date', 'period', 'filters'] as $parameter) {
             $this->assertStringNotContainsString("getGet('{$parameter}')", $action);
         }
@@ -77,14 +77,9 @@ final class DailySalesTest extends CIUnitTestCase
         $this->assertStringContainsString('daily-sales-pages', $list);
         $this->assertStringContainsString('data-receipt-url=', $list);
         $this->assertStringContainsString('data-print-url=', $list);
-        $this->assertStringContainsString('<bdi dir="ltr"></bdi>', $page);
         $controller = file_get_contents(APPPATH . 'Controllers/Sales.php');
-        $receipt = file_get_contents(APPPATH . 'Views/sales/receipt.php');
         $this->assertIsString($controller);
-        $this->assertIsString($receipt);
-        $this->assertStringContainsString('$this->renderCustomerReceipt($sale_id, false, false, true, true)', $controller);
-        $this->assertStringContainsString('($include_kitchen_ticket ?? true)', $receipt);
-        $this->assertStringContainsString('empty($daily_sales_embedded)', $receipt);
+        $this->assertStringContainsString('$this->renderCustomerReceipt($sale_id, false)', $controller);
         $this->assertStringNotContainsString('sales/manage', $page);
     }
 

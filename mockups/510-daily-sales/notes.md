@@ -14,6 +14,7 @@
 - 2027-01-01, asked "may a cashier print a copy of their own receipts of today?": "Yes they can". The copy is marked COPY with the time and logged (#390).
 - 2027-01-01, on the line that explains the drawer total: "Go with your recommendation": a small line under the total, only when cash was paid out ("$88.25 cash - $8.00 expenses"). Nothing paid out, no line.
 - 2027-01-01, planner tab, on a return given by another cashier: "Since the other cashier returned the money his drawer would be affected not the main cashier's right?" The cashier who gives the money back has it taken from their drawer, as the app counts it today.
+- 2027-01-01, planner tab: "Even if the return was done multiple times on the same receipt untill it's completely returned right?" Yes: each part counts for the cashier who gave that part back.
 
 ## Open
 4. Shop only, or also the restaurant? Counts for Show sales too.

@@ -2683,6 +2683,10 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Allows a new scan after a lost item save, unless this form edits an existing receiving line. */
+        table_support.scan_again_after_no_answer = function() {
+            return pendingDialogAction.type !== 'refresh';
+        };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {
             var action = pendingDialogAction;

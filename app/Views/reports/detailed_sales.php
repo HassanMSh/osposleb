@@ -133,21 +133,25 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 allIds = data.ids;
                 allIdsSet = new Set(allIds);
                 lastSaleId = lastSaleId || allIds.reduce(function(maximum, id) { return Math.max(maximum, id); }, 0);
-                shownIds = shownIds.filter(function(id) { return allIdsSet.has(id); });
-                if (activeSearch === '' && (!activeSort || shownIds.length !== allIds.length)) {
-                    activeSearch = null;
-                }
+                activeSearch = null;
                 idsOutdated = false;
-                totalsStarted = false;
                 return allIds;
             });
         }
 
-        /** Reads the sales, the totals and the page on screen again. The result of a running search stays as it is. */
+        /** Reads the sales, the totals, the search, the order and the page on screen again. Totals from before are not shown any more. */
         function reloadReport() {
             idsOutdated = true;
+            totalsStarted = false;
+            totalsSequence++;
+            showTotalsLoading();
             valuesByField = {};
             $table.bootstrapTable('refresh');
+        }
+
+        /** Shows that the totals are being calculated. */
+        function showTotalsLoading() {
+            $('#report_summary').html('<div class="report-loading-total print_hide" role="status" dir="' + messageDirection + '">' + spinnerMarkup(false) + '<span>' + language.totalsLoading + '</span></div>');
         }
 
         /**
@@ -159,7 +163,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 return;
             }
             totalsStarted = true;
-            $('#report_summary').html('<div class="report-loading-total print_hide" role="status" dir="' + messageDirection + '">' + spinnerMarkup(false) + '<span>' + language.totalsLoading + '</span></div>');
+            showTotalsLoading();
             var sequence = ++totalsSequence;
             fetchPart({ part: 'totals', last: lastSaleId }).done(function(data) {
                 if (sequence !== totalsSequence) {
@@ -175,7 +179,6 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                     showTotalsFailure();
                 } else {
                     lastSaleId = 0;
-                    activeSearch = null;
                     reloadReport();
                 }
             }).fail(function() {

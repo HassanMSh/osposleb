@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Detailed Sales loading</title>
-<meta name="claude:search" content="Mockup of the Detailed Sales report of a shop till while it loads in groups: a loading animation with a count, a failed load with a retry button, and a sale whose items are loading. Switch state, Arabic or English, four colour themes, computer or phone. Three design questions below.">
+<html lang="en"><head><meta charset="utf-8"><title>Detailed Sales, one page at a time</title>
+<meta name="claude:search" content="Mockup of the Detailed Sales report of a shop till that loads one page of sales at a time: loading sales, loading totals, opening a sale, export with a count, and a failed load with a retry button. Arabic or English, four colour themes, computer or phone. One question below.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#14202b);--ink:light-dark(#1c2b39,#e8eef3);--soft:light-dark(#eaf0f4,#1f303f);--line:light-dark(#8fa3b2,#56708a);--on:light-dark(#1c2b39,#9fd4f5);--onink:light-dark(#fff,#10202c)}
@@ -19,10 +19,10 @@ iframe{display:block;width:100%;height:min(86vh,950px);border:1px solid var(--li
 iframe.phone{width:min(100%,390px)}
 ol{padding-inline-start:26px}ol li{margin:0 0 18px}.rec{display:block;background:var(--soft);padding:8px 12px;margin-top:6px}
 </style></head><body>
-<header><h1>Detailed Sales while it loads</h1>
-<p>Mockup for #546, made from the real OSPOS page with made-up sales. The example month has 9,000 sales. Press a + to open a sale. Only the first 25 sales are in the mockup, so search, sorting and the page numbers do nothing here.</p>
+<header><h1>Detailed Sales, one page at a time</h1>
+<p>Mockup for #546, made from the real OSPOS page with made-up sales. The example month has 9,000 sales. Try the page numbers, a + to open a sale, and Export. Search and sorting only show the loading here, and every page repeats the same 25 amounts.</p>
 <div class="bar">
-<fieldset id="mode"><legend>What to show</legend><button data-v="play" aria-pressed="true">Play it</button><button data-v="first" aria-pressed="false">Starting</button><button data-v="groups" aria-pressed="false">Loading</button><button data-v="fail" aria-pressed="false">Failed</button><button data-v="lines" aria-pressed="false">Opening a sale</button><button data-v="done" aria-pressed="false">Finished</button></fieldset>
+<fieldset id="mode"><legend>What to show</legend><button data-v="play" aria-pressed="true">Play it</button><button data-v="first" aria-pressed="false">Opening</button><button data-v="totals" aria-pressed="false">Totals loading</button><button data-v="page" aria-pressed="false">Next page</button><button data-v="lines" aria-pressed="false">Opening a sale</button><button data-v="export" aria-pressed="false">Export</button><button data-v="fail" aria-pressed="false">Failed</button><button data-v="done" aria-pressed="false">Finished</button></fieldset>
 <fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
 <fieldset id="look"><legend>Theme</legend><button data-v="default" aria-pressed="true">Default</button><button data-v="dark" aria-pressed="false">Dark</button><button data-v="tech" aria-pressed="false">Tech</button><button data-v="earthy" aria-pressed="false">Earthy</button></fieldset>
 <fieldset id="size"><legend>Screen</legend><button data-v="wide" aria-pressed="true">Computer</button><button data-v="phone" aria-pressed="false">Phone</button></fieldset>
@@ -30,19 +30,16 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}.rec{display:block;background
 <main><iframe id="frame" title="Mockup of Detailed Sales" src="ar.html#play_default"></iframe>
 <h2>What changes</h2>
 <ul>
-<li>The first sales show at once. The rest follow by themselves in groups, with a short pause between groups so that selling goes on.</li>
-<li>A turning circle, a count and a bar show that it is still working. They go away when all sales are there.</li>
-<li>Search, sorting and export are off until then, so they never work on a part of the sales.</li>
-<li>If the connection drops, the page says so, and "Try again" goes on from where it stopped.</li>
-<li>The items of a sale load when you open it. A short report, such as one day, fits in the first group, so none of this shows for long.</li>
+<li>Opening the report loads only the first 25 sales. Each other page loads when you open it.</li>
+<li>Search and sorting look through all 9,000 sales, not only the 25 on screen.</li>
+<li>The totals cover the whole period, as today. They come a little later, with their own turning circle.</li>
+<li>The items of a sale load when you open it.</li>
+<li>Only Export collects all sales. It shows a count, you can cancel it, and you get the file only when it is complete.</li>
+<li>If the connection drops, the page says so and offers "Try again".</li>
 </ul>
-<h2>Questions</h2>
+<h2>Question</h2>
 <ol>
-<li><b>Should the totals at the bottom wait until all sales are loaded?</b> Example: with 4,500 of 9,000 sales on screen, the month's full total could already show, but it would not match the sales you can see.
-<span class="rec">Recommended: wait, as in the mockup, so the totals and the sales on screen always belong together.</span></li>
-<li><b>Should printing with the browser (Ctrl+P) be blocked while loading?</b> A web page cannot stop Ctrl+P. Example: someone prints at 4,500 of 9,000 sales and takes the paper for the full month.
-<span class="rec">Recommended: the paper itself says "Not complete: 4,500 of 9,000 sales" at the top.</span></li>
-<li><b>Is this for the shop only, or also the restaurant?</b> Example: a restaurant with 9,000 orders in a month gets the same error page today.
+<li><b>Is this for the shop only, or also the restaurant?</b> Example: a restaurant with 9,000 orders in a month loads all of them today, just like the shop.
 <span class="rec">Recommended: both, because both use this one page, and no amount changes.</span></li>
 </ol></main>
 <script>

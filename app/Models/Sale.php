@@ -9,6 +9,7 @@ use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
 use App\Models\Reports\Sale_batches;
 use CodeIgniter\Database\BaseBuilder;
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
 use Config\OSPOS;
@@ -2169,12 +2170,13 @@ class Sale extends Model
     {
         $config = config(OSPOS::class)->settings;
 
-        if (empty($inputs['sale_id'])) {
-            if (empty($config['date_or_time_format'])) {    // TODO: This needs to be replaced with Ternary notation
-                $where = 'DATE(sales.sale_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date']);
-            } else {
-                $where = 'sales.sale_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date']));
-            }
+        if (! empty($inputs['sale_ids'])) {
+            $sale_ids = array_map('intval', $inputs['sale_ids']);
+            $where    = 'sales.sale_id IN (' . implode(',', $sale_ids) . ')';
+        } elseif (array_key_exists('sale_ids', $inputs)) {
+            $where = '1 = 0';
+        } elseif (empty($inputs['sale_id'])) {
+            $where = $this->getSalesPeriodCondition($inputs);
         } else {
             $where = 'sales.sale_id = ' . $this->db->escape($inputs['sale_id']);
         }
@@ -2220,7 +2222,9 @@ class Sale extends Model
                 GROUP BY payments.sale_id
             )';
 
-        $this->db->query($sql);
+        if (! $this->db->query($sql)) {
+            throw new DatabaseException('A sales payment report table could not be created.');
+        }
         $item = model(Item::class);
         $batches->fill(
             'sales_items_temp',
@@ -2292,6 +2296,28 @@ class Sale extends Model
                 GROUP BY sale_id, item_id, line
                 ',
         );
+    }
+
+    /**
+     * Builds the date and optional last-sale condition shared by sales report snapshots and light id queries.
+     *
+     * @param array{start_date: string, end_date: string, last_sale_id?: int} $inputs Report period and optional id ceiling.
+     */
+    public function getSalesPeriodCondition(array $inputs): string
+    {
+        $config = config(OSPOS::class)->settings;
+
+        if (empty($config['date_or_time_format'])) {
+            $where = 'DATE(sales.sale_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date']);
+        } else {
+            $where = 'sales.sale_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date']));
+        }
+
+        if (isset($inputs['last_sale_id'])) {
+            $where .= ' AND sales.sale_id <= ' . (int) $inputs['last_sale_id'];
+        }
+
+        return $where;
     }
 
     /**

@@ -2683,23 +2683,39 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Returns the pending action when it belongs to this form's item, and the form's own action when another window was opened meanwhile. */
+        var itemFormAction = function(itemId) {
+            var formItem = Number(itemId) > 0 ? String(itemId) : '';
+            if (String(pendingDialogAction.itemId || '') === formItem) {
+                return pendingDialogAction;
+            }
+            return formItem ? { type: 'refresh', itemId: formItem } : { type: 'add' };
+        };
         /** Allows a new scan after a lost item save, unless this form edits an existing receiving line. */
-        table_support.scan_again_after_no_answer = function() {
-            return pendingDialogAction.type !== 'refresh';
+        table_support.scan_again_after_no_answer = function(itemId) {
+            return itemFormAction(itemId).type !== 'refresh';
+        };
+        /** Captures the action for the form of one item, or of a new item (-1), so a later dialog cannot receive its answer. */
+        table_support.item_save_handler = function(itemId) {
+            var action = itemFormAction(itemId);
+            return function(resource, response) {
+                if (pendingDialogAction === action) {
+                    pendingDialogAction = { type: 'add' };
+                }
+                if (action.type === 'refresh') {
+                    enqueueRefresh(action.itemId);
+                } else if (action.type === 'missingUpdate') {
+                    enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
+                } else if (action.type === 'missingAdd') {
+                    enqueueAssignedBarcode(action.barcode, response.id, true);
+                } else {
+                    enqueueScan(response.id);
+                }
+            };
         };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {
-            var action = pendingDialogAction;
-            pendingDialogAction = { type: 'add' };
-            if (action.type === 'refresh') {
-                enqueueRefresh(action.itemId);
-            } else if (action.type === 'missingUpdate') {
-                enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
-            } else if (action.type === 'missingAdd') {
-                enqueueAssignedBarcode(action.barcode, response.id, true);
-            } else {
-                enqueueScan(response.id);
-            }
+            table_support.item_save_handler(pendingDialogAction.itemId)(resource, response);
         };
 
         var bootstrapReference = $('#recv_reference').val() || '';

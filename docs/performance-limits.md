@@ -3,12 +3,13 @@
 This page helps to choose a computer for a new shop and shows which screens get slow as the shop grows.
 
 The numbers come from tests on 2026-12-30 (issue #545) with version `mislmani-ea4c3de`.
+Daily Sales of 30 days and a year, the summary reports and the Reports overview were measured again on 2027-01-01, after the change for issue #549.
 
 ## In short
 
 - Selling stays fast on every size tested, also with 500,000 saved sales.
 - The screens that look back get slow first: the Items list, Daily Sales, and the reports.
-- A bigger computer does not make those screens faster. They need changes in the app (issues #571, #572 and #549).
+- A bigger computer does not make those screens faster. They need changes in the app (issues #571, #572 and #546).
 - At normal selling pace, 16 registers worked at the same time on the minimum computer.
 
 ## Computer sizes
@@ -32,11 +33,10 @@ The numbers come from tests on 2026-12-30 (issue #545) with version `mislmani-ea
 | Saved sales, for selling | 500,000 (largest tested) | Not reached | Not reached |
 | Saved deliveries, for entering a delivery | 12,500 (largest tested) | Not reached | Not reached |
 | Saved sales, for the Items list, with 5,000 items | About 55,000 (estimate) | About 150,000 (estimate) | Not reached; 17 s with 500,000 sales and 20,000 items |
-| Saved sales, for Daily Sales of one day | About 250,000 (estimate) | 500,000 (21 s) | Not reached |
-| Saved sales, for reports of 30 days | About 75,000 (estimate) | 100,000 (largest tested) | See the next two rows |
-| Sales in the period of a summary report | See above | See above | About 16,000 sales with 6 items each |
-| Sales in the period of Detailed Sales | See above | See above | About 3,000 sales with 6 items each |
-| All saved sales, for the Reports overview | Not measured | Not measured | About 16,000 sales with 6 items each |
+| Saved sales, for Daily Sales of one day | 100,000 (largest tested again; 0.3 s) | Not measured again | Not reached |
+| Sales in the period of a summary report or Daily Sales | About 15,000 (estimate) | About 80,000 (estimate) | Not reached; up to 71 s with 100,000 sales |
+| Sales in the period of Detailed Sales | See the last column | See the last column | About 3,000 sales with 6 items each (issue #546) |
+| All saved sales, for the Reports overview | 100,000 (largest tested; 3.3 s) | Not reached | Not reached |
 | Lines in one sale, newer register | 150 | 200 (largest tested) | Not reached |
 | Lines in one sale, old register (estimate) | 35 | 200 | Not reached |
 | Lines in one delivery, newer register | 25 | 55 | Not reached; 18 s per scan with 200 lines |
@@ -67,18 +67,25 @@ Minimum computer. The first two data sets have 5,000 items, the last one has 20,
 |---|---|---|---|
 | Scan an item in a sale | 0.03 s | 0.03 s | 0.06 s |
 | Items list, one page | 1.2 s | 3.3 s | 17 s |
-| Daily Sales, one day | 1.0 s | 3.7 s | 21 s |
-| Sales summary, one day | 1.0 s | 3.9 s | 20 s |
-| VAT summary, one day | 1.7 s | 7.3 s | 42 s |
-| Sales summary, 30 days | 7.6 s | 11 s | Not measured |
-| VAT summary, 30 days | 10 s | 17 s | Not measured |
+| Reports overview | 1.3 s | 3.3 s | Not measured |
+| Daily Sales, one day | 0.3 s | 0.3 s | Not measured again |
+| Sales summary, one day | 0.2 s | 0.3 s | Not measured again |
+| VAT summary, one day | 0.2 s | 0.3 s | Not measured again |
+| Daily Sales, 30 days | 4.7 s | 4.0 s | Not measured |
+| Sales summary, 30 days | 3.6 s | 3.0 s | Not measured |
+| VAT summary, 30 days | 5.6 s | 4.5 s | Not measured |
+| Daily Sales, all sales within a year | 15 s | 43 s | Not measured |
+| Sales summary, all sales within a year | 12 s | 27 s | Not measured |
+| VAT summary, all sales within a year | 21 s | 71 s | Not measured |
 | Whole backup | Not measured | 10 s | 46 s |
 
 These are the times of the server. The browser adds a little more, for example 4.1 s instead of 3.3 s for the Items list. Importing 5,000 items took 16 s, also into a shop that already had 50,000 items.
 
 With 50,000 items and 100,000 sales, a scan took 0.13 s and a search 0.24 s.
 
-The database once made the Daily Sales list for one day in 0.6 s instead of about 4 s, with the same data. It sometimes chooses a faster way by itself, so a single fast try does not mean that the shop became faster.
+The times of 30 days are higher with 30,000 sales than with 100,000 because other programs used the laptop at that moment.
+Four reports over all 100,000 sales, opened at the same time, all finished within 76 s and needed less than 400 MB of memory together.
+A receipt with the same VAT rate both included and added on top takes more work. With many such receipts among 30,000 sales, the Reports overview took 7 s.
 
 ## Good habits
 

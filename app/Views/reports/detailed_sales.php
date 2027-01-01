@@ -44,6 +44,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var reportUrl = window.location.pathname;
         var messageDirection = <?= json_encode($message_direction) ?>;
         var columns = <?= transform_headers(esc($headers['summary']), true) ?>;
+        // Customer names are saved as typed, so they are shown as text and never as HTML.
+        columns.filter(function(column) { return column.field === 'customer_name'; })[0].escape = true;
         var detailColumns = <?= transform_headers_readonly(esc($headers['details'])) ?>;
         var rewardColumns = <?= transform_headers_readonly(esc($headers['details_rewards'])) ?>;
         var customerRewardEnable = <?= $customer_reward_enable ? 'true' : 'false' ?>;

@@ -4,7 +4,8 @@
 - Page: https://claude.ai/artifact/MVifvZD5TetvXwn9CW38dC
 - Branch: fix/pale-text
 - Made: 2027-01-01, from the real sale till of `mislmani-dev` `9c4302cd0` in a test shop with made-up items. Arabic first, with switches for before and after, English and the four colour themes.
-- Status: waiting
+- Status: waiting. 2027-01-01, owner: "The images are not rendering in the mockup". The first version showed the till in embedded pages. The exact cause on the owner's device was not found, because the published page could not be opened signed in from the work session. The page now has all pictures inside `index.html` and loads nothing else.
+- Files: `index.html` is the page for the owner. `till-*.html`, `buttons-*.html`, `css/new.css` and `mock.js` are the captured pages the pictures were taken from, for example `till-ar.html#default-old` and `till-ar.html#default-new`.
 
 ## Decided
 - 2026-12-31, owner: "Yes". Answer to: make the pale texts and buttons darker, with a mockup first (#517).

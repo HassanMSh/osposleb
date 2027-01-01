@@ -19,6 +19,14 @@ function Get-IdentityName {
     }
 }
 
+# Return the SID of an account given as a SID or a name; Task Scheduler returns local accounts without the PC name.
+function Get-AccountSid {
+    param([string]$Account)
+
+    if ($Account -match '^S-\d-') { return $Account }
+    return ([System.Security.Principal.NTAccount]::new($Account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+}
+
 # Refuse when an account outside the fixed task principals can alter a protected path.
 function Assert-RepoPathProtected {
     param([string]$Path, [string[]]$AllowedSids)
@@ -165,7 +173,7 @@ function Assert-RegisteredShopTask {
 
     $task = $Folder.GetTask($TaskName)
     $definition = $task.Definition
-    if ($definition.Principal.UserId -notin @($ShopAccount, $ShopSid)) { throw "Task '$TaskName' has the wrong account." }
+    if ((Get-AccountSid $definition.Principal.UserId) -ne $ShopSid) { throw "Task '$TaskName' has the wrong account: $($definition.Principal.UserId)." }
     if ([int]$definition.Principal.LogonType -ne 3) { throw "Task '$TaskName' does not use an interactive token." }
     if ([int]$definition.Principal.RunLevel -ne 0) { throw "Task '$TaskName' is not limited to the standard run level." }
     if ($definition.Triggers.Count -ne 0) { throw "Task '$TaskName' unexpectedly has a trigger." }

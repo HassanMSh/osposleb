@@ -241,11 +241,12 @@ try {
     if (Test-Path -LiteralPath $oldProgressFile) { throw 'Registration kept the old shop-progress.json with its own access rules.' }
     [System.IO.File]::WriteAllText($oldProgressFile, '{"state":"open","time":1798770000}', [System.Text.Encoding]::ASCII)
 
+    . $shopTasksScript
     $closeTask = Get-ScheduledTask -TaskName $taskCloseName -ErrorAction Stop
     $openTask = Get-ScheduledTask -TaskName $taskOpenName -ErrorAction Stop
     foreach ($task in @($closeTask, $openTask)) {
         $mode = if ($task.TaskName -eq $taskCloseName) { 'close' } else { 'open' }
-        if ($task.Principal.UserId -notin @($shopAccount, $shopSid)) { throw "Task '$($task.TaskName)' runs under the wrong account." }
+        if ((Get-AccountSid $task.Principal.UserId) -ne $shopSid) { throw "Task '$($task.TaskName)' runs under the wrong account." }
         $taskScriptPath = Join-Path $repoCopy 'scripts\shop-task.ps1'
         $expectedArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $taskScriptPath + '" ' + $mode
         if ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne 'powershell.exe' -or
@@ -260,7 +261,6 @@ try {
         if ([string]$task.Principal.LogonType -notin @('Interactive', '3') -or
             [string]$task.Principal.RunLevel -notin @('Limited', '0')) { throw "Task '$($task.TaskName)' has the wrong principal settings." }
     }
-    . $shopTasksScript
     Assert-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid `
         -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $wrongRightRejected = $false

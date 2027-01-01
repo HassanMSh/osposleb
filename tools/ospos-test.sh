@@ -208,12 +208,12 @@ check_resource_links() {
         name=${name%\"*}
         found=1
         if [[ ! -f $copy/public/resources/$name ]]; then
-            printf 'Missing resource file: %s. Run down, then up.\n' "$name" >&2
+            printf 'Missing resource file: %s in %s. Run the command again; if it stays missing, delete %s so that it is built again.\n' "$name" "$copy" "$cache/assets-$asset_hash" >&2
             return 1
         fi
     done < <(grep -oE '(href|src)="resources/[^"[:space:]]+"' "$copy/app/Views/partial/header_assets.php" || true)
     if (( found == 0 )); then
-        printf 'No resource links found in %s. Run down, then up.\n' "$copy/app/Views/partial/header_assets.php" >&2
+        printf 'No resource links found in %s/app/Views/partial/header_assets.php. Delete %s so that it is built again.\n' "$copy" "$cache/assets-$asset_hash" >&2
         return 1
     fi
 }
@@ -226,6 +226,7 @@ make_copy() {
     rm -rf -- "${stage:?}/public/resources" "${stage:?}/public/images/menubar" "${stage:?}/app/Views/partial/header_assets.php" || return 1
     cp -a -- "$assets/resources" "$stage/public/" && cp -a -- "$assets/menubar" "$stage/public/images/" && cp -a -- "$assets/header_assets.php" "$stage/app/Views/partial/" || return 1
     mkdir -p -- "$stage/vendor" || return 1
+    check_resource_links "$stage" || return 1
     if [[ $mode == shop && -d $destination ]]; then
         # The running shop has this folder mounted, so change its content and keep the folder itself.
         rsync -a --checksum --delete --exclude=/.env "$stage/" "$destination/" && rm -rf -- "${stage:?}" || return 1

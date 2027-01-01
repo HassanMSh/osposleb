@@ -75,6 +75,7 @@ test_real_make_copy() {
     printf 'src="resources/missing.js"\n' > "$cache/assets-fixture/header_assets.php"
     if output=$(make_copy shop 2>&1); then status=0; else status=$?; fi
     assert '[[ $status == 1 && "$output" == *missing.js* ]]' 'missing resource fails with its name'
+    assert '[[ -f $state/copies/shop/public/resources/new.css ]] && grep -q new.css "$state/copies/shop/app/Views/partial/header_assets.php"' 'a wrong build leaves the running shop as it was'
     printf '<link href="https://example.test/resources/remote.css">\n' > "$cache/assets-fixture/header_assets.php"
     if output=$(make_copy shop 2>&1); then status=0; else status=$?; fi
     assert '[[ $status == 1 && "$output" == *"No resource links found"* ]]' 'header without resource links fails'

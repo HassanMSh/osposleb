@@ -521,6 +521,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                     }
                 }
             });
+            // No cell of this table is hidden. Marked like this, the export library does not search the row of every cell.
+            exportTable.find('th, td').attr('data-tableexport-display', 'always');
             exportTable.data('bootstrap.table').exportTable({ type: state.type });
         }
 

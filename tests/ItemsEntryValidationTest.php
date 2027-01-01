@@ -542,7 +542,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringContainsString('timeout: 30000,', $view);
         $this->assertStringContainsString('if (document.contains(form))', $noAnswer[1]);
         $this->assertStringContainsString("$('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
-        $this->assertMatchesRegularExpression("/one\('hidden\.bs\.modal', function\(\) \{\s+notice\.close\(\);/", $noAnswer[1]);
+        $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString("return pendingDialogAction.type !== 'refresh';", $receivings);
         $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
         $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));

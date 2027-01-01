@@ -1,0 +1,31 @@
+/* The proposed colours. They apply inside an element with the class "new". */
+html:not([data-ospos-theme]) .new {
+    --grey: #687373; --grey-2: #586162;
+    --green: #107f69; --green-2: #0e6c5a;
+    --blue: #2876aa; --blue-2: #226490;
+    --red: #c84234; --red-2: #aa382c;
+    --link: #0f7763; --muted: #5f6f70;
+}
+html:not([data-ospos-theme]) .new .btn-default:not(.dropdown-toggle) { background-color: var(--grey); border-color: var(--grey); }
+html:not([data-ospos-theme]) .new .btn-default:not(.dropdown-toggle):is(:hover, :focus, :active) { background-color: var(--grey-2); border-color: var(--grey-2); }
+html:not([data-ospos-theme]) .new .btn-success { background-color: var(--green); border-color: var(--green); }
+html:not([data-ospos-theme]) .new .btn-success:is(:hover, :focus, :active) { background-color: var(--green-2); border-color: var(--green-2); }
+html:not([data-ospos-theme]) .new .btn-info { background-color: var(--blue); border-color: var(--blue); }
+html:not([data-ospos-theme]) .new .btn-info:is(:hover, :focus, :active) { background-color: var(--blue-2); border-color: var(--blue-2); }
+html:not([data-ospos-theme]) .new .btn-danger { background-color: var(--red); border-color: var(--red); }
+html:not([data-ospos-theme]) .new .btn-danger:is(:hover, :focus, :active) { background-color: var(--red-2); border-color: var(--red-2); }
+html:not([data-ospos-theme]) .new .alert-success { background-color: var(--green); border-color: var(--green); }
+html:not([data-ospos-theme]) .new .alert-info { background-color: var(--blue); border-color: var(--blue); }
+html:not([data-ospos-theme]) .new .alert-danger { background-color: var(--red); border-color: var(--red); }
+/* Orange cannot be dark enough for white text and stay orange, so its text turns dark. */
+html:not([data-ospos-theme="dark"]) .new .alert-warning { color: #1f1f1f; }
+html:not([data-ospos-theme]) .new .text-muted { color: var(--muted); }
+html:not([data-ospos-theme]) .new .form-control::placeholder { color: var(--muted); opacity: 1; }
+html:not([data-ospos-theme]) :is(.new #footer, .new.sample) a { color: var(--link); }
+html:not([data-ospos-theme]) .new #footer { color: #666; }
+html:is([data-ospos-theme="tech"], [data-ospos-theme="earthy"]) .new .alert-success { background-color: var(--ospos-btn-success); border-color: var(--ospos-btn-success-border); color: #fff; }
+html:is([data-ospos-theme="tech"], [data-ospos-theme="earthy"]) .new .alert-info { background-color: var(--ospos-btn-info); border-color: var(--ospos-btn-info-border); color: #fff; }
+html:is([data-ospos-theme="tech"], [data-ospos-theme="earthy"]) .new .alert-danger { background-color: var(--ospos-btn-danger); border-color: var(--ospos-btn-danger-border); color: #fff; }
+
+/* #630: room for the box on the left of its text in the English till. */
+html[dir="ltr"] .new .shop-extra-box .checkbox { padding-left: 20px; }

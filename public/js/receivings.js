@@ -7,6 +7,7 @@
         var config;
         var queue = [];
         var itemSavesWaiting = 0;
+        var itemSaveBarcodes = [];
         var finishDropped = false;
         var inFlight = false;
         var requestCompleting = false;
@@ -1588,12 +1589,14 @@
                         submitCancel();
                     } else if (!stopped && !inFlight) {
                         if (modeSubmitRequested && queue.length === 0) {
-                            if (hasFailures()) {
-                                modeSubmitRequested = false;
-                                $('.receiving-finish-error').text(message('finishFailed'));
-                                setModeValues(lastModeValues);
-                            } else {
-                                submitModeChange();
+                            if (itemSavesWaiting === 0) {
+                                if (hasFailures()) {
+                                    modeSubmitRequested = false;
+                                    $('.receiving-finish-error').text(message('finishFailed'));
+                                    setModeValues(lastModeValues);
+                                } else {
+                                    submitModeChange();
+                                }
                             }
                         } else if (queue.length) {
                             runQueue();
@@ -1941,7 +1944,7 @@
 
         var submitModeChange = function() {
             var form = document.getElementById('mode_form');
-            if (!form || hasFailures() || queue.length || inFlight) {
+            if (!form || hasFailures() || queue.length || inFlight || itemSavesWaiting > 0) {
                 return;
             }
             modeSubmitRequested = false;
@@ -1959,7 +1962,7 @@
             modeSubmitRequested = true;
             flushSmallFields();
             runQueue();
-            if (!inFlight && queue.length === 0) {
+            if (!inFlight && queue.length === 0 && itemSavesWaiting === 0) {
                 if (hasFailures()) {
                     modeSubmitRequested = false;
                     $('.receiving-finish-error').text(message('finishFailed'));
@@ -2614,6 +2617,10 @@
             lineGoneReason = '';
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
+            if (kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1) {
+                // The item of this scan is being saved, and its answer adds the piece.
+                return;
+            }
             if (stopped) {
                 if (queue.length && queue[0].type === 'add') {
                     // It is being sent again. A second press must not add it twice.
@@ -2695,9 +2702,12 @@
         });
 
         window.table_support = window.table_support || {};
-        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish. It returns true then, and also when Finish was dropped because the last line was removed meanwhile. */
-        table_support.item_save_waiting = function() {
+        /** Makes Finish, a mode change, and Try again on the scan of this barcode wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish or mode change. It returns true then, and also when Finish was dropped because the last line was removed meanwhile. */
+        table_support.item_save_waiting = function(barcode) {
             itemSavesWaiting++;
+            if (barcode) {
+                itemSaveBarcodes.push(barcode);
+            }
             var ended = false;
 
             return function(saved) {
@@ -2706,15 +2716,31 @@
                 }
                 ended = true;
                 itemSavesWaiting--;
+                if (barcode) {
+                    itemSaveBarcodes.splice(itemSaveBarcodes.indexOf(barcode), 1);
+                }
                 var finishWasDropped = finishDropped;
                 if (itemSavesWaiting === 0) {
                     finishDropped = false;
+                }
+                var modeChangeStopped = !saved && modeSubmitRequested;
+                if (modeChangeStopped) {
+                    modeSubmitRequested = false;
+                    setModeValues(lastModeValues);
                 }
                 if (!saved && (finishRequested || finishWasDropped)) {
                     finishRequested = false;
                     $('.receiving-finish-error').empty();
 
                     return true;
+                }
+                if (modeChangeStopped) {
+                    return true;
+                }
+                if (saved && modeSubmitRequested && queue.length === 0 && !inFlight) {
+                    submitModeChange();
+
+                    return false;
                 }
                 maybeFinish();
 
@@ -2736,7 +2762,7 @@
         /** Captures the action for the form of one item, or of a new item (-1), so a later dialog cannot receive its answer. */
         table_support.item_save_handler = function(itemId) {
             var action = itemFormAction(itemId);
-            return function(resource, response) {
+            var handler = function(resource, response) {
                 if (pendingDialogAction === action) {
                     pendingDialogAction = { type: 'add' };
                 }
@@ -2750,6 +2776,9 @@
                     enqueueScan(response.id);
                 }
             };
+            handler.barcode = action.barcode;
+
+            return handler;
         };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {

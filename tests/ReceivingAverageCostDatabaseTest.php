@@ -371,7 +371,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
             $library->copy_entire_receiving($receiving_id);
             $this->assertEqualsWithDelta(133.20, (float) $library->get_total(), 0.000001);
             $library->set_mode('return');
-            $this->assertTrue($library->return_entire_receiving('RECV ' . $receiving_id));
+            $this->assertTrue($library->return_entire_receiving($receiving_id));
             $this->assertEqualsWithDelta(-133.20, (float) $library->get_total(), 0.000001);
         } finally {
             $_SESSION = $session_before;
@@ -449,7 +449,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         try {
             session()->set('recv_cart', []);
             $library = new Receiving_lib();
-            $library->return_entire_receiving('RECV ' . $receiving_id);
+            $library->return_entire_receiving($receiving_id);
             $returned = $library->get_cart();
 
             $this->assertCount(2, $returned);

@@ -61,6 +61,8 @@ export const ACTIONS = {
     async offline(c, on = true) { await c.page.context().setOffline(on); },
     /** Lets the next request to a path reach the shop but loses its answer, after a wait when one is given. */
     async loseAnswer(c, path, ms = 0) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; await r.fetch().catch(() => {}); await new Promise((ok) => setTimeout(ok, ms)); await r.abort(); }); },
+    /** Lets the next request to a path reach the shop at once but holds its answer back. */
+    async slowAnswer(c, path, ms) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; const a = await r.fetch(); await new Promise((ok) => setTimeout(ok, ms)); await r.fulfill({ response: a }).catch(() => {}); }); },
     /** Stops the next request to a path before it reaches the shop, like a network break of a moment. */
     async dropRequest(c, path) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; await r.abort(); }); },
     async slow(c, path, ms) { await c.page.route(`**/${path}*`, async (r) => { await new Promise((ok) => setTimeout(ok, ms)); await r.continue().catch(() => {}); }); },

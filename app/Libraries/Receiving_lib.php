@@ -851,21 +851,12 @@ class Receiving_lib
     }
 
     /**
-     * Adds a prior receiving to the return cart by its ID or reference with reversed quantities.
+     * Adds a prior receiving to the return cart by its ID with reversed quantities.
      * When a line is refused or fails, the open receiving stays as it was, with its lines, comment, merchant, currency and rate.
      */
-    public function return_entire_receiving(int|string $receipt_receiving_id): bool
+    public function return_entire_receiving(int $receiving_id): bool
     {
-        // RECV #
-        $pieces = explode(' ', $receipt_receiving_id);
-
-        if (preg_match('/(RECV|KIT)/', $pieces[0])) {    // TODO: this needs to be converted to ternary notation.
-            $receiving_id = $pieces[1];
-        } else {
-            $receiving_id = $this->receiving->get_receiving_by_reference($receipt_receiving_id)->getRow()->receiving_id;
-        }
-
-        $receiving_items = $this->receiving->get_receiving_items((int) $receiving_id)->getResult();
+        $receiving_items = $this->receiving->get_receiving_items($receiving_id)->getResult();
 
         foreach ($receiving_items as $row) {
             if ((float) $row->receiving_quantity < 0) {
@@ -873,7 +864,7 @@ class Receiving_lib
             }
         }
 
-        $receiving    = $this->receiving->get_info((int) $receiving_id)->getRowArray();
+        $receiving    = $this->receiving->get_info($receiving_id)->getRowArray();
         $open_session = $_SESSION ?? [];
         $this->empty_cart();
         $this->clear_comment();

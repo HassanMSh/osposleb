@@ -16,7 +16,6 @@ backup_destination='' backup_archive='' handover_reset_problem='' handover_app_s
 backup_keep_hourly=24 backup_keep_daily=7 backup_keep_weekly=4 backup_keep_monthly=6 backup_manual_days=30
 backup_legacy_keep=1 backup_first_hour=8 backup_last_hour=23
 time_ignored=0
-progress_state='' progress_time=''
 database_name='' database_user='' database_password='' database_prefix='' rollback_exists=0 rollback_commit=''
 rollback_archive='' rollback_archive_sha256='' rollback_archive_sha256_present=0 rollback_date='' rollback_image='' rollback_active=0 update_pending=0
 rollback_from_commit='' rollback_from_digest='' rollback_from_image_id='' remote_image_digest='' update_source_image_id=''
@@ -800,6 +799,9 @@ clear_restore_marker() {
 run_marked_restore() {
     local archive_path=$1 rollback_recovery=${2:-0} restore_status=0
     restore_marker_preexisting=0
+    if [[ $platform == windows ]] && ! cancel_recorded_shop_shutdown; then
+        refuse_without_changes 'The recent shop shutdown could not be cancelled; no containers were started.' './shop status'
+    fi
     [[ ! -e $data_dir/restore.unfinished ]] || restore_marker_preexisting=1
     write_restore_marker
     if OSPOS_RESTORE_FOR_ROLLBACK=$rollback_recovery run_launcher restore --archive "$archive_path" --yes; then
@@ -825,6 +827,9 @@ run_compose() {
             mysql) service_requested=1 ;;
         esac
     done
+    if (( found_up == 1 )) && [[ $platform == windows ]] && ! cancel_recorded_shop_shutdown; then
+        refuse_without_changes 'The recent shop shutdown could not be cancelled; no containers were started.' './shop status'
+    fi
     if (( found_up == 1 && (app_requested == 1 || service_requested == 0) )); then
         refuse_unfinished_restore
         if (( update_checkout_ready == 0 )); then refuse_incomplete_update_start; fi
@@ -948,34 +953,54 @@ write_shop_progress() {
     printf 'Warning: could not save the shop progress file.\n' >&2
     return 0
 }
-# Read only the exact fixed progress JSON format written by the shop command.
-read_shop_progress() {
-    local directory contents pattern
-    progress_state=''
-    progress_time=''
-    directory=$(shop_progress_directory) || return 1
-    contents=$(cat -- "$directory/shop-progress.json" 2>/dev/null) || return 1
-    pattern='^\{"state":"(closing|closed|refused|failed|starting|open)","time":([0-9]{1,12})\}$'
-    [[ $contents =~ $pattern ]] || return 1
-    progress_state=${BASH_REMATCH[1]}
-    progress_time=${BASH_REMATCH[2]}
-}
 # Cancel a pending Windows shutdown, accepting both success and the no-shutdown result.
 cancel_pending_shutdown() {
     local status=0
     if shutdown.exe -a >/dev/null 2>&1; then return 0; else status=$?; fi
     (( status == 92 ))
 }
-# Cancel only the shutdown recorded by a recent clean close before a manual start.
-cancel_recent_shop_shutdown() {
-    local now age
-    read_shop_progress || return 0
-    [[ $progress_state == closed ]] || return 0
+# Cancel only a shutdown ordered by this checkout and still inside its short countdown.
+cancel_recorded_shop_shutdown() {
+    local pending_file="$data_dir/shop-shutdown-pending" now age timestamp
+    local -a pending_lines=()
+    [[ -e $pending_file || -L $pending_file ]] || return 0
+    if [[ -L $pending_file || ! -f $pending_file || ! -r $pending_file ]] || ! mapfile -t pending_lines < "$pending_file" 2>/dev/null; then
+        rm -f -- "$pending_file" 2>/dev/null || true
+        return 0
+    fi
+    if (( ${#pending_lines[@]} != 1 )) || [[ ! ${pending_lines[0]:-} =~ ^[0-9]{1,12}$ ]]; then
+        rm -f -- "$pending_file" 2>/dev/null || true
+        return 0
+    fi
+    timestamp=${pending_lines[0]}
     now=$(date +%s)
-    [[ $now =~ ^[0-9]{1,12}$ ]] || return 0
-    age=$((10#$now - 10#$progress_time))
-    (( age >= 0 && age < 120 )) || return 0
-    cancel_pending_shutdown
+    if [[ ! $now =~ ^[0-9]{1,12}$ ]]; then
+        rm -f -- "$pending_file" 2>/dev/null || true
+        return 0
+    fi
+    age=$((10#$now - 10#$timestamp))
+    if (( age < 0 || age > 120 )); then
+        rm -f -- "$pending_file" 2>/dev/null || true
+        return 0
+    fi
+    cancel_pending_shutdown || return 1
+    rm -f -- "$pending_file"
+}
+# Record the ordered shutdown inside the protected client directory before asking Windows to shut down.
+write_shop_shutdown_pending() {
+    local pending_file="$data_dir/shop-shutdown-pending" now temporary
+    now=$(date +%s)
+    [[ $now =~ ^[0-9]{1,12}$ && -d $data_dir ]] || return 1
+    [[ ! -d $pending_file ]] || return 1
+    temporary=$(mktemp "$data_dir/.shop-shutdown-pending.XXXXXX") || return 1
+    if ! printf '%s\n' "$now" > "$temporary"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    if ! mv -f -- "$temporary" "$pending_file"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
 }
 # Consume one fresh shutdown request, close the shop, and request Windows shutdown.
 run_request() {
@@ -1037,19 +1062,24 @@ date +%s
         if [[ -n $(project_ospos_container || true) ]]; then write_shop_progress refused; else write_shop_progress failed; fi
         return 1
     fi
+    if ! write_shop_shutdown_pending; then
+        write_shop_progress failed
+        return 1
+    fi
     if shutdown.exe -s -t 60; then
         write_shop_progress closed
         return 0
     fi
+    rm -f -- "$data_dir/shop-shutdown-pending" 2>/dev/null || true
     write_shop_progress failed
     return 1
 }
-# Lock the shop, cancel shutdown, and reopen it through the normal start path.
+# Lock the shop, cancel its recorded shutdown, and reopen it through the normal start path.
 run_open_request() {
     local status=0
     [[ $platform == windows ]] || refuse_without_changes 'open-request is available only on Windows.' './shop status'
     acquire_shop_lock
-    if ! cancel_pending_shutdown; then
+    if ! cancel_recorded_shop_shutdown; then
         write_shop_progress failed
         return 1
     fi
@@ -1866,6 +1896,9 @@ run_update() {
     fi
     printf 'Stop sales at the register before continuing; the update backup is taken after the app image download.\n'
     confirm_action 'This update will pull the app image, save a backup, switch the checkout, and start the shop.'
+    if [[ $platform == windows ]] && ! cancel_recorded_shop_shutdown; then
+        refuse_without_changes 'The recent shop shutdown could not be cancelled; no containers were started.' './shop status'
+    fi
     prepare_update_marker
     run_compose pull ospos
     if (( rollback_active == 1 )) && [[ -n $rollback_from_image_id ]]; then
@@ -1936,6 +1969,9 @@ run_rollback() {
     printf 'This will stop the app, restore the saved database and uploads, and check out the saved commit.\n'
     printf 'Every sale and change made after %s will be lost.\n' "$rollback_date"
     confirm_action 'This rollback will replace the current shop data and code.'
+    if [[ $platform == windows ]] && ! cancel_recorded_shop_shutdown; then
+        refuse_without_changes 'The recent shop shutdown could not be cancelled; no containers were started.' './shop status'
+    fi
     if [[ ! -e $data_dir/rollback.unfinished || -z $rollback_from_commit ]]; then
         if (( update_pending == 1 )); then rollback_from_branch=$update_branch; else rollback_from_branch=$installed_branch; fi
     fi
@@ -2097,7 +2133,7 @@ close_container_is_stopped() {
 }
 # Stop the app and database while keeping both containers available for the next Docker start.
 run_close() {
-    local ospos_list mysql_list container ospos_container mysql_container mysql_state='' mysql_status='' mysql_exit_code='' ospos_initial_state='' already_closed=0 app_was_stopped=0 database_was_stopped=0
+    local ospos_list mysql_list container ospos_container mysql_container mysql_state='' mysql_status='' mysql_exit_code='' already_closed=0 app_was_stopped=0 database_was_stopped=0
     local ospos_containers=() mysql_containers=()
     read_rollback_config
     refuse_unfinished_restore
@@ -2116,15 +2152,9 @@ run_close() {
     (( ${#mysql_containers[@]} == 1 )) || close_failure 'The database container was not found.'
     ospos_container=${ospos_containers[0]:-}
     mysql_container=${mysql_containers[0]}
-    [[ -n $ospos_container ]] \
-        || refuse_without_changes 'The app container is missing, so it would not come back with the PC.' './shop start'
-    ospos_initial_state=$(docker inspect --format '{{.State.Status}}' "$ospos_container" 2>/dev/null | tr -d '\r') \
-        || close_failure 'Could not check the app container state.'
-    [[ $ospos_initial_state != created ]] \
-        || refuse_without_changes 'The app container has never started, so it would not come back with the PC.' './shop start'
-    if close_container_is_stopped "$ospos_container"; then
+    if [[ -n $ospos_container ]] && close_container_is_stopped "$ospos_container"; then
         app_was_stopped=1
-    else
+    elif [[ -n $ospos_container ]]; then
         run_compose stop -t 60 ospos || true
         close_container_is_stopped "$ospos_container" || close_failure 'The app container did not stop.'
     fi
@@ -2378,6 +2408,9 @@ run_restore() {
     validate_rollback_archive "$archive_path"
     printf 'This will replace the shop database and uploads with the contents of %s.\n' "$archive_path"
     confirm_action 'This restore will replace current shop data.'
+    if [[ $platform == windows ]] && ! cancel_recorded_shop_shutdown; then
+        refuse_without_changes 'The recent shop shutdown could not be cancelled; no containers were started.' './shop status'
+    fi
     restore_started=$SECONDS
     select_image_tag
     run_compose stop ospos
@@ -2681,12 +2714,7 @@ main() {
                 certificate) run_certificate ;;
                 update) run_update ;;
                 rollback) run_rollback ;;
-                start)
-                    if [[ $platform == windows ]] && ! cancel_recent_shop_shutdown; then
-                        refuse_without_changes 'The recent shop shutdown could not be cancelled; the shop was not started.' './shop status'
-                    fi
-                    run_start
-                    ;;
+                start) run_start ;;
                 stop) run_stop ;;
                 logs)
                     read_rollback_config

@@ -7,6 +7,7 @@ $taskOpenName = "OSPOS open shop test $suffix"
 $testRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Temp\ospos-shop-tasks-test-$suffix"
 $repoCopy = Join-Path $testRoot 'repo'
 $scriptCopy = Join-Path $repoCopy 'scripts'
+$clientDirectory = Join-Path $testRoot 'client'
 $progressDirectory = Join-Path $testRoot 'progress'
 $shopLog = Join-Path $testRoot 'shop-calls.log'
 $probeErrorFile = Join-Path $testRoot 'probe-error.txt'
@@ -20,7 +21,7 @@ $userSid = $null
 $registered = $false
 $noInteractiveSession = $false
 $scriptFailure = $null
-$environmentNames = @('OSPOS_CLOSE_TASK_NAME', 'OSPOS_OPEN_TASK_NAME', 'OSPOS_PROGRESS_DIR')
+$environmentNames = @('OSPOS_CLOSE_TASK_NAME', 'OSPOS_OPEN_TASK_NAME', 'OSPOS_PROGRESS_DIR', 'OSPOS_DATA_DIR')
 $oldEnvironment = @{}
 foreach ($name in $environmentNames) { $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 
@@ -30,7 +31,7 @@ function Set-TestFolderAccess {
 
     $acl = Get-Acl -LiteralPath $Path
     $acl.SetAccessRuleProtection($true, $false)
-    foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($rule) }
+    foreach ($rule in @($acl.Access)) { $null = $acl.RemoveAccessRuleSpecific($rule) }
     $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
         [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     foreach ($sid in @($SystemSid, $AdministratorsSid, $ShopSid)) {
@@ -70,21 +71,63 @@ function Invoke-ShopTaskInstaller {
     $savedErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1 | ForEach-Object { Write-Host "  installer: $_" }
-        return $LASTEXITCODE
+        $installerOutput = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1
+        $installerExitCode = $LASTEXITCODE
+        foreach ($line in @($installerOutput)) { Write-Host "  installer: $line" }
+        return $installerExitCode
     } finally {
         $ErrorActionPreference = $savedErrorActionPreference
     }
+}
+
+# Quote one value for a native Windows command line using the PowerShell 5.1 process API.
+function ConvertTo-WindowsProcessArgument {
+    param([string]$Value)
+
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append('"')
+    $backslashes = 0
+    foreach ($character in $Value.ToCharArray()) {
+        if ($character -eq [char]'\') { $backslashes++; continue }
+        if ($character -eq [char]'"') {
+            if ($backslashes -gt 0) { [void]$builder.Append(('\' * ($backslashes * 2))) }
+            [void]$builder.Append('\"')
+            $backslashes = 0
+            continue
+        }
+        if ($backslashes -gt 0) { [void]$builder.Append(('\' * $backslashes)); $backslashes = 0 }
+        [void]$builder.Append($character)
+    }
+    if ($backslashes -gt 0) { [void]$builder.Append(('\' * ($backslashes * 2))) }
+    [void]$builder.Append('"')
+    return $builder.ToString()
+}
+
+# Choose the same Git Bash executable as shop-task.ps1.
+function Get-ShopTaskBashPath {
+    foreach ($registryPath in @('HKLM:\SOFTWARE\GitForWindows', 'HKCU:\SOFTWARE\GitForWindows')) {
+        try {
+            $installPath = (Get-ItemProperty -LiteralPath $registryPath -Name InstallPath -ErrorAction Stop).InstallPath
+            if ($installPath) {
+                $candidate = Join-Path $installPath 'bin\bash.exe'
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+            }
+        } catch {
+        }
+    }
+    $candidate = 'C:\Program Files\Git\bin\bash.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    return $null
 }
 
 # Run one permission probe as the temporary standard account.
 function Invoke-StandardProbe {
     param([string]$Operation, [string]$TaskName, [string]$ProgressFile, [string]$Folder)
 
-    $parts = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $probeScript + '"'))
+    $parts = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-WindowsProcessArgument $probeScript))
     [System.IO.File]::WriteAllText($probeErrorFile, '', [System.Text.Encoding]::ASCII)
     foreach ($value in @($Operation, $TaskName, $ProgressFile, $Folder, $userSid, $probeErrorFile)) {
-        $parts += ('"' + $value.Replace('"', '\"') + '"')
+        $parts += (ConvertTo-WindowsProcessArgument $value)
     }
     $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Credential $userCredential `
         -ArgumentList ($parts -join ' ') -Wait -PassThru -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
@@ -132,6 +175,16 @@ function Remove-TestShopTasks {
     }
 }
 
+# List the scheduler before confirming that a refused registration left no test task behind.
+function Assert-NoTemporaryShopTasks {
+    $allTasks = @(Get-ScheduledTask -ErrorAction Stop)
+    foreach ($task in $allTasks) {
+        if ($task.TaskName -ceq $taskCloseName -or $task.TaskName -ceq $taskOpenName) {
+            throw "Refused registration left temporary task '$($task.TaskName)' registered."
+        }
+    }
+}
+
 try {
     $currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     $shopSid = $currentIdentity.User.Value
@@ -142,6 +195,13 @@ try {
     $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
     $sourceScripts = Join-Path $repoRoot 'scripts'
 
+    $bashPath = Get-ShopTaskBashPath
+    if (-not $bashPath) { throw 'Git Bash was not found at the paths used by shop-task.ps1.' }
+    $bashStatusOutput = & $bashPath -c 'shutdown.exe -a >/dev/null 2>&1; status=$?; printf "%s\n" "$status"'
+    $bashStatus = (@($bashStatusOutput) -join "`n").Trim()
+    Write-Output "Git Bash saw shutdown.exe -a exit code: $bashStatus"
+    if ($bashStatus -ne '92') { throw "Git Bash reported $bashStatus for shutdown.exe -a with no shutdown pending; expected 92." }
+
     $passwordText = 'OSpos-' + [Guid]::NewGuid().ToString('N') + 'aA1!'
     $userPassword = ConvertTo-SecureString $passwordText -AsPlainText -Force
     $createdUser = 'ospostest' + $suffix
@@ -151,6 +211,8 @@ try {
 
     $null = New-Item -ItemType Directory -Path $testRoot -Force
     Set-TestFolderAccess -Path $testRoot -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    $null = New-Item -ItemType Directory -Path (Join-Path $clientDirectory 'secrets') -Force
+    Set-TestFolderAccess -Path $clientDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $null = New-Item -ItemType Directory -Path $scriptCopy -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $scriptCopy 'container') -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $repoCopy 'docker') -Force
@@ -158,6 +220,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $sourceScripts 'shop-tasks.ps1') -Destination $scriptCopy
     [System.IO.File]::WriteAllText((Join-Path $repoCopy 'docker-compose.yml'), "services:`n  ospos: {}`n", [System.Text.Encoding]::ASCII)
     [System.IO.File]::WriteAllText((Join-Path $repoCopy 'docker-compose.dev.yml'), "services:`n  ospos: {}`n", [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText((Join-Path $clientDirectory 'ospos.conf'), "OSPOS_HTTP_PORT=18080`n", [System.Text.Encoding]::ASCII)
     [System.IO.File]::WriteAllText((Join-Path $scriptCopy 'container\task-test.sh'), "#!/usr/bin/env bash`nexit 0`n", [System.Text.Encoding]::ASCII)
     [System.IO.File]::WriteAllText((Join-Path (Join-Path $repoCopy 'docker') 'task-test.txt'), 'task test', [System.Text.Encoding]::ASCII)
     [System.IO.File]::WriteAllText($probeErrorFile, '', [System.Text.Encoding]::ASCII)
@@ -216,18 +279,21 @@ try {
     $accessDenied = $false
     $exception = $_.Exception
     while ($null -ne $exception) {
-        if ($exception -is [System.UnauthorizedAccessException] -or
-            ('{0:X8}' -f $exception.HResult) -eq '80070005') {
+        $exceptionCode = '{0:X8}' -f $exception.HResult
+        if ($exception -is [System.UnauthorizedAccessException] -or $exceptionCode -in @('80070005', '80041003')) {
             $accessDenied = $true
         }
-        if ($exception -is [Microsoft.Management.Infrastructure.CimException] -and
-            (('{0:X8}' -f $exception.HResult) -eq '80041003' -or $exception.NativeErrorCode -eq 5)) {
-            $accessDenied = $true
+        if ($exception -is [Microsoft.Management.Infrastructure.CimException]) {
+            try {
+                if ([string]$exception.NativeErrorCode -eq 'AccessDenied') { $accessDenied = $true }
+            } catch {
+            }
         }
         $exception = $exception.InnerException
     }
+    if ($_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.FullyQualifiedErrorId -match '0x80070005') { $accessDenied = $true }
     if ($accessDenied) { exit 1 }
-    [System.IO.File]::WriteAllText($ErrorFile, $_.Exception.Message, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText($ErrorFile, "$($_.Exception.Message) $($_.FullyQualifiedErrorId) $($_.CategoryInfo.Category)", [System.Text.Encoding]::UTF8)
     exit 4
 }
 '@
@@ -236,6 +302,35 @@ try {
     $env:OSPOS_CLOSE_TASK_NAME = $taskCloseName
     $env:OSPOS_OPEN_TASK_NAME = $taskOpenName
     $env:OSPOS_PROGRESS_DIR = $progressDirectory
+    $env:OSPOS_DATA_DIR = $clientDirectory
+
+    $parentAclBefore = Get-Acl -LiteralPath $testRoot
+    Add-TestUsersModify -Path $testRoot -UsersSid $usersSid
+    try {
+        $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    } finally {
+        Set-Acl -LiteralPath $testRoot -AclObject $parentAclBefore
+    }
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a repo under a parent folder staff can modify.' }
+    Assert-NoTemporaryShopTasks
+
+    $clientConfig = Join-Path $clientDirectory 'ospos.conf'
+    $clientConfigAclBefore = Get-Acl -LiteralPath $clientConfig
+    Add-TestUsersModify -Path $clientConfig -UsersSid $usersSid
+    try {
+        $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    } finally {
+        Set-Acl -LiteralPath $clientConfig -AclObject $clientConfigAclBefore
+    }
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a staff-writable client ospos.conf.' }
+    Assert-NoTemporaryShopTasks
+
+    $env:OSPOS_DATA_DIR = ''
+    $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a missing OSPOS_DATA_DIR.' }
+    Assert-NoTemporaryShopTasks
+    $env:OSPOS_DATA_DIR = $clientDirectory
+
     $installExit = Invoke-ShopTaskInstaller -Arguments @()
     if ($installExit -ne 0) { throw "shop-tasks.ps1 registration failed with exit code $installExit." }
     $registered = $true
@@ -465,13 +560,15 @@ try {
     }
 }
 
-$remainingTasks = @()
-foreach ($taskName in @($taskCloseName, $taskOpenName)) {
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { $remainingTasks += $taskName }
-}
+$allTasksAfterCleanup = @(Get-ScheduledTask -ErrorAction Stop)
+$remainingTasks = @($allTasksAfterCleanup | Where-Object { $_.TaskName -ceq $taskCloseName -or $_.TaskName -ceq $taskOpenName })
 if ($remainingTasks.Count -gt 0) { throw "Temporary shop tasks remain: $($remainingTasks -join ', ')" }
-if ($createdUser -and (Get-LocalUser -Name $createdUser -ErrorAction SilentlyContinue)) {
-    throw "Temporary standard account remains: $createdUser"
+$allLocalUsersAfterCleanup = @(Get-LocalUser -ErrorAction Stop)
+if ($createdUser) {
+    $remainingUsers = @($allLocalUsersAfterCleanup | Where-Object {
+        $_.Name -ceq $createdUser -or ($userSid -and $_.SID.Value -eq $userSid)
+    })
+    if ($remainingUsers.Count -gt 0) { throw "Temporary standard account '$createdUser' remains with SID $userSid." }
 }
 if ($scriptFailure) { throw $scriptFailure }
 Write-Output 'Windows shop task registration and access tests passed.'

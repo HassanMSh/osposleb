@@ -27,9 +27,9 @@ function Get-AccountSid {
     return ([System.Security.Principal.NTAccount]::new($Account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
 }
 
-# Refuse when an account outside the fixed task principals can alter a protected path.
-function Assert-RepoPathProtected {
-    param([string]$Path, [string[]]$AllowedSids)
+# Refuse when an account outside the fixed task principals can change a path in a way selected by the caller.
+function Assert-PathProtected {
+    param([string]$Path, [string[]]$AllowedSids, [long]$RightsMask)
 
     if (-not (Test-Path -LiteralPath $Path)) { throw "Required task path is missing: $Path" }
     $item = Get-Item -LiteralPath $Path -Force
@@ -42,25 +42,35 @@ function Assert-RepoPathProtected {
         $ownerName = Get-IdentityName -Identity $acl.Owner
         throw "$Path can be changed by $ownerName because that account owns it. Nothing was changed."
     }
-    $writeMask = [int][System.Security.AccessControl.FileSystemRights]::WriteData -bor
-        [int][System.Security.AccessControl.FileSystemRights]::AppendData -bor
-        [int][System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
-        [int][System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
-        [int][System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
-        [int][System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
-        [int][System.Security.AccessControl.FileSystemRights]::Delete -bor
-        [int][System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
-        [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
-        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
-        0x10000000 -bor 0x40000000
     foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
         if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        if ($item.PSIsContainer -and
+            (($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0)) { continue }
         if ($rule.IdentityReference.Value -in $AllowedSids) { continue }
-        if (([int]$rule.FileSystemRights -band $writeMask) -ne 0) {
+        if (([long]$rule.FileSystemRights -band $RightsMask) -ne 0) {
             $accountName = Get-IdentityName -Identity $rule.IdentityReference.Value
             throw "$Path can be changed by $accountName. Nothing was changed."
         }
     }
+}
+
+# Check every ancestor that could be renamed or replaced on the way to the repository.
+function Assert-RepoParentsProtected {
+    param([string]$RepoRoot, [string[]]$AllowedSids, [long]$RightsMask)
+
+    $driveRoot = [System.IO.Path]::GetPathRoot($RepoRoot)
+    $parent = Split-Path -Parent $RepoRoot
+    while (-not [string]::IsNullOrWhiteSpace($parent)) {
+        $isDriveRoot = [string]::Equals($parent.TrimEnd([char[]]@('\', '/')), $driveRoot.TrimEnd([char[]]@('\', '/')), [System.StringComparison]::OrdinalIgnoreCase)
+        $pathRightsMask = $RightsMask
+        if ($isDriveRoot) {
+            $pathRightsMask = $pathRightsMask -bxor [long][System.Security.AccessControl.FileSystemRights]::Delete
+        }
+        Assert-PathProtected -Path $parent -AllowedSids $AllowedSids -RightsMask $pathRightsMask
+        if ($isDriveRoot) { return }
+        $parent = Split-Path -Parent $parent
+    }
+    throw "Could not find the drive root above $RepoRoot. Nothing was changed."
 }
 
 # Refuse an unsafe progress folder, file, or owner before changing any task or folder.
@@ -198,7 +208,7 @@ function Set-ProgressFolderAccess {
     if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -ItemType Directory -Path $Path -Force }
     $acl = Get-Acl -LiteralPath $Path
     $acl.SetAccessRuleProtection($true, $false)
-    foreach ($rule in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($rule) }
+    foreach ($rule in @($acl.Access)) { $null = $acl.RemoveAccessRuleSpecific($rule) }
     $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
         [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     $fullControl = [System.Security.AccessControl.FileSystemRights]::FullControl
@@ -242,7 +252,7 @@ function Assert-ProgressFolderAccess {
             $rule.PropagationFlags -ne [System.Security.AccessControl.PropagationFlags]::None) {
             throw "Progress folder has an unexpected access rule for ${sid}: $Path"
         }
-        $expected.Remove($sid)
+        $null = $expected.Remove($sid)
     }
     if ($expected.Count -ne 0) { throw "Progress folder is missing an expected access rule: $Path" }
 }
@@ -282,7 +292,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($args.Count -eq 1 -and $args[0] -eq '--remove') { $removeTasks = $true }
     elseif ($args.Count -ne 0) { throw 'Use this script with no arguments or --remove.' }
 
-    $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+    $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $closeTaskName = if ($env:OSPOS_CLOSE_TASK_NAME) { $env:OSPOS_CLOSE_TASK_NAME } else { 'OSPOS close shop' }
     $openTaskName = if ($env:OSPOS_OPEN_TASK_NAME) { $env:OSPOS_OPEN_TASK_NAME } else { 'OSPOS open shop' }
     if ([string]::IsNullOrWhiteSpace($closeTaskName) -or [string]::IsNullOrWhiteSpace($openTaskName) -or
@@ -313,8 +323,47 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
 
     $allowedRepoSids = @($systemSid, $administratorsSid, $trustedInstallerSid, $creatorOwnerSid, $shopSid)
+    $protectedFileRightsMask = [long]([int][System.Security.AccessControl.FileSystemRights]::WriteData -bor
+        [int][System.Security.AccessControl.FileSystemRights]::AppendData -bor
+        [int][System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [int][System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+        [int][System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+        [int][System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+        [int][System.Security.AccessControl.FileSystemRights]::Delete -bor
+        [int][System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
+        0x10000000 -bor 0x40000000)
+    $parentRightsMask = [long]([int][System.Security.AccessControl.FileSystemRights]::Delete -bor
+        [int][System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
+        0x10000000)
+    Assert-RepoParentsProtected -RepoRoot $repoRoot -AllowedSids $allowedRepoSids -RightsMask $parentRightsMask
     foreach ($path in @(Get-RepoTaskPaths -RepoRoot $repoRoot)) {
-        Assert-RepoPathProtected -Path $path -AllowedSids $allowedRepoSids
+        Assert-PathProtected -Path $path -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
+    }
+
+    $clientInstallMessage = 'Run ./shop install in the shop account first, which closes this folder.'
+    if ([string]::IsNullOrWhiteSpace($env:OSPOS_DATA_DIR)) {
+        throw "OSPOS_DATA_DIR is missing or empty. $clientInstallMessage Nothing was changed."
+    }
+    $clientDirectory = [System.IO.Path]::GetFullPath($env:OSPOS_DATA_DIR)
+    if (-not (Test-Path -LiteralPath $clientDirectory -PathType Container)) {
+        throw "The client folder is missing or is not a folder. $clientInstallMessage Nothing was changed."
+    }
+    try {
+        Assert-PathProtected -Path $clientDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
+        foreach ($clientItem in @(Get-ChildItem -LiteralPath $clientDirectory -Force -ErrorAction Stop)) {
+            Assert-PathProtected -Path $clientItem.FullName -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
+        }
+        $secretsDirectory = Join-Path $clientDirectory 'secrets'
+        if (-not (Test-Path -LiteralPath $secretsDirectory -PathType Container)) {
+            throw "The client secrets folder is missing or is not a folder: $secretsDirectory"
+        }
+        Assert-PathProtected -Path $secretsDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
+    } catch {
+        throw "The client folder is not safely protected. $clientInstallMessage Nothing was changed. $($_.Exception.Message)"
     }
     Assert-ProgressFolderSafe -Path $progressDirectory -AllowedOwnerSids @($systemSid, $administratorsSid, $shopSid)
 

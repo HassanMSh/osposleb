@@ -180,6 +180,9 @@ Never remove volumes when stopping the shop.
 ### Shutdown from the staff account
 
 The shop account owns `OSPOS close shop`, which closes the shop and schedules Windows shutdown in 60 seconds, and `OSPOS open shop`, which cancels a pending shutdown and starts the shop.
+On Windows, the ordered shutdown is recorded in `shop-shutdown-pending` under the protected client folder; `C:\ProgramData\OSPOS\shop-progress.json` is display-only.
+If the progress display cannot be written, closing the shop and scheduling shutdown still continue.
+On Windows, starting, restoring, updating, or rolling back cancels a recent recorded countdown before starting containers.
 Staff can start either task, but cannot edit, disable, or delete it, and cannot write to the progress folder.
 Windows uses the same permission to start and stop a task, so staff can stop a running task; the PC then stays on and the data is safe, although that person could also press the power button.
 Sign in to the shop Windows account and run `./shop shop-tasks` to register the tasks, or `./shop shop-tasks --remove` to remove them.

@@ -11,7 +11,8 @@
 - 2026-12-31, owner: "Yes". Answer to: make the pale texts and buttons darker, with a mockup first (#517).
 
 ## Open
-1. Is this darker version right? Example: the $1.33 under 120,000 LL goes from a contrast of 1.9 to 5.3. Recommended: yes, because the shades are only just dark enough to read well (at least 4.5), so the till keeps its look.
+- 2027-01-01, owner, about the darker version: "Why the darker tone?" This is a question, not an approval.
+1. Which one: (a) small texts and buttons darker, as in the mockup, or (b) only the small texts darker, and the buttons and messages stay as they are? Example: in both, the $1.33 under 120,000 LL goes from 1.9 to 5.3. In (b) the white text on the green Complete button stays at 2.4 and on the grey Suspend button at 2.6; in (a) they become 4.8 and 4.9. Recommended: (a), because the button texts are nearly as pale as the small amounts.
 
 ## Next step
-After the yes: move the colours of `css/new.css` into the app's shared colour rules. Receipts, invoices and kitchen tickets must not change, and the bright links on the dark top bar stay as they are. No app code before the yes.
+After the choice: move the colours of `css/new.css` into the app's shared colour rules. Receipts, invoices and kitchen tickets must not change, and the bright links on the dark top bar stay as they are. No app code before the choice.

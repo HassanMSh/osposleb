@@ -9,6 +9,11 @@ use Config\OSPOS;
 abstract class Summary_report extends Report
 {
     /**
+     * Date filter the working tables were filled for, or null when they must be filled again.
+     */
+    protected ?string $preparedWhere = null;
+
+    /**
      * Adds sale-cent allocated amounts, saved taxes, and costs to the report query.
      *
      * @param mixed $builder
@@ -26,14 +31,14 @@ abstract class Summary_report extends Report
         }
 
         $decimals = totals_decimals();
-
-        $paid_lines = Sale_line::sql_paid_lines(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $where,
-            $decimals,
-        );
-        $builder->join('(' . $paid_lines . ') AS paid_lines', 'sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line', 'inner', false);
+        if ($this->preparedWhere !== $where) {
+            $this->resetReportTables();
+            $batches = model(Sale_batches::class);
+            $batches->fillSavedTaxes($where, $decimals);
+            $batches->fillPaidLines($where, $decimals);
+            $this->preparedWhere = $where;
+        }
+        $builder->join('sales_paid_lines_temp AS paid_lines', 'sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line', 'inner');
 
         $sale_price = 'paid_lines.paid';
 
@@ -48,35 +53,9 @@ abstract class Summary_report extends Report
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
         $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
-        $tax_allocation = Sale_line::sql_saved_tax_allocation(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $this->db->prefixTable('sales_items_taxes'),
-            $this->db->prefixTable('sales_taxes'),
-            $where,
-            $decimals,
-        );
-
-        // Create a temporary table to contain the receipt-rounded tax allocated to each sale item.
-        $this->db->query(
-            'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .
-                ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY
-            (
-                SELECT allocated.sale_id AS sale_id,
-                    allocated.item_id AS item_id,
-                    allocated.line AS line,
-                    SUM(allocated.tax_amount) AS tax,
-                    SUM(allocated.percent) AS percent,
-                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
-                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
-                FROM (' . $tax_allocation . ') AS allocated
-                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
-            )',
-        );
-
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_payments_temp') .
-                ' (PRIMARY KEY(sale_id), INDEX(sale_id))
+                ' (PRIMARY KEY(sale_id)) ENGINE=Aria TRANSACTIONAL=0
             (
                 SELECT payments.sale_id AS sale_id,
                     SUM(CASE WHEN payments.cash_adjustment = 0 THEN payments.payment_amount ELSE 0 END) AS sale_payment_amount,
@@ -114,6 +93,20 @@ abstract class Summary_report extends Report
             'left outer',
         );
         $builder->join('sales_payments_temp AS payments', 'sales.sale_id = payments.sale_id', 'LEFT OUTER');
+    }
+
+    /**
+     * Drops per-connection report tables before a new report uses them.
+     */
+    protected function resetReportTables(): void
+    {
+        $batches = model(Sale_batches::class);
+
+        foreach (['sales_items_taxes_temp', 'sales_paid_lines_temp', 'sales_payments_temp', 'sales_tax_allocation_temp'] as $table) {
+            $batches->drop($table);
+        }
+
+        $this->preparedWhere = null;
     }
 
     private function __common_where(array $inputs, &$builder): void
@@ -194,7 +187,8 @@ abstract class Summary_report extends Report
 
     public function getData(array $inputs): array
     {
-        $builder = $this->db->table('sales_items AS sales_items');
+        $this->preparedWhere = null;
+        $builder             = $this->db->table('sales_items AS sales_items');
 
         $this->_select($inputs, $builder);
         $this->_from($builder);
@@ -221,6 +215,12 @@ abstract class Summary_report extends Report
         $this->__common_from($builder);
         $this->_where($inputs, $builder);
 
-        return $builder->get()->getRowArray();
+        try {
+            $row = $builder->get()->getRowArray();
+        } finally {
+            $this->preparedWhere = null;
+        }
+
+        return $row;
     }
 }

@@ -7,11 +7,17 @@ const {
   DEFAULT_SETTINGS,
   PRINT_KINDS,
   createPrinter,
+  isLocalShopAddress,
+  isProgressFromCurrentBoot,
   isHttpUrl,
+  nextShopPowerState,
   nextZoom,
   normalizeSettings,
+  parseShopProgress,
+  progressSincePress,
   resolvePrintJob,
   runsWithoutSandbox,
+  shopTaskArguments,
   sameOrigin,
   validateShopAddress,
   zoomKeyAction
@@ -19,6 +25,16 @@ const {
 const { scripts, build } = require('./package.json');
 const fs = require('node:fs');
 const path = require('node:path');
+
+test('a new press ignores the record that was already in the file', () => {
+  const closed = { state: 'closed', time: 100 };
+  const stateAt = (progress, now, launchFailed) => nextShopPowerState(progressSincePress(progress, closed), 101, now, true, launchFailed);
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 101, true), 'open-failed');
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 101, false), 'starting');
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 121, false), 'open-failed');
+  assert.equal(stateAt({ state: 'open', time: 103 }, 103, false), 'open');
+  assert.equal(stateAt(null, 105, false), 'starting');
+});
 
 test('default settings use the local shop address and no printers', () => {
   assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
@@ -73,6 +89,73 @@ test('URL helpers accept only web URLs and compare origins', () => {
   assert.equal(sameOrigin('http://localhost/sales', 'http://localhost/items'), true);
   assert.equal(sameOrigin('http://localhost/', 'https://localhost/'), false);
   assert.equal(sameOrigin('invalid', 'http://localhost/'), false);
+});
+
+test('shutdown is enabled only for plain HTTP on the three local shop hosts', () => {
+  for (const address of ['http://localhost/', 'http://127.0.0.1/', 'http://[::1]/', 'http://localhost:8080/']) {
+    assert.equal(isLocalShopAddress(address), true, address);
+  }
+  for (const address of [
+    'http://192.168.1.10/',
+    'https://localhost/',
+    'http://localhost.evil.test/',
+    'http://localhost./',
+    'file:///localhost/',
+    'invalid'
+  ]) {
+    assert.equal(isLocalShopAddress(address), false, address);
+  }
+});
+
+test('shop task arguments use only the two fixed task names', () => {
+  assert.deepEqual(shopTaskArguments('query', 'close'), ['/query', '/tn', 'OSPOS close shop']);
+  assert.deepEqual(shopTaskArguments('query', 'open'), ['/query', '/tn', 'OSPOS open shop']);
+  assert.deepEqual(shopTaskArguments('run', 'close'), ['/run', '/tn', 'OSPOS close shop']);
+  assert.deepEqual(shopTaskArguments('run', 'open'), ['/run', '/tn', 'OSPOS open shop']);
+  assert.throws(() => shopTaskArguments('delete', 'close'), /Unknown shop task action/);
+  assert.throws(() => shopTaskArguments('run', 'custom'), /Unknown shop task action/);
+});
+
+test('shop progress accepts only the exact states and one-line format', () => {
+  assert.deepEqual(parseShopProgress('{"state":"closed","time":1798770000}\n'), { state: 'closed', time: 1798770000 });
+  assert.deepEqual(parseShopProgress('{"state":"closing","time":1}'), { state: 'closing', time: 1 });
+  for (const state of ['closing', 'closed', 'refused', 'failed', 'starting', 'open']) {
+    assert.deepEqual(parseShopProgress(`{"state":"${state}","time":42}`), { state, time: 42 });
+  }
+  for (const contents of [
+    '',
+    '{"state":"closing","time":1798770000}\nextra',
+    '{ "state":"closing","time":1798770000}',
+    '{"time":1798770000,"state":"closing"}',
+    '{"state":"unknown","time":1798770000}',
+    '{"state":"closed","time":"1798770000"}',
+    '{"state":"closed","time":1798770000000}',
+    null,
+    5
+  ]) {
+    assert.equal(parseShopProgress(contents), null, String(contents));
+  }
+});
+
+test('shutdown state ignores old progress and changes to fresh progress later', () => {
+  const oldClosed = { state: 'closed', time: 97 };
+  assert.equal(nextShopPowerState(oldClosed, 100, 101), 'closing');
+  assert.equal(nextShopPowerState(oldClosed, 100, 120), 'no-answer');
+  assert.equal(nextShopPowerState({ state: 'closed', time: 98 }, 100, 101), 'closed');
+  assert.equal(nextShopPowerState({ state: 'refused', time: 101 }, 100, 101), 'refused');
+  assert.equal(nextShopPowerState(null, 100, 100, false, true), 'no-answer');
+  assert.equal(nextShopPowerState(null, 100, 119, true), 'starting');
+  assert.equal(nextShopPowerState(null, 100, 120, true), 'open-failed');
+  assert.equal(nextShopPowerState({ state: 'failed', time: 101 }, 100, 101, true), 'open-failed');
+  assert.equal(nextShopPowerState({ state: 'open', time: 101 }, 100, 101, true), 'open');
+});
+
+test('startup closed progress must be from after this PC booted', () => {
+  assert.equal(isProgressFromCurrentBoot({ state: 'closed', time: 103 }, 200, 98), true);
+  assert.equal(isProgressFromCurrentBoot({ state: 'failed', time: 104 }, 200, 98), true);
+  assert.equal(isProgressFromCurrentBoot({ state: 'closed', time: 100 }, 200, 100), false);
+  assert.equal(isProgressFromCurrentBoot({ state: 'open', time: 190 }, 200, 100), false);
+  assert.equal(isProgressFromCurrentBoot(null, 200, 100), false);
 });
 
 test('zoom changes round to one decimal and stay within the supported range', () => {
@@ -158,4 +241,10 @@ test('the Linux build adds no launch switches and the Windows build command is u
 test('the settings page does not name Windows, because it is also used on Linux', () => {
   const page = fs.readFileSync(path.join(__dirname, 'settings.html'), 'utf8');
   assert.doesNotMatch(page, /Windows/);
+});
+
+test('the local closed page and its isolated preload are packaged', () => {
+  for (const file of ['closed.html', 'closed.js', 'closed-preload.js']) {
+    assert.ok(build.files.includes(file), `${file} is missing from build.files`);
+  }
 });

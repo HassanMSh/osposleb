@@ -47,6 +47,107 @@ function Register-TestDailyTask {
     $null = $folder.RegisterTaskDefinition($TaskName, $definition, 6, $user, $null, 3, $null)
 }
 
+# Run the real parsed lock function against simultaneous callers and verify one owner per round.
+function Invoke-LockCollisionTest {
+    param(
+        [string]$ScriptPath,
+        [string]$FunctionName,
+        [string]$DataDirectory
+    )
+
+    $tokens = $null
+    $parseErrors = $null
+    $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) { throw "Could not parse $ScriptPath for $FunctionName." }
+    $functionAst = $scriptAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $FunctionName }, $true) | Select-Object -First 1
+    if ($null -eq $functionAst) { throw "Could not find $FunctionName in $ScriptPath." }
+    $functionText = $functionAst.Extent.Text
+    $workerScript = @'
+$ErrorActionPreference = 'Stop'
+$script:dataDirectory = $args[0]
+$script:scheduled = $false
+$script:shopLockOwned = $false
+$script:restoreLockOwned = $false
+$script:restoreMarkerOwner = $false
+. ([ScriptBlock]::Create($args[3]))
+$null = $args[1].Signal()
+$args[2].Wait()
+$failure = ''
+try { if ($args[4] -eq 'Enter-BackupLock') { Enter-BackupLock } else { Enter-RestoreLock } } catch { $failure = $_.Exception.Message }
+# Two owners can disturb each other while they write the owner files, so the flag counts and not the error.
+if ($script:shopLockOwned -or $script:restoreLockOwned) { "owned:$failure" } else { 'blocked' }
+'@
+
+    $pool = [RunspaceFactory]::CreateRunspacePool(1, 8)
+    $pool.Open()
+    try {
+        for ($round = 1; $round -le 300; $round++) {
+            $lockDirectory = Join-Path $DataDirectory '.shop-command.lock'
+            if (Test-Path -LiteralPath $lockDirectory) { Remove-Item -LiteralPath $lockDirectory -Recurse -Force }
+            $startSignal = New-Object -TypeName System.Threading.ManualResetEventSlim -ArgumentList $false
+            $readySignal = New-Object -TypeName System.Threading.CountdownEvent -ArgumentList 8
+            $workers = @()
+            for ($contender = 0; $contender -lt 8; $contender++) {
+                $worker = [PowerShell]::Create()
+                $worker.RunspacePool = $pool
+                $null = $worker.AddScript($workerScript).AddArgument($DataDirectory).AddArgument($readySignal).AddArgument($startSignal).AddArgument($functionText).AddArgument($FunctionName)
+                $workers += [pscustomobject]@{ PowerShell = $worker; Handle = $worker.BeginInvoke() }
+            }
+            $readySignal.Wait()
+            $startSignal.Set()
+            $ownedCount = 0
+            $ownerFailure = ''
+            foreach ($worker in $workers) {
+                $result = @($worker.PowerShell.EndInvoke($worker.Handle))
+                foreach ($line in $result) {
+                    if ([string]$line -like 'owned:*') { $ownedCount++; $ownerFailure += ([string]$line).Substring(6) }
+                }
+                $worker.PowerShell.Dispose()
+            }
+            $startSignal.Dispose()
+            $readySignal.Dispose()
+            if ($ownedCount -ne 1) { throw "$FunctionName collision round $round had $ownedCount owners; expected 1." }
+            if ($ownerFailure) { throw "$FunctionName collision round $round stopped its owner: $ownerFailure" }
+            if ($round -eq 300) {
+                foreach ($ownerFile in @('pid', 'host', 'command', 'started', 'started_epoch')) {
+                    if (-not (Test-Path -LiteralPath (Join-Path $lockDirectory $ownerFile) -PathType Leaf)) {
+                        throw "$FunctionName collision winner is missing owner file $ownerFile."
+                    }
+                }
+            }
+            Remove-Item -LiteralPath $lockDirectory -Recurse -Force
+        }
+    } finally {
+        $pool.Close()
+        $pool.Dispose()
+    }
+    if (@(Get-ChildItem -LiteralPath $DataDirectory -Directory -Filter '.shop-command.lock.*' -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw "$FunctionName collision test left a temporary lock folder behind."
+    }
+}
+
+# Confirm an old empty lock still gives manual backups the existing refusal message.
+function Test-ManualBackupHeldLock {
+    param([string]$ScriptPath, [string]$DataDirectory)
+
+    $tokens = $null
+    $parseErrors = $null
+    $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) { throw "Could not parse $ScriptPath for the held-lock check." }
+    $functionAst = $scriptAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Enter-BackupLock' }, $true) | Select-Object -First 1
+    if ($null -eq $functionAst) { throw 'Could not find Enter-BackupLock for the held-lock check.' }
+    $script:dataDirectory = $DataDirectory
+    $script:scheduled = $false
+    $script:shopLockOwned = $false
+    . ([ScriptBlock]::Create($functionAst.Extent.Text))
+    try {
+        Enter-BackupLock
+        throw 'Manual backup unexpectedly acquired an old empty lock.'
+    } catch {
+        if ($_.Exception.Message -ne 'Shop_lock_held_age_unknown_clear_stale_lock_with_shop_unlock_pid_unknown_host_unknown_command_unknown') { throw }
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $client, $fakeBin -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $client 'backups'), (Join-Path $client 'uploads'), (Join-Path $client 'secrets') -Force | Out-Null
@@ -66,7 +167,13 @@ try {
     $env:OSPOS_BACKUP_DAILY_TASK_NAME = $dailyName
     $env:OSPOS_DATA_DIR = $client
     $env:OSPOS_TEST_DOCKER_LOG = $dockerCalled
+    $env:OSPOS_SHOP_LOCK_HELD = $null
     $env:PATH = "$fakeBin;$($originalEnvironment['PATH'])"
+    Invoke-LockCollisionTest -ScriptPath (Join-Path $repoRoot 'scripts\backup.ps1') -FunctionName 'Enter-BackupLock' -DataDirectory $client
+    Invoke-LockCollisionTest -ScriptPath (Join-Path $repoRoot 'scripts\restore.ps1') -FunctionName 'Enter-RestoreLock' -DataDirectory $client
+    New-Item -ItemType Directory -Path (Join-Path $client '.shop-command.lock') | Out-Null
+    Test-ManualBackupHeldLock -ScriptPath $backupScript -DataDirectory $client
+    Remove-Item -LiteralPath (Join-Path $client '.shop-command.lock') -Recurse -Force
     Register-TestDailyTask -TaskName $dailyName
 
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scheduleScript --data-directory $client
@@ -117,5 +224,6 @@ try {
     foreach ($name in $originalEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
     }
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    # A warning only: a cleanup error here would hide the reason of a failed test.
+    try { if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force } } catch { Write-Warning "Could not remove $tempRoot`: $_" }
 }

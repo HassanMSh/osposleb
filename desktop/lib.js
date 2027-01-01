@@ -12,6 +12,67 @@ const PRINT_KINDS = Object.freeze({
   other: Object.freeze({ printerSetting: null, silent: false })
 });
 
+const SHOP_TASKS = Object.freeze({
+  close: 'OSPOS close shop',
+  open: 'OSPOS open shop'
+});
+
+/** Returns whether the address is plain HTTP on one of the local shop hosts. */
+function isLocalShopAddress(value) {
+  try {
+    const address = new URL(value);
+    return address.protocol === 'http:'
+      && !address.username
+      && !address.password
+      && ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** Returns the fixed arguments passed to schtasks for a supported shop task. */
+function shopTaskArguments(action, task) {
+  if (!['query', 'run'].includes(action) || !Object.hasOwn(SHOP_TASKS, task)) {
+    throw new Error('Unknown shop task action.');
+  }
+
+  return [action === 'query' ? '/query' : '/run', '/tn', SHOP_TASKS[task]];
+}
+
+/** Parses only the single-line progress format written by shop-tasks. */
+function parseShopProgress(contents) {
+  if (typeof contents !== 'string') return null;
+
+  const match = /^\{"state":"(closing|closed|refused|failed|starting|open)","time":([0-9]{1,12})\}\r?\n?$/.exec(contents);
+  if (!match) return null;
+
+  return { state: match[1], time: Number(match[2]) };
+}
+
+/** Returns the record that counts for a new press: null while the file still holds the record from before it. */
+function progressSincePress(progress, before) {
+  return progress && before && progress.state === before.state && progress.time === before.time ? null : progress;
+}
+
+/** Returns the screen state for fresh progress, a failed task launch, or a 20 second wait. */
+function nextShopPowerState(progress, pressedAt, now, opening = false, launchFailed = false) {
+  const fresh = progress && progress.time >= pressedAt - 2;
+  if (fresh) {
+    if (progress.state === 'failed' && opening) return 'open-failed';
+    return progress.state;
+  }
+
+  if (opening && launchFailed) return 'open-failed';
+  if (launchFailed || now - pressedAt >= 20) return opening ? 'open-failed' : 'no-answer';
+  return opening ? 'starting' : 'closing';
+}
+
+/** Returns whether closed progress was written after this Windows session started. */
+function isProgressFromCurrentBoot(progress, now, uptime) {
+  if (!progress || !['closed', 'failed'].includes(progress.state)) return false;
+  return progress.time > now - uptime;
+}
+
 function validateShopAddress(value) {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new Error('Enter the shop address. | أدخل عنوان المتجر.');
@@ -144,12 +205,19 @@ function runsWithoutSandbox(platform, noSandboxSwitch) {
 module.exports = {
   DEFAULT_SETTINGS,
   PRINT_KINDS,
+  SHOP_TASKS,
   createPrinter,
+  isLocalShopAddress,
+  isProgressFromCurrentBoot,
   isHttpUrl,
+  nextShopPowerState,
   nextZoom,
   normalizeSettings,
+  parseShopProgress,
+  progressSincePress,
   resolvePrintJob,
   runsWithoutSandbox,
+  shopTaskArguments,
   sameOrigin,
   validateShopAddress,
   zoomKeyAction

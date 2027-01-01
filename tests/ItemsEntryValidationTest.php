@@ -507,25 +507,115 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
     }
 
     /**
-     * A refused or lost save shows the error over the open form, enables Save again, and touches nothing else.
+     * A refusal shows its message over the open form and allows another try there.
      */
     public function testRefusedSaveKeepsTheItemFormOpen(): void
     {
         $view = (string) file_get_contents(APPPATH . 'Views/items/form.php');
-        $this->assertSame(1, preg_match('/if \(! response \|\| ! response\.success\) \{(.*?return;)\s+\}/s', $view, $refused, PREG_OFFSET_CAPTURE));
+        $this->assertSame(1, preg_match('/if \(! response\.success\) \{(.*?return;)\s+\}/s', $view, $refused, PREG_OFFSET_CAPTURE));
         $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $lost));
-        $this->assertLessThan(strpos($view, 'table_support.handle_submit('), $refused[0][1]);
+        $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $view, $success));
+        $this->assertLessThan(strpos($success[1], "handle_submit('items', response);"), strpos($success[1], 'if (! response.success) {'));
 
         foreach ([$refused[1][0], $lost[1]] as $handler) {
             $this->assertStringContainsString('z_index: 2000', $handler);
-            $this->assertStringContainsString("$(form).removeData('saving')", $handler);
-            $this->assertStringContainsString("$('#submit').prop('disabled', false)", $handler);
+            $this->assertStringContainsString("\$form.removeData('saving')", $handler);
+            $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', false)", $handler);
+            $this->assertStringContainsString('if (document.contains(form))', $handler);
             $this->assertStringNotContainsString('hide()', $handler);
             $this->assertStringNotContainsString('load(', $handler);
         }
-        $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only a refusal may allow another save.');
-        // Without an answer the item may be saved already, so Save must not be offered again.
-        $this->assertLessThan(strpos($lost[1], '#submit'), strpos($lost[1], 'xhr.status < 400 || xhr.status > 500'));
+        $this->assertSame(2, substr_count($view, "removeData('saving')"), 'Only an app refusal or HTTP 4xx may allow another save.');
+    }
+
+    /**
+     * A missing, invalid, or server-error answer keeps Save blocked and tells the user what to do.
+     */
+    public function testNoAnswerSaysWhatToDoAndKeepsSaveBlocked(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertSame(1, preg_match('/var show_no_answer_notice = function\(\) \{(.*?)\n\s+\};/s', $view, $noAnswer));
+        $this->assertMatchesRegularExpression('/scan_again \? .*Items\.no_answer_scan_again.* : .*Items\.no_answer_check_item/', $noAnswer[1]);
+        $this->assertStringNotContainsString("removeData('saving')", $noAnswer[1]);
+        $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
+        $this->assertStringContainsString('timeout: 30000,', $view);
+        // A closed window shows nothing, unless the lost answer stopped a waiting Finish.
+        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
+        $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
+        $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
+        $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
+        $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $view, $successHandler));
+        // An answer without a clear yes or no is no refusal. Both checks end before the form is freed.
+        $this->assertMatchesRegularExpression('/^\s+if \(! response \|\| typeof response\.success !== \'boolean\'\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $successHandler[1]);
+        $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $errorHandler));
+        $this->assertMatchesRegularExpression('/^\s+\/\/[^\n]+\s+if \(xhr\.status < 400 \|\| xhr\.status >= 500\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $errorHandler[1]);
+        $this->assertStringContainsString("return itemFormAction(itemId).type !== 'refresh';", $receivings);
+        $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
+        $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
+        $this->assertSame('Server error. The change may already be saved. Close this window and check the item before you save it again.', lang('Items.no_answer_check_item', [], 'en'));
+        $this->assertSame('خطأ من الخادم. ربما حُفظ التغيير بالفعل. أغلق هذه النافذة وتحقق من الصنف قبل حفظه مرة أخرى.', lang('Items.no_answer_check_item', [], 'ar-LB'));
+    }
+
+    /**
+     * Finish in Receivings waits for an item save on its way, and every kind of answer ends that wait.
+     */
+    public function testFinishWaitsForAnItemSaveUntilItHasAnAnswer(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertMatchesRegularExpression('/var maybeFinish = function\(\) \{\s+if \([^{]*itemSavesWaiting > 0[^{]*\{\s+return;/', $receivings);
+        $this->assertSame(1, preg_match('/table_support\.item_save_waiting = function\(\) \{(.*?)\n        \};/s', $receivings, $waiting));
+        $this->assertMatchesRegularExpression('/if \(!saved && \(finishRequested \|\| finishWasDropped\)\) \{\s+finishRequested = false;/', $waiting[1]);
+        $this->assertStringContainsString('maybeFinish();', $waiting[1]);
+
+        $this->assertLessThan(strpos($view, '$(form).ajaxSubmit({'), strpos($view, 'table_support.item_save_waiting()'));
+        // The item is queued before the wait ends, so Finish also waits for its line.
+        $this->assertMatchesRegularExpression("/handle_submit\\('items', response\\);\\s+end_wait\\(true\\);/", $view);
+        // A lost answer, a refusal by the shop and a refused request.
+        $this->assertMatchesRegularExpression('/show_no_answer_notice = function\(\) \{\s+const finish_stopped = end_wait\(false\);/', $view);
+        $this->assertMatchesRegularExpression('/if \(! response\.success\) \{\s+end_wait\(false\);/', $view);
+        $this->assertSame(3, substr_count($view, 'end_wait(false);'));
+    }
+
+    /**
+     * A late item answer uses its captured receiving action and does not operate on a newer dialog.
+     */
+    public function testLateItemSaveUsesItsHandlerAndLeavesOtherWindowsAlone(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertSame(1, preg_match('/submitHandler: function\(form, event\) \{(.*?)\n\s+\},\n\n\s+errorLabelContainer/s', $view, $submitHandler));
+        // The window takes its handler while it opens, before the form can be saved.
+        $this->assertLessThan(strpos($view, 'var init_validation = function()'), strpos($view, 'table_support.item_save_handler(<?= (int) $item_info->item_id ?>)'));
+        $this->assertSame(1, substr_count($view, 'table_support.item_save_handler(<?= (int) $item_info->item_id ?>)'));
+        $this->assertStringContainsString("table_support.handle_submit('items', response);", $view);
+        $this->assertStringNotContainsString('dialog_support.hide()', $view);
+        $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $submitHandler[1], $successCallback));
+        $this->assertLessThan(strpos($successCallback[1], 'if (! document.contains(form))'), strpos($successCallback[1], "handle_submit('items', response);"));
+        $this->assertLessThan(strpos($successCallback[1], 'if (stay_open)'), strpos($successCallback[1], 'if (! document.contains(form))'));
+        $detachedGuardPosition = strpos($successCallback[1], 'if (! document.contains(form))');
+        $this->assertLessThan($detachedGuardPosition, strpos($successCallback[1], 'response.barcode_notice'));
+
+        foreach (["\$form_dialog.modal('hide')", '$form_container.load(', "prop('disabled', false)"] as $windowAction) {
+            $this->assertGreaterThan($detachedGuardPosition, strrpos($successCallback[1], $windowAction));
+        }
+        $this->assertStringContainsString("\$form.closest('.bootstrap-dialog-message')", $submitHandler[1]);
+        $this->assertStringNotContainsString("$('#item_form').closest('.bootstrap-dialog-message')", $submitHandler[1]);
+
+        $this->assertSame(1, preg_match('/table_support\.item_save_handler = function\(itemId\) \{(.*?)\n\s+\};\s+\/\*\* Adds or refreshes/s', $receivings, $itemSaveHandler));
+        $this->assertStringContainsString('var action = itemFormAction(itemId);', $itemSaveHandler[1]);
+        $this->assertStringContainsString('return function(resource, response)', $itemSaveHandler[1]);
+        $this->assertStringContainsString('if (pendingDialogAction === action)', $itemSaveHandler[1]);
+        $this->assertSame(1, substr_count($itemSaveHandler[1], "pendingDialogAction = { type: 'add' };"));
+        $this->assertStringContainsString("if (action.type === 'refresh')", $itemSaveHandler[1]);
+        $this->assertStringContainsString("} else if (action.type === 'missingAdd')", $itemSaveHandler[1]);
+        // A window uses the pending action only when it belongs to its own item.
+        $this->assertSame(1, preg_match('/var itemFormAction = function\(itemId\) \{(.*?)\n        \};/s', $receivings, $formAction));
+        $this->assertStringContainsString("if (String(pendingDialogAction.itemId || '') === formItem) {", $formAction[1]);
+        $this->assertStringContainsString("return formItem ? { type: 'refresh', itemId: formItem } : { type: 'add' };", $formAction[1]);
+        $this->assertSame(1, preg_match('/table_support\.handle_submit = function\(resource, response\) \{(.*?)\n\s+\};/s', $receivings, $handleSubmit));
+        $this->assertStringContainsString('table_support.item_save_handler(pendingDialogAction.itemId)(resource, response);', $handleSubmit[1]);
     }
 
     /**

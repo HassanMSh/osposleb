@@ -152,7 +152,19 @@ class Item extends Model
     }
 
     /**
-     * Performs an item search and includes the item's taxability fields in each result.
+     * Returns a date sent by the Items page with only the characters of a date, and without its time when the shop filters by whole days.
+     */
+    private function clean_filter_date(string $date, array $config): string
+    {
+        $date = preg_replace('/[^0-9 :-]/', '', rawurldecode($date));
+
+        // A page opened before the time setting was turned off still sends a time.
+        return empty($config['date_or_time_format']) ? substr($date, 0, 10) : $date;
+    }
+
+    /**
+     * Searches items that have a stock movement in the selected date range, by their standard fields or by the shown attributes.
+     * Item ID is the fixed tie-break order. Returns the number of matching items when only the count is asked for.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'items.name', ?string $order = 'asc', ?bool $count_only = false)
     {
@@ -173,16 +185,33 @@ class Item extends Model
             $count_only = false;
         }
 
-        $config         = config(OSPOS::class)->settings;
-        $extra_barcodes = '';
-        if ($search !== '' && Till_layout::get_layout($config) !== 'restaurant') {
-            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
+        $config     = config(OSPOS::class)->settings;
+        $start_date = $this->clean_filter_date($filters['start_date'] ?? '', $config);
+        $end_date   = $this->clean_filter_date($filters['end_date'] ?? '', $config);
+        // The date filter lists items whose newest movement up to the end date is not before the start date. MariaDB turns EXISTS into a read of all movements; this looks up one per item.
+        // Built before the main query, because each new builder clears the table names the previous one knows.
+        $movements = $this->db->table('inventory AS movements')
+            ->select('movements.trans_date')
+            ->where('movements.trans_items = items.item_id', null, false);
+        if (empty($config['date_or_time_format'])) {
+            $movements->where('movements.trans_date < ' . $this->db->escape($end_date) . ' + INTERVAL 1 DAY', null, false);
+        } else {
+            $movements->where('movements.trans_date <= ' . $this->db->escape($end_date), null, false);
         }
+        $newest_movement = $movements->orderBy('movements.trans_date', 'desc')->limit(1)->getCompiledSelect();
+
         $builder = $this->db->table('items AS items');    // TODO: I'm not sure if it's needed to write items AS items... I think you can just get away with items
+
+        $attributes_enabled = count($filters['definition_ids']) > 0;
+        $search_attributes  = ! empty($search) && $attributes_enabled && $filters['search_custom'];
 
         // get_found_rows case
         if ($count_only) {
-            $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            if ($search_attributes) {
+                $builder->select('items.item_id');
+            } else {
+                $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            }
         } else {
             $builder->select('MAX(items.item_id) AS item_id');
             $builder->select('MAX(items.name) AS name');
@@ -209,14 +238,6 @@ class Item extends Model
             $builder->select('MAX(suppliers.account_number) AS account_number');
             $builder->select('MAX(suppliers.deleted) AS deleted');
 
-            $builder->select('MAX(inventory.trans_id) AS trans_id');
-            $builder->select('MAX(inventory.trans_items) AS trans_items');
-            $builder->select('MAX(inventory.trans_user) AS trans_user');
-            $builder->select('MAX(inventory.trans_date) AS trans_date');
-            $builder->select('MAX(inventory.trans_comment) AS trans_comment');
-            $builder->select('MAX(inventory.trans_location) AS trans_location');
-            $builder->select('MAX(inventory.trans_inventory) AS trans_inventory');
-
             if ($filters['stock_location_id'] > -1) {
                 $builder->select('MAX(item_quantities.item_id) AS qty_item_id');
                 $builder->select('MAX(item_quantities.location_id) AS location_id');
@@ -225,37 +246,31 @@ class Item extends Model
         }
 
         $builder->join('suppliers AS suppliers', 'suppliers.person_id = items.supplier_id', 'left');
-        $builder->join('inventory AS inventory', 'inventory.trans_items = items.item_id');
 
         if ($filters['stock_location_id'] > -1) {
             $builder->join('item_quantities AS item_quantities', 'item_quantities.item_id = items.item_id');
             $builder->where('location_id', $filters['stock_location_id']);
         }
+        $builder->where('(' . $newest_movement . ') >= ' . $this->db->escape($start_date), null, false);
 
-        $where = empty($config['date_or_time_format'])
-            ? 'DATE_FORMAT(trans_date, "%Y-%m-%d") BETWEEN ' . $this->db->escape($filters['start_date']) . ' AND ' . $this->db->escape($filters['end_date'])
-            : 'trans_date BETWEEN ' . $this->db->escape(rawurldecode($filters['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($filters['end_date']));
-        $builder->where($where);
-
-        $attributes_enabled = count($filters['definition_ids']) > 0;
-
-        if (! empty($search)) {
-            if ($attributes_enabled && $filters['search_custom']) {
-                $builder->having("attribute_values LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dtvalues LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dvalues LIKE '%{$search}%'");
-            } else {
-                $builder->groupStart();
-                $builder->like('name', $search);
-                $builder->orLike('item_number', $search);
-                $builder->orLike('items.item_id', $search);
-                if (Till_layout::get_layout($config) !== 'restaurant') {
-                    $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
-                }
-                $builder->orLike('company_name', $search);
-                $builder->orLike('items.category', $search);
-                $builder->groupEnd();
+        if ($search_attributes) {
+            // The query builder leaves these three characters with a special meaning: here they are found as typed.
+            $typed_word = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $builder->havingLike('attribute_values', $typed_word);
+            $builder->orHavingLike('attribute_dtvalues', $typed_word);
+            $builder->orHavingLike('attribute_dvalues', $typed_word);
+        } elseif (! empty($search)) {
+            $builder->groupStart();
+            $builder->like('name', $search);
+            $builder->orLike('item_number', $search);
+            $builder->orLike('items.item_id', $search);
+            if (Till_layout::get_layout($config) !== 'restaurant') {
+                // :name: is the search word that like('name') above gave to this query.
+                $builder->orWhere('items.item_id IN (SELECT item_id FROM ' . $this->db->prefixTable('item_barcodes') . " WHERE barcode LIKE :name: ESCAPE '!')", null, false);
             }
+            $builder->orLike('company_name', $search);
+            $builder->orLike('items.category', $search);
+            $builder->groupEnd();
         }
 
         if ($attributes_enabled) {
@@ -274,7 +289,7 @@ class Item extends Model
             $builder->where('item_number', null);
         }
         if ($filters['low_inventory']) {
-            $builder->where('quantity <=', 'reorder_level');
+            $builder->where('item_quantities.quantity <= items.reorder_level', null, false);
         }
         if ($filters['is_serialized']) {
             $builder->where('is_serialized', 1);
@@ -291,6 +306,13 @@ class Item extends Model
 
         // get_found_rows case
         if ($count_only) {
+            if ($search_attributes) {
+                $builder->groupBy('items.item_id');
+                $sql = $builder->getCompiledSelect();
+
+                return $this->db->query('SELECT COUNT(*) AS count FROM (' . $sql . ') AS found_items')->getRow()->count;
+            }
+
             return $builder->get()->getRow()->count;
         }
 
@@ -299,6 +321,9 @@ class Item extends Model
 
         // Order by name of item by default
         $builder->orderBy($sort, $order);
+        if ($sort !== 'items.item_id') {
+            $builder->orderBy('items.item_id', 'asc');
+        }
 
         if ($rows > 0) {
             $builder->limit($rows, $limit_from);
@@ -382,6 +407,8 @@ class Item extends Model
 
     /**
      * Locks the item rows involved in a stock or cost change in primary-key order.
+     * Every change to an existing item takes this lock first. It locks the row itself before any index entry,
+     * so two tills with the same items wait for each other and never block each other.
      *
      * @param array<int, int|string> $item_ids
      *
@@ -401,7 +428,8 @@ class Item extends Model
 
         try {
             $query = $this->db->query(
-                'SELECT * FROM `' . $items_table . '` WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
+                'SELECT * FROM `' . $items_table . '` FORCE INDEX (PRIMARY) '
+                    . 'WHERE `item_id` IN (' . $placeholders . ') ORDER BY `item_id` ASC FOR UPDATE',
                 $item_ids,
             );
 
@@ -629,6 +657,12 @@ class Item extends Model
                 }
             } else {
                 $item_data['item_id'] = $item_id;
+                if ($this->lock_items([$item_id]) === false) {
+                    $this->rollbackItemSaveTransaction($transaction_depth);
+
+                    return false;
+                }
+
                 if ($will_generate) {
                     $item_number = $this->generate_free_item_number();
                     if ($item_number === null || ! $this->is_item_barcode_available($item_number, $item_id)) {
@@ -869,6 +903,12 @@ class Item extends Model
 
         $transaction_depth = $this->beginItemSaveTransaction();
         if ($transaction_depth === false) {
+            return false;
+        }
+
+        if ($this->lock_items($ids) === false) {
+            $this->rollbackItemSaveTransaction($transaction_depth);
+
             return false;
         }
 
@@ -1618,7 +1658,7 @@ class Item extends Model
 
         try {
             $quantities = $this->db->query(
-                'SELECT `item_quantities`.`quantity` FROM `' . $table . '` AS `item_quantities` JOIN `' . $locations . '` AS `stock_locations` ON `stock_locations`.`location_id` = `item_quantities`.`location_id` WHERE `item_quantities`.`item_id` = ? AND `stock_locations`.`deleted` = 0 ORDER BY `item_quantities`.`location_id` ASC FOR UPDATE',
+                'SELECT `quantity` FROM `' . $table . '` WHERE `item_id` = ? AND `location_id` IN (SELECT `location_id` FROM `' . $locations . '` WHERE `deleted` = 0) ORDER BY `location_id` ASC FOR UPDATE',
                 [$item_id],
             );
 
@@ -1695,9 +1735,9 @@ class Item extends Model
 
     public function update_item_description(int $item_id, string $item_description): void    // TODO: this function should probably return the result of update() and add ": bool" to the function signature
     {
-        $builder = $this->db->table('items');
-        $builder->where('item_id', $item_id);
-        $builder->update(['description' => $item_description]);
+        $item_data = ['description' => $item_description];
+
+        $this->save_value($item_data, $item_id);
     }
 
     /**

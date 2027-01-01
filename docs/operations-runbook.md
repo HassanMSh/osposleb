@@ -156,6 +156,19 @@ The web page is available on the shop computer at `http://localhost/` or at the 
 
 ## Stop the shop
 
+To close the shop for the night, so that it comes back with the PC:
+
+```bash
+./shop close
+```
+
+- It waits for a running backup, stops the app, then the database, and checks that the database ended cleanly.
+- The containers and data stay, so the shop comes back when Docker starts.
+- If an update is unfinished, finish it before running `./shop start`; `./shop status` shows how.
+- `close` has not been tested on Windows with Docker Desktop yet.
+
+To keep the shop stopped until `./shop start`:
+
 ```bash
 ./shop stop
 ```
@@ -163,6 +176,26 @@ The web page is available on the shop computer at `http://localhost/` or at the 
 Stop brings the containers down without removing the database volume.
 
 Never remove volumes when stopping the shop.
+
+### Shutdown from the staff account
+
+The shop account owns `OSPOS close shop`, which closes the shop and schedules Windows shutdown in 60 seconds, and `OSPOS open shop`, which cancels a pending shutdown and starts the shop.
+On Windows, the ordered shutdown is recorded in `shop-shutdown-pending` under the protected client folder; `C:\ProgramData\OSPOS\shop-progress.json` is display-only.
+If the progress display cannot be written, closing the shop and scheduling shutdown still continue.
+On Windows, starting, restoring, updating, or rolling back cancels a recent recorded countdown before starting containers.
+Staff can start either task, but cannot edit, disable, or delete it, and cannot write to the progress folder.
+Windows uses the same permission to start and stop a task, so staff can stop a running task; the PC then stays on and the data is safe, although that person could also press the power button.
+Sign in to the shop Windows account and run `./shop shop-tasks` to register the tasks, or `./shop shop-tasks --remove` to remove them.
+Run `./shop shop-tasks` right after restarting the PC and before staff sign in, so that no staff program still holds the folders open.
+`./shop shop-tasks` also closes `C:\OSPOS`, the folder above the client folder, so that staff can look at it but cannot rename or replace it.
+The tasks report `closing`, `closed`, `refused`, `failed`, `starting`, or `open` with a Unix time in `C:\ProgramData\OSPOS\shop-progress.json`.
+The close and open command output overwrites `C:\OSPOS\Client\shop-task.log` each time.
+- The red **Shut down the shop** button appears in OSPOS Till on the shop PC only after `./shop shop-tasks` has registered both tasks.
+- Staff see which other employees are still signed in before confirming the shutdown.
+- After confirmation, OSPOS Till shows the close result and says whether Windows will turn off the PC in 60 seconds.
+- After a successful close, staff can choose **Open the shop** without signing in again.
+- Register PCs using the shop's HTTPS address do not show the button.
+**Do not set this up on a client before the owner has completed the Windows test.**
 
 ## Check shop health
 

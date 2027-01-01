@@ -22,6 +22,7 @@ final class SaleDiscountTest extends CIUnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        helper('cart_validation');
 
         try {
             $database = Database::connect('tests');
@@ -119,6 +120,40 @@ final class SaleDiscountTest extends CIUnitTestCase
         $this->sale_lib->set_cart([1 => $this->line(1, '1.1089'), 2 => $this->line(2, '0.005')]);
 
         $this->assertSame('1.11', $this->sale_lib->get_sale_discount_share_total());
+    }
+
+    /**
+     * Checks that rounding on entry leaves the total of a weight with three decimals and a percent with two unchanged.
+     */
+    public function testThreeDecimalQuantitiesKeepTheirExpectedCentTotalAcrossPricesAndDiscounts(): void
+    {
+        // The line total rounds gross value to cents, rounds the percent reduction to cents, then subtracts it.
+        $quantities   = range(1, 2999, 13);
+        $quantities[] = 2999;
+
+        foreach ($quantities as $quantity_milli) {
+            $quantity = intdiv($quantity_milli, 1000) . '.' . str_pad((string) ($quantity_milli % 1000), 3, '0', STR_PAD_LEFT);
+
+            foreach ([1, 11, 50, 99, 100, 499, 2500, 10000] as $price_cents) {
+                $price = intdiv($price_cents, 100) . '.' . str_pad((string) ($price_cents % 100), 2, '0', STR_PAD_LEFT);
+
+                foreach ([0 => '0', 500 => '5', 1234 => '12.34'] as $discount_basis_points => $discount) {
+                    $gross_milli_cents = $quantity_milli * $price_cents;
+                    $gross_cents       = intdiv($gross_milli_cents + 500, 1000);
+                    $discount_cents    = intdiv($gross_milli_cents * $discount_basis_points + 5_000_000, 10_000_000);
+                    $expected_cents    = $gross_cents - $discount_cents;
+                    $actual            = $this->sale_lib->get_cart_item_total([
+                        'quantity'      => round_to_saved_decimals($quantity, 3),
+                        'price'         => $price,
+                        'discount'      => round_to_saved_decimals($discount, 2),
+                        'discount_type' => PERCENT,
+                    ], true, 8);
+                    $actual_cents = (int) round((float) $actual * 100, 0, PHP_ROUND_HALF_UP);
+
+                    $this->assertSame($expected_cents, $actual_cents, $quantity . ' x ' . $price . ' at ' . $discount . '%');
+                }
+            }
+        }
     }
 
     public function testRoundDecimalStringRoundsTheThirdDecimalPlace(): void

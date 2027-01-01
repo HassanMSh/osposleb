@@ -11,7 +11,15 @@ function Enter-RestoreLock {
     if ($env:OSPOS_SHOP_LOCK_HELD -eq '1') { return }
     $script:restoreLockDirectory = Join-Path $dataDirectory '.shop-command.lock'
     try {
-        New-Item -ItemType Directory -Path $restoreLockDirectory -ErrorAction Stop | Out-Null
+        $temporaryLockDirectory = Join-Path $dataDirectory ('.shop-command.lock.' + [Guid]::NewGuid().ToString('N'))
+        [System.IO.Directory]::CreateDirectory($temporaryLockDirectory) | Out-Null
+        try {
+            # Moving a unique empty directory fails atomically when the lock already exists.
+            [System.IO.Directory]::Move($temporaryLockDirectory, $restoreLockDirectory)
+        } catch {
+            Remove-Item -LiteralPath $temporaryLockDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            throw
+        }
     } catch {
         throw "Another shop command or backup is running. If none is running, remove the lock folder: $restoreLockDirectory"
     }

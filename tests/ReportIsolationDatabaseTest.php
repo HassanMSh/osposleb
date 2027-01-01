@@ -330,10 +330,9 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Proves that without a sales snapshot, a sale saved between daily rows and the footer makes their totals disagree.
-     * The footer sees the eleventh $11.10 base amount but its tax temp table still has only the first ten $1.11 taxes.
+     * Keeps the footer on the same paid sales lines as the daily rows without taking a sales snapshot.
      */
-    public function testSummarySalesRowsCanDisagreeWithFooterWithoutSnapshot(): void
+    public function testSummarySalesFooterKeepsTheSalesOfTheRowsWithoutSnapshot(): void
     {
         $this->ensure_base_fixtures();
 
@@ -351,8 +350,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $footer = $summary->getSummaryData($inputs);
 
         $this->assertEqualsWithDelta(10, (float) $rows[0]['sales'], 0.0001);
-        $this->assertEqualsWithDelta(133.20, (float) $footer['total'], 0.0001);
-        $this->assertNotEqualsWithDelta((float) $rows[0]['total'], (float) $footer['total'], 0.0001);
+        $this->assertEqualsWithDelta(122.10, (float) $footer['total'], 0.0001);
+        $this->assertEqualsWithDelta((float) $rows[0]['total'], (float) $footer['total'], 0.0001);
     }
 
     /**

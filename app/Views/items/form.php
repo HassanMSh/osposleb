@@ -676,21 +676,59 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
             }
         });
 
+        // Taken while this window opens, so its answer never uses the delivery line of a window opened later.
+        const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer(<?= (int) $item_info->item_id ?>);
+        const handle_submit = typeof table_support.item_save_handler === 'function'
+            ? table_support.item_save_handler(<?= (int) $item_info->item_id ?>)
+            : function(resource, response) {
+                table_support.handle_submit('items', response);
+            };
+
         var init_validation = function() {
             $('#item_form').validate($.extend({
                 submitHandler: function(form, event) { // Event is not used as a parameter here
-                    // One save at a time, and only a refusal allows another try from this form.
+                    // Keep this form blocked unless the response clearly means the save was refused.
                     if ($(form).data('saving')) {
                         return;
                     }
                     $(form).data('saving', true);
+                    var $form = $(form);
+                    var $form_dialog = $form.closest('.bootstrap-dialog');
                     const stay_open = dialog_support.clicked_id() != 'submit';
+                    // Finish in Receivings waits until this save has an answer.
+                    const end_wait = typeof table_support.item_save_waiting === 'function' ? table_support.item_save_waiting() : function() { return false; };
+                    // The item may be saved already, so Save stays blocked. A closed window needs a message only when it stopped a waiting Finish.
+                    var show_no_answer_notice = function() {
+                        const finish_stopped = end_wait(false);
+                        var message = scan_again ? "<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>" : "<?= esc(lang('Items.no_answer_check_item'), 'js') ?>";
+                        if (! document.contains(form)) {
+                            if (finish_stopped) {
+                                $.notify(message, {type: 'danger', delay: 0, z_index: 2000});
+                            }
+
+                            return;
+                        }
+                        var notice = $.notify(message, {type: 'danger', delay: 0, z_index: 2000});
+                        $form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);
+                        $form_dialog.one('hidden.bs.modal', function() {
+                            notice.close();
+                        });
+                    };
                     $(form).ajaxSubmit({
+                        timeout: 30000,
                         success: function(response) {
-                            if (! response || ! response.success) {
+                            if (! response || typeof response.success !== 'boolean') {
+                                show_no_answer_notice();
+
+                                return;
+                            }
+                            if (! response.success) {
+                                end_wait(false);
                                 $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
-                                $(form).removeData('saving');
-                                $('#submit').prop('disabled', false).css('opacity', '');
+                                $form.removeData('saving');
+                                if (document.contains(form)) {
+                                    $form_dialog.find('#submit').prop('disabled', false).css('opacity', '');
+                                }
 
                                 return;
                             }
@@ -698,35 +736,47 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 var notice_html = '<bdi dir="auto">' + $('<div>').text(response.barcode_notice).html().replace(/\d[\d.,]*/g, '<bdi dir="ltr">$&</bdi>') + '</bdi>';
                                 $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
                             }
-                            table_support.handle_submit('<?= 'items' ?>', response);
+                            handle_submit('items', response);
+                            end_wait(true);
+                            if (! document.contains(form)) {
+                                return;
+                            }
                             if (stay_open) {
-                                var $form_container = $('#item_form').closest('.bootstrap-dialog-message');
+                                var $form_container = $form.closest('.bootstrap-dialog-message');
                                 if ($form_container.length === 0) {
                                     $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
-                                    dialog_support.hide();
+                                    $form_dialog.modal('hide');
                                     return;
                                 }
                                 $form_container.load('<?= esc($new_item_url, 'js') ?>', function(_response, status) {
-                                    if (status !== 'success') {
-                                        $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
-                                        dialog_support.hide();
+                                    if (! document.contains($form_dialog[0])) {
                                         return;
                                     }
-                                    $('#submit').prop('disabled', false).css('opacity', '');
-                                    $('#item_number').trigger('focus');
+                                    if (status !== 'success') {
+                                        $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
+                                        $form_dialog.modal('hide');
+                                        return;
+                                    }
+                                    $form_dialog.find('#submit').prop('disabled', false).css('opacity', '');
+                                    $form_container.find('#item_number').trigger('focus');
                                 });
                             } else {
-                                dialog_support.hide();
+                                $form_dialog.modal('hide');
                             }
                         },
                         error: function(xhr) {
-                            // Without an answer from the app itself the item may be saved already, and saving again could count its stock twice.
-                            if (xhr.status < 400 || xhr.status > 500) {
+                            // Missing, invalid, or server-error answers may follow a saved item; only HTTP 4xx is a refusal.
+                            if (xhr.status < 400 || xhr.status >= 500) {
+                                show_no_answer_notice();
+
                                 return;
                             }
+                            end_wait(false);
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
-                            $(form).removeData('saving');
-                            $('#submit').prop('disabled', false).css('opacity', '');
+                            $form.removeData('saving');
+                            if (document.contains(form)) {
+                                $form_dialog.find('#submit').prop('disabled', false).css('opacity', '');
+                            }
                         },
                         dataType: 'json'
                     });

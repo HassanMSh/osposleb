@@ -4,6 +4,7 @@ namespace App\Models;
 
 use CodeIgniter\Database\ResultInterface;
 use Config\OSPOS;
+use Throwable;
 
 /**
  * Customer class
@@ -98,6 +99,24 @@ class Customer extends Person
         return $query->getNumRows() === 1
             ? $query->getRow()
             : $this->getEmptyObject('customers');
+    }
+
+    /**
+     * Locks a customer row. A sale that changes reward points takes this lock before its header is saved,
+     * because saving the header alone lets another till share the row and block the change.
+     */
+    public function lock_customer(int $customer_id): bool
+    {
+        $customers_table = $this->db->prefixTable('customers');
+
+        try {
+            return $this->db->query(
+                'SELECT `person_id` FROM `' . $customers_table . '` WHERE `person_id` = ? FOR UPDATE',
+                [$customer_id],
+            ) !== false;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

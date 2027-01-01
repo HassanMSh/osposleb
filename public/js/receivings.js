@@ -6,6 +6,8 @@
         }
         var config;
         var queue = [];
+        var itemSavesWaiting = 0;
+        var finishDropped = false;
         var inFlight = false;
         var requestCompleting = false;
         var stopped = false;
@@ -854,6 +856,11 @@
                     (side.querySelector('.receiving-summary-panel') || side).appendChild(serverFinishForm.cloneNode(true));
                 } else if (!serverFinishForm && currentFinish) {
                     currentFinish.parentNode.removeChild(currentFinish);
+                    // The list is empty, so a waiting Finish must be pressed again, unless a scan is already on its way.
+                    if (finishRequested && !queue.some(function(job) { return job.type === 'add'; })) {
+                        finishRequested = false;
+                        finishDropped = itemSavesWaiting > 0;
+                    }
                 }
             }
             var serverRoot = $partial[0];
@@ -1280,9 +1287,9 @@
             readServerOp($partial[0]);
             var status = $partial.attr('data-op-status') || 'ok';
             var reason = $partial.attr('data-message') || message('failedPermission');
-            if (status === 'stale' && job.type === 'edit') {
+            if (status === 'stale' && (job.type === 'edit' || job.type === 'small')) {
                 job.staleRetries = (job.staleRetries || 0) + 1;
-                if (job.staleRetries <= 3) {
+                if (job.type === 'small' || job.staleRetries <= 3) {
                     job.op = null;
                     assignOp(job);
                     inFlight = false;
@@ -1414,6 +1421,7 @@
             }
         };
 
+        /** Sends a save without an answer once more after a second, and stops the queue until Try again is pressed if that fails too. */
         var markNoAnswer = function(job, xhr) {
             if (isExpectedLogin(xhr)) {
                 allowUnload = true;
@@ -1425,6 +1433,22 @@
             if (cancelRequested) {
                 inFlight = false;
                 currentJob = null;
+                return;
+            }
+            if (!job.sentAgain) {
+                job.sentAgain = true;
+                job.retryPending = true;
+                window.setTimeout(function() {
+                    job.retryPending = false;
+                    if (cancelRequested) {
+                        job.inFlight = false;
+                        inFlight = false;
+                        currentJob = null;
+                        submitCancel();
+                        return;
+                    }
+                    runQueue(job);
+                }, 1000);
                 return;
             }
             inFlight = false;
@@ -1487,6 +1511,7 @@
                     op: job.op,
                 };
             } else if (job.type === 'small') {
+                assignOp(job);
                 url = config.urls[job.field];
                 if (job.field === 'supplier') {
                     data = { supplier_id: job.value };
@@ -1497,6 +1522,7 @@
                 } else if (job.field === 'paymentType') {
                     data = { payment_type: job.value };
                 }
+                data.op = job.op;
             }
             return { url: url, method: method, data: data };
         };
@@ -1510,25 +1536,29 @@
             focusFirstFailure();
         };
 
-        var runQueue = function() {
-            if (inFlight || requestCompleting || stopped || !queue.length || cancelRequested) {
+        var runQueue = function(retryJob) {
+            var retry = retryJob !== undefined;
+            if (finishSubmitting || (!retry && (inFlight || requestCompleting)) || stopped || !queue.length || cancelRequested) {
                 if (!inFlight && !queue.length) {
                     maybeFinish();
                 }
                 return;
             }
-            var job = queue[0];
-            if (job.type === 'currency' && Object.keys(failedLines).length > 0) {
+            var job = retry ? retryJob : queue[0];
+            if (!retry && job.type === 'currency' && Object.keys(failedLines).length > 0) {
                 queue.shift();
                 refuseCurrency();
                 runQueue();
                 return;
             }
-            var request = requestForJob(job);
-            inFlight = true;
+            var request = retry ? job.request : requestForJob(job);
+            if (!retry) {
+                job.request = request;
+                inFlight = true;
+                currentJob = job;
+                job.inFlight = true;
+            }
             requestCompleting = true;
-            currentJob = job;
-            job.inFlight = true;
             var savingTimer = showLineSaving(job);
             $.ajax({
                 url: request.url,
@@ -1545,6 +1575,10 @@
                     markNoAnswer(job, xhr);
                 },
                 complete: function() {
+                    if (job.retryPending) {
+                        requestCompleting = false;
+                        return;
+                    }
                     job.inFlight = false;
                     hideLineSaving(job.line, job.itemId);
                     requestCompleting = false;
@@ -1619,6 +1653,7 @@
                     last.changes.price_unit = priceUnit;
                 }
                 last.op = null;
+                last.sentAgain = false;
             } else {
                 var changes = {};
                 changes[fieldName] = stringValue;
@@ -1643,6 +1678,7 @@
                 && !Object.prototype.hasOwnProperty.call(last.changes, 'price')) {
                 $.extend(last.changes, values);
                 last.op = null;
+                last.sentAgain = false;
             } else {
                 queue.push({ type: 'edit', line: String(line), itemId: String(itemId), changes: values, staleRetries: 0 });
             }
@@ -1656,6 +1692,8 @@
             for (var i = lastIndex; i >= (inFlight ? 1 : 0); i--) {
                 if (queue[i].type === 'small' && queue[i].field === field) {
                     queue[i].value = value;
+                    queue[i].op = null;
+                    queue[i].sentAgain = false;
                     runQueue();
                     return;
                 }
@@ -1795,7 +1833,12 @@
 
         var submitFinish = function() {
             var form = document.getElementById('finish_receiving_form');
-            if (!form || finishSubmitting) {
+            if (!form) {
+                // Nothing to finish. Finish must be pressed again, so the next scan never saves the delivery.
+                finishRequested = false;
+                return;
+            }
+            if (finishSubmitting) {
                 return;
             }
             finishSubmitting = true;
@@ -1819,7 +1862,7 @@
         };
 
         var maybeFinish = function() {
-            if (!finishRequested || inFlight || queue.length || stopped) {
+            if (!finishRequested || inFlight || queue.length || itemSavesWaiting > 0 || stopped) {
                 return;
             }
             if (hasFailures()) {
@@ -1864,6 +1907,7 @@
                 return;
             }
             cancelRequested = false;
+            queue = [];
             finishSubmitting = true;
             allowUnload = true;
             form.setAttribute('action', config.urls.mode.replace(/changeMode$/, 'cancelReceiving'));
@@ -2571,9 +2615,7 @@
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
             if (stopped) {
-                if (queue.length && queue[0].type === 'edit') {
-                    queue[0].op = null;
-                } else if (queue.length && queue[0].type === 'add') {
+                if (queue.length && queue[0].type === 'add') {
                     // It is being sent again. A second press must not add it twice.
                     delete failedScans[queue[0].item];
                     $('#item').focus();
@@ -2653,19 +2695,65 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish. It returns true then, and also when Finish was dropped because the last line was removed meanwhile. */
+        table_support.item_save_waiting = function() {
+            itemSavesWaiting++;
+            var ended = false;
+
+            return function(saved) {
+                if (ended) {
+                    return false;
+                }
+                ended = true;
+                itemSavesWaiting--;
+                var finishWasDropped = finishDropped;
+                if (itemSavesWaiting === 0) {
+                    finishDropped = false;
+                }
+                if (!saved && (finishRequested || finishWasDropped)) {
+                    finishRequested = false;
+                    $('.receiving-finish-error').empty();
+
+                    return true;
+                }
+                maybeFinish();
+
+                return false;
+            };
+        };
+        /** Returns the pending action when it belongs to this form's item, and the form's own action when another window was opened meanwhile. */
+        var itemFormAction = function(itemId) {
+            var formItem = Number(itemId) > 0 ? String(itemId) : '';
+            if (String(pendingDialogAction.itemId || '') === formItem) {
+                return pendingDialogAction;
+            }
+            return formItem ? { type: 'refresh', itemId: formItem } : { type: 'add' };
+        };
+        /** Allows a new scan after a lost item save, unless this form edits an existing receiving line. */
+        table_support.scan_again_after_no_answer = function(itemId) {
+            return itemFormAction(itemId).type !== 'refresh';
+        };
+        /** Captures the action for the form of one item, or of a new item (-1), so a later dialog cannot receive its answer. */
+        table_support.item_save_handler = function(itemId) {
+            var action = itemFormAction(itemId);
+            return function(resource, response) {
+                if (pendingDialogAction === action) {
+                    pendingDialogAction = { type: 'add' };
+                }
+                if (action.type === 'refresh') {
+                    enqueueRefresh(action.itemId);
+                } else if (action.type === 'missingUpdate') {
+                    enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
+                } else if (action.type === 'missingAdd') {
+                    enqueueAssignedBarcode(action.barcode, response.id, true);
+                } else {
+                    enqueueScan(response.id);
+                }
+            };
+        };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {
-            var action = pendingDialogAction;
-            pendingDialogAction = { type: 'add' };
-            if (action.type === 'refresh') {
-                enqueueRefresh(action.itemId);
-            } else if (action.type === 'missingUpdate') {
-                enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
-            } else if (action.type === 'missingAdd') {
-                enqueueAssignedBarcode(action.barcode, response.id, true);
-            } else {
-                enqueueScan(response.id);
-            }
+            table_support.item_save_handler(pendingDialogAction.itemId)(resource, response);
         };
 
         var bootstrapReference = $('#recv_reference').val() || '';

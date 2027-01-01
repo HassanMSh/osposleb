@@ -7,6 +7,7 @@ use App\Libraries\Sale_lib;
 use App\Libraries\Sale_line;
 use App\Libraries\Tax_lib;
 use App\Libraries\Till_layout;
+use App\Models\Reports\Sale_batches;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Model;
@@ -43,6 +44,11 @@ class Sale extends Model
         'lbp_total',
         'lbp_exchange_rate',
     ];
+
+    /**
+     * Period the sale search tables were filled for, so the list and its count read the same payments and VAT.
+     */
+    private ?string $searchTablesWhere = null;
 
     public function __construct()
     {
@@ -852,7 +858,7 @@ class Sale extends Model
         }
 
         $sale_ids = array_keys($linked);
-        sort($sale_ids, SORT_NUMERIC);
+        rsort($sale_ids, SORT_NUMERIC);
 
         foreach ($sale_ids as $original_sale_id) {
             $sql           = 'SELECT `sale_id`, `sale_status`, `sale_type`, `sale_time` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` = ?' . ($lock_sales ? ' FOR UPDATE' : '');
@@ -1317,6 +1323,16 @@ class Sale extends Model
                 return -1;
             }
 
+            if (
+                ! empty($config['customer_reward_enable'])
+                && $sales_data['customer_id'] !== null
+                && ! $customer->lock_customer($customer_id)
+            ) {
+                $this->db->transRollback();
+
+                return -1;
+            }
+
             if ($sale_id != NEW_ENTRY) {
                 $this->clear_suspended_sale_detail($sale_id);
             }
@@ -1407,7 +1423,7 @@ class Sale extends Model
                     }
 
                     // If an items was deleted but later returned it's restored with this rule
-                    if ($item_data['quantity'] < 0) {
+                    if ($cur_item_info->deleted && $item_data['quantity'] < 0) {
                         $item->undelete($item_data['item_id']);
                     }
 
@@ -1728,6 +1744,18 @@ class Sale extends Model
         $item_quantity = model(Item_quantity::class);
         if (! $item_quantity->begin_stock_transaction()) {
             return false;
+        }
+
+        // One transaction deletes the whole list, so take all of its locks up front: sales first, newest first like a return and its receipt, then items.
+        if ($ordered_ids !== []) {
+            $locked_ids = array_map('intval', $ordered_ids);
+            $locked     = $this->db->query('SELECT `sale_id` FROM `' . $this->db->prefixTable('sales') . '` WHERE `sale_id` IN ? ORDER BY `sale_id` DESC FOR UPDATE', [$locked_ids]);
+            $lines      = $this->db->table('sales_items')->select('item_id')->whereIn('sale_id', $locked_ids)->get()->getResultArray();
+            if ($locked === false || model(Item::class)->lock_items(array_column($lines, 'item_id')) === false) {
+                $this->db->transRollback();
+
+                return false;
+            }
         }
 
         foreach ($ordered_ids as $sale_id) {
@@ -2153,12 +2181,15 @@ class Sale extends Model
 
         $decimals = totals_decimals();
 
-        $paid_lines = Sale_line::sql_paid_lines(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $where,
-            $decimals,
-        );
+        $batches = model(Sale_batches::class);
+
+        foreach (['sales_items_taxes_temp', 'sales_paid_lines_temp', 'sales_payments_temp', 'sales_items_temp'] as $table) {
+            $batches->drop($table);
+        }
+
+        $this->searchTablesWhere = null;
+        $batches->fillSavedTaxes($where, $decimals);
+        $batches->fillPaidLines($where, $decimals);
 
         $sale_price = 'paid_lines.paid';
 
@@ -2173,35 +2204,9 @@ class Sale extends Model
         $sale_subtotal = "ROUND(SUM({$sale_price}), {$decimals}) - {$internal_tax} + {$cash_adjustment}";
         $sale_total    = "ROUND(SUM({$sale_price}), {$decimals}) + {$sales_tax} + {$cash_adjustment}";
 
-        $tax_allocation = Sale_line::sql_saved_tax_allocation(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $this->db->prefixTable('sales_items_taxes'),
-            $this->db->prefixTable('sales_taxes'),
-            $where,
-            $decimals,
-        );
-
-        // Create a temporary table to contain the receipt-rounded tax allocated to each sale item.
-        $sql = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_taxes_temp') .
-            ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY
-            (
-                SELECT allocated.sale_id AS sale_id,
-                    allocated.item_id AS item_id,
-                    allocated.line AS line,
-                    SUM(allocated.tax_amount) AS tax,
-                    SUM(allocated.percent) AS percent,
-                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
-                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
-                FROM (' . $tax_allocation . ') AS allocated
-                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
-            )';
-
-        $this->db->query($sql);
-
         // Create a temporary table to contain all the payment types and amount
         $sql = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_payments_temp') .
-            ' (PRIMARY KEY(sale_id), INDEX(sale_id))
+            ' (PRIMARY KEY(sale_id)) ENGINE=Aria TRANSACTIONAL=0
             (
                 SELECT payments.sale_id AS sale_id,
                     SUM(CASE WHEN payments.cash_adjustment = 0 THEN payments.payment_amount ELSE 0 END) AS sale_payment_amount,
@@ -2217,10 +2222,11 @@ class Sale extends Model
 
         $this->db->query($sql);
         $item = model(Item::class);
-        $sql  = 'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sales_items_temp') .
-            ' (INDEX(sale_date), INDEX(sale_time), INDEX(sale_id))
-            (
-                SELECT
+        $batches->fill(
+            'sales_items_temp',
+            'INDEX(sale_date), INDEX(sale_time), INDEX(sale_id)',
+            $where,
+            fn (string $batchWhere): string => 'SELECT
                     MAX(DATE(sales.sale_time)) AS sale_date,
                     MAX(sales.sale_time) AS sale_time,
                     sales.sale_id AS sale_id,
@@ -2240,7 +2246,7 @@ class Sale extends Model
                     MAX(sales.employee_id) AS employee_id,
                     MAX(CONCAT(employee.first_name, " ", employee.last_name)) AS employee_name,
                     items.item_id AS item_id,
-                    MAX(' . $item->get_item_name() . ") AS name,
+                    MAX(' . $item->get_item_name() . ') AS name,
                     MAX(items.item_number) AS item_number,
                     MAX(items.category) AS category,
                     MAX(items.supplier_id) AS supplier_id,
@@ -2258,17 +2264,15 @@ class Sale extends Model
                     MAX(sales_items.description) AS description,
                     MAX(payments.payment_type) AS payment_type,
                     MAX(payments.sale_payment_amount) AS sale_payment_amount,
-
-                    {$sale_subtotal} AS subtotal,
-                    {$tax} AS tax,
-                    {$sale_total} AS total,
-                    {$sale_cost} AS cost,
-                    ({$sale_subtotal} - {$sale_cost}) AS profit
-                    " . '
+                    ' . $sale_subtotal . ' AS subtotal,
+                    ' . $tax . ' AS tax,
+                    ' . $sale_total . ' AS total,
+                    ' . $sale_cost . ' AS cost,
+                    (' . $sale_subtotal . ' - ' . $sale_cost . ') AS profit
                 FROM ' . $this->db->prefixTable('sales_items') . ' AS sales_items
                 INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales
                     ON sales_items.sale_id = sales.sale_id
-                INNER JOIN (' . $paid_lines . ') AS paid_lines
+                INNER JOIN ' . $this->db->prefixTable('sales_paid_lines_temp') . ' AS paid_lines
                     ON sales_items.sale_id = paid_lines.sale_id AND sales_items.item_id = paid_lines.item_id AND sales_items.line = paid_lines.line
                 INNER JOIN ' . $this->db->prefixTable('items') . ' AS items
                     ON sales_items.item_id = items.item_id
@@ -2284,11 +2288,10 @@ class Sale extends Model
                     ON sales.employee_id = employee.person_id
                 LEFT OUTER JOIN ' . $this->db->prefixTable('sales_items_taxes_temp') . ' AS sales_items_taxes
                     ON sales_items.sale_id = sales_items_taxes.sale_id AND sales_items.item_id = sales_items_taxes.item_id AND sales_items.line = sales_items_taxes.line
-                WHERE ' . $where . '
+                WHERE ' . $batchWhere . '
                 GROUP BY sale_id, item_id, line
-            )';
-
-        $this->db->query($sql);
+                ',
+        );
     }
 
     /**
@@ -2537,9 +2540,7 @@ class Sale extends Model
     }
 
     /**
-     * Creates a temporary table to store the sales_payments data
-     *
-     * @return array
+     * Creates the payments table for sale searches, unless it already holds this period.
      */
     private function create_temp_table_sales_payments_data(string $where): void
     {
@@ -2557,40 +2558,29 @@ class Sale extends Model
         $sub_query = $builder->getCompiledSelect();
         log_message('error', $sub_query);
 
+        if ($this->searchTablesWhere !== $where) {
+            $this->searchTablesWhere = null;
+            model(Sale_batches::class)->drop('sales_payments_temp');
+        }
+
         $this->db->query('CREATE TEMPORARY TABLE IF NOT EXISTS '
             . $this->db->prefixTable('sales_payments_temp')
-            . ' (PRIMARY KEY(`sale_id`), INDEX(`sale_id`)) AS (' . $sub_query . ')');
+            . ' (PRIMARY KEY(`sale_id`)) ENGINE=Aria TRANSACTIONAL=0 AS (' . $sub_query . ')');
     }
 
     /**
-     * Temporary table to store the sales_items_taxes data
-     *
-     * @return BaseBuilder
+     * Creates batched, receipt-rounded sales item tax rows for sale searches, unless they already hold this period.
      */
     private function create_temp_table_sales_items_taxes_data(string $where): void
     {
-        $decimals  = totals_decimals();
-        $where     = str_replace($this->db->getPrefix() . 'sales.', 'sales.', $where);
-        $sub_query = Sale_line::sql_saved_tax_allocation(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $this->db->prefixTable('sales_items_taxes'),
-            $this->db->prefixTable('sales_taxes'),
-            $where,
-            $decimals,
-        );
+        $batches = model(Sale_batches::class);
 
-        $this->db->query('CREATE TEMPORARY TABLE IF NOT EXISTS '
-            . $this->db->prefixTable('sales_items_taxes_temp')
-            . ' (INDEX(sale_id), INDEX(item_id)) ENGINE=MEMORY AS (
-                SELECT allocated.sale_id, allocated.item_id, allocated.line,
-                    SUM(allocated.tax_amount) AS tax,
-                    SUM(allocated.percent) AS percent,
-                    SUM(CASE WHEN allocated.tax_type = 0 THEN allocated.tax_amount ELSE 0 END) AS internal_tax,
-                    SUM(CASE WHEN allocated.tax_type = 1 THEN allocated.tax_amount ELSE 0 END) AS sales_tax
-                FROM (' . $sub_query . ') AS allocated
-                GROUP BY allocated.sale_id, allocated.item_id, allocated.line
-            )', );
+        if ($this->searchTablesWhere !== $where) {
+            $batches->drop('sales_items_taxes_temp');
+        }
+
+        $batches->fillSavedTaxes(str_replace($this->db->getPrefix() . 'sales.', 'sales.', $where), totals_decimals());
+        $this->searchTablesWhere = $where;
     }
 
     private function add_filters_to_query(string $search, array $filters, BaseBuilder $builder): void

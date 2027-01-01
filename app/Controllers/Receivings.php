@@ -236,17 +236,15 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        if ($this->beginBackgroundMutation('idempotent') === 'duplicate') {
-            $this->_reload();
-
-            return;
+        $repeated = $this->beginBackgroundMutation('idempotent') === 'duplicate';
+        if (! $repeated) {
+            $this->persistPostedSupplierSelection();
         }
-
-        $this->persistPostedSupplierSelection();
 
         $currency = $this->request->getPost('currency');
         if (is_string($currency) && in_array($currency, ['USD', 'LBP'], true)) {
-            $previous_currency = $this->receiving_lib->get_currency();
+            // A repeated change is already saved, but its typed amount is still in the other currency.
+            $previous_currency = $repeated ? ($currency === 'USD' ? 'LBP' : 'USD') : $this->receiving_lib->get_currency();
             $amount_tendered   = $this->request->getPost('amount_tendered');
             $data              = [];
             if (is_string($amount_tendered) && trim($amount_tendered) !== '') {
@@ -260,6 +258,13 @@ class Receivings extends Secure_Controller
                         ? format_lbp_input($converted)
                         : to_currency_no_money(number_format($converted, 2, '.', ''));
                 }
+            }
+
+            if ($repeated) {
+                // Another tab may have changed the currency back since; the converted amount would then be wrong.
+                $this->_reload($this->receiving_lib->get_currency() === $currency ? $data : []);
+
+                return;
             }
 
             $this->receiving_lib->set_currency($currency);
@@ -343,6 +348,10 @@ class Receivings extends Secure_Controller
      */
     public function postSetPrintAfterSale(): void
     {
+        if ($this->answeredEarlierSave()) {
+            return;
+        }
+
         $this->receiving_lib->set_print_after_sale($this->request->getPost('recv_print_after_sale') != null);
         if ($this->request->isAJAX()) {
             $this->_reload();
@@ -356,6 +365,10 @@ class Receivings extends Secure_Controller
      */
     public function postSetReference(): void
     {
+        if ($this->answeredEarlierSave()) {
+            return;
+        }
+
         $this->receiving_lib->set_reference($this->postedText('recv_reference'));
         if ($this->request->isAJAX()) {
             $this->_reload();
@@ -369,6 +382,10 @@ class Receivings extends Secure_Controller
      */
     public function postSetPaymentType(): void
     {
+        if ($this->answeredEarlierSave()) {
+            return;
+        }
+
         $this->keepPostedPaymentType();
         if ($this->request->isAJAX()) {
             $this->_reload();
@@ -397,6 +414,10 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        if ($this->answeredEarlierSave()) {
+            return;
+        }
+
         $this->persistPostedSupplierSelection();
         if ($this->request->isAJAX()) {
             $this->_reload();
@@ -421,6 +442,7 @@ class Receivings extends Secure_Controller
         }
 
         $this->persistPostedSupplierSelection();
+        $refused_scan_owner_data = $this->postedRefusedScanOwnerData();
 
         $data = [];
 
@@ -473,7 +495,7 @@ class Receivings extends Secure_Controller
             }
         }
 
-        $this->_reload(array_merge($data, $this->postedRefusedScanOwnerData()));    // TODO: Hungarian notation
+        $this->_reload(array_merge($data, $refused_scan_owner_data));    // TODO: Hungarian notation
     }
 
     /**
@@ -496,11 +518,12 @@ class Receivings extends Secure_Controller
         }
 
         $this->persistPostedSupplierSelection();
+        $refused_scan_owner_data = $this->postedRefusedScanOwnerData();
 
         $barcode = $this->request->getPost('item');
         $item_id = $this->request->getPost('item_id');
         if (! is_string($barcode) || trim($barcode) === '' || ! is_numeric($item_id) || (int) $item_id < 1) {
-            $this->_reload($this->postedRefusedScanOwnerData());
+            $this->_reload($refused_scan_owner_data);
 
             return;
         }
@@ -529,7 +552,7 @@ class Receivings extends Secure_Controller
             'error'           => lang('Receivings.unable_to_add_item'),
             'unknown_barcode' => $this->isUnknownReceivingBarcode($barcode) ? $barcode : '',
         ];
-        $this->_reload(array_merge($data, $this->postedRefusedScanOwnerData()));
+        $this->_reload(array_merge($data, $refused_scan_owner_data));
     }
 
     /**
@@ -624,9 +647,7 @@ class Receivings extends Secure_Controller
             return;
         }
 
-        if ($this->beginBackgroundMutation('edit') === 'stale') {
-            $this->_reload(['op_status' => 'stale']);
-
+        if ($this->answeredEarlierSave()) {
             return;
         }
 
@@ -1200,9 +1221,9 @@ class Receivings extends Secure_Controller
      */
     private function _reload(array $data = []): void    // TODO: Hungarian notation
     {
-        // A refusal changed nothing. If its answer is lost, the same operation must be refused again, not reported as saved.
-        if (isset($data['error']) && $this->current_op !== null) {
-            $this->receiving_lib->forget_processed_op($this->current_op);
+        // An operation counts as done only after its change, so a failed or refused one can be sent again.
+        if ($this->current_op !== null && ! isset($data['error'])) {
+            $this->receiving_lib->record_processed_op($this->current_op);
         }
         if (! isset($data['op_status'])) {
             $data['op_status'] = isset($data['error']) ? 'error' : 'ok';
@@ -1268,7 +1289,7 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Records a background operation, or reports a duplicate or stale edit.
+     * Reports an operation that is already done, or an ordered one that is older than the newest done. _reload() records a new one after its change.
      */
     private function beginBackgroundMutation(string $kind, bool $allowGet = false): string
     {
@@ -1278,24 +1299,32 @@ class Receivings extends Secure_Controller
             return 'none';
         }
 
-        if ($kind === 'edit') {
-            if ($op <= $this->receiving_lib->highest_processed_op()) {
-                return 'stale';
-            }
-
-            $this->receiving_lib->record_processed_op((int) $op);
-
-            return 'new';
-        }
-
         if ($this->receiving_lib->has_processed_op((int) $op)) {
             return 'duplicate';
         }
 
-        $this->receiving_lib->record_processed_op((int) $op);
+        // A value that arrives late must not replace a newer one.
+        if ($kind === 'ordered' && $op < $this->receiving_lib->highest_processed_op()) {
+            return 'stale';
+        }
+
         $this->current_op = (int) $op;
 
         return 'new';
+    }
+
+    /**
+     * Answers a posted value that is already saved, or is older than the newest save, without changing anything.
+     */
+    private function answeredEarlierSave(): bool
+    {
+        $state = $this->beginBackgroundMutation('ordered');
+        if ($state !== 'duplicate' && $state !== 'stale') {
+            return false;
+        }
+        $this->_reload(['op_status' => $state === 'stale' ? 'stale' : 'ok']);
+
+        return true;
     }
 
     /**

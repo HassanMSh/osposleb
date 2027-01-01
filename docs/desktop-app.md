@@ -19,6 +19,18 @@ Zoom with Ctrl `+`, Ctrl `-` and Ctrl `0` (reset), with Ctrl and the mouse wheel
 
 Right-click a text box for Cut, Copy and Paste, or selected text for Copy. After a right-click on the page, the scanner still types into the scan box.
 
+## Close and reopen the shop
+
+- The red **Shut down the shop** button appears only in OSPOS Till on the shop PC, with a local `http://localhost/` address and both shop tasks registered.
+- Sign in to the shop Windows account and run `./shop shop-tasks` before staff sign in to register the tasks. Restart OSPOS Till afterwards.
+- Staff see a warning when another employee is still signed in, and can cancel without changing the sale they were entering.
+- Confirming saves the shutdown request and opens a local status page while the shop closes cleanly.
+- The status page reports whether the shop closed and whether Windows will turn this PC off in 60 seconds.
+- **Unfinished and held sales stay saved.**
+- After a successful close, **Open the shop** starts it again without another OSPOS sign-in.
+- PCs that connect to the shop over HTTPS do not show the button.
+- The button stays hidden on Linux, in a browser, and until both Windows tasks exist.
+
 ## Use it on Linux
 
 The Linux version is one AppImage file for 64-bit Intel and AMD computers. It runs without installing.

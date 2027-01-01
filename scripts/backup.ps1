@@ -201,7 +201,15 @@ function Enter-BackupLock {
     if ($null -eq $dataDirectory -or $env:OSPOS_SHOP_LOCK_HELD -eq '1') { return }
     $script:shopLockDirectory = Join-Path $dataDirectory '.shop-command.lock'
     try {
-        New-Item -ItemType Directory -Path $shopLockDirectory -ErrorAction Stop | Out-Null
+        $temporaryLockDirectory = Join-Path $dataDirectory ('.shop-command.lock.' + [Guid]::NewGuid().ToString('N'))
+        [System.IO.Directory]::CreateDirectory($temporaryLockDirectory) | Out-Null
+        try {
+            # Moving a unique empty directory fails atomically when the lock already exists.
+            [System.IO.Directory]::Move($temporaryLockDirectory, $shopLockDirectory)
+        } catch {
+            Remove-Item -LiteralPath $temporaryLockDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            throw
+        }
     } catch {
         if ($scheduled) {
             Write-SkippedBackupLog -Reason 'shop_lock_held'

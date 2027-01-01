@@ -200,7 +200,25 @@ build_assets() {
     cp -a "$src/public/resources" "$src/public/images/menubar" "$src/app/Views/partial/header_assets.php" "$target/"
 }
 
-# Makes the code copy of one use (shop, style or a test mode) from the source copy plus the built assets.
+# Checks that every generated resource link in the copied header points to a file in public/.
+check_resource_links() {
+    local copy=$1 link name found=0
+    while IFS= read -r link; do
+        name=${link#*=\"resources/}
+        name=${name%\"*}
+        found=1
+        if [[ ! -f $copy/public/resources/$name ]]; then
+            printf 'Missing resource file: %s in %s. Run the command again; if it stays missing, delete %s so that it is built again.\n' "$name" "$copy" "$cache/assets-$asset_hash" >&2
+            return 1
+        fi
+    done < <(grep -oE '(href|src)="resources/[^"[:space:]]+"' "$copy/app/Views/partial/header_assets.php" || true)
+    if (( found == 0 )); then
+        printf 'No resource links found in %s/app/Views/partial/header_assets.php. Delete %s so that it is built again.\n' "$copy" "$cache/assets-$asset_hash" >&2
+        return 1
+    fi
+}
+
+# Makes one code copy and reports success only when all linked resource files exist.
 make_copy() {
     local mode=$1
     local destination="${state:?}/copies/$mode" stage="${state:?}/copies/$mode.stage" assets="$cache/assets-$asset_hash"
@@ -208,12 +226,14 @@ make_copy() {
     rm -rf -- "${stage:?}/public/resources" "${stage:?}/public/images/menubar" "${stage:?}/app/Views/partial/header_assets.php" || return 1
     cp -a -- "$assets/resources" "$stage/public/" && cp -a -- "$assets/menubar" "$stage/public/images/" && cp -a -- "$assets/header_assets.php" "$stage/app/Views/partial/" || return 1
     mkdir -p -- "$stage/vendor" || return 1
+    check_resource_links "$stage" || return 1
     if [[ $mode == shop && -d $destination ]]; then
         # The running shop has this folder mounted, so change its content and keep the folder itself.
-        rsync -a --delete --exclude=/.env "$stage/" "$destination/" && rm -rf -- "${stage:?}"
+        rsync -a --checksum --delete --exclude=/.env "$stage/" "$destination/" && rm -rf -- "${stage:?}" || return 1
     else
-        rm -rf -- "${destination:?}" && mv -- "$stage" "$destination"
+        rm -rf -- "${destination:?}" && mv -- "$stage" "$destination" || return 1
     fi
+    check_resource_links "$destination"
 }
 
 # Removes this project's PHPUnit, migration and test database containers, and fails if one is still there.

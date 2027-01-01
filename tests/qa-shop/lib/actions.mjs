@@ -52,13 +52,17 @@ export const ACTIONS = {
     async choose(c, sel, value) { await pick(c.page, sel, value); await settle(c.page, 300); },
     async tick(c, sel, on = true) { const l = c.page.locator(sel).first(); if ((await l.isChecked()) !== on) await l.evaluate((e) => e.click()); await settle(c.page, 200); },
     async wait(c, ms) { await c.page.waitForTimeout(ms); },
+    /** Waits until something is on the screen. */
+    async waitFor(c, sel, ms = 8000) { await c.page.locator(sel).first().waitFor({ timeout: ms }); },
     async signOut(c) { await go(c, "home/logout"); },
     async signInAs(c, user, password = "pointofsale") { await c.shop.signIn(c.page, user, password); },
     async tryPassword(c, user, password) { await go(c, "login"); await c.page.fill("input[name=username]", user); await c.page.fill("input[name=password]", password); await c.page.keyboard.press("Enter"); await settle(c.page, 500); },
     async expireSession(c) { c.shop.sql("DELETE FROM ospos_sessions"); },
     async offline(c, on = true) { await c.page.context().setOffline(on); },
-    /** Lets the next request to a path reach the shop but loses its answer. */
-    async loseAnswer(c, path) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; await r.fetch().catch(() => {}); await r.abort(); }); },
+    /** Lets the next request to a path reach the shop but loses its answer, after a wait when one is given. */
+    async loseAnswer(c, path, ms = 0) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; await r.fetch().catch(() => {}); await new Promise((ok) => setTimeout(ok, ms)); await r.abort(); }); },
+    /** Stops the next request to a path before it reaches the shop, like a network break of a moment. */
+    async dropRequest(c, path) { let done = false; await c.page.route(`**/${path}*`, async (r) => { if (done) return r.continue(); done = true; await r.abort(); }); },
     async slow(c, path, ms) { await c.page.route(`**/${path}*`, async (r) => { await new Promise((ok) => setTimeout(ok, ms)); await r.continue().catch(() => {}); }); },
     async set(c, values) { c.shop.set(values); },
     async sql(c, label, query) { c.shop.sql(query.replaceAll("$SALE", c.sale ?? 0)); },
@@ -167,6 +171,8 @@ export const ACTIONS = {
     async extraBarcode(c, ...codes) { const box = c.page.locator("#extra_barcodes_enabled"); if (!(await box.isChecked())) await box.check({ force: true }); for (const code of codes) { await c.page.fill("#extra_barcode_input", code); await c.page.click("#add_extra_barcode"); await settle(c.page, 300); } },
     async itemSave(c) { await dialog(c.page).locator("#submit").click(); await settle(c.page, 700); },
     async itemSaveNew(c) { await dialog(c.page).locator("#new").click(); await settle(c.page, 900); },
+    /** Presses Save in the item window and closes it at once, before the answer comes. */
+    async itemSaveAndClose(c) { const d = dialog(c.page); const sent = c.page.waitForRequest(/items\/save\//); await d.locator("#submit").click(); await sent; await d.locator(".close, .bootstrap-dialog-close-button").first().click(); await d.waitFor({ state: "hidden" }); },
     async dialogClose(c) { await dialog(c.page).locator(".close, .bootstrap-dialog-close-button").first().click(); await settle(c.page, 500); },
     async stockChange(c, id, by, comment) { await go(c, "items"); await c.page.locator(`a[href*='items/inventory/${id}']`).first().click(); await dialog(c.page).locator("#newquantity").waitFor(); await c.page.fill("#newquantity", String(by)); await c.page.fill("#trans_comment", comment); await dialog(c.page).locator("#submit").click(); await settle(c.page, 700); },
     async listSearch(c, value) { const l = c.page.locator('input[placeholder="بحث"]:visible, input[placeholder="Search"]:visible').last(); await l.fill(""); await l.pressSequentially(value, { delay: 15 }); await settle(c.page, 1200); },

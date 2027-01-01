@@ -47,6 +47,8 @@ return [
     'offer_barcode_created_automatically'     => 'Offer {0} pieces at {1} LL: barcode {2} was created automatically.',
     'box_barcode_created_automatically'       => '{0} of {1} pieces: barcode {2} was created automatically.',
     'new_form_reload_failed'                  => 'The new item form could not be loaded. The dialog will close.',
+    'no_answer_check_item'                    => 'Server error. The change may already be saved. Close this window and check the item before you save it again.',
+    'no_answer_scan_again'                    => 'No answer from the server. The item may already be saved. Close this window and scan the item again.',
     'barcode_will_be_generated'               => 'No barcode yet: one will be created automatically when the labels are printed.',
     'barcode_copies_title'                    => 'Print labels',
     'barcode_copies_invalid'                  => 'Enter a whole number from 1 to 500 for every item.',

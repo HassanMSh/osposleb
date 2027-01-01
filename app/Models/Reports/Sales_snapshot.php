@@ -57,19 +57,6 @@ class Sales_snapshot extends Model
     }
 
     /**
-     * Copies only the given sales into the connection-local shadow table.
-     *
-     * @param non-empty-list<int> $sale_ids
-     */
-    public function takeSales(array $sale_ids): void
-    {
-        $this->drop();
-
-        $sales_table = $this->db->prefixTable('sales');
-        $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id)) SELECT * FROM ' . $sales_table . ' WHERE sale_id IN (' . implode(',', array_map('intval', $sale_ids)) . ')');
-    }
-
-    /**
      * Drops only this connection's temporary sales table.
      */
     public function drop(): void

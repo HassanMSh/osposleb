@@ -393,6 +393,10 @@ jobs:
         shell: powershell
         run: ./tests/windows-backup-schedule-test.ps1
 
+      - name: Test staff shop tasks and access
+        shell: powershell
+        run: ./tests/windows-shop-tasks-test.ps1
+
   # The desktop app needs a Windows runner, so look for desktop changes on Linux
   # first and start it only when they exist.
   desktop-changes:

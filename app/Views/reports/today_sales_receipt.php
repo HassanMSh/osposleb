@@ -6,6 +6,8 @@
  * @var string                                                                       $printed_by
  * @var string                                                                       $printed_at
  * @var bool                                                                         $include_receiving_lines
+ * @var bool                                                                         $include_period_totals
+ * @var string                                                                       $period_user_name
  * @var bool                                                                         $receiving_cost_includes_vat
  * @var array{cash_in: float, receivings: float, expenses: float, total: float}|null $employee_drawer
  */
@@ -30,6 +32,9 @@
 
     <div id="receipt_general_info">
         <div><?= esc(lang('Reports.date_range')) ?>: <span dir="ltr"><?= esc($date_range['start']) ?> – <?= esc($date_range['end']) ?></span></div>
+        <?php if (! empty($period_user_name)) { ?>
+            <div><?= esc(lang('Reports.user')) ?>: <bdi dir="auto"><?= esc($period_user_name) ?></bdi></div>
+        <?php } ?>
         <div><?= esc(lang('Reports.overview_printed_by')) ?>: <bdi dir="auto"><?= esc($printed_by) ?></bdi></div>
         <div><?= esc(lang('Reports.printed_at')) ?>: <span dir="ltr"><?= esc($printed_at) ?></span></div>
         <div><?= esc(lang('Reports.overview_sales_count')) ?>: <span dir="ltr"><?= esc((string) $period_data['sales_count']) ?></span></div>
@@ -84,7 +89,7 @@
                     <span dir="ltr"><?= $period_data['sales_total']['lbp_total'] === null ? esc(lang('Reports.overview_lbp_unavailable')) : esc(format_lbp($period_data['sales_total']['lbp_total'])) ?></span>
                 </td>
             </tr>
-            <?php if ($include_receiving_lines) { ?>
+            <?php if ($include_receiving_lines && ! empty($include_period_totals)) { ?>
                 <tr>
                     <td><bdi dir="auto"><?= esc(lang('Reports.bought')) ?></bdi></td>
                     <td class="total-value"><span dir="ltr"><?= esc(to_currency($period_data['bought_total'])) ?></span></td>

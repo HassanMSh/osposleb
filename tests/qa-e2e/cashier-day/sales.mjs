@@ -367,14 +367,22 @@ export async function returns(ctx) {
     await ar.goto(`${ctx.base}/sales/manage`, { waitUntil: "domcontentloaded" });
     await settle(ar, 1200);
     await run.screenshot(ar, "show-sales-ar");
-    const receiptLink = ar.locator(`a[href$='sales/receipt/${ctx.ids.S2}']`).first();
-    if (await receiptLink.count()) {
+    const receiptRow = ar.locator(`#table tr.show-sales-sale-row[data-sale-id="${ctx.ids.S2}"]`).first();
+    if (await receiptRow.count()) {
+        await receiptRow.click();
+        await ar.waitForSelector(".show-sales-preview-content .daily-sales-preview", { timeout: 5000 });
+        const preview = digits(await ar.locator(".show-sales-preview-content").innerText());
+        run.check(
+            "Opening S2 from Show sales previews its receipt without printing",
+            "$14.23 and 1,274,000 LL",
+            preview.includes("$14.23") && preview.includes("1,274,000 LL") ? "$14.23 and 1,274,000 LL" : preview.slice(0, 200),
+        );
         const [popup] = await Promise.all([
             ar
                 .context()
                 .waitForEvent("page", { timeout: 5000 })
                 .catch(() => null),
-            receiptLink.click(),
+            ar.locator(".show-sales-preview-copy").click(),
         ]);
         const page = popup || ar;
         await settle(page, 800);
@@ -389,6 +397,6 @@ export async function returns(ctx) {
         );
         if (popup) await popup.close();
     } else {
-        run.check("Reprint of S2 from Show sales", "a receipt link for S2", "no link found", () => false);
+        run.check("Reprint of S2 from Show sales", "a sales row for S2", "no row found", () => false);
     }
 }

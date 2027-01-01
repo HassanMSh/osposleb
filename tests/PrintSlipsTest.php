@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\Expense;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
+use App\Models\Show_sales;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\ResultInterface;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -87,6 +88,113 @@ final class PrintSlipsTest extends CIUnitTestCase
 
         $this->assertSame(302, $slipResponse->getStatusCode());
         $this->assertStringContainsString('no_access/sales/reports_sales', $slipResponse->getHeaderLine('Location'));
+    }
+
+    /**
+     * Requires Sales Reports for every Show sales endpoint and rejects malformed employee ids before reading sales.
+     */
+    public function testShowSalesEndpointsCheckAccessAndRejectBadEmployeeIds(): void
+    {
+        $denied = $this->makeSalesController(['reports_sales' => false], $this->createMock(Sale::class));
+        $this->assertSame(403, $denied->getSearch()->getStatusCode());
+        $this->assertSame(403, $denied->getPeriodFigures()->getStatusCode());
+        $this->assertSame(302, $denied->getPrintSummary()->getStatusCode());
+        $this->assertSame(302, $denied->getReceiptPreview(1)->getStatusCode());
+
+        foreach ([['not-an-id'], '-1', 'abc', '1 OR 1=1'] as $employeeId) {
+            $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($controller, ['employee_id' => $employeeId]);
+            $this->assertSame(400, $controller->getSearch()->getStatusCode());
+
+            $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($controller, ['employee_id' => $employeeId]);
+            $this->assertSame(400, $controller->getPeriodFigures()->getStatusCode());
+
+            $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($controller, ['employee_id' => $employeeId]);
+            $this->assertSame(400, $controller->getPrintSummary()->getStatusCode());
+        }
+    }
+
+    /**
+     * Hides protected totals without Receiving Reports and returns employee profit and drawer without period purchases or expenses.
+     */
+    public function testShowSalesPeriodFiguresKeepReceivingPermissionAndEmployeeScope(): void
+    {
+        $baseFigures = [
+            'sales_total'   => ['total' => 7.0, 'lbp_total' => 630000],
+            'sales_count'   => 1,
+            'returns_count' => 0,
+            'payments'      => ['Cash' => ['total' => 7.0]],
+        ];
+        $employeeFigures = $baseFigures + [
+            'item_profit' => [
+                'sales_before_tax'  => 6.0,
+                'sales_with_tax'    => 7.0,
+                'cost'              => 2.0,
+                'cost_with_tax'     => 2.0,
+                'profit_before_tax' => 4.0,
+                'profit_with_tax'   => 5.0,
+            ],
+            'drawer_cash'     => ['total' => 3.0],
+            'cash_in'         => ['total' => 7.0],
+            'cash_receivings' => ['total' => 3.0],
+            'cash_expenses'   => ['total' => 1.0],
+            'cash_accounts'   => [],
+        ];
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->method('getReceiptData')->willReturn($this->periodReceiptData());
+        $overview->method('getEmployeeSalesReceiptData')->willReturn($baseFigures);
+        $overview->method('getShowSalesEmployeeReceiptData')->willReturn($employeeFigures);
+        $overview->method('formatDrawerAccounts')->willReturn([]);
+
+        $showSales = $this->createMock(Show_sales::class);
+        $showSales->method('getUsers')->willReturn([[
+            'id'       => 13,
+            'name'     => 'Test Employee',
+            'username' => 'cashier13',
+            'deleted'  => false,
+            'label'    => 'Test Employee',
+        ]]);
+        $showSales->method('getUser')->willReturn([
+            'id'       => 42,
+            'name'     => 'Test Employee',
+            'username' => 'cashier42',
+            'deleted'  => false,
+            'label'    => 'Test Employee',
+        ]);
+        Factories::injectMock('models', Show_sales::class, $showSales);
+
+        foreach ([[], ['employee_id' => '42']] as $query) {
+            $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($controller, ['period' => 'range', 'start_date' => '2026-12-01', 'end_date' => '2026-12-13'] + $query);
+            $this->setProperty($controller, 'periodReports', $overview);
+            $figures = json_decode($controller->getPeriodFigures()->getBody(), true);
+
+            foreach (['item_profit', 'drawer', 'bought', 'expenses', 'net'] as $protectedField) {
+                $this->assertArrayNotHasKey($protectedField, $figures, 'No Receiving Reports: ' . $protectedField);
+            }
+            if (isset($query['employee_id'])) {
+                $this->assertSame('Test Employee (cashier42)', $figures['user_label']);
+                $this->assertSame('Test Employee (cashier13)', $figures['users'][0]['label']);
+            }
+        }
+
+        $controller = $this->makeSalesController(['reports_sales' => true, 'reports_receivings' => true], $this->createMock(Sale::class));
+        $this->setSalesRequestValues($controller, [
+            'period'     => 'range',
+            'start_date' => '2026-12-01',
+            'end_date'   => '2026-12-13',
+            'employee_id' => '42',
+        ]);
+        $this->setProperty($controller, 'periodReports', $overview);
+        $figures = json_decode($controller->getPeriodFigures()->getBody(), true);
+
+        $this->assertArrayHasKey('item_profit', $figures);
+        $this->assertArrayHasKey('drawer', $figures);
+        foreach (['bought', 'expenses', 'net'] as $periodField) {
+            $this->assertArrayNotHasKey($periodField, $figures);
+        }
     }
 
     /**

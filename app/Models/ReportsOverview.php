@@ -240,19 +240,39 @@ class ReportsOverview extends Model
     }
 
     /**
+     * Returns one employee's sales totals, counts, and payment types without receiving report figures.
+     *
+     * @return array<string, mixed> Employee-only sales data without item costs or cash drawer values.
+     */
+    public function getEmployeeSalesReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, int $employeeId): array
+    {
+        return $this->getReceiptDataForSnapshot($start, $end, false, $employeeId);
+    }
+
+    /**
+     * Returns Show sales figures for one employee, including protected item profit and drawer accounts when allowed.
+     *
+     * @return array<string, mixed> Employee-only figures with costs and drawer accounts, without period purchases or expenses.
+     */
+    public function getShowSalesEmployeeReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, int $employeeId): array
+    {
+        return $this->getReceiptDataForSnapshot($start, $end, true, $employeeId, true);
+    }
+
+    /**
      * Calculates receipt figures over one sales snapshot, optionally limited to one employee.
      *
      * @return array<string, mixed> Receipt figures and any drawer data requested by the caller.
      */
-    private function getReceiptDataForSnapshot(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer, ?int $employeeId): array
+    private function getReceiptDataForSnapshot(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer, ?int $employeeId, bool $includeEmployeeProfit = false): array
     {
-        return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer, $employeeId): array {
+        return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer, $employeeId, $includeEmployeeProfit): array {
             // Every figure below comes from the same sales, also when a register finishes a sale meanwhile.
             $snapshot = model(Sales_snapshot::class);
             $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end), $employeeId);
 
             $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer && $employeeId === null]);
+            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer && ($employeeId === null || $includeEmployeeProfit)]);
             $salesSummary = [
                 'total'     => (float) ($summary['total'] ?? 0),
                 'lbp_total' => $summary['lbp_total'] ?? null,
@@ -283,6 +303,22 @@ class ReportsOverview extends Model
                 $data['bought_total']    = $bought;
                 $data['expenses_total']  = $expenses;
                 $data['net_total']       = round($salesSummary['total'] - $bought - $expenses, totals_decimals(), PHP_ROUND_HALF_UP);
+                $data['drawer_cash']     = ['total' => $drawer['total']];
+                $data['cash_in']         = $drawer['cash_in'];
+                $data['cash_receivings'] = $drawer['receivings'];
+                $data['cash_expenses']   = $drawer['expenses'];
+                $data['cash_accounts']   = $drawer['accounts'];
+            } elseif ($includeDrawer && $includeEmployeeProfit) {
+                $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
+                $drawer              = $this->getDrawerFigures($start, $end, $employeeId);
+                $data['item_profit'] = [
+                    'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
+                    'sales_with_tax'    => $salesSummary['total'],
+                    'cost'              => (float) ($summary['cost'] ?? 0),
+                    'cost_with_tax'     => $costWithTax,
+                    'profit_before_tax' => (float) ($summary['profit'] ?? 0),
+                    'profit_with_tax'   => round($salesSummary['total'] - $costWithTax, 8),
+                ];
                 $data['drawer_cash']     = ['total' => $drawer['total']];
                 $data['cash_in']         = $drawer['cash_in'];
                 $data['cash_receivings'] = $drawer['receivings'];
@@ -416,16 +452,10 @@ class ReportsOverview extends Model
     {
         $cashLabels = $this->getLocalizedCashLabels('Sales.php');
         $groups     = [
-            'cash_in'    => $this->getCashSalesByEmployee($start, $end),
-            'receivings' => $this->getCashReceivingsByEmployee($start, $end),
-            'expenses'   => $this->getCashExpensesByEmployee($start, $end),
+            'cash_in'    => $this->getCashSalesByEmployee($start, $end, $employeeId),
+            'receivings' => $this->getCashReceivingsByEmployee($start, $end, $employeeId),
+            'expenses'   => $this->getCashExpensesByEmployee($start, $end, $employeeId),
         ];
-        if ($employeeId !== null) {
-            foreach ($groups as &$rows) {
-                $rows = array_values(array_filter($rows, static fn (array $row): bool => (int) ($row['employee_id'] ?? 0) === $employeeId));
-            }
-            unset($rows);
-        }
         $employeeIds = [];
 
         foreach ($groups as $rows) {
@@ -494,7 +524,7 @@ class ReportsOverview extends Model
      *
      * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
      */
-    private function getCashSalesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
+    private function getCashSalesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
         $builder = $this->db->table('sales AS sales');
         $builder->select('sales.employee_id, sales_payments.payment_type, SUM(sales_payments.payment_amount - sales_payments.cash_refund) AS amount');
@@ -502,6 +532,9 @@ class ReportsOverview extends Model
         $builder->where('sales.sale_status', COMPLETED);
         $builder->whereIn('sales.sale_type', [SALE_TYPE_POS, SALE_TYPE_INVOICE, SALE_TYPE_RETURN]);
         $builder->where($this->getDateCondition('sales.sale_time', $start, $end), null, false);
+        if ($employeeId !== null) {
+            $builder->where('sales.employee_id', $employeeId);
+        }
         $builder->groupBy(['sales.employee_id', 'sales_payments.payment_type']);
 
         return $builder->get()->getResultArray();
@@ -512,7 +545,7 @@ class ReportsOverview extends Model
      *
      * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
      */
-    private function getCashReceivingsByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
+    private function getCashReceivingsByEmployee(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
         $this->dropTemporaryTables(['receivings_items_temp']);
         $this->detailedReceivings->create([
@@ -526,6 +559,9 @@ class ReportsOverview extends Model
         $builder = $this->db->table('receivings_items_temp AS receivings_items_temp');
         $builder->select('receivings_items_temp.employee_id, receivings_items_temp.payment_type, SUM(receivings_items_temp.total) AS amount');
         $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
+        if ($employeeId !== null) {
+            $builder->where('receivings_items_temp.employee_id', $employeeId);
+        }
         $builder->groupBy(['receivings_items_temp.employee_id', 'receivings_items_temp.payment_type']);
 
         return $builder->get()->getResultArray();
@@ -536,12 +572,15 @@ class ReportsOverview extends Model
      *
      * @return list<array{employee_id: int|null, payment_type: string|null, amount: float|string|null}>
      */
-    private function getCashExpensesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end): array
+    private function getCashExpensesByEmployee(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
         $builder = $this->db->table('expenses');
         $builder->select('employee_id, payment_type, SUM(amount) AS amount');
         $builder->where('deleted', 0);
         $builder->where($this->getDateCondition('date', $start, $end), null, false);
+        if ($employeeId !== null) {
+            $builder->where('employee_id', $employeeId);
+        }
         $builder->groupBy(['employee_id', 'payment_type']);
 
         return $builder->get()->getResultArray();

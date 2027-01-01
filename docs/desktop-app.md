@@ -54,7 +54,7 @@ The Linux version is one AppImage file for 64-bit Intel and AMD computers. It ru
 
 ## What prints where
 
-- Daily Sales on the till shows the signed-in cashier's own completed sales and today's totals, with a copy button for each receipt and a day summary; Show sales under Reports opens the full sales list and prints selected receipt copies or its summary on the receipt printer.
+- Daily Sales on the till shows the signed-in cashier's own completed sales and today's totals, with a copy button for each receipt and a day summary. Show sales under Reports lists all users by default, can be narrowed to one cashier and a date period, and opens a receipt when a row is clicked. **Print a copy** records a reprint; the top Print button prints checked receipts or the period summary on the receipt printer.
 - Barcode labels print silently to the selected label printer, one page per label. The label window closes after a successful print and stays open after a failure.
 - Invoices and other pages open the normal Windows print dialog. Ctrl+P also opens that dialog.
 - Reload, zoom, full screen and quit are in the OSPOS Till menu.
@@ -75,6 +75,7 @@ Before using the app for sales, check these items on the shop computer:
 
 - Complete a sale. The receipt prints once on the receipt printer.
 - On Daily Sales, print the signed-in cashier's day summary and one receipt copy; check that a till-only cashier can open Daily Sales but cannot open Show sales under Reports.
+- On Show sales, choose one cashier and a date range, check the title and totals, open a receipt from its row, and use **Print a copy**. Check all four colour themes in Arabic and English.
 - On Expenses, apply a date range, filter and search, then print. Check that the full matching list and payment totals appear on an 80 mm slip.
 - Set the shop language to Arabic and print a receipt. Check Arabic letters and direction.
 - Print a barcode label. Check that one label uses the full label size and scan its barcode.

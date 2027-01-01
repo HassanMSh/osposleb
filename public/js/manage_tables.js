@@ -221,7 +221,7 @@
             pagination: true,
             search: options.resource || false,
             showColumns: true,
-            clickToSelect: true,
+            clickToSelect: options.clickToSelect !== false,
             showExport: true,
             exportDataType: 'basic',
             exportTypes: ['json', 'xml', 'csv', 'txt', 'sql', 'excel', 'pdf'],

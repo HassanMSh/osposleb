@@ -6,10 +6,12 @@ use App\Controllers\Sales as SalesController;
 use App\Libraries\Sale_lib;
 use App\Libraries\Tax_lib;
 use App\Models\Daily_sales;
+use App\Models\Employee;
 use App\Models\Item;
 use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
+use App\Models\Show_sales;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -260,6 +262,288 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Checks the $55.50 sale and $22.20 return by hand, then proves the selected employee's drawer excludes other cashiers.
+     */
+    public function testShowSalesAttributesSaleReturnAndDrawerToEachEmployee(): void
+    {
+        // One $50.00 item plus $5.50 TVA is $55.50. A 0.4 return is -(0.4 * $50.00 + $2.20) = -$22.20; together they are $33.30.
+        $item   = $this->createItem('Show sales return fixture', '50.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '50.00', '0.00', '5.50'),
+        ], 55.50, 4_995_000);
+        $this->savePartReturn($saleId, 1, '-0.400', $this->employees[1], self::DAY . ' 09:00:00', -22.20, -1_998_000);
+        $start = $this->bound(self::DAY, '00:00:00');
+        $end   = $this->bound(self::DAY, '23:59:59');
+        $show  = new Show_sales();
+
+        $all   = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $first = $show->getPage($start, $end, $this->employees[0], '', false, 'sale_id', 'asc', 0, 25, true);
+        $other = $show->getPage($start, $end, $this->employees[1], '', false, 'sale_id', 'asc', 0, 25, true);
+
+        $this->assertSame(2, $all['count']);
+        $this->assertSame(1, $first['count']);
+        $this->assertSame(1, $other['count']);
+        $this->assertEqualsWithDelta(33.30, (float) $all['totals']['amount_due'], 0.000001);
+        $this->assertEqualsWithDelta(55.50, (float) $first['totals']['amount_due'], 0.000001);
+        $this->assertEqualsWithDelta(-22.20, (float) $other['totals']['amount_due'], 0.000001);
+
+        $reports   = new ReportsOverview();
+        $allData   = $reports->getReceiptData($start, $end, true);
+        $firstData = $reports->getShowSalesEmployeeReceiptData($start, $end, $this->employees[0]);
+        $otherData = $reports->getShowSalesEmployeeReceiptData($start, $end, $this->employees[1]);
+        $this->assertEqualsWithDelta(33.30, $allData['sales_total']['total'], 0.000001);
+        $this->assertEqualsWithDelta(55.50, $firstData['sales_total']['total'], 0.000001);
+        $this->assertEqualsWithDelta(-22.20, $otherData['sales_total']['total'], 0.000001);
+        $this->assertSame(2_997_000, $allData['sales_total']['lbp_total']);
+        $this->assertSame(4_995_000, $firstData['sales_total']['lbp_total']);
+        $this->assertSame(-1_998_000, $otherData['sales_total']['lbp_total']);
+        $this->assertSame(1, $allData['sales_count']);
+        $this->assertSame(1, $allData['returns_count']);
+        $this->assertSame(1, $firstData['sales_count']);
+        $this->assertSame(0, $firstData['returns_count']);
+        $this->assertSame(0, $otherData['sales_count']);
+        $this->assertSame(1, $otherData['returns_count']);
+        $this->assertEqualsWithDelta($allData['sales_total']['total'], $firstData['sales_total']['total'] + $otherData['sales_total']['total'], 0.000001);
+        $this->assertSame($allData['sales_total']['lbp_total'], $firstData['sales_total']['lbp_total'] + $otherData['sales_total']['lbp_total']);
+        $this->assertSame($allData['sales_count'], $firstData['sales_count'] + $otherData['sales_count']);
+        $this->assertSame($allData['returns_count'], $firstData['returns_count'] + $otherData['returns_count']);
+        $this->assertEqualsWithDelta(33.30, $allData['drawer_cash']['total'], 0.000001);
+        $this->assertEqualsWithDelta(55.50, $firstData['drawer_cash']['total'], 0.000001);
+        $this->assertEqualsWithDelta(-22.20, $otherData['drawer_cash']['total'], 0.000001);
+        $this->assertEqualsWithDelta($allData['drawer_cash']['total'], $firstData['drawer_cash']['total'] + $otherData['drawer_cash']['total'], 0.000001);
+        $this->assertSame([$this->employees[0]], array_column($firstData['cash_accounts'], 'id'));
+        $this->assertSame([$this->employees[1]], array_column($otherData['cash_accounts'], 'id'));
+        $this->assertArrayHasKey('item_profit', $firstData);
+        $this->assertArrayNotHasKey('bought_total', $firstData);
+        $this->assertArrayNotHasKey('expenses_total', $firstData);
+        $this->assertArrayNotHasKey('net_total', $firstData);
+    }
+
+    /**
+     * Shows $8.00 missing from the drawer of a cashier who paid an expense and sold nothing.
+     */
+    public function testShowSalesKeepsTheDrawerOfACashierWithoutSales(): void
+    {
+        $this->addExpense(self::DAY . ' 11:00:00', 8.00, $this->employees[0]);
+        $data = (new ReportsOverview())->getShowSalesEmployeeReceiptData($this->bound(self::DAY, '00:00:00'), $this->bound(self::DAY, '23:59:59'), $this->employees[0]);
+
+        $this->assertSame(-8.00, $data['drawer_cash']['total']);
+        $this->assertSame(0.0, $data['sales_total']['total']);
+        $this->assertSame(0.0, $data['item_profit']['profit_with_tax']);
+    }
+
+    /**
+     * Compares whole-period figures to Sale::search across percent and amount discounts, mixed VAT, weight, rounding, card change, and a return.
+     */
+    public function testShowSalesTotalsMatchOldSearchForMixedSales(): void
+    {
+        // By hand: $9.00 after 10% off plus $0.99 TVA; $7 after a $1 discount; $5.00 weighted goods plus $0.55 TVA;
+        // mixed VAT is $10.00 + $11.10 goods plus $1.10 added TVA; rounded cash is $10.03 + $0.02; the card sale is $3.33;
+        // a $2.00 sale and its full return cancel. The period amount due is $58.12.
+        $items = [
+            $this->createItem('Show sales percent discount', '10.00'),
+            $this->createItem('Show sales amount discount', '8.00'),
+            $this->createItem('Show sales weighed', '20.00'),
+            $this->createItem('Show sales mixed external', '10.00'),
+            $this->createItem('Show sales mixed included', '11.10'),
+            $this->createItem('Show sales rounding', '10.03'),
+            $this->createItem('Show sales card', '3.00'),
+            $this->createItem('Show sales return', '2.00'),
+        ];
+        $percentLine = $this->line($items[0], 1, '1.000', '10.00', '10.00', '0.99');
+        $amountLine  = $this->line($items[1], 1, '1.000', '8.00', '1.00', '0.00');
+        $amountLine['discount_type'] = FIXED;
+        $weightLine = $this->line($items[2], 1, '0.250', '20.00', '0.00', '0.55');
+        $mixedLines = [
+            $this->line($items[3], 1, '1.000', '10.00', '0.00', '1.10'),
+            $this->line($items[4], 2, '1.000', '11.10', '0.00', '1.10', null, null, PERCENT, Tax_lib::TAX_TYPE_INCLUDED),
+        ];
+        $percentSale = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [$percentLine], 9.99, 899_100);
+        $amountSale  = $this->saveSale($this->employees[0], self::DAY . ' 08:10:00', [$amountLine], 7.00, 630_000);
+        $weightSale  = $this->saveSale($this->employees[0], self::DAY . ' 08:20:00', [$weightLine], 5.55, 499_500);
+        $mixedSale   = $this->saveSale($this->employees[0], self::DAY . ' 08:30:00', $mixedLines, 22.20, 1_998_000);
+        $roundSale   = $this->saveSale($this->employees[0], self::DAY . ' 08:40:00', [$this->line($items[5], 1, '1.000', '10.03', '0.00', '0.00')], 10.03, 902_700);
+        $this->addPayment($roundSale, $this->employees[0], lang('Sales.cash_adjustment'), 0.02, self::DAY . ' 08:40:00');
+        $this->database->table('sales_payments')->where('sale_id', $roundSale)->where('payment_amount', '0.02')->update(['cash_adjustment' => 1]);
+        $cardSale = $this->saveSale($this->employees[0], self::DAY . ' 08:50:00', [$this->line($items[6], 1, '1.000', '3.00', '0.00', '0.33')], 5.33, 299_700, 'Credit Card');
+        $returnSource = $this->saveSale($this->employees[0], self::DAY . ' 09:00:00', [$this->line($items[7], 1, '1.000', '2.00', '0.00', '0.00')], 2.00, 180_000);
+        $returnSale = $this->savePartReturn($returnSource, 1, '-1.000', $this->employees[1], self::DAY . ' 09:10:00', -2.00, -180_000);
+
+        $start   = $this->bound(self::DAY, '00:00:00');
+        $end     = $this->bound(self::DAY, '23:59:59');
+        $filters = [
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'start_date'        => $start->format('Y-m-d H:i:s'),
+            'end_date'          => $end->format('Y-m-d H:i:s'),
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'selected_customer' => false,
+            'only_creditcard'   => false,
+            'only_invoices'     => false,
+            'is_valid_receipt'  => false,
+        ];
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+        $snapshot = new Sales_snapshot();
+        $snapshot->take($filters['start_date'], $filters['end_date']);
+        $saleModel = new Sale();
+        $oldRows     = $saleModel->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
+        $oldPayments = $saleModel->get_payments_summary('', $filters);
+        $snapshot->drop();
+
+        $show = (new Show_sales())->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $this->assertSame(8, $show['count']);
+        $this->assertEqualsWithDelta(58.12, (float) $show['totals']['amount_due'], 0.000001);
+        $this->assertSame($oldPayments, $show['payments']);
+        foreach (['amount_due', 'amount_tendered', 'change_due'] as $field) {
+            $this->assertEqualsWithDelta(array_sum(array_column($oldRows, $field)), (float) $show['totals'][$field], 0.000001, $field);
+        }
+        $this->assertContains($percentSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($amountSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($weightSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($mixedSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($roundSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($cardSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($returnSale, array_column($show['sales'], 'sale_id'));
+    }
+
+    /**
+     * Lists duplicate names with usernames and keeps only deleted employees who made a sale in the period.
+     */
+    public function testShowSalesUserListLabelsDuplicateAndDeletedEmployees(): void
+    {
+        $item = $this->createItem('Show sales employee fixture', '1.00');
+        $this->database->table('people')->whereIn('person_id', [$this->employees[0], $this->employees[1]])
+            ->update(['first_name' => 'Same', 'last_name' => 'Name']);
+        $this->database->table('employees')->where('person_id', $this->employees[2])->update(['deleted' => 1]);
+        foreach (array_slice($this->employees, 0, 3) as $index => $employeeId) {
+            $this->saveSale($employeeId, self::DAY . ' ' . sprintf('%02d:00:00', $index + 8), [
+                $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+            ], 1.00, 90_000);
+        }
+
+        $this->database->table('people')->insert([
+            'first_name' => 'No Sale', 'last_name' => 'Deleted', 'phone_number' => '', 'email' => '', 'address_1' => '', 'address_2' => '',
+            'city'       => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '', 'deleted' => 1,
+        ]);
+        $deletedWithoutSale = (int) $this->database->insertID();
+        $this->database->table('employees')->insert([
+            'username' => 'daily-no-sale-' . bin2hex(random_bytes(4)), 'password' => 'unused', 'person_id' => $deletedWithoutSale, 'hash_version' => 2, 'deleted' => 1,
+        ]);
+        $this->employees[] = $deletedWithoutSale;
+
+        $users        = (new Show_sales())->getUsers($this->bound(self::DAY, '00:00:00'), $this->bound(self::DAY, '23:59:59'));
+        $userIds      = array_column($users, 'id');
+        $firstUser    = $users[array_search($this->employees[0], $userIds, true)];
+        $secondUser   = $users[array_search($this->employees[1], $userIds, true)];
+        $deletedUser  = $users[array_search($this->employees[2], $userIds, true)];
+        $firstAccount  = $this->database->table('employees')->select('username')->where('person_id', $this->employees[0])->get()->getRow()->username;
+        $secondAccount = $this->database->table('employees')->select('username')->where('person_id', $this->employees[1])->get()->getRow()->username;
+
+        $this->assertContains($this->employees[0], $userIds);
+        $this->assertContains($this->employees[1], $userIds);
+        $this->assertContains($this->employees[2], $userIds);
+        $this->assertNotContains($deletedWithoutSale, $userIds);
+        $this->assertStringContainsString('(' . $firstAccount . ')', $firstUser['label']);
+        $this->assertStringContainsString('(' . $secondAccount . ')', $secondUser['label']);
+        $this->assertTrue($deletedUser['deleted']);
+        $this->assertStringContainsString(lang('Sales.show_sales_deleted'), $deletedUser['label']);
+    }
+
+    /**
+     * Checks every Show sales sort in both directions against an independently sorted 60-sale result over three pages.
+     */
+    public function testShowSalesSortsEveryColumnAcrossThreePages(): void
+    {
+        $items = [
+            $this->createItem('Show sales one', '1.00'),
+            $this->createItem('Show sales two', '2.00'),
+            $this->createItem('Show sales three', '3.00'),
+        ];
+        $day   = '2031-03-06';
+        $types = ['Cash', 'Credit Card', 'Check'];
+
+        for ($index = 0; $index < 60; $index++) {
+            $amount = (float) (($index % 3) + 1);
+            $saleId = $this->saveSale(
+                $this->employees[$index % count($this->employees)],
+                $day . ' ' . sprintf('%02d:%02d:00', 8 + ($index % 4), $index % 5),
+                [$this->line($items[$index % count($items)], 1, '1.000', number_format($amount, 2, '.', ''), '0.00', '0.00')],
+                $amount,
+                (int) round($amount * 90000),
+                $types[$index % count($types)],
+            );
+            $paid      = $amount + ($index % 4);
+            $this->database->table('sales_payments')->where('sale_id', $saleId)->update(['payment_amount' => number_format($paid, 2, '.', '')]);
+            $this->database->table('sales')->where('sale_id', $saleId)->update([
+                'invoice_number' => 'INV-' . str_pad((string) (60 - $index), 3, '0', STR_PAD_LEFT),
+            ]);
+        }
+
+        $start   = $this->bound($day, '00:00:00');
+        $end     = $this->bound($day, '23:59:59');
+        $filters = [
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'start_date'        => $start->format('Y-m-d H:i:s'),
+            'end_date'          => $end->format('Y-m-d H:i:s'),
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'selected_customer' => false,
+            'only_creditcard'   => false,
+            'only_invoices'     => false,
+            'is_valid_receipt'  => false,
+        ];
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+        $snapshot = new Sales_snapshot();
+        $snapshot->take($filters['start_date'], $filters['end_date']);
+        $saleModel = new Sale();
+        $oldRows     = $saleModel->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
+        $oldPayments = $saleModel->get_payments_summary('', $filters);
+        $snapshot->drop();
+
+        $expectedTotals = [];
+        foreach (['amount_due', 'amount_tendered', 'change_due'] as $field) {
+            $expectedTotals[$field] = array_sum(array_column($oldRows, $field));
+        }
+
+        $show = new Show_sales();
+        $all  = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $this->assertSame(60, $all['count']);
+        $this->assertSame($oldPayments, $all['payments']);
+        foreach ($expectedTotals as $field => $amount) {
+            $this->assertEqualsWithDelta($amount, (float) $all['totals'][$field], 0.000001, $field);
+        }
+
+        foreach (['sale_id', 'sale_time', 'employee_name', 'amount_due', 'amount_tendered', 'change_due', 'payment_type', 'invoice_number'] as $sort) {
+            foreach (['asc', 'desc'] as $direction) {
+                $expectedRows = $oldRows;
+                usort($expectedRows, static function (array $left, array $right) use ($direction, $sort): int {
+                    $numeric = in_array($sort, ['sale_id', 'amount_due', 'amount_tendered', 'change_due'], true);
+                    $compare = $numeric
+                        ? ((float) $left[$sort] <=> (float) $right[$sort])
+                        : strnatcasecmp((string) $left[$sort], (string) $right[$sort]);
+                    if ($compare === 0) {
+                        $compare = (int) $left['sale_id'] <=> (int) $right['sale_id'];
+                    }
+
+                    return $direction === 'asc' ? $compare : -$compare;
+                });
+                $actualIds = [];
+                for ($offset = 0; $offset < 60; $offset += 25) {
+                    $page = $show->getPage($start, $end, null, '', false, $sort, $direction, $offset, 25, false);
+                    $actualIds = array_merge($actualIds, array_column($page['sales'], 'sale_id'));
+                }
+
+                $this->assertSame(array_column($expectedRows, 'sale_id'), $actualIds, $sort . ' ' . $direction);
+                $this->assertCount(60, array_unique($actualIds), $sort . ' ' . $direction . ' has no repeated or missing sale');
+            }
+        }
+    }
+
+    /**
      * Searches every page for literal item text, receipt ids, signed dollar totals, and saved pound totals.
      */
     public function testSearchUsesReceiptItemAmountAndPoundPrefixesAcrossTheWholeDay(): void
@@ -446,6 +730,16 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertSame([false], $controller->recordedPrints);
         $this->assertSame($before, (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0));
         $this->assertSame($sessionCart, session()->get('sales_cart'));
+
+        $showController = $this->makeController($this->employees[0]);
+        $employee       = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturn(true);
+        $this->setProperty($showController, 'employee', $employee);
+        $showPreview = (string) $showController->getReceiptPreview($ownId)->getBody();
+        $this->assertStringContainsString('<div class="daily-sales-preview">receipt view</div>', $showPreview);
+        $this->assertSame([false], $showController->recordedPrints);
+        $this->assertSame($before, (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0));
+
         $this->assertSame('printed receipt', $controller->getDailyPrint($ownId)->getBody());
         $this->assertSame([false, true], $controller->recordedPrints);
         $line = $this->database->table('audit_log')->where('audit_id >', $before)->get()->getRowArray();
@@ -460,6 +754,34 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             $this->assertNotFound(static fn () => $controller->getDailyReceipt($refusedId));
             $this->assertNotFound(static fn () => $controller->getDailyPrint($refusedId));
         }
+        $this->assertSame(1, $this->database->table('audit_log')->where('audit_id >', $before)->countAllResults());
+    }
+
+    /**
+     * Confirms a Show sales preview writes no audit row and printing its copy through printReceipts writes one.
+     */
+    public function testShowSalesPreviewDoesNotAuditButPrintReceiptsDoes(): void
+    {
+        $item   = $this->createItem('Show sales receipt fixture', '4.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 10:00:00', [
+            $this->line($item, 1, '1.000', '4.00', '0.00', '0.00'),
+        ], 4.00, 360_000);
+        $controller = $this->makeController($this->employees[0]);
+        $employee   = $this->createMock(Employee::class);
+        $employee->method('has_grant')->willReturnCallback(static fn (string $grant): bool => $grant === 'reports_sales');
+        $this->setProperty($controller, 'employee', $employee);
+        $before = (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0);
+
+        $suspendedId = $this->saveSale($this->employees[0], self::DAY . ' 10:01:00', [
+            $this->line($item, 1, '1.000', '4.00', '0.00', '0.00'),
+        ], 4.00, 360_000);
+        $this->database->table('sales')->where('sale_id', $suspendedId)->update(['sale_status' => SUSPENDED]);
+        $this->assertNotFound(static fn () => $controller->getReceiptPreview($suspendedId));
+
+        $preview = $controller->getReceiptPreview($saleId);
+        $this->assertSame(200, $preview->getStatusCode());
+        $this->assertSame($before, (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0));
+        $this->assertSame('printed receipt', $controller->getPrintReceipts((string) $saleId)->getBody());
         $this->assertSame(1, $this->database->table('audit_log')->where('audit_id >', $before)->countAllResults());
     }
 
@@ -507,7 +829,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      *
      * @return array<string, mixed> Sale::save_value() line input.
      */
-    private function line(int $itemId, int $number, string $quantity, string $price, string $discount, string $taxAmount, ?int $returnSaleId = null, ?int $returnLine = null): array
+    private function line(int $itemId, int $number, string $quantity, string $price, string $discount, string $taxAmount, ?int $returnSaleId = null, ?int $returnLine = null, int $discountType = PERCENT, string $taxType = Tax_lib::TAX_TYPE_EXCLUDED): array
     {
         return [
             'item_id'        => $itemId,
@@ -516,13 +838,14 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             'serialnumber'   => '',
             'quantity'       => $quantity,
             'discount'       => $discount,
-            'discount_type'  => PERCENT,
+            'discount_type'  => $discountType,
             'cost_price'     => '1.00',
             'price'          => $price,
             'item_location'  => $this->locationId,
             'print_option'   => PRINT_YES,
             'tax_amount'     => $taxAmount,
             'tax_rate'       => '11',
+            'tax_type'       => $taxType,
             'return_sale_id' => $returnSaleId,
             'return_line'    => $returnLine,
         ];
@@ -549,7 +872,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 'serialnumber'        => '',
                 'quantity'            => $line['quantity'],
                 'discount'            => $line['discount'],
-                'discount_type'       => PERCENT,
+                'discount_type'       => $line['discount_type'] ?? PERCENT,
                 'sale_discount_share' => '0.00',
                 'cost_price'          => '1.00',
                 'price'               => $line['price'],
@@ -567,7 +890,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 'line'              => (int) $line['line'],
                 'name'              => 'TVA',
                 'percent'           => '11',
-                'tax_type'          => Tax_lib::TAX_TYPE_EXCLUDED,
+                'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
                 'rounding_code'     => 1,
                 'cascade_sequence'  => 0,
                 'item_tax_amount'   => $taxAmount,
@@ -578,7 +901,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             $taxByRate['11'] ??= [
                 'jurisdiction_id'   => null,
                 'tax_category_id'   => null,
-                'tax_type'          => Tax_lib::TAX_TYPE_EXCLUDED,
+                'tax_type'          => $line['tax_type'] ?? Tax_lib::TAX_TYPE_EXCLUDED,
                 'tax_group'         => 'TVA',
                 'sale_tax_basis'    => '0.0000',
                 'sale_tax_amount'   => '0.00',

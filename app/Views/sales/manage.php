@@ -31,6 +31,11 @@
         var previewRequest = 0;
         var printWindow = null;
 
+        <?= view('partial/daterangepicker') ?>
+
+        start_date = <?= json_encode($period_start) ?>;
+        end_date = <?= json_encode($period_end) ?>;
+
         function periodSignature(start, end, userId, search) {
             return JSON.stringify([start, end, userId, search || '']);
         }
@@ -153,13 +158,15 @@
                 uniqueId: 'sale_id',
                 // A tap on a row opens its receipt, so only the box itself ticks a sale.
                 clickToSelect: false,
+                rowStyle: function(row) {
+                    return {classes: row.sale_id === '-' ? 'show-sales-total-row' : 'show-sales-sale-row'};
+                },
                 rowAttributes: function(row) {
                     if (!/^[1-9][0-9]*$/.test(String(row.sale_id))) {
                         return {};
                     }
 
                     return {
-                        'class': 'show-sales-sale-row',
                         'data-sale-id': String(row.sale_id),
                         'tabindex': '0',
                         'role': 'button'
@@ -245,11 +252,6 @@
                 });
             });
 
-            $('#table_holder').on('input', '.search input', function() {
-                latestSignature = periodSignature(start_date, end_date, selectedUserId(), $(this).val());
-                tableRequest++;
-            });
-
             $('#table').on('click', 'tbody tr.show-sales-sale-row', function(event) {
                 if (event.target.closest('a, button, input, select, textarea')) {
                     return;
@@ -286,7 +288,7 @@
             var previewRow = $('<tr>').addClass('show-sales-preview-row print_hide').attr('data-sale-id', saleId);
             var cell = $('<td>').attr('colspan', columns);
             var panel = $('<div>').addClass('show-sales-preview-panel').attr('role', 'region').attr('aria-label', <?= json_encode(lang('Sales.show_sales_receipt_preview')) ?>);
-            var copy = $('<button type="button">').addClass('btn btn-info show-sales-preview-copy').attr('data-sale-id', saleId).text(<?= json_encode(lang('Sales.daily_sales_print_copy')) ?>);
+            var copy = $('<button type="button">').addClass('btn btn-info show-sales-preview-copy').attr('data-sale-id', saleId).append($('<span>').addClass('glyphicon glyphicon-print').attr('aria-hidden', 'true'), ' ' + <?= json_encode(lang('Sales.daily_sales_print_copy')) ?>);
             var content = $('<div>').addClass('show-sales-preview-content').attr('role', 'status').text(<?= json_encode(lang('Sales.daily_sales_loading')) ?>);
             panel.append(copy, content);
             cell.append(panel);
@@ -554,7 +556,12 @@
         outline-offset: 2px;
     }
 
+    /* The list can be wider than a phone; the receipt stays inside the screen. */
     .show-sales-preview-panel {
+        box-sizing: border-box;
+        inset-inline-start: 0;
+        max-width: calc(100vw - 30px);
+        position: sticky;
         background: var(--ospos-surface-raised, #f5f5f5);
         border: 1px solid var(--ospos-border, #dddddd);
         color: var(--ospos-text, #333333);
@@ -594,6 +601,20 @@
         overflow-wrap: anywhere;
     }
 
+    /* The list table sets its Arabic cells left to right; the receipt inside it keeps its own direction. */
+    html[dir="rtl"] .show-sales-preview-content .daily-sales-preview td {
+        direction: inherit;
+        text-align: start;
+    }
+
+    html[dir="rtl"] .show-sales-preview-content .daily-sales-preview td:not(:first-child) {
+        unicode-bidi: normal;
+    }
+
+    html[dir="rtl"] .show-sales-preview-content .daily-sales-preview td.total-value {
+        text-align: left;
+    }
+
     #sales-period-error:empty {
         display: none;
     }
@@ -605,6 +626,11 @@
     }
 
     @media (max-width: 480px) {
+        #title_bar {
+            margin-bottom: 8px;
+            overflow: hidden;
+        }
+
         .show-sales-title {
             font-size: 19px;
         }
@@ -621,8 +647,9 @@
     }
 </style>
 
+<h2 id="show-sales-title" class="show-sales-title"><bdi dir="auto"><?= esc($period_title) ?></bdi></h2>
+
 <div id="title_bar" class="print_hide btn-toolbar">
-    <h2 id="show-sales-title" class="show-sales-title"><bdi dir="auto"><?= esc($period_title) ?></bdi></h2>
     <button type="button" id="sales-print-button" onclick="javascript:printSalesList()" class="btn btn-info btn-sm pull-right" disabled>
         <span class="glyphicon glyphicon-print" aria-hidden="true"></span> <?= esc(lang('Common.print')) ?>
     </button>
@@ -688,6 +715,10 @@
             </div>
         </div>
     </section>
+<?php } ?>
+
+<?php if ($can_view_receivings) { ?>
+    <h4 id="sales-period-totals-title"><?= esc(lang('Reports.sales_period_totals')) ?></h4>
 <?php } ?>
 
 <section class="sales-period-totals" aria-label="<?= esc(lang('Reports.sales_period_totals')) ?>">

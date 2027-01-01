@@ -28,17 +28,13 @@ ol{padding-inline-start:26px}ol li{margin:0 0 18px}
 </div></header>
 <main style="padding-top:0"><iframe id="frame" title="Mockup of the page" src="show-ar.html#light"></iframe>
 <h2>What changes</h2>
-<ul><li>A list of users replaces the old filter list (payment types, invoices, selected customer). It starts with all users.</li>
+<ul><li>A list of users replaces the old filter list (payment types, invoices, selected customer). It starts with all users. A deleted user is in the list, marked as deleted, only when they have sales in the chosen dates (not drawn here).</li>
 <li>The chosen user changes the rows, the totals, the drawer table and the printed slip. Purchases, expenses and the net box are hidden for one user.</li>
 <li>The title says whose sales and which dates are shown.</li>
 <li>The $ button is gone: a tap on a sale opens its receipt under it. The edit button stays for users who may delete sales.</li>
 <li>Long lists are split into pages with the "lines per page" number from Settings. Every column still sorts, also by amount, over the whole period.</li></ul>
-<h2>Questions</h2>
-<p>Daily Sales is for the shop and the restaurant (owner, 2027-01-01). Still to confirm for this page.</p>
-<ol>
-<li><b>Should deleted users be in the list of users?</b> Example: a cashier sold $500 this month and was deleted on the 20th. Without that name, the users add up to $500 less than the total.
-<span class="rec">Recommended: yes, marked as deleted, and only when they have sales in the chosen dates.</span></li>
-</ol></main>
+<h2>Question left</h2>
+<p>Also for the restaurant? Daily Sales is for the shop and the restaurant.</p></main>
 <script>
 {
 const state={lang:'ar',look:'light'},frame=document.getElementById('frame');

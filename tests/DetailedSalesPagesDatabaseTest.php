@@ -273,16 +273,17 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
 
         $day = '2037-05-14';
         $this->saveSale($day . ' 10:00:00', [['quantity' => '1', 'price' => '1.00']]);
-        $debug                   = $this->database->DBDebug;
-        $table                   = 'detailed_sales_failed_fill_temp';
-        $select                  = fn (string $where): string => 'SELECT sales.sale_id FROM ' . $this->database->prefixTable('sales') . ' AS sales WHERE (' . $where . ') AND missing_column = 1';
-        $this->database->DBDebug = false;
+        $debug  = $this->database->DBDebug;
+        $table  = 'detailed_sales_failed_fill_temp';
+        $select = fn (string $where): string => 'SELECT sales.sale_id FROM ' . $this->database->prefixTable('sales') . ' AS sales WHERE (' . $where . ')'
+            . (str_contains($where, 'BETWEEN 0 AND 0') ? '' : ' AND missing_column = 1');
+        $this->setPrivateProperty($this->database, 'DBDebug', false); // As in production.
 
         try {
             $this->expectException(DatabaseException::class);
             (new Sale_batches())->fill($table, 'PRIMARY KEY(sale_id)', "DATE(sales.sale_time) = '" . $day . "'", $select);
         } finally {
-            $this->database->DBDebug = $debug;
+            $this->setPrivateProperty($this->database, 'DBDebug', $debug);
             (new Sale_batches())->drop($table);
         }
     }

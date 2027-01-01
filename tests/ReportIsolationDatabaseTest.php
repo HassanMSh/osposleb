@@ -24,6 +24,8 @@ use App\Models\Reports\Summary_sales;
 use App\Models\Reports\Summary_taxes;
 use App\Models\Sale;
 use App\Models\Stock_location;
+use Closure;
+use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\URI;
@@ -245,12 +247,37 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $this->drop_temporary_tables();
 
         $this->set_isolation('REPEATABLE-READ');
-        $searchController = $this->make_sales_controller(['start_date' => $today, 'end_date' => $today]);
-        $search_data      = json_decode($this->capture_output(static fn () => $searchController->getSearch()), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertContains($sale_id, array_map('intval', array_column($search_data['rows'], 'sale_id')));
-        $later_sale_id = $this->save_snapshot_sale($this->get_write_database(), $today . ' 12:00:00');
-        $this->assertSame([$sale_id], $this->snapshot_sale_ids([$sale_id, $later_sale_id]));
-        (new Sales_snapshot())->drop();
+        $query  = ['start_date' => $today, 'end_date' => $today, 'totals' => '1', 'limit' => '1000'];
+        $search = fn (): array => json_decode((string) $this->make_sales_controller($query)->getSearch()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $before = $search();
+        $this->assertContains($sale_id, array_map('intval', array_column($before['rows'], 'sale_id')));
+
+        // Another register saves a sale right after the list has copied the sales: this answer leaves it out.
+        $later_sale_id = 0;
+        $snapshot      = new class (function () use (&$later_sale_id, $today): void {
+            $later_sale_id = $this->save_snapshot_sale($this->get_write_database(), $today . ' 12:00:00');
+        }) extends Sales_snapshot {
+            public function __construct(private readonly Closure $afterTake)
+            {
+                parent::__construct();
+            }
+
+            public function take(string $start_date, string $end_date, ?int $employee_id = null): void
+            {
+                parent::take($start_date, $end_date, $employee_id);
+                ($this->afterTake)();
+            }
+        };
+        Factories::injectMock('models', Sales_snapshot::class, $snapshot);
+        $during = $search();
+        Factories::injectMock('models', Sales_snapshot::class, new Sales_snapshot());
+        $this->assertGreaterThan(0, $later_sale_id);
+        $this->assertSame($before, $during);
+
+        // The next answer has it, in the count and in the rows.
+        $after = $search();
+        $this->assertSame($before['total'] + 1, $after['total']);
+        $this->assertContains($later_sale_id, array_map('intval', array_column($after['rows'], 'sale_id')));
         $this->assertSame('READ-COMMITTED', $this->isolation());
         $this->drop_temporary_tables();
 

@@ -2687,19 +2687,27 @@
         table_support.scan_again_after_no_answer = function() {
             return pendingDialogAction.type !== 'refresh';
         };
+        /** Captures the action for one item form so a later dialog cannot receive its answer. */
+        table_support.item_save_handler = function() {
+            var action = pendingDialogAction;
+            return function(resource, response) {
+                if (pendingDialogAction === action) {
+                    pendingDialogAction = { type: 'add' };
+                }
+                if (action.type === 'refresh') {
+                    enqueueRefresh(action.itemId);
+                } else if (action.type === 'missingUpdate') {
+                    enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
+                } else if (action.type === 'missingAdd') {
+                    enqueueAssignedBarcode(action.barcode, response.id, true);
+                } else {
+                    enqueueScan(response.id);
+                }
+            };
+        };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {
-            var action = pendingDialogAction;
-            pendingDialogAction = { type: 'add' };
-            if (action.type === 'refresh') {
-                enqueueRefresh(action.itemId);
-            } else if (action.type === 'missingUpdate') {
-                enqueueAssignedBarcode(action.barcode, response.id || action.itemId);
-            } else if (action.type === 'missingAdd') {
-                enqueueAssignedBarcode(action.barcode, response.id, true);
-            } else {
-                enqueueScan(response.id);
-            }
+            table_support.item_save_handler()(resource, response);
         };
 
         var bootstrapReference = $('#recv_reference').val() || '';

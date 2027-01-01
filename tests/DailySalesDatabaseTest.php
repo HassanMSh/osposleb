@@ -328,6 +328,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $labels = array_column($sales, 'payment_type', 'sale_id');
 
         $this->assertSame(lang('Sales.cash'), $labels[$rounded]);
+        $this->assertSame(10.05, array_column($sales, 'total', 'sale_id')[$rounded]);
         $this->assertStringContainsString(lang('Sales.cash') . ' 4.03', $labels[$split]);
         $this->assertStringContainsString(lang('Sales.credit') . ' 6.00', $labels[$split]);
     }

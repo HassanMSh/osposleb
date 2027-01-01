@@ -281,8 +281,8 @@ class Sales extends Secure_Controller
      */
     public function getSearch(): ResponseInterface
     {
-        if ($this->refuseJsonUnlessGranted('reports_sales')) {
-            return $this->response;
+        if (! $this->hasSalesPermission('reports_sales')) {
+            return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => lang('Sales.not_authorized')]);
         }
 
         $employeeId = $this->getRequestedSalesEmployeeId();

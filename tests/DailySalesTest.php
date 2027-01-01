@@ -79,7 +79,7 @@ final class DailySalesTest extends CIUnitTestCase
         $this->assertStringContainsString('data-print-url=', $list);
         $controller = file_get_contents(APPPATH . 'Controllers/Sales.php');
         $this->assertIsString($controller);
-        $this->assertStringContainsString('$this->renderCustomerReceipt($sale_id, false)', $controller);
+        $this->assertStringContainsString('$this->renderCustomerReceipt($saleId, false)', $controller);
         $this->assertStringNotContainsString('sales/manage', $page);
     }
 

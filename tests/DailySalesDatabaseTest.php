@@ -399,13 +399,13 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         foreach (['amount_due', 'amount_tendered', 'change_due'] as $field) {
             $this->assertEqualsWithDelta(array_sum(array_column($oldRows, $field)), (float) $show['totals'][$field], 0.000001, $field);
         }
-        $this->assertContains($percentSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($amountSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($weightSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($mixedSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($roundSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($cardSale, array_column($show['sales'], 'sale_id'));
-        $this->assertContains($returnSale, array_column($show['sales'], 'sale_id'));
+        $this->assertContains($percentSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($amountSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($weightSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($mixedSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($roundSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($cardSale, array_map('intval', array_column($show['sales'], 'sale_id')));
+        $this->assertContains($returnSale, array_map('intval', array_column($show['sales'], 'sale_id')));
     }
 
     /**
@@ -425,7 +425,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
 
         $this->database->table('people')->insert([
             'first_name' => 'No Sale', 'last_name' => 'Deleted', 'phone_number' => '', 'email' => '', 'address_1' => '', 'address_2' => '',
-            'city'       => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '', 'deleted' => 1,
+            'city'       => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '',
         ]);
         $deletedWithoutSale = (int) $this->database->insertID();
         $this->database->table('employees')->insert([

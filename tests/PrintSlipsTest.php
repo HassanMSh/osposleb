@@ -67,6 +67,9 @@ final class PrintSlipsTest extends CIUnitTestCase
             'thousands_separator'        => '1',
         ];
         Factories::injectMock('config', OSPOS::class, $ospos);
+        $showSales = $this->createMock(Show_sales::class);
+        $showSales->method('getUsers')->willReturn([]);
+        Factories::injectMock('models', Show_sales::class, $showSales);
     }
 
     /**

@@ -22,15 +22,15 @@ class Show_sales extends Model
     public function getUsers(DateTimeImmutable $start, DateTimeImmutable $end): array
     {
         $rows = $this->db->table('sales AS sales')
-            ->select('sales.employee_id AS id, CONCAT_WS(" ", people.first_name, people.last_name) AS name, employees.username, MAX(GREATEST(COALESCE(employees.deleted, 0), COALESCE(people.deleted, 0))) AS deleted')
-            ->join('employees AS employees', 'employees.person_id = sales.employee_id', 'left')
-            ->join('people AS people', 'people.person_id = sales.employee_id', 'left')
+            ->select('sales.employee_id AS id, CONCAT_WS(" ", seller.first_name, seller.last_name) AS name, seller_account.username, MAX(COALESCE(seller_account.deleted, 0)) AS deleted')
+            ->join('employees AS seller_account', 'seller_account.person_id = sales.employee_id', 'left')
+            ->join('people AS seller', 'seller.person_id = sales.employee_id', 'left')
             ->where('sales.sale_status', COMPLETED)
             ->where('sales.employee_id IS NOT NULL', null, false)
             ->where($this->getDateCondition('sales.sale_time', $start, $end), null, false)
-            ->groupBy(['sales.employee_id', 'people.first_name', 'people.last_name', 'employees.username'])
+            ->groupBy(['sales.employee_id', 'seller.first_name', 'seller.last_name', 'seller_account.username'])
             ->orderBy('name', 'asc')
-            ->orderBy('employees.username', 'asc')
+            ->orderBy('seller_account.username', 'asc')
             ->get()
             ->getResultArray();
 
@@ -72,10 +72,10 @@ class Show_sales extends Model
      */
     public function getUser(int $employeeId): array
     {
-        $row = $this->db->table('employees AS employees')
-            ->select('employees.person_id AS id, CONCAT_WS(" ", people.first_name, people.last_name) AS name, employees.username, GREATEST(COALESCE(employees.deleted, 0), COALESCE(people.deleted, 0)) AS deleted')
-            ->join('people AS people', 'people.person_id = employees.person_id', 'left')
-            ->where('employees.person_id', $employeeId)
+        $row = $this->db->table('employees AS seller_account')
+            ->select('seller_account.person_id AS id, CONCAT_WS(" ", seller.first_name, seller.last_name) AS name, seller_account.username, COALESCE(seller_account.deleted, 0) AS deleted')
+            ->join('people AS seller', 'seller.person_id = seller_account.person_id', 'left')
+            ->where('seller_account.person_id', $employeeId)
             ->get()
             ->getRowArray();
 

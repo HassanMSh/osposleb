@@ -6,6 +6,8 @@
         }
         var config;
         var queue = [];
+        var itemSavesWaiting = 0;
+        var finishDropped = false;
         var inFlight = false;
         var requestCompleting = false;
         var stopped = false;
@@ -854,6 +856,11 @@
                     (side.querySelector('.receiving-summary-panel') || side).appendChild(serverFinishForm.cloneNode(true));
                 } else if (!serverFinishForm && currentFinish) {
                     currentFinish.parentNode.removeChild(currentFinish);
+                    // The list is empty, so a waiting Finish must be pressed again, unless a scan is already on its way.
+                    if (finishRequested && !queue.some(function(job) { return job.type === 'add'; })) {
+                        finishRequested = false;
+                        finishDropped = itemSavesWaiting > 0;
+                    }
                 }
             }
             var serverRoot = $partial[0];
@@ -1826,7 +1833,12 @@
 
         var submitFinish = function() {
             var form = document.getElementById('finish_receiving_form');
-            if (!form || finishSubmitting) {
+            if (!form) {
+                // Nothing to finish. Finish must be pressed again, so the next scan never saves the delivery.
+                finishRequested = false;
+                return;
+            }
+            if (finishSubmitting) {
                 return;
             }
             finishSubmitting = true;
@@ -1850,7 +1862,7 @@
         };
 
         var maybeFinish = function() {
-            if (!finishRequested || inFlight || queue.length || stopped) {
+            if (!finishRequested || inFlight || queue.length || itemSavesWaiting > 0 || stopped) {
                 return;
             }
             if (hasFailures()) {
@@ -2683,6 +2695,32 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish. It returns true then, and also when Finish was dropped because the last line was removed meanwhile. */
+        table_support.item_save_waiting = function() {
+            itemSavesWaiting++;
+            var ended = false;
+
+            return function(saved) {
+                if (ended) {
+                    return false;
+                }
+                ended = true;
+                itemSavesWaiting--;
+                var finishWasDropped = finishDropped;
+                if (itemSavesWaiting === 0) {
+                    finishDropped = false;
+                }
+                if (!saved && (finishRequested || finishWasDropped)) {
+                    finishRequested = false;
+                    $('.receiving-finish-error').empty();
+
+                    return true;
+                }
+                maybeFinish();
+
+                return false;
+            };
+        };
         /** Returns the pending action when it belongs to this form's item, and the form's own action when another window was opened meanwhile. */
         var itemFormAction = function(itemId) {
             var formItem = Number(itemId) > 0 ? String(itemId) : '';

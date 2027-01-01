@@ -1681,7 +1681,7 @@ class Reports extends Secure_Controller
             return $this->detailedSalesPart($start_date, $end_date, $sale_type, $location_id);
         }
 
-        $definition_names = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_SALES);
+        $definition_names   = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_SALES);
         $columns            = $this->detailed_sales->getDataColumns();
         $columns['details'] = array_merge($columns['details'], $definition_names);
 
@@ -1737,11 +1737,13 @@ class Reports extends Secure_Controller
                 $inputs = ['sale_ids' => $sale_ids, 'sale_type' => 'all', 'location_id' => $location_id];
                 $this->detailed_sales->create($inputs);
                 $rows_by_id = [];
+
                 foreach ($this->detailed_sales->getSummaryRows($inputs) as $row) {
                     $rows_by_id[(int) $row['sale_id']] = $this->formatDetailedSalesSummaryRow($row);
                 }
 
                 $rows = [];
+
                 foreach ($sale_ids as $sale_id) {
                     if (! isset($rows_by_id[$sale_id])) {
                         throw new DatabaseException('A requested sale is no longer available.');
@@ -1862,8 +1864,9 @@ class Reports extends Secure_Controller
      */
     private function formatDetailedSalesLines(array $lines, array $rewards, array $definition_names): array
     {
-        $details       = [];
+        $details        = [];
         $show_locations = $this->stock_location->multiple_locations();
+
         foreach ($lines as $row) {
             $quantity = $row['display_quantity'] ?? to_quantity_decimals($row['quantity_purchased']);
             if ($show_locations) {
@@ -1897,6 +1900,7 @@ class Reports extends Secure_Controller
     private function formatDetailedSalesTotals(array $summary): string
     {
         $html = '';
+
         foreach ($summary as $name => $value) {
             if ($name == 'lbp_total') {
                 $html .= '<div class="summary_row">' . lang("Reports.{$name}") . ': <span dir="ltr">' . ($value === null ? '' : esc(format_lbp($value))) . '</span></div>';

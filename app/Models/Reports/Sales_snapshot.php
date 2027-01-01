@@ -2,7 +2,6 @@
 
 namespace App\Models\Reports;
 
-use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Model;
 use Config\OSPOS;
 

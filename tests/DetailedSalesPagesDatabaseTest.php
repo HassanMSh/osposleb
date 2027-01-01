@@ -49,8 +49,8 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
         }
 
-        $this->savedSettings  = config(OSPOS::class)->settings;
-        $this->savedPersonId  = session()->get('person_id');
+        $this->savedSettings           = config(OSPOS::class)->settings;
+        $this->savedPersonId           = session()->get('person_id');
         config(OSPOS::class)->settings = array_merge($this->savedSettings, [
             'currency_decimals'         => 2,
             'tax_decimals'              => 2,
@@ -112,15 +112,15 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             }
         }
 
-        $this->database           = null;
-        $this->saleIds            = [];
-        $this->savedSettings      = [];
-        $this->savedPersonId      = null;
-        $this->testStatePrepared  = false;
-        $this->itemId             = 0;
-        $this->locationId         = 0;
-        $this->otherLocationId    = 0;
-        $this->employeeId         = 0;
+        $this->database          = null;
+        $this->saleIds           = [];
+        $this->savedSettings     = [];
+        $this->savedPersonId     = null;
+        $this->testStatePrepared = false;
+        $this->itemId            = 0;
+        $this->locationId        = 0;
+        $this->otherLocationId   = 0;
+        $this->employeeId        = 0;
         parent::tearDown();
     }
 
@@ -130,14 +130,14 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
     public function testIdsMatchSummaryRowsAndKeepTimeThenIdOrder(): void
     {
         $day = '2037-05-10';
-        $tax  = [
+        $tax = [
             $this->saleTax('TVA', '0.99', '11', Tax_lib::TAX_TYPE_INCLUDED),
         ];
-        $includedTax = [$this->itemTax(1, 'TVA', '11', '0.99', Tax_lib::TAX_TYPE_INCLUDED)];
-        $first       = $this->saveSale($day . ' 10:00:00', [['quantity' => '2', 'price' => '5.00']], COMPLETED, SALE_TYPE_POS, $tax, $includedTax);
-        $return      = $this->saveSale($day . ' 10:01:00', [['quantity' => '-1', 'price' => '5.00']], COMPLETED, SALE_TYPE_RETURN);
-        $quote       = $this->saveSale($day . ' 10:02:00', [['quantity' => '1', 'price' => '5.00']], SUSPENDED, SALE_TYPE_QUOTE);
-        $canceled    = $this->saveSale($day . ' 10:03:00', [['quantity' => '1', 'price' => '5.00']], CANCELED, SALE_TYPE_POS);
+        $includedTax  = [$this->itemTax(1, 'TVA', '11', '0.99', Tax_lib::TAX_TYPE_INCLUDED)];
+        $first        = $this->saveSale($day . ' 10:00:00', [['quantity' => '2', 'price' => '5.00']], COMPLETED, SALE_TYPE_POS, $tax, $includedTax);
+        $return       = $this->saveSale($day . ' 10:01:00', [['quantity' => '-1', 'price' => '5.00']], COMPLETED, SALE_TYPE_RETURN);
+        $quote        = $this->saveSale($day . ' 10:02:00', [['quantity' => '1', 'price' => '5.00']], SUSPENDED, SALE_TYPE_QUOTE);
+        $canceled     = $this->saveSale($day . ' 10:03:00', [['quantity' => '1', 'price' => '5.00']], CANCELED, SALE_TYPE_POS);
         $twoLocations = $this->saveSale($day . ' 10:04:00', [
             ['quantity' => '1', 'price' => '2.00', 'location' => $this->locationId],
             ['quantity' => '1', 'price' => '3.00', 'location' => $this->otherLocationId ?: $this->locationId],
@@ -153,11 +153,11 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             $inputs['sale_type'] = $type;
             $expected            = match ($type) {
                 'complete' => [$first, $return, $twoLocations, $sameSecondOne, $sameSecondTwo],
-                'sales' => [$first, $twoLocations, $sameSecondOne, $sameSecondTwo],
-                'returns' => [$return],
-                'quotes' => [$quote],
+                'sales'    => [$first, $twoLocations, $sameSecondOne, $sameSecondTwo],
+                'returns'  => [$return],
+                'quotes'   => [$quote],
                 'canceled' => [$canceled],
-                default => $baseIds,
+                default    => $baseIds,
             };
             $ids = $this->detailedSales()->getSaleIds($inputs);
             $this->assertSame($expected, $ids, 'Unexpected exact ids for type ' . $type . '.');
@@ -170,16 +170,16 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
         if ($this->otherLocationId > 0) {
             $inputs['sale_type']   = 'all';
             $inputs['location_id'] = (string) $this->otherLocationId;
-            $locationIds = $this->detailedSales()->getSaleIds($inputs);
+            $locationIds           = $this->detailedSales()->getSaleIds($inputs);
             $this->assertSame([$twoLocations], $locationIds);
             $this->detailedSales()->create($inputs);
             $locationSummaryIds = array_map(static fn (array $row): int => (int) $row['sale_id'], $this->detailedSales()->getSummaryRows($inputs));
             $this->assertSame($locationIds, $locationSummaryIds);
         }
 
-        $inputs['sale_type'] = 'all';
+        $inputs['sale_type']   = 'all';
         $inputs['location_id'] = 'all';
-        $ids = $this->detailedSales()->getSaleIds($inputs);
+        $ids                   = $this->detailedSales()->getSaleIds($inputs);
         $this->assertNotContains($before, $ids);
         $this->assertNotContains($after, $ids);
     }
@@ -198,11 +198,11 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             [$this->saleTax('TVA', '0.99', '11', Tax_lib::TAX_TYPE_INCLUDED)],
             [$this->itemTax(1, 'TVA', '11', '0.99', Tax_lib::TAX_TYPE_INCLUDED)],
         );
-        $later = $this->saveSale($day . ' 10:01:00', [['quantity' => '1', 'price' => '2.00']]);
+        $later  = $this->saveSale($day . ' 10:01:00', [['quantity' => '1', 'price' => '2.00']]);
         $inputs = $this->reportInputs($day, $day, 'sales');
 
         $this->detailedSales()->create($inputs);
-        $periodRows = $this->detailedSales()->getSummaryRows($inputs);
+        $periodRows  = $this->detailedSales()->getSummaryRows($inputs);
         $periodFirst = array_values(array_filter($periodRows, static fn (array $row): bool => (int) $row['sale_id'] === $first))[0];
         // Hand math: $10.00 paid includes 11% TVA, so $10 / 1.11 = $9.009..., rounded to $9.01; the VAT rounds to $0.99.
         $this->assertSame('9.01', bcadd((string) $periodFirst['subtotal'], '0', 2));
@@ -211,7 +211,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
 
         $this->detailedSales()->create(['sale_ids' => [$later, $first], 'sale_type' => 'all', 'location_id' => 'all']);
         $requestedRows = $this->detailedSales()->getSummaryRows(['sale_type' => 'all', 'location_id' => 'all']);
-        $byId = array_column($requestedRows, null, 'sale_id');
+        $byId          = array_column($requestedRows, null, 'sale_id');
         $this->assertSame([$later, $first], array_map(static fn (int $id): int => (int) $byId[$id]['sale_id'], [$later, $first]));
         $this->assertSame('9.01', bcadd((string) $byId[$first]['subtotal'], '0', 2));
         $this->assertSame('0.99', bcadd((string) $byId[$first]['tax'], '0', 2));
@@ -273,10 +273,11 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
 
         $day = '2037-05-14';
         $this->saveSale($day . ' 10:00:00', [['quantity' => '1', 'price' => '1.00']]);
-        $debug  = $this->database->DBDebug;
-        $table  = 'detailed_sales_failed_fill_temp';
-        $select = fn (string $where): string => 'SELECT sales.sale_id FROM ' . $this->database->prefixTable('sales') . ' AS sales WHERE (' . $where . ') AND missing_column = 1';
+        $debug                   = $this->database->DBDebug;
+        $table                   = 'detailed_sales_failed_fill_temp';
+        $select                  = fn (string $where): string => 'SELECT sales.sale_id FROM ' . $this->database->prefixTable('sales') . ' AS sales WHERE (' . $where . ') AND missing_column = 1';
         $this->database->DBDebug = false;
+
         try {
             $this->expectException(DatabaseException::class);
             (new Sale_batches())->fill($table, 'PRIMARY KEY(sale_id)', "DATE(sales.sale_time) = '" . $day . "'", $select);
@@ -321,7 +322,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             'qty_per_pack'          => 1,
             'pack_name'             => 'Each',
             'low_sell_item_id'      => 0,
-            'hsn_code'               => '',
+            'hsn_code'              => '',
         ];
         if (! (new Item())->save_value($item)) {
             throw new RuntimeException('Unable to create the detailed sales test item.');
@@ -333,13 +334,14 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
     /**
      * Saves a fixture receipt and remembers it for cleanup.
      *
-     * @param list<array<string, mixed>> $lines     Sale lines with quantity, price, and optional location.
+     * @param list<array<string, mixed>> $lines      Sale lines with quantity, price, and optional location.
      * @param list<array<string, mixed>> $salesTaxes Saved sale tax rows.
      * @param list<array<string, mixed>> $itemTaxes  Saved item tax rows.
      */
     private function saveSale(string $saleTime, array $lines, int $status = COMPLETED, int $saleType = SALE_TYPE_POS, array $salesTaxes = [], array $itemTaxes = []): int
     {
         $items = [];
+
         foreach ($lines as $index => $line) {
             $items[] = [
                 'item_id'             => $this->itemId,
@@ -356,14 +358,17 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
                 'print_option'        => PRINT_YES,
             ];
         }
+
         foreach ($itemTaxes as &$itemTax) {
             $itemTax['item_id'] = $this->itemId;
         }
         unset($itemTax);
 
-        $saleId = (new Sale())->save_value(
+        $taxes      = [$salesTaxes, $itemTaxes];
+        $saleStatus = (string) $status;
+        $saleId     = (new Sale())->save_value(
             NEW_ENTRY,
-            (string) $status,
+            $saleStatus,
             $items,
             NEW_ENTRY,
             $this->employeeId,
@@ -374,7 +379,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
             $saleType,
             [],
             null,
-            [$salesTaxes, $itemTaxes],
+            $taxes,
             null,
             null,
         );

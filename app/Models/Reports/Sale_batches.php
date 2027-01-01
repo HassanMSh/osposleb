@@ -44,7 +44,7 @@ class Sale_batches extends Model
             return;
         }
 
-        $salesTable = $this->db->prefixTable('sales');
+        $salesTable  = $this->db->prefixTable('sales');
         $boundsQuery = $this->db->query(
             'SELECT MIN(batch_rows.sale_id) AS first_sale_id, MAX(batch_rows.sale_id) AS last_sale_id
             FROM (
@@ -59,7 +59,7 @@ class Sale_batches extends Model
         if (! $boundsQuery) {
             throw new DatabaseException('Sales report batches could not be listed.');
         }
-        $bounds      = $boundsQuery->getResultArray();
+        $bounds = $boundsQuery->getResultArray();
 
         foreach ($bounds as $batch) {
             $batchWhere = '(' . $where . ') AND sales.sale_id BETWEEN ' . (int) $batch['first_sale_id'] . ' AND ' . (int) $batch['last_sale_id'];

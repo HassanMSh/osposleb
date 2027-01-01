@@ -144,7 +144,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 return;
             }
             totalsStarted = true;
-            totalsRetry = loadTotals;
+            $('#report_summary').html('<div class="report-loading-total print_hide" role="status" dir="' + messageDirection + '">' + spinnerMarkup(false) + '<span>' + language.totalsLoading + '</span></div>');
             fetchPart({ part: 'totals', last: lastSaleId }).done(function(data) {
                 if (data && typeof data.html === 'string') {
                     $('#report_summary').html(data.html);
@@ -318,6 +318,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 queuePageWish(retry);
             };
             showPageLoading(true);
+            if (!totalsStarted) {
+                $('#report_summary').empty();
+            }
         }
 
         /** Requests one table page and marks every older response stale. */

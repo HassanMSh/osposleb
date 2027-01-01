@@ -240,22 +240,18 @@ class Detailed_sales extends Report
      */
     public function getSaleIds(array $inputs): array
     {
-        $sale  = model(Sale::class);
-        $items = $this->db->table('sales_items AS sales_items');
-        $items->select('1', false);
-        $items->join('items AS items', 'items.item_id = sales_items.item_id');
-        $items->where('sales_items.sale_id = sales.sale_id', null, false);
-        if (($inputs['location_id'] ?? 'all') != 'all') {
-            $items->where('sales_items.item_location', (int) $inputs['location_id']);
-        }
+        $location = ($inputs['location_id'] ?? 'all') != 'all' ? ' AND sales_items.item_location = ' . $this->db->escape($inputs['location_id']) : '';
+        $lines    = 'SELECT 1 FROM ' . $this->db->prefixTable('sales_items') . ' AS sales_items
+            INNER JOIN ' . $this->db->prefixTable('items') . ' AS items ON items.item_id = sales_items.item_id
+            WHERE sales_items.sale_id = sales.sale_id' . $location;
 
         $builder = $this->db->table('sales AS sales');
-        $builder->select('sales.sale_id');
-        $builder->where($sale->getSalesPeriodCondition($inputs), null, false);
-        $builder->where('EXISTS (' . $items->getCompiledSelect() . ')', null, false);
+        $builder->select('sale_id');
+        $builder->where(model(Sale::class)->getSalesPeriodCondition($inputs), null, false);
+        $builder->where('EXISTS (' . $lines . ')', null, false);
         $this->applyTypeFilter($inputs, $builder);
-        $builder->orderBy('sales.sale_time', 'ASC');
-        $builder->orderBy('sales.sale_id', 'ASC');
+        $builder->orderBy('sale_time', 'ASC');
+        $builder->orderBy('sale_id', 'ASC');
 
         $query = $builder->get();
         if (! $query) {
@@ -431,6 +427,7 @@ class Detailed_sales extends Report
         }
 
         $ids = [];
+
         foreach ($parts as $part) {
             $trimmed = ltrim($part, '0');
             $trimmed = $trimmed === '' ? '0' : $trimmed;

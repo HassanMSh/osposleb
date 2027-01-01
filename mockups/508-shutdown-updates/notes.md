@@ -14,14 +14,14 @@
 - The first version, with the button as a plain link beside Sign out, was refused: "No the client might mistake it for sign out it should be clearer with a read rounded box." ("read" is taken as red.)
 - Windows test PC (question 9): "No windows tests untill I say so".
 - 2027-01-01, on the changed page: "The shutdown button and the shutdown flow and warnings but the update flow and the UI is not". Read as: the shutdown part is approved, the update part and its screens are not.
+- 2027-01-01, in the planner tab: may GitHub's own Windows machine test the two Windows tasks? "Yes". This is not a test on a shop PC; "No windows tests untill I say so" still holds for those.
 
 ## Changed after that answer
 - "Shut down the shop" is a red button in a rounded box with the power icon, beside the clock, on the other side of the top bar from Sign out. Red #c62828 with white text: contrast 5.6 in all four themes.
 - The page says what stays unproven without the Windows test, what can be checked on the laptop, and that the buttons stay hidden at clients until the test.
 
 ## Open
-1. May GitHub's own Windows machine test the two Windows tasks? Recommended: yes, because step 2 has no other check.
-2. Should `./shop stop` later stop the same clean way? Recommended: yes, after the Windows test. The shop then comes back at the next PC start.
+1. Should `./shop stop` later stop the same clean way? Recommended: yes, after the Windows test. The shop then comes back at the next PC start.
 
 ## Next step
-Step 1, `./shop close`, is merged (PR #606). Step 2, the two Windows tasks, waits for the answer to open question 1.
+Step 1, `./shop close`, is merged (PR #606). Step 2, the two Windows tasks, is next, with a check on GitHub's Windows machine.

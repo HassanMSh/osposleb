@@ -86,7 +86,8 @@ if (! config('App')->https_on) :
                         action: function(currentDialog) {
                             var $confirm = currentDialog.getModal().find('#shop-power-confirm');
                             if ($confirm.prop('disabled')) return;
-                            $confirm.prop('disabled', true);
+                            currentDialog.setClosable(false);
+                            currentDialog.enableButtons(false);
                             $error.prop('hidden', true).text('');
 
                             readOthers().then(function(result) {
@@ -112,7 +113,8 @@ if (! config('App')->https_on) :
                                 currentDialog.close();
                             }).catch(function() {
                                 $error.text(translations.error).prop('hidden', false);
-                                $confirm.prop('disabled', false);
+                                currentDialog.enableButtons(true);
+                                currentDialog.setClosable(true);
                             });
                         }
                     }, {

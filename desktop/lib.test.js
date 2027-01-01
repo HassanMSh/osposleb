@@ -14,6 +14,7 @@ const {
   nextZoom,
   normalizeSettings,
   parseShopProgress,
+  progressSincePress,
   resolvePrintJob,
   runsWithoutSandbox,
   shopTaskArguments,
@@ -24,6 +25,16 @@ const {
 const { scripts, build } = require('./package.json');
 const fs = require('node:fs');
 const path = require('node:path');
+
+test('a new press ignores the record that was already in the file', () => {
+  const closed = { state: 'closed', time: 100 };
+  const stateAt = (progress, now, launchFailed) => nextShopPowerState(progressSincePress(progress, closed), 101, now, true, launchFailed);
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 101, true), 'open-failed');
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 101, false), 'starting');
+  assert.equal(stateAt({ state: 'closed', time: 100 }, 121, false), 'open-failed');
+  assert.equal(stateAt({ state: 'open', time: 103 }, 103, false), 'open');
+  assert.equal(stateAt(null, 105, false), 'starting');
+});
 
 test('default settings use the local shop address and no printers', () => {
   assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);

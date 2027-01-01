@@ -16,6 +16,7 @@ const {
   nextZoom,
   normalizeSettings,
   parseShopProgress,
+  progressSincePress,
   runsWithoutSandbox,
   shopTaskArguments,
   sameOrigin,
@@ -49,6 +50,8 @@ if (!lock) {
   let shopPowerPressedAt = 0;
   let shopPowerOpening = false;
   let shopPowerLaunchFailed = false;
+  let shopPowerBefore = null;
+  let shopPowerLast = null;
   let startupClosedProgress = null;
   let shopTasksFound = null;
   let secondLaunchPending = false;
@@ -414,7 +417,7 @@ if (!lock) {
   }
 
   /** Creates the guarded local page before the fixed task starts, then hides the shop window. */
-  async function showClosedPage(language, pressedAt, opening = false) {
+  async function showClosedPage(language, pressedAt, before = null) {
     if (!mainWindow || mainWindow.isDestroyed()) return false;
 
     closedMode = true;
@@ -423,8 +426,10 @@ if (!lock) {
     clearTimeout(retryTimer);
     shopPowerLanguage = language === 'ar' ? 'ar' : 'en';
     shopPowerPressedAt = pressedAt;
-    shopPowerOpening = opening;
+    shopPowerOpening = false;
     shopPowerLaunchFailed = false;
+    shopPowerBefore = before;
+    shopPowerLast = null;
 
     if (!closedWindow || closedWindow.isDestroyed()) {
       creatingClosedWindow = true;
@@ -473,7 +478,9 @@ if (!lock) {
 
   /** Reads progress and returns a safe display state without exposing file contents. */
   async function getClosedPageState() {
-    const progress = await readShopProgress();
+    // A read that fails while the file is being replaced keeps the last answer.
+    shopPowerLast = progressSincePress(await readShopProgress(), shopPowerBefore) ?? shopPowerLast;
+    const progress = shopPowerLast;
     const now = Math.floor(Date.now() / 1000);
     const state = nextShopPowerState(
       progress,
@@ -487,7 +494,8 @@ if (!lock) {
       return { state: 'starting' };
     }
 
-    if (shopPowerOpening && state === 'open') {
+    if (state === 'starting') shopPowerOpening = true;
+    if (state === 'open') {
       await returnToShop(true);
       return { state: 'starting' };
     }
@@ -680,7 +688,7 @@ if (!lock) {
       if (startupClosedProgress) {
         const progress = startupClosedProgress;
         startupClosedProgress = null;
-        await showClosedPage('ar', progress.time, false);
+        await showClosedPage('ar', progress.time);
         return;
       }
       const elapsed = Date.now() - startedAt;
@@ -726,7 +734,7 @@ if (!lock) {
       requireMainShopFrame(event);
       if (!await canShutDownShop()) return false;
 
-      const opened = await showClosedPage(language, Math.floor(Date.now() / 1000));
+      const opened = await showClosedPage(language, Math.floor(Date.now() / 1000), await readShopProgress());
       if (!opened) return false;
 
       shopPowerLaunchFailed = !await runShopTask('run', 'close');
@@ -742,13 +750,8 @@ if (!lock) {
       requireClosedFrame(event);
       const current = await getClosedPageState();
       if (!['closed', 'failed', 'open-failed'].includes(current.state)) return false;
-      if (!await canShutDownShop()) {
-        shopPowerOpening = true;
-        shopPowerPressedAt = Math.floor(Date.now() / 1000);
-        shopPowerLaunchFailed = true;
-        return false;
-      }
-
+      shopPowerBefore = await readShopProgress();
+      shopPowerLast = null;
       shopPowerOpening = true;
       shopPowerPressedAt = Math.floor(Date.now() / 1000);
       shopPowerLaunchFailed = !await runShopTask('run', 'open');

@@ -49,6 +49,11 @@ function parseShopProgress(contents) {
   return { state: match[1], time: Number(match[2]) };
 }
 
+/** Returns the record that counts for a new press: null while the file still holds the record from before it. */
+function progressSincePress(progress, before) {
+  return progress && before && progress.state === before.state && progress.time === before.time ? null : progress;
+}
+
 /** Returns the screen state for fresh progress, a failed task launch, or a 20 second wait. */
 function nextShopPowerState(progress, pressedAt, now, opening = false, launchFailed = false) {
   const fresh = progress && progress.time >= pressedAt - 2;
@@ -209,6 +214,7 @@ module.exports = {
   nextZoom,
   normalizeSettings,
   parseShopProgress,
+  progressSincePress,
   resolvePrintJob,
   runsWithoutSandbox,
   shopTaskArguments,

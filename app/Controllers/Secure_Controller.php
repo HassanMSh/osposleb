@@ -17,7 +17,7 @@ use Config\Services;
  * @property Module module
  * @property Session session
  */
-class Secure_Controller extends BaseController
+abstract class Secure_Controller extends BaseController
 {
     public array $global_view_data;
     protected Employee $employee;

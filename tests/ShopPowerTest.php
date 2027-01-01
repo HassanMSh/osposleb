@@ -42,12 +42,12 @@ final class ShopPowerTest extends CIUnitTestCase
         $settings           = (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor();
         $settings->settings = ['language_code' => 'en', 'till_layout' => 'shop'];
         Factories::injectMock('config', OSPOS::class, $settings);
-        $this->originalHttps    = config(App::class)->https_on;
-        $this->originalSession  = session()->get();
-        $this->savedLocale      = service('language')->getLocale();
-        $this->requestFile      = WRITEPATH . 'cache/shop-request';
-        $this->hadRequestFile   = is_file($this->requestFile);
-        $this->savedRequest     = $this->hadRequestFile ? file_get_contents($this->requestFile) : null;
+        $this->originalHttps   = config(App::class)->https_on;
+        $this->originalSession = session()->get();
+        $this->savedLocale     = service('language')->getLocale();
+        $this->requestFile     = WRITEPATH . 'cache/shop-request';
+        $this->hadRequestFile  = is_file($this->requestFile);
+        $this->savedRequest    = $this->hadRequestFile ? file_get_contents($this->requestFile) : null;
         if (is_dir($this->requestFile)) {
             $this->requestPathIsDirectory = true;
             $this->markTestSkipped('The shutdown request path is a directory.');
@@ -73,7 +73,7 @@ final class ShopPowerTest extends CIUnitTestCase
         service('language')->setLocale($this->savedLocale);
         session()->remove(array_keys(session()->get()));
         session()->set($this->originalSession);
-        config(App::class)->https_on   = $this->originalHttps;
+        config(App::class)->https_on = $this->originalHttps;
         Factories::reset();
         parent::tearDown();
     }

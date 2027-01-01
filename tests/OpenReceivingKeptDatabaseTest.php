@@ -259,7 +259,7 @@ final class OpenReceivingKeptDatabaseTest extends CIUnitTestCase
         $receiving_id = $this->saveReceiving($item_id, 3.0, 'LBP');
         $library      = new Receiving_lib();
         $library->set_mode('return');
-        $library->return_entire_receiving('RECV ' . $receiving_id);
+        $library->return_entire_receiving($receiving_id);
         $this->showReceipt($receiving_id);
 
         $cart = $library->get_cart();

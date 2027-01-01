@@ -79,20 +79,29 @@ class Receiving extends Model
         return $builder->get();
     }
 
-    public function is_valid_receipt(string $receipt_receiving_id): bool    // TODO: maybe receipt_receiving_id should be an array rather than a space delimited string
+    /**
+     * Returns the ID of the receiving that a typed number names: "RECV 12" by its ID, and any other text by its exact reference.
+     * "KIT 12" is an item kit, never a receiving.
+     */
+    public function get_id_by_number(string $number): ?int
     {
-        if (! empty($receipt_receiving_id)) {
-            // RECV #
-            $pieces = explode(' ', $receipt_receiving_id);
-
-            if (count($pieces) == 2 && preg_match('/(RECV|KIT)/', $pieces[0])) {
-                return $this->exists($pieces[1]);
-            }
-
-            return $this->get_receiving_by_reference($receipt_receiving_id)->getNumRows() > 0;
+        if ($number === '') {
+            return null;
         }
 
-        return false;
+        if (preg_match('/^RECV ([0-9]+)$/D', $number, $matches) === 1) {
+            $receiving_id = (int) $matches[1];
+
+            return $this->exists($receiving_id) ? $receiving_id : null;
+        }
+
+        if (preg_match('/^KIT [0-9]+$/D', $number) === 1) {
+            return null;
+        }
+
+        $receiving = $this->get_receiving_by_reference($number)->getRowArray();
+
+        return $receiving === null ? null : (int) $receiving['receiving_id'];
     }
 
     public function exists(int $receiving_id): bool

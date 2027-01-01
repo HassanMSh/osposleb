@@ -4,7 +4,7 @@
  * @var int                                                                                                                         $page
  * @var int                                                                                                                         $pages
  * @var int                                                                                                                         $total
- * @var string                                                                                                                      $date_format
+ * @var string                                                                                                                      $time_format
  */
 $pageNumbers = [];
 if ($pages > 1) {
@@ -22,7 +22,7 @@ if ($pages > 1) {
     <?php foreach ($sales as $sale) { ?>
         <article class="daily-sales-entry">
             <button type="button" class="daily-sales-row" aria-expanded="false" aria-controls="daily-sales-receipt-<?= esc((string) $sale['sale_id'], 'attr') ?>" data-receipt-url="<?= esc(site_url('sales/dailyReceipt/' . $sale['sale_id']), 'attr') ?>" data-print-url="<?= esc(site_url('sales/dailyPrint/' . $sale['sale_id']), 'attr') ?>">
-                <strong><bdi dir="ltr"><?= esc(date($date_format, strtotime($sale['sale_time']))) ?></bdi></strong>
+                <strong class="daily-sales-time"><bdi dir="ltr"><?= esc(date($time_format, strtotime($sale['sale_time']))) ?></bdi></strong>
                 <span>
                     <strong><?= esc(lang('Sales.daily_sales_receipt_number')) ?> <bdi dir="ltr"><?= esc((string) $sale['sale_id']) ?></bdi></strong>
                     <small><?= esc($sale['payment_type']) ?><?php foreach ($sale['return_of'] as $receiptId) { ?> <span class="daily-sales-tag"><?= esc(lang('Sales.daily_sales_return_from_receipt')) ?> <bdi dir="ltr"><?= esc((string) $receiptId) ?></bdi></span><?php } ?></small>

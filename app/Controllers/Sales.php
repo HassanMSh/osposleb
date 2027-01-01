@@ -138,7 +138,7 @@ class Sales extends Secure_Controller
             'total'   => $result['total'],
             'page'    => $result['page'],
             'pages'   => $result['pages'],
-            'html'    => view('sales/daily_list', $result + ['date_format' => $this->config['timeformat']]),
+            'html'    => view('sales/daily_list', $result + ['time_format' => str_replace(':s', '', $this->config['timeformat'])]),
             'figures' => $figures,
         ]);
     }

@@ -110,7 +110,7 @@
         color: var(--ospos-text, #333333);
         display: grid;
         gap: 8px;
-        grid-template-columns: 58px minmax(0, 1fr) minmax(96px, auto);
+        grid-template-columns: minmax(58px, max-content) minmax(0, 1fr) minmax(96px, auto);
         min-height: 60px;
         padding: 8px 10px;
         text-align: start;
@@ -219,18 +219,30 @@
         gap: 8px;
     }
 
+    .daily-sales-error[hidden] {
+        display: none;
+    }
+
     .daily-sales-error .btn {
         min-height: 44px;
     }
 
+    .daily-sales-time {
+        white-space: nowrap;
+    }
+
     @media (max-width: 480px) {
+        .daily-sales-shell {
+            padding: 0 8px 24px;
+        }
+
         .daily-sales-heading h2 {
             font-size: 19px;
         }
 
         .daily-sales-row {
             gap: 6px;
-            grid-template-columns: 44px minmax(0, 1fr) minmax(82px, auto);
+            grid-template-columns: minmax(44px, max-content) minmax(0, 1fr) minmax(82px, auto);
             padding: 8px 6px;
         }
 

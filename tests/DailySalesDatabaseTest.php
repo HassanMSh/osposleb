@@ -348,7 +348,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $matched   = $daily->getPage($pageStart, $pageEnd, $this->employees[0], 'Unique last page marker', 1, 25);
         $allIds    = array_merge(array_column($first['sales'], 'sale_id'), array_column($second['sales'], 'sale_id'), array_column($third['sales'], 'sale_id'));
 
-        $this->assertSame([60, 1, 3], [$first['total'], $first['pages'], $first['page']]);
+        $this->assertSame([60, 3, 1], [$first['total'], $first['pages'], $first['page']]);
         $this->assertSame([25, 25, 10], [count($first['sales']), count($second['sales']), count($third['sales'])]);
         $this->assertCount(60, array_unique($allIds));
         $this->assertSame(3, $clamped['page']);

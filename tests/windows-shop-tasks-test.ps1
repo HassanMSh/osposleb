@@ -7,7 +7,8 @@ $taskOpenName = "OSPOS open shop test $suffix"
 $testRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Temp\ospos-shop-tasks-test-$suffix"
 $repoCopy = Join-Path $testRoot 'repo'
 $scriptCopy = Join-Path $repoCopy 'scripts'
-$clientDirectory = Join-Path $testRoot 'client'
+$clientParent = Join-Path $testRoot 'client-parent'
+$clientDirectory = Join-Path $clientParent 'client'
 $progressDirectory = Join-Path $testRoot 'progress'
 $shopLog = Join-Path $testRoot 'shop-calls.log'
 $probeErrorFile = Join-Path $testRoot 'probe-error.txt'
@@ -197,7 +198,7 @@ try {
 
     $bashPath = Get-ShopTaskBashPath
     if (-not $bashPath) { throw 'Git Bash was not found at the paths used by shop-task.ps1.' }
-    $bashStatusOutput = & $bashPath -c 'shutdown.exe -a >/dev/null 2>&1; status=$?; printf "%s\n" "$status"'
+    $bashStatusOutput = & $bashPath -c 'shutdown.exe -a >/dev/null 2>&1; echo $?'
     $bashStatus = (@($bashStatusOutput) -join "`n").Trim()
     Write-Output "Git Bash saw shutdown.exe -a exit code: $bashStatus"
     if ($bashStatus -ne '92') { throw "Git Bash reported $bashStatus for shutdown.exe -a with no shutdown pending; expected 92." }
@@ -213,6 +214,8 @@ try {
     Set-TestFolderAccess -Path $testRoot -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $null = New-Item -ItemType Directory -Path (Join-Path $clientDirectory 'secrets') -Force
     Set-TestFolderAccess -Path $clientDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    # Like C:\OSPOS on a normal PC, where signed-in users can change the folder above the client folder.
+    Add-TestUsersModify -Path $clientParent -UsersSid $usersSid
     $null = New-Item -ItemType Directory -Path $scriptCopy -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $scriptCopy 'container') -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $repoCopy 'docker') -Force
@@ -357,7 +360,9 @@ try {
         if ([string]$task.Principal.LogonType -notin @('Interactive', '3') -or
             [string]$task.Principal.RunLevel -notin @('Limited', '0')) { throw "Task '$($task.TaskName)' has the wrong principal settings." }
     }
-    Assert-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid `
+    Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid `
+        -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    Assert-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid `
         -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $wrongRightRejected = $false
     $wrongSddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$shopSid)(A;;FA;;;IU)"

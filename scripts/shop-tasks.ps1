@@ -54,12 +54,12 @@ function Assert-PathProtected {
     }
 }
 
-# Check every ancestor that could be renamed or replaced on the way to the repository.
-function Assert-RepoParentsProtected {
-    param([string]$RepoRoot, [string[]]$AllowedSids, [long]$RightsMask)
+# Refuse when another account can rename or replace a folder above the given one.
+function Assert-ParentsProtected {
+    param([string]$Path, [string[]]$AllowedSids, [long]$RightsMask)
 
-    $driveRoot = [System.IO.Path]::GetPathRoot($RepoRoot)
-    $parent = Split-Path -Parent $RepoRoot
+    $driveRoot = [System.IO.Path]::GetPathRoot($Path)
+    $parent = Split-Path -Parent $Path
     while (-not [string]::IsNullOrWhiteSpace($parent)) {
         $isDriveRoot = [string]::Equals($parent.TrimEnd([char[]]@('\', '/')), $driveRoot.TrimEnd([char[]]@('\', '/')), [System.StringComparison]::OrdinalIgnoreCase)
         $pathRightsMask = $RightsMask
@@ -70,7 +70,7 @@ function Assert-RepoParentsProtected {
         if ($isDriveRoot) { return }
         $parent = Split-Path -Parent $parent
     }
-    throw "Could not find the drive root above $RepoRoot. Nothing was changed."
+    throw "Could not find the drive root above $Path. Nothing was changed."
 }
 
 # Refuse an unsafe progress folder, file, or owner before changing any task or folder.
@@ -201,8 +201,8 @@ function Remove-ShopTask {
     $Folder.DeleteTask($TaskName, 0)
 }
 
-# Replace the progress folder ACL with the exact task account, system, administrator, and user rules.
-function Set-ProgressFolderAccess {
+# Give a folder full access for SYSTEM, Administrators and the shop account, read access for Users, and nothing else.
+function Set-StaffReadOnlyAccess {
     param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
 
     if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -ItemType Directory -Path $Path -Force }
@@ -227,14 +227,14 @@ function Set-ProgressFolderAccess {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
-# Throw unless the progress folder has exactly the four required explicit access rules.
-function Assert-ProgressFolderAccess {
+# Throw unless a folder has exactly the access that Set-StaffReadOnlyAccess gives.
+function Assert-StaffReadOnlyAccess {
     param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
 
     $acl = Get-Acl -LiteralPath $Path
-    if (-not $acl.AreAccessRulesProtected) { throw "Progress folder still inherits access rules: $Path" }
+    if (-not $acl.AreAccessRulesProtected) { throw "Folder still inherits access rules: $Path" }
     $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
-    if ($rules.Count -ne 4) { throw "Progress folder has an unexpected number of access rules: $Path" }
+    if ($rules.Count -ne 4) { throw "Folder has an unexpected number of access rules: $Path" }
     $expected = @{}
     $expected[$SystemSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
     $expected[$AdministratorsSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
@@ -250,11 +250,11 @@ function Assert-ProgressFolderAccess {
             $rule.IsInherited -or $rule.FileSystemRights -ne $expected[$sid] -or
             $rule.InheritanceFlags -ne $inheritance -or
             $rule.PropagationFlags -ne [System.Security.AccessControl.PropagationFlags]::None) {
-            throw "Progress folder has an unexpected access rule for ${sid}: $Path"
+            throw "Folder has an unexpected access rule for ${sid}: $Path"
         }
         $null = $expected.Remove($sid)
     }
-    if ($expected.Count -ne 0) { throw "Progress folder is missing an expected access rule: $Path" }
+    if ($expected.Count -ne 0) { throw "Folder is missing an expected access rule: $Path" }
 }
 
 # Register one interactive, demand-start task and remove it if its read-back check fails.
@@ -339,7 +339,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
         [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
         0x10000000)
-    Assert-RepoParentsProtected -RepoRoot $repoRoot -AllowedSids $allowedRepoSids -RightsMask $parentRightsMask
+    Assert-ParentsProtected -Path $repoRoot -AllowedSids $allowedRepoSids -RightsMask $parentRightsMask
     foreach ($path in @(Get-RepoTaskPaths -RepoRoot $repoRoot)) {
         Assert-PathProtected -Path $path -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
     }
@@ -365,12 +365,23 @@ if ($MyInvocation.InvocationName -ne '.') {
     } catch {
         throw "The client folder is not safely protected. $clientInstallMessage Nothing was changed. $($_.Exception.Message)"
     }
+    # Signed-in users may rename a folder made directly under C:\, such as C:\OSPOS, and put their own client folder in its place.
+    $clientParent = Split-Path -Parent $clientDirectory
+    $closeClientParent = $clientParent -ne [System.IO.Path]::GetPathRoot($clientDirectory)
+    if ($closeClientParent) {
+        Assert-PathProtected -Path $clientParent -AllowedSids $allowedRepoSids -RightsMask 0
+        Assert-ParentsProtected -Path $clientParent -AllowedSids $allowedRepoSids -RightsMask $parentRightsMask
+    }
     Assert-ProgressFolderSafe -Path $progressDirectory -AllowedOwnerSids @($systemSid, $administratorsSid, $shopSid)
 
-    Set-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    if ($closeClientParent) {
+        Set-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+        Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    }
+    Set-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $progressFile = Join-Path $progressDirectory 'shop-progress.json'
     if (Test-Path -LiteralPath $progressFile) { Remove-Item -LiteralPath $progressFile -Force -ErrorAction Stop }
-    Assert-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    Assert-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $script:taskService = $service
     $registeredNames = @()
     try {

@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Models\Attribute;
 use App\Models\Item;
+use App\Models\Item_box;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Database;
@@ -71,6 +72,7 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
     {
         $definition_ids = [
             'text'    => $this->createDefinition(TEXT),
+            'second'  => $this->createDefinition(TEXT, ' second'),
             'date'    => $this->createDefinition(DATE),
             'decimal' => $this->createDefinition(DECIMAL),
         ];
@@ -98,7 +100,7 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
         }
 
         // A second matching value on this item still produces one list row and one count.
-        $this->addAttributeValue($definition_ids['text'], $item_ids['red'], ['attribute_value' => 'bright red']);
+        $this->addAttributeValue($definition_ids['second'], $item_ids['red'], ['attribute_value' => 'bright red']);
 
         $item_ids['date'] = $this->createItem(' date');
         $this->addMovement($item_ids['date']);
@@ -110,6 +112,11 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
 
         $item_ids['fallback'] = $this->createItem(' fallback name');
         $this->addMovement($item_ids['fallback']);
+
+        // Has the word red, but its movement is on another day.
+        $other_day = $this->createItem(' other day');
+        $this->addMovement($other_day, '2026-05-12 00:00:00');
+        $this->addAttributeValue($definition_ids['text'], $other_day, ['attribute_value' => 'red paint']);
 
         $date_search = $this->database->query(
             'SELECT DATE_FORMAT(?, ?) AS formatted_date',
@@ -147,10 +154,10 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
             $this->assertSame([$item_ids['red']], $this->resultIds('red', $filters, 1), 'attributes filter page in ' . $layout);
             $this->assertSame(2, (int) $this->items()->get_found_rows('red', $filters), 'attributes count page in ' . $layout);
 
-            $all_ids = array_values($item_ids);
-            $filters = $this->filters(array_values($definition_ids));
-            $this->assertSame($all_ids, $this->resultIds('', $filters), 'attributes filter empty word in ' . $layout);
-            $this->assertSame(count($all_ids), (int) $this->items()->get_found_rows('', $filters), 'attributes count empty word in ' . $layout);
+            // Other items of the database can have a movement on this day too.
+            $listed = $this->resultIds('', $filters);
+            $this->assertSame(array_values($item_ids), array_values(array_intersect($listed, [...array_values($item_ids), $other_day])), 'attributes filter empty word in ' . $layout);
+            $this->assertSame(count($listed), (int) $this->items()->get_found_rows('', $filters), 'attributes count empty word in ' . $layout);
 
             $filters = $this->filters([]);
             $this->assertSame([$item_ids['fallback']], $this->resultIds('fallback', $filters), 'attributes filter without definitions in ' . $layout);
@@ -158,10 +165,48 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
         }
     }
 
-    private function createDefinition(string $type): int
+    /**
+     * Words and dates that look like the names used inside the query are searched as they were typed.
+     */
+    public function testWordsBetweenColonsAreSearchedAsTyped(): void
+    {
+        $text = $this->createDefinition(TEXT);
+        $item = $this->createItem(' :name: :items.name: milk');
+        $this->addMovement($item);
+        $this->addAttributeValue($text, $item, ['attribute_value' => 'a :attribute_values: b']);
+        $extra = $this->createItem(' extra barcode');
+        $this->addMovement($extra);
+        $this->assertTrue($this->database->table('item_barcodes')->insert(['item_id' => $extra, 'barcode' => 'X:name:7']));
+        $this->assertTrue($this->database->table('item_offers')->insert(['item_id' => $item, 'offer_number' => 'BOX' . $item, 'quantity' => 6, 'price' => 5, 'box_kind' => 'small', 'deleted' => 0]));
+
+        foreach (['shop' => [$item, $extra], 'restaurant' => [$item]] as $layout => $expected) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $attributes                                   = $this->filters([$text]);
+            $standard                                     = ['search_custom' => false] + $attributes;
+
+            $this->assertSame($expected, $this->resultIds(':name:', $standard), $layout);
+            $this->assertSame(count($expected), (int) $this->items()->get_found_rows(':name:', $standard), $layout);
+            $this->assertSame([$item], $this->resultIds(':attribute_values:', $attributes), $layout);
+            $this->assertSame(1, (int) $this->items()->get_found_rows(':attribute_values:', $attributes), $layout);
+            $this->assertSame(['BOX' . $item], array_column((new Item_box())->get_search_suggestions(':items.name:'), 'value'), $layout);
+
+            foreach (['', 'Y-m-d H:i:s'] as $format) {
+                config(OSPOS::class)->settings['date_or_time_format'] = $format;
+
+                foreach ([[':name:', $standard], [':attribute_values:', $attributes]] as [$no_date, $filters]) {
+                    $filters['end_date'] = $no_date;
+                    $this->assertSame([], $this->resultIds('milk', $filters), $layout . ' ' . $format);
+                    $this->assertSame(0, (int) $this->items()->get_found_rows('milk', $filters), $layout . ' ' . $format);
+                }
+            }
+            config(OSPOS::class)->settings['date_or_time_format'] = '';
+        }
+    }
+
+    private function createDefinition(string $type, string $suffix = ''): int
     {
         $this->database->table('attribute_definitions')->insert([
-            'definition_name'  => $this->prefix . ' ' . $type,
+            'definition_name'  => $this->prefix . ' ' . $type . $suffix,
             'definition_type'  => $type,
             'definition_flags' => Attribute::SHOW_IN_ITEMS,
             'deleted'          => 0,
@@ -172,15 +217,15 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
 
     private function addAttributeValue(int $definition_id, int $item_id, array $value): void
     {
-        $this->database->table('attribute_values')->insert($value);
+        $this->assertTrue($this->database->table('attribute_values')->insert($value));
         $attribute_id = (int) $this->database->insertID();
-        $this->database->table('attribute_links')->insert([
+        $this->assertTrue($this->database->table('attribute_links')->insert([
             'attribute_id'  => $attribute_id,
             'definition_id' => $definition_id,
             'item_id'       => $item_id,
             'sale_id'       => null,
             'receiving_id'  => null,
-        ]);
+        ]));
     }
 
     private function createItem(string $suffix): int
@@ -213,12 +258,12 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
         return (int) $this->database->insertID();
     }
 
-    private function addMovement(int $item_id): void
+    private function addMovement(int $item_id, string $date = '2026-05-11 12:00:00'): void
     {
         $employee_id = $this->database->table('employees')->select('person_id')->orderBy('person_id')->get()->getRow('person_id');
         $this->assertNotNull($employee_id);
         $this->database->table('inventory')->insert([
-            'trans_date'      => '2026-05-11 12:00:00',
+            'trans_date'      => $date,
             'trans_items'     => $item_id,
             'trans_user'      => $employee_id,
             'trans_location'  => max(0, $this->location_id),

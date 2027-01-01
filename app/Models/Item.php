@@ -152,6 +152,17 @@ class Item extends Model
     }
 
     /**
+     * Returns a date sent by the Items page with only the characters of a date, and without its time when the shop filters by whole days.
+     */
+    private function clean_filter_date(string $date, array $config): string
+    {
+        $date = preg_replace('/[^0-9 :-]/', '', rawurldecode($date));
+
+        // A page opened before the time setting was turned off still sends a time.
+        return empty($config['date_or_time_format']) ? substr($date, 0, 10) : $date;
+    }
+
+    /**
      * Searches items that have a stock movement in the selected date range, by their standard fields or by the shown attributes.
      * Item ID is the fixed tie-break order. Returns the number of matching items when only the count is asked for.
      */
@@ -174,22 +185,18 @@ class Item extends Model
             $count_only = false;
         }
 
-        $config         = config(OSPOS::class)->settings;
-        $extra_barcodes = '';
-        if ($search !== '' && Till_layout::get_layout($config) !== 'restaurant') {
-            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
-        }
+        $config     = config(OSPOS::class)->settings;
+        $start_date = $this->clean_filter_date($filters['start_date'] ?? '', $config);
+        $end_date   = $this->clean_filter_date($filters['end_date'] ?? '', $config);
         // The date filter lists items whose newest movement up to the end date is not before the start date. MariaDB turns EXISTS into a read of all movements; this looks up one per item.
         // Built before the main query, because each new builder clears the table names the previous one knows.
         $movements = $this->db->table('inventory AS movements')
             ->select('movements.trans_date')
             ->where('movements.trans_items = items.item_id', null, false);
         if (empty($config['date_or_time_format'])) {
-            $start_date = substr($filters['start_date'] ?? '', 0, 10);    // A page opened before the time setting was turned off still sends a time.
-            $movements->where('movements.trans_date < ' . $this->db->escape(substr($filters['end_date'] ?? '', 0, 10)) . ' + INTERVAL 1 DAY', null, false);
+            $movements->where('movements.trans_date < ' . $this->db->escape($end_date) . ' + INTERVAL 1 DAY', null, false);
         } else {
-            $start_date = rawurldecode($filters['start_date'] ?? '');
-            $movements->where('movements.trans_date <= ' . $this->db->escape(rawurldecode($filters['end_date'] ?? '')), null, false);
+            $movements->where('movements.trans_date <= ' . $this->db->escape($end_date), null, false);
         }
         $newest_movement = $movements->orderBy('movements.trans_date', 'desc')->limit(1)->getCompiledSelect();
 
@@ -258,7 +265,8 @@ class Item extends Model
             $builder->orLike('item_number', $search);
             $builder->orLike('items.item_id', $search);
             if (Till_layout::get_layout($config) !== 'restaurant') {
-                $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
+                // :name: is the search word that like('name') above gave to this query.
+                $builder->orWhere('items.item_id IN (SELECT item_id FROM ' . $this->db->prefixTable('item_barcodes') . " WHERE barcode LIKE :name: ESCAPE '!')", null, false);
             }
             $builder->orLike('company_name', $search);
             $builder->orLike('items.category', $search);

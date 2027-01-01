@@ -126,10 +126,6 @@ class Item_box extends Model
      */
     public function get_search_suggestions(string $search): array
     {
-        $extra_barcodes = '';
-        if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
-            $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
-        }
         $builder = $this->db->table('item_offers AS boxes')
             ->select('boxes.offer_number, boxes.box_kind, items.name')
             ->join('items', 'items.item_id = boxes.item_id', 'inner')
@@ -143,7 +139,8 @@ class Item_box extends Model
             ->orLike('items.name', $search)
             ->orLike('items.item_number', $search);
         if (Till_layout::get_layout(config(OSPOS::class)->settings) !== 'restaurant') {
-            $builder->orWhere($this->db->prefixTable('items') . '.item_id IN (' . $extra_barcodes . ')', null, false);
+            // :items.name: is the search text that orLike('items.name') above gave to this query.
+            $builder->orWhere($this->db->prefixTable('items') . '.item_id IN (SELECT item_id FROM ' . $this->db->prefixTable('item_barcodes') . " WHERE barcode LIKE :items.name: ESCAPE '!')", null, false);
         }
         $rows = $builder->groupEnd()
             ->orderBy('items.name', 'ASC')

@@ -16,6 +16,8 @@ class Tax_categories extends Secure_Controller
         parent::__construct('tax_categories');
 
         $this->tax_category = model(Tax_category::class);
+
+        helper('tax_helper');
     }
 
     public function getIndex(): void

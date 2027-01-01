@@ -903,6 +903,12 @@ class Receivings extends Secure_Controller
      */
     public function getEdit($receiving_id): void
     {
+        if (! $this->receiving->can_open_saved((int) $receiving_id)) {
+            echo esc(lang('Receivings.location_not_allowed'));
+
+            return;
+        }
+
         $data = [];
 
         $data['employees'] = [];
@@ -1180,6 +1186,12 @@ class Receivings extends Secure_Controller
      */
     public function getReceipt($receiving_id): void
     {
+        if (! $this->receiving->can_open_saved((int) $receiving_id)) {
+            $this->showReceivingNoAccess();
+
+            return;
+        }
+
         $receiving_info               = $this->receiving->get_info($receiving_id)->getRowArray();
         $data                         = $this->loadSavedReceiving($receiving_id);
         $data['lbp_rate']             = lbp_rate_to_save($receiving_info['lbp_exchange_rate'] ?? null);
@@ -1489,6 +1501,12 @@ class Receivings extends Secure_Controller
      */
     public function postSave(int $receiving_id = -1): void    // TODO: Replace -1 with a constant
     {
+        if (! $this->receiving->can_open_saved($receiving_id)) {
+            echo json_encode(['success' => false, 'message' => lang('Receivings.location_not_allowed')]);
+
+            return;
+        }
+
         $posted_data    = $this->request->getPost();
         $receiving_info = $this->receiving->get_info($receiving_id)->getRowArray();
         $receiving_data = [];

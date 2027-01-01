@@ -71,6 +71,10 @@ bash shop.sh down a b c
 - **needs a look**: the values matched and a picture waits for an answer.
 - **not run** never counts as passed.
 
+`accepted-colours.tsv` lists pale text the owner accepted, with its exact place, text and measured contrast.
+Each row needs the owner's words and date; nobody adds a row only to make a check pass.
+Anything pale outside those rows is a new finding, and so is a listed place that gets paler. The contrast is compared with two decimals.
+
 Compare with the results of the version the shop has now, check by check and value by value, because a check that failed before can hide a new wrong value.
 Compare each finding with `known-problems.tsv` and the open issues. Add new issues to that file after they are opened, and remove a line when its fix is merged.
 In the report, start with money and stock, then work that stops, then wrong text, then looks. Give one sentence, one picture and the steps, and say how sure it is.
@@ -114,6 +118,7 @@ In the report, start with money and stock, then work that stops, then wrong text
 - **"Rice" also matched "Price".** A search for the item name read Pepsi's discount as Rice's, which looked like a bug. Lesson: search inside the item name only, and look at the picture before calling it a bug.
 - **Steps that did not fit the screen.** Eleven checks failed or were blocked because of the script: another button for a zero total, a missing form field, a box type that must be chosen, a page not reloaded after a data change, a closed dish category. Lesson: a blocked check is a script question first.
 - **Contrast measured without transparency.** A return banner looked too faint and was fine. Lesson: mix a see-through colour with what is behind it.
+- **A pale text was skipped because the same words stood earlier in a good colour.** Lesson: faint checks inspect every text element, then remove exact duplicate findings.
 - **A name that fades on purpose was reported as cut off.** Lesson: check whether it was decided before reporting it.
 - **An assumption written as a decision.** The brief said the owner had decided that VAT is included in the wholesale price, before the owner had said it. Lesson: no words and date, no `owner`.
 - **A missing outcome.** Two suspicions were named during the run and left out of the report. Lesson: the report says how every suspicion ended.

@@ -1038,6 +1038,43 @@ class Employee extends Person
     }
 
     /**
+     * Returns other employees who still count as signed in and their whole idle minutes.
+     */
+    public function get_other_active_logins(int $current_person_id): array
+    {
+        if (! $this->db->fieldExists('active_login', 'employees')) {
+            return [];
+        }
+
+        $rows = $this->db->table('employees')
+            ->select('employees.active_login, people.first_name, people.last_name')
+            ->join('people', 'people.person_id = employees.person_id')
+            ->where('employees.deleted', 0)
+            ->where('employees.person_id !=', $current_person_id)
+            ->orderBy('people.last_name', 'asc')
+            ->orderBy('people.first_name', 'asc')
+            ->get()
+            ->getResultArray();
+
+        $now    = time();
+        $others = [];
+
+        foreach ($rows as $row) {
+            $parts = $this->parse_active_login($row['active_login']);
+            if ($parts === null || ! $this->active_login_is_open($row['active_login'])) {
+                continue;
+            }
+
+            $others[] = [
+                'name'    => trim($row['first_name'] . ' ' . $row['last_name']),
+                'minutes' => intdiv(max(0, $now - $parts['last_seen']), 60),
+            ];
+        }
+
+        return $others;
+    }
+
+    /**
      * Reads the active employee row when the login column is available.
      *
      * @return array<string, mixed>|null

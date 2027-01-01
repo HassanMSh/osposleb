@@ -190,6 +190,11 @@ Run `./shop shop-tasks` right after restarting the PC and before staff sign in, 
 `./shop shop-tasks` also closes `C:\OSPOS`, the folder above the client folder, so that staff can look at it but cannot rename or replace it.
 The tasks report `closing`, `closed`, `refused`, `failed`, `starting`, or `open` with a Unix time in `C:\ProgramData\OSPOS\shop-progress.json`.
 The close and open command output overwrites `C:\OSPOS\Client\shop-task.log` each time.
+- The red **Shut down the shop** button appears in OSPOS Till on the shop PC only after `./shop shop-tasks` has registered both tasks.
+- Staff see which other employees are still signed in before confirming the shutdown.
+- After confirmation, OSPOS Till shows the close result and says whether Windows will turn off the PC in 60 seconds.
+- After a successful close, staff can choose **Open the shop** without signing in again.
+- Register PCs using the shop's HTTPS address do not show the button.
 **Do not set this up on a client before the owner has completed the Windows test.**
 
 ## Check shop health

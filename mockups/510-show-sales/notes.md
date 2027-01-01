@@ -11,9 +11,9 @@
 - 2027-01-01, "Edit, agreed": edit stays here for users with `sales_delete`, and is never in Daily Sales.
 - 2027-01-01, "Yes": page numbers, 25 sales per page ("lines per page" in Settings), all sorting kept, also by amount over the whole period. Work out only the amount of each sale for the sort, then the details of the 25 on the page. Measured on #510.
 - 2027-01-01, "Hide them": purchases, expenses and the net box are hidden when one user is chosen. They stay for all users.
+- 2027-01-01, asked "can the Invoices and Selected customer filters go too?": "Sure". Both are removed. The search still finds a customer by name.
 
 ## Open
-1. Remove the invoices and selected customer choices too?
-2. Deleted users in the list of users?
+1. Deleted users in the list of users?
 
 The owner said yes to the restaurant for Daily Sales (2027-01-01). Still to confirm for Show sales.

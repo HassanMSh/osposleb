@@ -964,7 +964,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
                 $receiving_id          = (new Receiving())->save_value($cart, $saved_merchant, $admin_id, '', '', 'Cash', $this->fixture['location_id']);
                 $this->receiving_ids[] = $receiving_id;
                 $library->set_supplier_id($picked_id);
-                $library->return_entire_receiving('RECV ' . $receiving_id);
+                $library->return_entire_receiving($receiving_id);
                 $this->assertSame($saved_merchant, $library->get_supplier_id());
             }
         } finally {

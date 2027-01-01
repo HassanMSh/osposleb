@@ -301,7 +301,7 @@ final class DeliveryVatCorrectionDatabaseTest extends CIUnitTestCase
 
         $return_lib = new Receiving_lib();
         $return_lib->clear_all();
-        $this->assertTrue($return_lib->return_entire_receiving('RECV ' . $piece_id));
+        $this->assertTrue($return_lib->return_entire_receiving($piece_id));
         $returned_line = array_values($return_lib->get_cart())[0];
         $this->assertTrue($returned_line['price_includes_vat']);
         $this->assertSame('-1.10', $returned_line['vat']);

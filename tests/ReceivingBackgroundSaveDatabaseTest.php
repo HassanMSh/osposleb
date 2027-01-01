@@ -694,7 +694,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $return_library->throwOnAddCall = 3;
 
         try {
-            $return_library->return_entire_receiving('RECV ' . $receiving_id);
+            $return_library->return_entire_receiving($receiving_id);
             $this->fail('The injected second return line failure was not thrown.');
         } catch (RuntimeException $exception) {
             $this->assertSame('Injected receiving add failure.', $exception->getMessage());
@@ -703,7 +703,7 @@ final class ReceivingBackgroundSaveDatabaseTest extends CIUnitTestCase
         $this->assertSame('LBP', $return_library->get_currency());
         $this->assertSame('open comment', $return_library->get_comment());
         $return_library->throwOnAddCall = 0;
-        $this->assertTrue($return_library->return_entire_receiving('RECV ' . $receiving_id));
+        $this->assertTrue($return_library->return_entire_receiving($receiving_id));
         $returned = array_values($return_library->get_cart());
         $this->assertCount(2, $returned);
         $this->assertSame(-1.0, (float) $returned[0]['quantity']);

@@ -541,7 +541,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
         $this->assertStringContainsString('timeout: 30000,', $view);
         // A closed window shows nothing, unless the lost answer stopped a waiting Finish.
-        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
+        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(wait_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
         $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
@@ -551,8 +551,8 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $errorHandler));
         $this->assertMatchesRegularExpression('/^\s+\/\/[^\n]+\s+if \(xhr\.status < 400 \|\| xhr\.status >= 500\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $errorHandler[1]);
         $this->assertStringContainsString("return itemFormAction(itemId).type !== 'refresh';", $receivings);
-        $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
-        $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
+        $this->assertSame('Server error. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
+        $this->assertSame('خطأ من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
         $this->assertSame('Server error. The change may already be saved. Close this window and check the item before you save it again.', lang('Items.no_answer_check_item', [], 'en'));
         $this->assertSame('خطأ من الخادم. ربما حُفظ التغيير بالفعل. أغلق هذه النافذة وتحقق من الصنف قبل حفظه مرة أخرى.', lang('Items.no_answer_check_item', [], 'ar-LB'));
     }
@@ -565,17 +565,46 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
         $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
         $this->assertMatchesRegularExpression('/var maybeFinish = function\(\) \{\s+if \([^{]*itemSavesWaiting > 0[^{]*\{\s+return;/', $receivings);
-        $this->assertSame(1, preg_match('/table_support\.item_save_waiting = function\(\) \{(.*?)\n        \};/s', $receivings, $waiting));
+        $this->assertSame(1, preg_match('/table_support\.item_save_waiting = function\(barcode\) \{(.*?)\n        \};/s', $receivings, $waiting));
         $this->assertMatchesRegularExpression('/if \(!saved && \(finishRequested \|\| finishWasDropped\)\) \{\s+finishRequested = false;/', $waiting[1]);
         $this->assertStringContainsString('maybeFinish();', $waiting[1]);
 
-        $this->assertLessThan(strpos($view, '$(form).ajaxSubmit({'), strpos($view, 'table_support.item_save_waiting()'));
+        $this->assertLessThan(strpos($view, '$(form).ajaxSubmit({'), strpos($view, 'table_support.item_save_waiting(handle_submit.barcode)'));
         // The item is queued before the wait ends, so Finish also waits for its line.
         $this->assertMatchesRegularExpression("/handle_submit\\('items', response\\);\\s+end_wait\\(true\\);/", $view);
         // A lost answer, a refusal by the shop and a refused request.
-        $this->assertMatchesRegularExpression('/show_no_answer_notice = function\(\) \{\s+const finish_stopped = end_wait\(false\);/', $view);
+        $this->assertMatchesRegularExpression('/show_no_answer_notice = function\(\) \{\s+const wait_stopped = end_wait\(false\);/', $view);
         $this->assertMatchesRegularExpression('/if \(! response\.success\) \{\s+end_wait\(false\);/', $view);
         $this->assertSame(3, substr_count($view, 'end_wait(false);'));
+    }
+
+    /**
+     * Checks how item saves hold mode changes and scan retries.
+     */
+    public function testModeChangesAndScanRetriesWaitForItemSaves(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertMatchesRegularExpression('/if \(!form \|\| hasFailures\(\) \|\| queue\.length \|\| inFlight \|\| itemSavesWaiting > 0\)/', $receivings);
+        $this->assertStringContainsString('if (!inFlight && queue.length === 0 && itemSavesWaiting === 0)', $receivings);
+        $this->assertMatchesRegularExpression('/if \(modeSubmitRequested && queue\.length === 0\) \{\s+if \(itemSavesWaiting === 0\)/', $receivings);
+        $this->assertStringContainsString('item_save_waiting(handle_submit.barcode)', $view);
+        $this->assertStringContainsString('table_support.item_save_waiting = function(barcode)', $receivings);
+        $this->assertStringContainsString('itemSaveBarcodes.push(barcode);', $receivings);
+        $this->assertStringContainsString('itemSaveBarcodes.splice(itemSaveBarcodes.indexOf(barcode), 1);', $receivings);
+        $this->assertStringContainsString('var modeChangeStopped = !saved && modeSubmitRequested;', $receivings);
+        $this->assertMatchesRegularExpression('/if \(modeChangeStopped\) \{\s+modeSubmitRequested = false;\s+setModeValues\(lastModeValues\);/', $receivings);
+        $this->assertMatchesRegularExpression('/if \(modeChangeStopped\) \{\s+return true;\s+\}/', $receivings);
+        $this->assertStringContainsString('handler.barcode = action.barcode;', $receivings);
+        $this->assertStringContainsString('if (saved && modeSubmitRequested && queue.length === 0 && !inFlight)', $receivings);
+
+        $retryStart = strpos($receivings, "$(document).off('click.receivingretry')");
+        $this->assertNotFalse($retryStart);
+        $retryClick = substr($receivings, $retryStart);
+        $this->assertStringContainsString("var itemSaving = kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1;", $retryClick);
+        $this->assertMatchesRegularExpression('/if \(kind !== \'scan\' \|\| !failedScans\[key\] \|\| itemSaving\) \{\s+renderLineFailures\(\);\s+runQueue\(\);\s+return;\s+\}\s+\}\s+if \(itemSaving\) \{\s+return;/', $retryClick);
+        $this->assertSame(1, preg_match('/else if \(kind === \'scan\' && failedScans\[key\]\) \{(.*?)\n\s+\} else if/s', $retryClick, $retryScan));
+        $this->assertStringNotContainsString('noAnswer', $retryScan[1]);
     }
 
     /**
@@ -605,7 +634,9 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
 
         $this->assertSame(1, preg_match('/table_support\.item_save_handler = function\(itemId\) \{(.*?)\n\s+\};\s+\/\*\* Adds or refreshes/s', $receivings, $itemSaveHandler));
         $this->assertStringContainsString('var action = itemFormAction(itemId);', $itemSaveHandler[1]);
-        $this->assertStringContainsString('return function(resource, response)', $itemSaveHandler[1]);
+        $this->assertStringContainsString('var handler = function(resource, response)', $itemSaveHandler[1]);
+        $this->assertStringContainsString('handler.barcode = action.barcode;', $itemSaveHandler[1]);
+        $this->assertStringContainsString('return handler;', $itemSaveHandler[1]);
         $this->assertStringContainsString('if (pendingDialogAction === action)', $itemSaveHandler[1]);
         $this->assertSame(1, substr_count($itemSaveHandler[1], "pendingDialogAction = { type: 'add' };"));
         $this->assertStringContainsString("if (action.type === 'refresh')", $itemSaveHandler[1]);

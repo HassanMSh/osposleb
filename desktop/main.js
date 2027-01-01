@@ -750,6 +750,7 @@ if (!lock) {
       requireClosedFrame(event);
       const current = await getClosedPageState();
       if (!['closed', 'failed', 'open-failed'].includes(current.state)) return false;
+      shopPowerLaunchFailed = false;
       shopPowerBefore = await readShopProgress();
       shopPowerLast = null;
       shopPowerOpening = true;

@@ -550,9 +550,15 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         function saleAction(action) {
             return function(resource, saleId) {
                 if (confirm($.fn.bootstrapTable.defaults.formatConfirmAction(action))) {
-                    // A running export could still read the sale before the answer arrives.
+                    // An export could still read the sale before the answer arrives.
                     cancelExport();
-                    $.post(resource + '/' + action, { 'ids[]': saleId }, afterSaleChange, 'json');
+                    allowExport(false);
+                    $.post(resource + '/' + action, { 'ids[]': saleId }, function(response) {
+                        afterSaleChange(response);
+                        if (!response.success) {
+                            allowExport(true);
+                        }
+                    }, 'json').fail(function() { allowExport(true); });
                 }
             };
         }

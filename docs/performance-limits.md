@@ -83,6 +83,8 @@ Minimum computer. The first two data sets have 5,000 items, the last one has 20,
 | Detailed Sales, 30 days: totals, a search or a sort | 4.5 s | 4.6 s | Not measured |
 | Detailed Sales, all sales within a year: open, or turn a page | 0.4 s, 0.05 s | 0.9 s, 0.05 s | Not measured |
 | Detailed Sales, all sales within a year: totals, a search or a sort | 15 s | 61 s | Not measured |
+| Detailed Sales, 30 days: export to a file | 23 s | Not measured | Not measured |
+| Detailed Sales, all sales within a year: export to a file | 90 s | Not measured | Not measured |
 | Whole backup | Not measured | 10 s | 46 s |
 
 These are the times of the server. The browser adds a little more, for example 4.1 s instead of 3.3 s for the Items list. Importing 5,000 items took 16 s, also into a shop that already had 50,000 items.

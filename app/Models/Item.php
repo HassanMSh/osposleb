@@ -289,7 +289,7 @@ class Item extends Model
             $builder->where('item_number', null);
         }
         if ($filters['low_inventory']) {
-            $builder->where('quantity <=', 'reorder_level');
+            $builder->where('item_quantities.quantity <= items.reorder_level', null, false);
         }
         if ($filters['is_serialized']) {
             $builder->where('is_serialized', 1);

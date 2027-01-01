@@ -165,6 +165,66 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         $this->assertSame([$filter_items['stock']], $this->resultIds($filters), 'stock_location_id');
     }
 
+    /**
+     * Compares stock with reorder levels and checks paging in both till layouts.
+     */
+    public function testLowInventoryUsesLocationQuantityAndReorderLevelInBothTillLayouts(): void
+    {
+        if ($this->location_id < 0) {
+            $this->database->table('stock_locations')->insert(['location_name' => $this->prefix, 'deleted' => 0]);
+            $this->location_id = (int) $this->database->insertID();
+        }
+
+        $ids = [
+            'below'         => $this->createItem(' Below', ['reorder_level' => 5]),
+            'equal'         => $this->createItem(' Equal', ['reorder_level' => 5]),
+            'above'         => $this->createItem(' Above', ['reorder_level' => 5]),
+            'zero_equal'    => $this->createItem(' Zero equal', ['reorder_level' => 0]),
+            'zero_above'    => $this->createItem(' Zero above', ['reorder_level' => 0]),
+            'deleted_below' => $this->createItem(' Deleted below', ['reorder_level' => 5, 'deleted' => 1]),
+        ];
+        $quantities = [
+            'below'         => 2,
+            'equal'         => 5,
+            'above'         => 6,
+            'zero_equal'    => 0,
+            'zero_above'    => 1,
+            'deleted_below' => 2,
+        ];
+
+        foreach ($ids as $key => $item_id) {
+            $this->database->table('item_quantities')->insert([
+                'item_id'     => $item_id,
+                'location_id' => $this->location_id,
+                'quantity'    => $quantities[$key],
+            ]);
+            $this->addMovement($item_id, '2026-05-11 12:00:00');
+        }
+
+        $expected = [$ids['below'], $ids['equal'], $ids['zero_equal']];
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['till_layout'] = $layout;
+            $filters                                      = $this->filters('2026-05-11', '2026-05-11');
+            $filters['stock_location_id']                 = $this->location_id;
+            $filters['low_inventory']                     = true;
+
+            $this->assertSame($expected, $this->resultIds($filters), $layout . ' low inventory list');
+            $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters), $layout . ' low inventory count');
+            $this->assertSame([$ids['below'], $ids['equal']], $this->resultIds($filters, 2, 0), $layout . ' first page');
+            $this->assertSame([$ids['zero_equal']], $this->resultIds($filters, 2, 2), $layout . ' second page');
+
+            $deleted_filters               = $filters;
+            $deleted_filters['is_deleted'] = true;
+            $this->assertSame([$ids['deleted_below']], $this->resultIds($deleted_filters), $layout . ' deleted low inventory');
+            $this->assertSame(1, (int) $this->items()->get_found_rows($this->prefix, $deleted_filters), $layout . ' deleted count');
+
+            $all_filters                      = $this->filters('2026-05-11', '2026-05-11');
+            $all_filters['stock_location_id'] = $this->location_id;
+            $this->assertSame(array_values(array_slice($ids, 0, 5)), $this->resultIds($all_filters), $layout . ' all non-deleted items');
+        }
+    }
+
     public function testListAndCountQueriesDoNotJoinInventoryAndItemIdCanSortDescending(): void
     {
         $first = $this->createItem(' Query A');

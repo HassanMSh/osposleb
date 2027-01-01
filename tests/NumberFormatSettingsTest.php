@@ -43,8 +43,8 @@ final class NumberFormatSettingsTest extends CIUnitTestCase
         $this->assertSame('1,234.500', to_tax_decimals('1234.5'));
         $this->assertSame('', to_currency(null));
 
-        $this->useSettings(['currency_symbol' => 'E'] + $settings);
-        $this->assertSame('E1,234.50', to_currency('1234.5'));
+        $this->useSettings(['currency_symbol' => '€'] + $settings);
+        $this->assertSame('€1,234.50', to_currency('1234.5'));
 
         $this->useSettings(['currency_decimals' => 0] + $settings);
         $this->assertSame('$1,235', to_currency('1234.6'));

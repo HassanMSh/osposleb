@@ -43,7 +43,6 @@
 
 use App\Libraries\Discount_limit;
 use App\Libraries\Till_layout;
-use App\Models\Employee;
 
 $discount_limit ??= null;
 $discount_limit_exempt ??= false;
@@ -116,18 +115,13 @@ if (isset($success)) {
                     </button>
                 </li>
 
-                <?php
-                $employee = model(Employee::class);
-if ($employee->has_grant('reports_sales', session('person_id'))) {
-    ?>
-                    <li class="pull-right">
-                        <?= anchor(
-                            "{$controller_name}/manage",
-                            '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang(ucfirst($controller_name) . '.takings'),
-                            ['class' => 'btn btn-primary btn-sm', 'id' => 'sales_takings_button', 'title' => lang(ucfirst($controller_name) . '.takings')],
-                        ) ?>
-                    </li>
-                <?php } ?>
+                <li class="pull-right">
+                    <?= anchor(
+                        "{$controller_name}/daily",
+                        '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang(ucfirst($controller_name) . '.takings'),
+                        ['class' => 'btn btn-primary btn-sm', 'id' => 'sales_takings_button', 'title' => lang(ucfirst($controller_name) . '.takings')],
+                    ) ?>
+                </li>
             </ul>
         </div>
     <?= form_close() ?>

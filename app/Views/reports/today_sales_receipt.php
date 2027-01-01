@@ -1,12 +1,13 @@
 <?php
 /**
- * @var array  $config
- * @var array  $period_data
- * @var array  $date_range
- * @var string $printed_by
- * @var string $printed_at
- * @var bool   $include_receiving_lines
- * @var bool   $receiving_cost_includes_vat
+ * @var array                                                                        $config
+ * @var array                                                                        $period_data
+ * @var array                                                                        $date_range
+ * @var string                                                                       $printed_by
+ * @var string                                                                       $printed_at
+ * @var bool                                                                         $include_receiving_lines
+ * @var bool                                                                         $receiving_cost_includes_vat
+ * @var array{cash_in: float, receivings: float, expenses: float, total: float}|null $employee_drawer
  */
 ?>
 
@@ -104,6 +105,31 @@
                 <tr>
                     <td><bdi dir="auto"><?= esc(localize_payment_type((string) $payment_type)) ?></bdi></td>
                     <td class="total-value"><span dir="ltr"><?= esc(to_currency($payment['total'])) ?></span></td>
+                </tr>
+            <?php } ?>
+            <?php if (! empty($employee_drawer)) { ?>
+                <tr class="reports-overview-section-row">
+                    <td colspan="2"><strong><?= esc(lang('Reports.overview_drawer_cash')) ?></strong></td>
+                </tr>
+                <tr>
+                    <td><bdi dir="auto"><?= esc(lang('Reports.overview_cash_in')) ?></bdi></td>
+                    <td class="total-value"><bdi dir="ltr"><?= esc(to_currency($employee_drawer['cash_in'])) ?></bdi></td>
+                </tr>
+                <?php if ((float) $employee_drawer['receivings'] !== 0.0) { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.overview_cash_paid_receivings')) ?></bdi></td>
+                        <td class="total-value"><bdi dir="ltr"><?= esc(to_currency($employee_drawer['receivings'])) ?></bdi></td>
+                    </tr>
+                <?php } ?>
+                <?php if ((float) $employee_drawer['expenses'] !== 0.0) { ?>
+                    <tr>
+                        <td><bdi dir="auto"><?= esc(lang('Reports.overview_cash_paid_expenses')) ?></bdi></td>
+                        <td class="total-value"><bdi dir="ltr"><?= esc(to_currency($employee_drawer['expenses'])) ?></bdi></td>
+                    </tr>
+                <?php } ?>
+                <tr class="receipt-slip-total">
+                    <td><bdi dir="auto"><?= esc(lang('Reports.overview_drawer_cash')) ?></bdi></td>
+                    <td class="total-value"><bdi dir="ltr"><?= esc(to_currency($employee_drawer['total'])) ?></bdi></td>
                 </tr>
             <?php } ?>
             <?php if ($include_receiving_lines) { ?>

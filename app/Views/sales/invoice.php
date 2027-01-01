@@ -18,6 +18,12 @@
  * @var int    $sale_id
  * @var array  $config
  */
+
+use App\Models\Employee;
+
+// A copy opened from Show sales goes back there; right after a sale the button opens the cashier's own Daily Sales.
+$can_show_sales = ! empty($reprint_time) && model(Employee::class)->has_grant('reports_sales', session('person_id'));
+
 ?>
 
 <?= view('partial/header') ?>
@@ -71,7 +77,7 @@ if (isset($error_message)) {
         </a>
     <?php endif; ?>
     <?= anchor('sales', '<span class="glyphicon glyphicon-shopping-cart">&nbsp;</span>' . lang('Sales.register'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_sales_button']) ?>
-    <?= anchor('sales/manage', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang('Sales.takings'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_takings_button']) ?>
+    <?= anchor($can_show_sales ? 'sales/manage' : 'sales/daily', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang($can_show_sales ? 'Reports.period_show_sales' : 'Sales.takings'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_takings_button']) ?>
 </div>
 
 <div id="page-wrap">

@@ -19,6 +19,7 @@
 - 2027-01-01, planner tab, asked "#510 (Daily Sales on the till): for the restaurant too? Each cashier then sees only their own sales.": "Yes". Shop and restaurant.
 
 ## Open
+- Paging: proposed page numbers, 25 rows, in both screens; Show sales finds the 25 sales first. Measured times are in a comment on #510 (2027-01-01). Not decided.
 - Approval of the Daily Sales design. Proposed in it, after the owner asked "Will it be paginated?": pages with the existing "lines per page" setting, newest first, totals and search over all of the cashier's sales of the day.
 - Not in the design: starting a return from this page. Typing the receipt number in Return mode works.
 

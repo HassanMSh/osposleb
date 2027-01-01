@@ -543,15 +543,12 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertMatchesRegularExpression('/^\s+if \(! document\.contains\(form\)\) \{\s+return;/', $noAnswer[1]);
         $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
-        $this->assertStringContainsString('if (! response) {', $view);
-        $this->assertStringContainsString('show_no_answer_notice();', $view);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
         $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $view, $successHandler));
-        $this->assertLessThan(strpos($successHandler[1], "removeData('saving')"), strpos($successHandler[1], 'if (! response)'));
-        $this->assertMatchesRegularExpression('/if \(! response\) \{\s+show_no_answer_notice\(\);/', $successHandler[1]);
+        // Only an answer that says success false is a refusal. Both checks end before the form is freed.
+        $this->assertMatchesRegularExpression('/^\s+if \(! response \|\| \(! response\.success && response\.success !== false\)\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $successHandler[1]);
         $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $errorHandler));
-        $this->assertStringContainsString('show_no_answer_notice();', $errorHandler[1]);
-        $this->assertLessThan(strpos($errorHandler[1], "removeData('saving')"), strpos($errorHandler[1], 'xhr.status < 400 || xhr.status >= 500'));
+        $this->assertMatchesRegularExpression('/^\s+\/\/[^\n]+\s+if \(xhr\.status < 400 \|\| xhr\.status >= 500\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $errorHandler[1]);
         $this->assertStringContainsString("return pendingDialogAction.type !== 'refresh';", $receivings);
         $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
         $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
@@ -567,15 +564,18 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
         $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
         $this->assertSame(1, preg_match('/submitHandler: function\(form, event\) \{(.*?)\n\s+\},\n\n\s+errorLabelContainer/s', $view, $submitHandler));
-        $this->assertLessThan(strpos($submitHandler[1], '$(form).ajaxSubmit('), strpos($submitHandler[1], 'table_support.item_save_handler()'));
-        $this->assertStringContainsString("table_support.handle_submit('items', response);", $submitHandler[1]);
+        // The window takes its handler while it opens, before the form can be saved.
+        $this->assertLessThan(strpos($view, 'var init_validation = function()'), strpos($view, 'table_support.item_save_handler()'));
+        $this->assertSame(1, substr_count($view, 'table_support.item_save_handler()'));
+        $this->assertStringContainsString("table_support.handle_submit('items', response);", $view);
+        $this->assertStringNotContainsString('dialog_support.hide()', $view);
         $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $submitHandler[1], $successCallback));
         $this->assertLessThan(strpos($successCallback[1], 'if (! document.contains(form))'), strpos($successCallback[1], "handle_submit('items', response);"));
         $this->assertLessThan(strpos($successCallback[1], 'if (stay_open)'), strpos($successCallback[1], 'if (! document.contains(form))'));
         $detachedGuardPosition = strpos($successCallback[1], 'if (! document.contains(form))');
         $this->assertLessThan($detachedGuardPosition, strpos($successCallback[1], 'response.barcode_notice'));
 
-        foreach (['dialog_support.hide()', '$form_container.load(', "prop('disabled', false)"] as $windowAction) {
+        foreach (["\$form_dialog.modal('hide')", '$form_container.load(', "prop('disabled', false)"] as $windowAction) {
             $this->assertGreaterThan($detachedGuardPosition, strrpos($successCallback[1], $windowAction));
         }
         $this->assertStringContainsString("\$form.closest('.bootstrap-dialog-message')", $submitHandler[1]);

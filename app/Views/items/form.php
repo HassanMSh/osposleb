@@ -676,6 +676,14 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
             }
         });
 
+        // Taken while this window opens, so its answer never uses the delivery line of a window opened later.
+        const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer();
+        const handle_submit = typeof table_support.item_save_handler === 'function'
+            ? table_support.item_save_handler()
+            : function(resource, response) {
+                table_support.handle_submit('items', response);
+            };
+
         var init_validation = function() {
             $('#item_form').validate($.extend({
                 submitHandler: function(form, event) { // Event is not used as a parameter here
@@ -687,12 +695,6 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     var $form = $(form);
                     var $form_dialog = $form.closest('.bootstrap-dialog');
                     const stay_open = dialog_support.clicked_id() != 'submit';
-                    const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer();
-                    var handle_submit = typeof table_support.item_save_handler === 'function'
-                        ? table_support.item_save_handler()
-                        : function(resource, response) {
-                            table_support.handle_submit('items', response);
-                        };
                     // The item may be saved already, so Save stays blocked. A closed window needs no message.
                     var show_no_answer_notice = function() {
                         if (! document.contains(form)) {
@@ -708,7 +710,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     $(form).ajaxSubmit({
                         timeout: 30000,
                         success: function(response) {
-                            if (! response) {
+                            if (! response || (! response.success && response.success !== false)) {
                                 show_no_answer_notice();
 
                                 return;
@@ -734,7 +736,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 var $form_container = $form.closest('.bootstrap-dialog-message');
                                 if ($form_container.length === 0) {
                                     $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
-                                    dialog_support.hide();
+                                    $form_dialog.modal('hide');
                                     return;
                                 }
                                 $form_container.load('<?= esc($new_item_url, 'js') ?>', function(_response, status) {
@@ -743,14 +745,14 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                     }
                                     if (status !== 'success') {
                                         $.notify("<?= esc(lang('Items.new_form_reload_failed'), 'js') ?>", {type: 'danger'});
-                                        dialog_support.hide();
+                                        $form_dialog.modal('hide');
                                         return;
                                     }
                                     $form_dialog.find('#submit').prop('disabled', false).css('opacity', '');
                                     $form_container.find('#item_number').trigger('focus');
                                 });
                             } else {
-                                dialog_support.hide();
+                                $form_dialog.modal('hide');
                             }
                         },
                         error: function(xhr) {

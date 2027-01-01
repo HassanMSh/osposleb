@@ -7,13 +7,11 @@
 
 ## Decided (owner)
 - 2026-12-29: "the show sales, is not clear what does it show. If it shows all sales for today for all users then it should be filtered per user not per sale type."
-
 - 2027-01-01, "$ agreed": no $ button; a tap on the row opens the receipt. Still to draw in the mockup.
 - 2027-01-01, "Edit, agreed": edit stays here for users with `sales_delete`, and is never in Daily Sales.
+- 2027-01-01, "Yes": page numbers, 25 sales per page ("lines per page" in Settings), all sorting kept, also by amount over the whole period. Work out only the amount of each sale for the sort, then the details of the 25 on the page. Measured on #510.
 
 ## Open
-- Paging, see the Daily Sales notes. Not decided.
-- Sorting by amount stays, over the whole period (the owner asked why it should be lost). Work out only the amount of each sale for the sort, then the details of the 25 on the page. Measured on #510.
 1. Purchases, expenses and net when one user is chosen: hide them?
 2. Remove the invoices and selected customer choices too?
 3. Deleted users in the list of users?

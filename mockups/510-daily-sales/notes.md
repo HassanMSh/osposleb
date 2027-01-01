@@ -16,9 +16,11 @@
 - 2027-01-01, planner tab, on a return given by another cashier: "Since the other cashier returned the money his drawer would be affected not the main cashier's right?" The cashier who gives the money back has it taken from their drawer, as the app counts it today.
 - 2027-01-01, planner tab: "Even if the return was done multiple times on the same receipt untill it's completely returned right?" Yes: each part counts for the cashier who gave that part back.
 
+- 2027-01-01, planner tab, asked "#510 (Daily Sales on the till): for the restaurant too? Each cashier then sees only their own sales.": "Yes". Shop and restaurant.
+
 ## Open
-4. Shop only, or also the restaurant? Counts for Show sales too.
-5. Start a return from this page? Recommended: not now.
+- Approval of the Daily Sales design. Proposed in it, after the owner asked "Will it be paginated?": pages with the existing "lines per page" setting, newest first, totals and search over all of the cashier's sales of the day.
+- Not in the design: starting a return from this page. Typing the receipt number in Return mode works.
 
 ## Changes
 - 2026-12-31: first mockup, close to the old page. The owner asked: "check how the old till daily sales worked and suggest a better design for it".

@@ -13,4 +13,4 @@
 2. Remove the invoices and selected customer choices too?
 3. Deleted users in the list of users?
 
-Shop only, or also the restaurant, is asked on the Daily Sales page and counts here too.
+The owner said yes to the restaurant for Daily Sales (2027-01-01). Still to confirm for Show sales.

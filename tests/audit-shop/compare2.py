@@ -120,6 +120,7 @@ def sales_reports(P, f, t, F, xs0):
         rows, tot = page(f"/reports/detailed_sales/{u}"); by = {s["sale_id"]: s for s in xs}; own[P, F]["detailed"] = tot
         for n, v in tot.items():
             if n in want: put("detailed sales", F, P, n, want[n], v)
+        if "Total" not in tot: put("detailed sales", F, P, "Total", want["Total"], 0)
         put("detailed sales", F, P, "number of rows", len(xs), len(rows))
         for r in rows:
             s = by.get(int(r["id"])); c0 = agg([s])[0]["cost"] if s else 0

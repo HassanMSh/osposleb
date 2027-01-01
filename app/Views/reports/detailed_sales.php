@@ -76,6 +76,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var differentTotals = 0;
         var totalsRetry = null;
         var pageRetry = null;
+        var exportAllowed = false;
         var exportSequence = 0;
         var exportState = null;
         var exportTable = null;
@@ -139,8 +140,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             });
         }
 
-        /** Reads the sales, the totals, the search, the order and the page on screen again. Totals from before are not shown any more. */
+        /** Reads the sales, the totals, the search, the order and the page on screen again. Totals from before are not shown any more, and a running export stops. */
         function reloadReport() {
+            cancelExport();
             idsOutdated = true;
             totalsStarted = false;
             totalsSequence++;
@@ -204,6 +206,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 
         /** Allows an export only while the list of sales belongs to the search and order on screen. */
         function allowExport(allowed) {
+            exportAllowed = allowed;
             $table.closest('.bootstrap-table').find('.export > button').prop('disabled', !allowed);
         }
 
@@ -331,11 +334,13 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             if (valuesByField[field]) {
                 return $.Deferred().resolve(valuesByField[field]).promise();
             }
+            var cache = valuesByField;
             return fetchPart({ part: 'values', field: field, last: lastSaleId }).then(function(data) {
                 if (!data || !data.values || typeof data.values !== 'object' || Array.isArray(data.values)) {
                     return $.Deferred().reject().promise();
                 }
-                valuesByField[field] = data.values;
+                // An edit in the meantime replaced the cache, so old values are not kept.
+                cache[field] = data.values;
                 return data.values;
             });
         }
@@ -582,7 +587,10 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 
         /** Overrides this instance's export method so export pages are complete before a file is created. */
         $table.data('bootstrap.table').exportTable = function(options) {
-            startExport(options.type);
+            // The list of file types can still be open when a search starts.
+            if (exportAllowed) {
+                startExport(options.type);
+            }
         };
 
         $('#report-loading-export').insertAfter($table.closest('.bootstrap-table').children('.fixed-table-toolbar'));

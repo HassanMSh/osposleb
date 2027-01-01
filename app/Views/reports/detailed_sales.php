@@ -494,8 +494,6 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         function buildExportTable(state) {
             var exportColumns = $table.bootstrapTable('getVisibleColumns');
             var $offscreen = $('<div class="report-loading-offscreen" aria-hidden="true"><table class="table table-striped table-bordered"></table></div>').appendTo('body');
-            // A PDF takes its column widths from the table on screen.
-            $offscreen.width($table.closest('.fixed-table-body').width());
             exportTable = $offscreen.find('table');
             exportTable.bootstrapTable({
                 columns: exportColumns,

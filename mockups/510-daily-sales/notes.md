@@ -3,7 +3,7 @@
 - Issue: HassanMSh/osposleb#510
 - Page: https://claude.ai/artifact/YWx9MsenKEeFVFBUu3vS1a
 - Made: 2026-12-31, from the real OSPOS page of a test shop with made-up sales. Arabic first, with switches for English and for light and dark.
-- Status: waiting for the owner. The design is not approved.
+- Status: approved by the owner on 2027-01-01 ("Yes" to "Do you approve the Daily Sales design, so I can start building it?"). Being built.
 - The other screen, Show sales in Reports, is in `../510-show-sales/`.
 
 ## Decided (owner)
@@ -20,7 +20,6 @@
 - 2027-01-01, asked "is this paging OK for both screens: page numbers, 25 sales per page, with all the sorting kept?": "Yes". The 25 is "lines per page" in Settings. Totals and search cover all sales of the period.
 
 ## Open
-- Approval of the Daily Sales design.
 - Not in the design: starting a return from this page. Typing the receipt number in Return mode works.
 
 ## Changes

@@ -2617,8 +2617,8 @@
             lineGoneReason = '';
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
-            if (kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1) {
-                // The item of this scan is being saved, and its answer adds the piece.
+            if (kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1 && !(failedScans[key] && failedScans[key].noAnswer)) {
+                // The item of this refused scan is being saved, and its answer adds the piece.
                 return;
             }
             if (stopped) {

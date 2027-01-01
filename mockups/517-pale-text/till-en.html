@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr"><head>
+    <meta charset="utf-8">
+    <title>Sale till</title>
+                <!--inject:prod:css -->
+        <!-- endinject -->
+        <!-- Tweaks to the UI for a particular theme should drop here  -->
+                <!-- inject:prod:js -->
+        <!-- endinject -->
+    <style>
+        html {
+            overflow: auto;
+        }
+    </style>
+<link rel="stylesheet" href="css/bootstrap.css"><link rel="stylesheet" href="css/ospos.css"><link rel="stylesheet" href="css/new.css"></head>
+<body>
+        <div class="wrapper">
+        <div class="topbar">
+            <div class="container">
+                <div class="navbar-left">
+                    <div id="liveclock">01/01/2027 18:41:17</div>
+                        <button id="shop-power-button" type="button" hidden="" aria-haspopup="dialog">
+        <span class="glyphicon glyphicon-off" aria-hidden="true"></span>
+        <span>Shut down the shop</span>
+    </button>
+                </div>
+                <div class="navbar-right" style="margin: 0;">
+                    <a href="#" class="modal-dlg" data-btn-submit="Submit" title="Change Password">Cashier English</a>                    <span>&nbsp;|&nbsp;</span>
+                    <a href="#">Logout</a>                    <span>&nbsp;|&nbsp;</span>
+                    <span class="ospos-theme-switch">
+    <span class="glyphicon glyphicon-adjust" aria-hidden="true"></span>
+    <label class="sr-only" for="ospos-theme-select">Colour theme</label>
+    <select id="ospos-theme-select" aria-label="Colour theme" title="Colour theme">
+        <option value="" selected="">Default</option>
+        <option value="dark">Dark</option>
+        <option value="tech">Tech</option>
+        <option value="earthy">Earthy</option>
+    </select>
+</span>
+                </div>
+                <div class="navbar-center" style="text-align: center;">
+                    <strong>QA Shop</strong>
+                </div>
+            </div>
+        </div>
+        <div class="navbar navbar-default" role="navigation">
+            <div class="container">
+                <div class="navbar-header">
+                    <button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target=".navbar-collapse">
+                        <span class="sr-only">Toggle navigation</span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                    </button>
+                    <a class="navbar-brand hidden-sm" href="#">OSPOS</a>
+                </div>
+                <div class="navbar-collapse collapse">
+                    <ul class="nav navbar-nav navbar-right">
+                                                    <li class="">
+                                <a href="#" title="Items" class="menu-icon">
+                                    <img src="img/items.svg" style="border: none;" alt="Module Icon"><br>
+                                    Items                                </a>
+                            </li>
+                                                    <li class="">
+                                <a href="#" title="Reports" class="menu-icon">
+                                    <img src="img/reports.svg" style="border: none;" alt="Module Icon"><br>
+                                    Reports                                </a>
+                            </li>
+                                                    <li class="active">
+                                <a href="#" title="Sales" class="menu-icon">
+                                    <img src="img/sales.svg" style="border: none;" alt="Module Icon"><br>
+                                    Sales                                </a>
+                            </li>
+                                            </ul>
+                </div>
+            </div>
+        </div>
+        <div class="container">
+            <div class="row">
+<div class="shop-till-layout"><div id="register_wrapper" class="shop-till">
+    <!-- Top register controls -->
+    <form  id="mode_form" class="form-horizontal panel panel-default" method="post" accept-charset="utf-8">
+        <div class="panel-body form-group">
+            <ul>
+                <li class="pull-left first_li">
+                    <label class="control-label">Register Mode</label>
+                </li>
+                <li class="pull-left">
+                    <div class="dropdown bootstrap-select show-menu-arrow bs3 fit-width"><select name="mode" onchange="$('#mode_form').submit();" class="selectpicker show-menu-arrow" data-style="btn-default btn-sm" data-width="fit">
+<option value="sale" selected="selected">Sale</option>
+<option value="sale_quote">Quote</option>
+<option value="return">Return</option>
+</select><button type="button" tabindex="-1" class="btn dropdown-toggle btn-default btn-sm" data-toggle="dropdown" role="combobox" aria-owns="bs-select-7" aria-haspopup="listbox" aria-expanded="false" title="Sale"><div class="filter-option"><div class="filter-option-inner"><div class="filter-option-inner-inner">Sale</div></div> </div><span class="bs-caret"><span class="caret"></span></span></button><div class="dropdown-menu open"><div class="inner open" role="listbox" id="bs-select-7" tabindex="-1"><ul class="dropdown-menu inner " role="presentation"></ul></div></div></div>
+                </li>
+                <li class="pull-right">
+                    <button class="btn btn-default btn-sm modal-dlg" id="show_suspended_sales_button"  title="Suspended">
+                        <span class="glyphicon glyphicon-align-justify">&nbsp;</span>Suspended                    </button>
+                </li>
+                                    <li class="pull-right">
+                        <a href="#" class="btn btn-primary btn-sm" id="sales_takings_button" title="Daily Sales"><span class="glyphicon glyphicon-list-alt">&nbsp;</span>Daily Sales</a>                    </li>
+                            </ul>
+        </div>
+    <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div></form>
+            <form  id="add_item_form" class="form-horizontal shop-scan-panel" method="post" accept-charset="utf-8">
+        <div class="panel-body form-group">
+            <ul>
+                <li class="pull-left first_li">
+                    <label for="item" class="control-label">Find or Scan Item or Receipt</label>
+                </li>
+                <li class="pull-left">
+                    <input type="text" name="item" value="" id="item" class="form-control input-sm ui-autocomplete-input" size="50" tabindex="1" placeholder="Start typing Item Name or scan Barcode..." autocomplete="off" style="">
+                    <span class="ui-helper-hidden-accessible" role="status"></span>
+                </li>
+                                    <li class="pull-right">
+                        <button id="new_item_button" class="btn btn-info btn-sm pull-right modal-dlg" data-btn-new="New" data-btn-submit="Submit"  title="New Item">
+                            <span class="glyphicon glyphicon-tag">&nbsp;</span>New Item                        </button>
+                    </li>
+                                <li class="pull-right">
+                    <button id="quick_categories_button" type="button" class="btn btn-default btn-sm" data-toggle="modal" data-target="#quick_categories_modal">
+                        <span class="glyphicon glyphicon-th">&nbsp;</span>Categories                    </button>
+                </li>
+            </ul>
+        </div>
+        <div id="till_notice" class="till-scan-notice" role="status" aria-live="polite"></div>
+        <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div></form>    
+    <!-- Sale Items List --><div class="shop-cart-scroll">
+    <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div><div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div><div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div><div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div><div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div><table class="sales_table_100" id="register">
+        <thead>
+            <tr>
+                                <th>Item Name</th>
+                <th>Price</th>
+                <th>Quantity</th>
+                <th>
+                    Disc                                    </th>
+                <th>Total</th>
+                <th>Delete</th>
+            </tr>
+        </thead>
+        <tbody id="cart_contents">
+                                <form  class="form-horizontal" id="cart_5" method="post" accept-charset="utf-8"></form>
+                        <tr>
+                                                                                        <td class="shop-item-cell">
+                                    <span class="shop-item-name mk-fade" dir="auto" title="اسم طويل جداً لصنف من أصناف المتجر مع كلمات عربية وLatin words and numbers 12345 لاختبار العرض على الشاشة والإيصال">اسم طويل جداً لصنف من أصناف المتجر مع كلمات عربية وLatin words and numbers 12345 لاختبار العرض على الشاشة والإيصال</span>                                                                              <small class="shop-item-number"><bdi dir="ltr">5280000000115</bdi> </small>
+                                                                    </td>
+                            <td>
+                                <div dir="ltr">90,000 LL</div><small class="text-muted" dir="ltr">$1.00</small>
+                            </td>
+                            <td>
+                                <input type="text" name="quantity" value="1" class="form-control input-sm" tabindex="2" onclick="this.select();" form="cart_5" style="">
+                            </td>
+                                                                                            <td>
+    <div class="input-group input-group-sm shop-discount-control" dir="ltr">
+        <input type="text" name="discount" value="0" class="form-control" inputmode="decimal" tabindex="3" onclick="this.select();" form="cart_5" style="">
+        <span class="input-group-addon">%</span>
+    </div>
+    </td>
+                                                        <td>
+                                <strong class="till-line-total" dir="ltr">90,000 LL</strong><small class="text-muted" dir="ltr">$1.00</small>                            </td>
+                            <td class="cart-delete-cell">
+                                                                    <button type="button" class="cart-delete-button" title="Delete" aria-label="Delete: اسم طويل جداً لصنف من أصناف المتجر مع كلمات عربية وLatin words and numbers 12345 لاختبار العرض على الشاشة والإيصال" data-remove-url="#" data-item-name="اسم طويل جداً لصنف من أصناف المتجر مع كلمات عربية وLatin words and numbers 12345 لاختبار العرض على الشاشة والإيصال"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                                            </td>
+                        </tr>
+                        <tr class="cart-description-empty">
+                            <td colspan="6" class="cart-description-cell">
+                                                                                                </td>
+                        </tr>
+                                                    <form  class="form-horizontal" id="cart_4" method="post" accept-charset="utf-8"></form>
+                        <tr>
+                                                                                        <td class="shop-item-cell">
+                                    <span class="shop-item-name" dir="auto" title="حليب طازج 1L">حليب طازج 1L</span>                                                                              <small class="shop-item-number"><bdi dir="ltr">5280000000102</bdi> </small>
+                                                                    </td>
+                            <td>
+                                <div dir="ltr">135,000 LL</div><small class="text-muted" dir="ltr">$1.50</small>
+                            </td>
+                            <td>
+                                <input type="text" name="quantity" value="1" class="form-control input-sm" tabindex="4" onclick="this.select();" form="cart_4" style="">
+                            </td>
+                                                                                            <td>
+    <div class="input-group input-group-sm shop-discount-control" dir="ltr">
+        <input type="text" name="discount" value="0" class="form-control" inputmode="decimal" tabindex="5" onclick="this.select();" form="cart_4" style="">
+        <span class="input-group-addon">%</span>
+    </div>
+    </td>
+                                                        <td>
+                                <strong class="till-line-total" dir="ltr">135,000 LL</strong><small class="text-muted" dir="ltr">$1.50</small>                            </td>
+                            <td class="cart-delete-cell">
+                                                                    <button type="button" class="cart-delete-button" title="Delete" aria-label="Delete: حليب طازج 1L" data-remove-url="#" data-item-name="حليب طازج 1L"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                                            </td>
+                        </tr>
+                        <tr class="cart-description-empty">
+                            <td colspan="6" class="cart-description-cell">
+                                                                                                </td>
+                        </tr>
+                                                    <form  class="form-horizontal" id="cart_3" method="post" accept-charset="utf-8"></form>
+                        <tr>
+                                                                                        <td class="shop-item-cell">
+                                    <span class="shop-item-name" dir="auto" title="Pepsi 330ml">Pepsi 330ml</span>                                                                              <small class="shop-item-number"><bdi dir="ltr">5280000000101</bdi>             <span class="shop-offer-tag">Offer</span>
+    </small>
+                                                                    </td>
+                            <td>
+                                <div dir="ltr">120,000 LL</div><small class="text-muted" dir="ltr">$1.33</small>                            </td>
+                            <td>
+                                <div class="shop-offer-packs input-group input-group-sm" dir="ltr"><input type="number" name="quantity" value="1" min="1" step="1" inputmode="numeric" class="form-control" tabindex="6" onclick="this.select();" form="cart_3" style="">
+<span class="input-group-addon">× 3</span></div><small class="text-muted shop-offer-pieces" dir="auto">3 pieces</small>                            </td>
+                                                                                            <td>
+    <div class="input-group input-group-sm shop-discount-control" dir="ltr">
+        <input type="text" name="discount" value="0" class="form-control" inputmode="decimal" tabindex="7" onclick="this.select();" form="cart_3" style="">
+        <span class="input-group-addon">%</span>
+    </div>
+    </td>
+                                                        <td>
+                                <strong class="till-line-total" dir="ltr">120,000 LL</strong><small class="text-muted" dir="ltr">$1.33</small>                            </td>
+                            <td class="cart-delete-cell">
+                                                                    <button type="button" class="cart-delete-button" title="Delete" aria-label="Delete: Pepsi 330ml" data-remove-url="#" data-item-name="Pepsi 330ml"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                                            </td>
+                        </tr>
+                        <tr class="cart-description-empty">
+                            <td colspan="6" class="cart-description-cell">
+                                                                                                </td>
+                        </tr>
+                                                    <form  class="form-horizontal" id="cart_2" method="post" accept-charset="utf-8"></form>
+                        <tr>
+                                                                                        <td class="shop-item-cell">
+                                    <span class="shop-item-name" dir="auto" title="Pepsi 330ml">Pepsi 330ml</span>                                                                              <small class="shop-item-number"><bdi dir="ltr">5280000000101</bdi>             <span class="shop-offer-tag"><bdi dir="auto">Small box</bdi></span>
+    </small>
+                                                                    </td>
+                            <td>
+                                <div dir="ltr">255,000 LL</div><small class="text-muted" dir="ltr">$2.83</small>                            </td>
+                            <td>
+                                <div class="shop-offer-packs input-group input-group-sm" dir="ltr"><input type="number" name="quantity" value="1" min="1" step="1" inputmode="numeric" class="form-control" tabindex="8" onclick="this.select();" form="cart_2" style="">
+<span class="input-group-addon">× 6</span></div><small class="text-muted shop-offer-pieces" dir="auto">6 pieces</small>                            </td>
+                                                                                            <td>
+    <div class="input-group input-group-sm shop-discount-control" dir="ltr">
+        <input type="text" name="discount" value="0" class="form-control" inputmode="decimal" tabindex="9" onclick="this.select();" form="cart_2" style="">
+        <span class="input-group-addon">%</span>
+    </div>
+    </td>
+                                                        <td>
+                                <strong class="till-line-total" dir="ltr">255,000 LL</strong><small class="text-muted" dir="ltr">$2.83</small>                            </td>
+                            <td class="cart-delete-cell">
+                                                                    <button type="button" class="cart-delete-button" title="Delete" aria-label="Delete: Pepsi 330ml" data-remove-url="#" data-item-name="Pepsi 330ml"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                                            </td>
+                        </tr>
+                        <tr class="cart-description-empty">
+                            <td colspan="6" class="cart-description-cell">
+                                                                                                </td>
+                        </tr>
+                                                    <form  class="form-horizontal" id="cart_1" method="post" accept-charset="utf-8"></form>
+                        <tr>
+                                                                                        <td class="shop-item-cell">
+                                    <span class="shop-item-name" dir="auto" title="Whisky">Whisky</span>                                                                              <small class="shop-item-number"><bdi dir="ltr">5280000000106</bdi> </small>
+                                                                    </td>
+                            <td>
+                                <div dir="ltr">4,500,000 LL</div><small class="text-muted" dir="ltr">$50.00</small>
+                            </td>
+                            <td>
+                                <input type="text" name="quantity" value="1" class="form-control input-sm" tabindex="10" onclick="this.select();" form="cart_1" style="">
+                            </td>
+                                                                                            <td>
+    <div class="input-group input-group-sm shop-discount-control" dir="ltr">
+        <input type="text" name="discount" value="10" class="form-control" inputmode="decimal" tabindex="11" onclick="this.select();" form="cart_1" style="">
+        <span class="input-group-addon">%</span>
+    </div>
+    <div class="small text-muted cart-unit-hint" title="Customer pays per unit"><span class="sr-only">Customer pays per unit: </span><span dir="ltr">4,050,000 LL · $45.00</span></div></td>
+                                                        <td>
+                                <strong class="till-line-total" dir="ltr">4,050,000 LL</strong><small class="text-muted" dir="ltr">$45.00</small>                            </td>
+                            <td class="cart-delete-cell">
+                                                                    <button type="button" class="cart-delete-button" title="Delete" aria-label="Delete: Whisky" data-remove-url="#" data-item-name="Whisky"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></button>
+                                                            </td>
+                        </tr>
+                        <tr class="cart-description-empty">
+                            <td colspan="6" class="cart-description-cell">
+                                                                                                </td>
+                        </tr>
+                                        </tbody>
+    </table></div>
+</div>
+<!-- Overall Sale -->
+<div id="overall_sale" class="panel panel-default" data-change-helper-pounds-total="4650000" data-change-helper-rate="90000">
+    <div class="panel-body">
+                    <section class="shop-sale-box shop-discount-box">
+                <form  id="sale_discount_form" class="form-inline sale-discount-form" method="post" accept-charset="utf-8">
+        <div class="form-group">
+            <label for="sale_discount_input" class="control-label sale-discount-label">Whole-sale discount</label>            <div class="input-group input-group-sm sale-discount-percent" dir="ltr">
+                <input type="number" name="sale_discount" value="" id="sale_discount_input" class="form-control input-sm" min="0" step="any" inputmode="decimal" data-whole-sale-discount-field="1" style="">
+                <span class="input-group-addon">%</span>
+            </div>
+            <button type="submit" class="btn btn-default btn-sm" id="apply_sale_discount_button">Apply</button>
+                            <small class="text-muted sale-discount-limit">Max 20%</small>
+        </div>
+    <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div></form>            </section>
+                <section class="shop-sale-box shop-totals-box">
+        <table class="sales_table_100" id="sale_totals">
+            <tbody><tr>
+                <th style="width: 55%;">Quantity of 5 Items</th>
+                <th style="width: 45%; text-align: right;">12</th>
+            </tr>
+            <tr>
+                <th style="width: 55%;">Subtotal</th>
+                <th style="width: 45%; text-align: right;">$46.69</th>
+            </tr>
+                            <tr>
+                    <th style="width: 55%;">11% VAT</th>
+                    <th style="width: 45%; text-align: right;">$4.97</th>
+                </tr>
+                            <tr>
+                    <th style="width: 55%;">0% Exempt</th>
+                    <th style="width: 45%; text-align: right;">$0.00</th>
+                </tr>
+                        <tr>
+                <th style="width: 55%; font-size: 150%">TOTAL TO PAY</th>
+                <th style="width: 45%; font-size: 150%; text-align: right;"><span id="sale_total">$51.66</span></th>
+            </tr>
+            <tr>
+                <th style="width: 55%;"></th>
+                <th style="width: 45%; text-align: right;"><span dir="ltr" id="sale_total_lbp">4,650,000 LL</span></th>
+            </tr>
+        </tbody></table>
+        </section>
+                    <section class="shop-sale-box shop-payment-box">
+            <table class="sales_table_100" id="payment_totals">
+                <tbody><tr>
+                    <th style="width: 55%;">Payments Total</th>
+                    <th style="width: 45%; text-align: right;">$0.00</th>
+                </tr>
+                <tr>
+                    <th style="width: 55%; font-size: 120%">Amount Due</th>
+                    <th style="width: 45%; font-size: 120%; text-align: right;"><span id="sale_amount_due">$51.66</span></th>
+                </tr>
+                <tr>
+                    <th style="width: 55%;">Amount Due in Lebanese Pounds</th>
+                    <th style="width: 45%; text-align: right;"><span dir="ltr" id="sale_amount_due_lbp">4,650,000 LL</span></th>
+                </tr>
+            </tbody></table>
+                            <div class="shop-change-box">
+                    <table class="sales_table_100" id="change_helper">
+                        <tbody><tr><th colspan="2">Change helper</th></tr>
+                        <tr>
+                            <td>Tender currency</td>
+                            <td><select id="change_helper_currency" class="form-control input-sm"><option value="usd" selected="">US dollars</option><option value="lbp">Lebanese pounds</option></select></td>
+                        </tr>
+                        <tr><td>Cash from customer</td><td><input type="number" id="change_helper_amount" class="form-control input-sm" min="0" step="any" inputmode="decimal" value="" style=""></td></tr>
+                        <tr><td>Change in dollars</td><td style="text-align: right;"><span dir="ltr" id="change_helper_dollars">$0.00</span></td></tr>
+                        <tr><td>Change in pounds</td><td style="text-align: right;"><span dir="ltr" id="change_helper_pounds">0 LL</span></td></tr>
+                    </tbody></table>
+                </div>
+            <div id="payment_details">
+                                                            <form  id="complete_sale_form" class="form-horizontal" method="post" accept-charset="utf-8">
+                                                        <button type="submit" class="btn btn-sm btn-success pull-right" id="complete_sale_button" tabindex="12">
+                                <span class="glyphicon glyphicon-ok">&nbsp;</span>Complete <span dir="ltr">(F12)</span>
+                            </button>
+                        <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div></form>                                    
+                            </div>
+            <form  id="buttons_form" method="post" accept-charset="utf-8">
+            <div class="form-group" id="buttons_sale">
+                <div class="btn btn-sm btn-default pull-left" id="suspend_sale_button"><span class="glyphicon glyphicon-align-justify">&nbsp;</span>Suspend</div>
+                <div class="btn btn-sm btn-danger pull-right" id="cancel_sale_button"><span class="glyphicon glyphicon-remove">&nbsp;</span>Cancel</div>
+            </div>
+            <div style="display:none"><label>Fill This Field</label><input type="text" name="honeypot" value="" style=""></div></form>            </section>
+                            <section class="shop-sale-box shop-extra-box container-fluid">
+                    <div class="no-gutter row">
+                        <div class="form-group form-group-sm">
+                            <div class="col-xs-12">
+                                <label for="comments" class="control-label" id="comment_label">Comments</label>                                <textarea name="comment" cols="40" rows="2" id="comment" class="form-control input-sm" style=""></textarea>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="form-group form-group-sm">
+                            <div class="col-xs-6">
+                                <label for="sales_print_after_sale" class="control-label checkbox">
+                                    <input type="checkbox" name="sales_print_after_sale" value="1" id="sales_print_after_sale" style="">
+                                    Print after Sale                                </label>
+                            </div>
+                        </div>
+                    </div>
+                                    </section>
+            </div>
+</div></div>
+<div id="quick_categories_modal" class="modal fade quick-category-modal" tabindex="-1" role="dialog" aria-labelledby="quick_categories_title" data-keyboard="false">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">×</span></button>
+                <h4 class="modal-title" id="quick_categories_title">Categories</h4>
+            </div>
+            <div class="modal-body">
+                                    <div class="quick-category-window">
+                        <nav class="quick-category-nav" aria-label="Categories">
+                                                            <button type="button" class="quick-category-nav-link" data-section="quick-category-offers">
+                                    <span>Offers</span><small>1</small>
+                                </button>
+                                                                                        <button type="button" class="quick-category-nav-link" data-section="quick-category-boxes">
+                                    <span>Boxes</span><small>2</small>
+                                </button>
+                                                                                                                        <button type="button" class="quick-category-nav-link" data-section="quick-category-section-ألبان">
+                                    <span>ألبان</span><small>1</small>
+                                </button>
+                                                                                            <button type="button" class="quick-category-nav-link" data-section="quick-category-section-سكاكر">
+                                    <span>سكاكر</span><small>1</small>
+                                </button>
+                                                                                            <button type="button" class="quick-category-nav-link" data-section="quick-category-section-مشروبات">
+                                    <span>مشروبات</span><small>1</small>
+                                </button>
+                                                    </nav>
+                        <div class="quick-category-main">
+                            <div class="quick-category-filter">
+                                <input id="quick_category_filter" type="search" class="form-control" placeholder="Filter by name" autocomplete="off" aria-label="Filter by name" value="" style="">
+                                <div id="quick_categories_notice" class="quick-category-notice" role="status" aria-live="polite"></div>
+                            </div>
+                            <div class="quick-category-scroll" tabindex="0">
+                                                                    <section id="quick-category-offers" class="quick-category-section quick-offers-section">
+                                        <h4>Offers</h4>
+                                        <div class="quick-category-grid">
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item quick-offer-item" name="item" value="2200000000033" data-search="Pepsi 330ml">
+                                                    <span class="quick-category-offer-tag">Offer · 3 pieces</span>
+                                                    <span class="restaurant-menu-item-name" title="Pepsi 330ml">Pepsi 330ml</span>
+                                                    <span class="restaurant-menu-item-price" dir="ltr">
+                                                        <strong>120,000 LL</strong>
+                                                        <small>$1.33</small>
+                                                    </span>
+                                                    <span class="quick-category-count" dir="ltr">× 1</span>
+                                                </button>
+                                                                                    </div>
+                                    </section>
+                                                                                                    <section id="quick-category-boxes" class="quick-category-section quick-offers-section">
+                                        <h4>Boxes</h4>
+                                        <div class="quick-category-grid">
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item quick-offer-item" name="item" value="5280000000606" data-search="Pepsi 330ml">
+                                                    <span class="quick-category-offer-tag">Small box · 6 pieces</span>
+                                                    <span class="restaurant-menu-item-name" title="Pepsi 330ml">Pepsi 330ml</span>
+                                                                                                            <span class="restaurant-menu-item-price" dir="ltr">
+                                                            <strong>255,000 LL</strong>                                                            <small>$2.83</small>
+                                                        </span>
+                                                                                                        <span class="quick-category-count" dir="ltr">× 1</span>
+                                                </button>
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item quick-offer-item" name="item" value="5280000000624" data-search="Pepsi 330ml">
+                                                    <span class="quick-category-offer-tag">Big box · 24 pieces</span>
+                                                    <span class="restaurant-menu-item-name" title="Pepsi 330ml">Pepsi 330ml</span>
+                                                                                                            <span class="restaurant-menu-item-price" dir="ltr">
+                                                            <strong>1,080,000 LL</strong>                                                            <small>$12.00</small>
+                                                        </span>
+                                                                                                        <span class="quick-category-count" dir="ltr" hidden="">× 0</span>
+                                                </button>
+                                                                                    </div>
+                                    </section>
+                                                                                                                                        <section id="quick-category-section-ألبان" class="quick-category-section">
+                                        <h4>ألبان</h4>
+                                        <div class="quick-category-grid">
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item" name="item" value="102" data-search="حليب طازج 1L">
+                                                    <span class="restaurant-menu-item-name" title="حليب طازج 1L">حليب طازج 1L</span>
+                                                    <span class="restaurant-menu-item-price" dir="ltr"><strong>135,000 LL</strong><small>$1.50</small></span>
+                                                    <span class="quick-category-count" dir="ltr">× 1</span>
+                                                </button>
+                                                                                    </div>
+                                    </section>
+                                                                                                        <section id="quick-category-section-سكاكر" class="quick-category-section">
+                                        <h4>سكاكر</h4>
+                                        <div class="quick-category-grid">
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item" name="item" value="104" data-search="Gum">
+                                                    <span class="restaurant-menu-item-name" title="Gum">Gum</span>
+                                                    <span class="restaurant-menu-item-price" dir="ltr"><strong>10,000 LL</strong><small>$0.11</small></span>
+                                                    <span class="quick-category-count" dir="ltr" hidden="">× 0</span>
+                                                </button>
+                                                                                    </div>
+                                    </section>
+                                                                                                        <section id="quick-category-section-مشروبات" class="quick-category-section">
+                                        <h4>مشروبات</h4>
+                                        <div class="quick-category-grid">
+                                                                                                                                            <button type="button" class="btn btn-default quick-category-item" name="item" value="101" data-search="Pepsi 330ml">
+                                                    <span class="restaurant-menu-item-name" title="Pepsi 330ml">Pepsi 330ml</span>
+                                                    <span class="restaurant-menu-item-price" dir="ltr"><strong>45,000 LL</strong><small>$0.50</small></span>
+                                                    <span class="quick-category-count" dir="ltr" hidden="">× 0</span>
+                                                </button>
+                                                                                    </div>
+                                    </section>
+                                                                <p class="quick-category-no-results" hidden="">No items match this name.</p>
+                            </div>
+                        </div>
+                    </div>
+                            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary quick-category-close" data-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div id="remove_line_question" class="modal remove-line-question" role="alertdialog" aria-modal="true" aria-labelledby="remove_line_question_text" aria-describedby="remove_line_question_text" tabindex="-1" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-body">
+                <p id="remove_line_question_text" class="remove-line-question-text">
+                    <span id="remove_line_question_before"></span><bdi id="remove_line_question_item_name" dir="auto"></bdi><span id="remove_line_question_after"></span>
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button id="remove_line_confirm" type="button" class="btn btn-danger" aria-keyshortcuts="Delete">Remove <kbd dir="ltr">Del</kbd></button>
+                <button id="remove_line_cancel" type="button" class="btn btn-default" aria-keyshortcuts="Escape">Cancel <kbd dir="ltr">Esc</kbd></button>
+            </div>
+        </div>
+    </div>
+</div>
+        </div>
+    </div>
+    <div id="footer">
+        <div class="jumbotron push-spaces">
+            <strong>
+                © 2010 - 2027 ·
+                <a href="#" target="_blank">opensourcepos.org</a> ·
+                3.4.1 -
+                <a target="_blank" href="#">
+                    dev                </a>
+            </strong>.
+            <div class="footer-support">
+    Managed by    <a href="#" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">Example Support</bdi></a> ·
+    For inquiries and support:    <bdi dir="ltr">+961 00 000 000</bdi>
+</div>
+        </div>
+    </div>
+</div><ul id="ui-id-7" tabindex="0" class="ui-menu ui-widget ui-widget-content ui-autocomplete ui-front" unselectable="on" style="display: none;"></ul><div role="status" aria-live="assertive" aria-relevant="additions" class="ui-helper-hidden-accessible"></div><script src="mock.js"></script></body></html>

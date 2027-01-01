@@ -4024,6 +4024,17 @@ test_close_requires_one_database_and_at_most_one_app() {
     assert_contains "$docker_log" 'stop -t 60 mysql'
     assert_not_contains "$docker_log" 'stop -t 60 ospos'
 
+    make_case close-missing-app-after-failure
+    if NO_OSPOS_CONTAINER=1 MYSQL_EXIT_CODE=137 run_shop close; then
+        printf 'close accepted database exit code 137 without an app container.\n' >&2
+        exit 1
+    fi
+    if NO_OSPOS_CONTAINER=1 run_shop close; then
+        printf 'second close without an app container accepted the earlier exit code 137.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'did not end cleanly the last time (exit code: 137)'
+
     make_case close-created-app
     if ! OSPOS_APP_STATUS=created run_shop close; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$output_file" 'The shop is closed. The database ended cleanly.'

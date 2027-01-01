@@ -2152,9 +2152,9 @@ run_close() {
     (( ${#mysql_containers[@]} == 1 )) || close_failure 'The database container was not found.'
     ospos_container=${ospos_containers[0]:-}
     mysql_container=${mysql_containers[0]}
-    if [[ -n $ospos_container ]] && close_container_is_stopped "$ospos_container"; then
+    if [[ -z $ospos_container ]] || close_container_is_stopped "$ospos_container"; then
         app_was_stopped=1
-    elif [[ -n $ospos_container ]]; then
+    else
         run_compose stop -t 60 ospos || true
         close_container_is_stopped "$ospos_container" || close_failure 'The app container did not stop.'
     fi

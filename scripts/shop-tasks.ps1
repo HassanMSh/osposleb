@@ -73,6 +73,21 @@ function Assert-ParentsProtected {
     throw "Could not find the drive root above $Path. Nothing was changed."
 }
 
+# Refuse when another account can change the client folder, what is directly in it, or its secrets folder.
+function Assert-ClientProtected {
+    param([string]$Path, [string[]]$AllowedSids, [long]$RightsMask)
+
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $Path 'secrets') -PathType Container)) { throw "The secrets folder is missing in $Path." }
+        Assert-PathProtected -Path $Path -AllowedSids $AllowedSids -RightsMask $RightsMask
+        foreach ($item in @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop)) {
+            Assert-PathProtected -Path $item.FullName -AllowedSids $AllowedSids -RightsMask $RightsMask
+        }
+    } catch {
+        throw "The client folder is not safely protected. Run ./shop install in the shop account first, which closes this folder. $($_.Exception.Message)"
+    }
+}
+
 # Refuse an unsafe progress folder, file, or owner before changing any task or folder.
 function Assert-ProgressFolderSafe {
     param([string]$Path, [string[]]$AllowedOwnerSids)
@@ -201,9 +216,9 @@ function Remove-ShopTask {
     $Folder.DeleteTask($TaskName, 0)
 }
 
-# Give a folder full access for SYSTEM, Administrators and the shop account, read access for Users, and nothing else.
+# Give a folder full access for SYSTEM, Administrators and the shop account, read access for Users, on its contents too only when asked, and nothing else.
 function Set-StaffReadOnlyAccess {
-    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
+    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid, [bool]$IncludeContents)
 
     if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -ItemType Directory -Path $Path -Force }
     $acl = Get-Acl -LiteralPath $Path
@@ -220,8 +235,9 @@ function Set-StaffReadOnlyAccess {
             [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
         $acl.AddAccessRule($rule)
     }
+    $usersInheritance = if ($IncludeContents) { $inheritance } else { [System.Security.AccessControl.InheritanceFlags]::None }
     $usersRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-        ([System.Security.Principal.SecurityIdentifier]::new($UsersSid)), $readAndExecute, $inheritance,
+        ([System.Security.Principal.SecurityIdentifier]::new($UsersSid)), $readAndExecute, $usersInheritance,
         [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
     $acl.AddAccessRule($usersRule)
     Set-Acl -LiteralPath $Path -AclObject $acl
@@ -229,7 +245,7 @@ function Set-StaffReadOnlyAccess {
 
 # Throw unless a folder has exactly the access that Set-StaffReadOnlyAccess gives.
 function Assert-StaffReadOnlyAccess {
-    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid)
+    param([string]$Path, [string]$ShopSid, [string]$SystemSid, [string]$AdministratorsSid, [string]$UsersSid, [bool]$IncludeContents)
 
     $acl = Get-Acl -LiteralPath $Path
     if (-not $acl.AreAccessRulesProtected) { throw "Folder still inherits access rules: $Path" }
@@ -245,10 +261,11 @@ function Assert-StaffReadOnlyAccess {
         [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     foreach ($rule in $rules) {
         $sid = $rule.IdentityReference.Value
+        $expectedInheritance = if ($sid -eq $UsersSid -and -not $IncludeContents) { [System.Security.AccessControl.InheritanceFlags]::None } else { $inheritance }
         if (-not $expected.ContainsKey($sid) -or
             $rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow -or
             $rule.IsInherited -or $rule.FileSystemRights -ne $expected[$sid] -or
-            $rule.InheritanceFlags -ne $inheritance -or
+            $rule.InheritanceFlags -ne $expectedInheritance -or
             $rule.PropagationFlags -ne [System.Security.AccessControl.PropagationFlags]::None) {
             throw "Folder has an unexpected access rule for ${sid}: $Path"
         }
@@ -352,19 +369,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not (Test-Path -LiteralPath $clientDirectory -PathType Container)) {
         throw "The client folder is missing or is not a folder. $clientInstallMessage Nothing was changed."
     }
-    try {
-        Assert-PathProtected -Path $clientDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
-        foreach ($clientItem in @(Get-ChildItem -LiteralPath $clientDirectory -Force -ErrorAction Stop)) {
-            Assert-PathProtected -Path $clientItem.FullName -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
-        }
-        $secretsDirectory = Join-Path $clientDirectory 'secrets'
-        if (-not (Test-Path -LiteralPath $secretsDirectory -PathType Container)) {
-            throw "The client secrets folder is missing or is not a folder: $secretsDirectory"
-        }
-        Assert-PathProtected -Path $secretsDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
-    } catch {
-        throw "The client folder is not safely protected. $clientInstallMessage Nothing was changed. $($_.Exception.Message)"
-    }
+    Assert-ClientProtected -Path $clientDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
     # Signed-in users may rename a folder made directly under C:\, such as C:\OSPOS, and put their own client folder in its place.
     $clientParent = Split-Path -Parent $clientDirectory
     $closeClientParent = $clientParent -ne [System.IO.Path]::GetPathRoot($clientDirectory)
@@ -375,13 +380,15 @@ if ($MyInvocation.InvocationName -ne '.') {
     Assert-ProgressFolderSafe -Path $progressDirectory -AllowedOwnerSids @($systemSid, $administratorsSid, $shopSid)
 
     if ($closeClientParent) {
-        Set-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
-        Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+        Set-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $false
+        Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $false
+        # Check again: until now the folder could be replaced.
+        Assert-ClientProtected -Path $clientDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
     }
-    Set-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    Set-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $true
     $progressFile = Join-Path $progressDirectory 'shop-progress.json'
     if (Test-Path -LiteralPath $progressFile) { Remove-Item -LiteralPath $progressFile -Force -ErrorAction Stop }
-    Assert-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    Assert-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $true
     $script:taskService = $service
     $registeredNames = @()
     try {

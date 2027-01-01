@@ -216,6 +216,7 @@ try {
     Set-TestFolderAccess -Path $clientDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     # Like C:\OSPOS on a normal PC, where signed-in users can change the folder above the client folder.
     Add-TestUsersModify -Path $clientParent -UsersSid $usersSid
+    [System.IO.File]::WriteAllText((Join-Path $clientParent 'old-backup.txt'), 'backup', [System.Text.Encoding]::ASCII)
     $null = New-Item -ItemType Directory -Path $scriptCopy -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $scriptCopy 'container') -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $repoCopy 'docker') -Force
@@ -361,9 +362,11 @@ try {
             [string]$task.Principal.RunLevel -notin @('Limited', '0')) { throw "Task '$($task.TaskName)' has the wrong principal settings." }
     }
     Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid `
-        -AdministratorsSid $administratorsSid -UsersSid $usersSid
+        -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $false
+    $usersOnBackup = @((Get-Acl -LiteralPath (Join-Path $clientParent 'old-backup.txt')).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $usersSid })
+    if ($usersOnBackup.Count -ne 0) { throw 'Staff can read a file that takes its access from the folder above the client folder.' }
     Assert-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid `
-        -AdministratorsSid $administratorsSid -UsersSid $usersSid
+        -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $true
     $wrongRightRejected = $false
     $wrongSddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$shopSid)(A;;FA;;;IU)"
     try { Assert-TaskSecurityDescriptor -Sddl $wrongSddl -ShopSid $shopSid } catch { $wrongRightRejected = $true }

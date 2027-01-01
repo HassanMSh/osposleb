@@ -49,8 +49,38 @@ docker_cmd() {
 # Replaces external build and database setup while retaining the command orchestration.
 prepare_caches() { :; }
 check_names() { :; }
+real_make_copy=$(declare -f make_copy)
 make_copy() { :; }
 start_test_db() { [[ $behavior != setup ]] || return 1; printf 'created\n' >> "$tmp/db-starts"; }
+
+# Exercises the real copy function against tiny folders without changing the suite's stub.
+test_real_make_copy() {
+    local base="$tmp/real-copy" destination_inode output status
+    state="$base/state"; cache="$base/cache"; source_copy="$base/source"; asset_hash=fixture
+    mkdir -p "$source_copy/app/Views/partial" "$source_copy/public/images" "$source_copy/public/resources" "$source_copy/writable" "$cache/assets-fixture/menubar" "$cache/assets-fixture/resources" "$state/copies/shop/app/Views/partial" "$state/copies/shop/public/resources"
+    printf 'href="resources/old.css"\n' > "$state/copies/shop/app/Views/partial/header_assets.php"
+    cp "$state/copies/shop/app/Views/partial/header_assets.php" "$source_copy/app/Views/partial/header_assets.php"
+    printf old > "$state/copies/shop/public/resources/old.css"
+    printf keep > "$state/copies/shop/.env"
+    printf 'href="resources/new.css"\n' > "$cache/assets-fixture/header_assets.php"
+    printf new > "$cache/assets-fixture/resources/new.css"
+    printf icon > "$cache/assets-fixture/menubar/icon.svg"
+    touch -r "$cache/assets-fixture/header_assets.php" "$source_copy/app/Views/partial/header_assets.php" "$state/copies/shop/app/Views/partial/header_assets.php"
+    destination_inode=$(stat -c %i "$state/copies/shop")
+    eval "$real_make_copy"
+    if output=$(make_copy shop 2>&1); then status=0; else status=$?; fi
+    assert '[[ $status == 0 && -f $state/copies/shop/public/resources/new.css && ! -e $state/copies/shop/public/resources/old.css ]]' "real shop copy refreshes a same-size same-time header ($output)"
+    assert '[[ $(stat -c %i "$state/copies/shop") == "$destination_inode" && $(cat "$state/copies/shop/.env") == keep ]]' 'real shop copy keeps its folder and .env'
+
+    printf 'src="resources/missing.js"\n' > "$cache/assets-fixture/header_assets.php"
+    if output=$(make_copy shop 2>&1); then status=0; else status=$?; fi
+    assert '[[ $status == 1 && "$output" == *missing.js* ]]' 'missing resource fails with its name'
+    assert '[[ -f $state/copies/shop/public/resources/new.css ]] && grep -q new.css "$state/copies/shop/app/Views/partial/header_assets.php"' 'a wrong build leaves the running shop as it was'
+    printf '<link href="https://example.test/resources/remote.css">\n' > "$cache/assets-fixture/header_assets.php"
+    if output=$(make_copy shop 2>&1); then status=0; else status=$?; fi
+    assert '[[ $status == 1 && "$output" == *"No resource links found"* ]]' 'header without resource links fails'
+    make_copy() { :; }
+}
 
 # Simulates a PHPUnit mode, checking slot lifetime and optionally overlapping peers.
 run_mode() {
@@ -80,6 +110,8 @@ run_mode() {
 
 # Checks a condition and stops with a named failure.
 assert() { eval "$1" || { printf 'FAIL %s\n' "$2" >&2; exit 1; }; passed=$((passed + 1)); }
+
+test_real_make_copy
 
 # Runs event classification and returns its per-mode result line.
 classify() {

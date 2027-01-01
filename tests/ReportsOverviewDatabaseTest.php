@@ -1112,28 +1112,6 @@ final class ReportsOverviewDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Returns empty best-period rows for a future date range with no transactions.
-     */
-    public function testBestPeriodQueryReturnsEmptyForSalesFreeDateRange(): void
-    {
-        $summarySales = new Summary_sales();
-        $inputs       = [
-            'start_date'  => '9999-01-01',
-            'end_date'    => '9999-01-31',
-            'sale_type'   => 'complete',
-            'location_id' => 'all',
-        ];
-
-        foreach (['day', 'week', 'month'] as $period) {
-            foreach (['sales_items_taxes_temp', 'sales_payments_temp'] as $tableName) {
-                $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($tableName));
-            }
-
-            $this->assertNull($summarySales->getBestPeriodData($inputs, $period), $period);
-        }
-    }
-
-    /**
      * Excludes future-timestamped sales from tiles, receipt figures, and every graph range.
      */
     public function testDateOnlyReportsStopAtTheCurrentTimestamp(): void

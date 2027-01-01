@@ -180,4 +180,32 @@ class Sale_line
                 ) AS calculated
             ) AS running';
     }
+
+    /**
+     * Returns each matching sale's cent-rounded goods total without a window function.
+     *
+     * Sold and returned lines are kept separate so the same less-than-one-cent correction used by sql_goods_expression
+     * is applied before the whole sale is rounded.
+     */
+    public static function sql_paid_sales(string $sales_table, string $sales_items_table, string $where, int $decimals): string
+    {
+        $line_total = self::sql_total_expression('sales_items', $decimals);
+        $cent       = bcdiv('1', (string) (10 ** $decimals), $decimals);
+
+        return 'SELECT sale_totals.sale_id, sale_totals.sale_time,
+                ROUND(
+                    CASE WHEN sale_totals.sold < 0 AND sale_totals.sold > -' . $cent . ' THEN 0 ELSE sale_totals.sold END
+                    + CASE WHEN sale_totals.returned > 0 AND sale_totals.returned < ' . $cent . ' THEN 0 ELSE sale_totals.returned END,
+                    ' . $decimals . '
+                ) AS paid
+            FROM (
+                SELECT sales.sale_id, sales.sale_time,
+                    COALESCE(SUM(CASE WHEN sales_items.quantity_purchased >= 0 THEN ' . $line_total . ' ELSE 0 END), 0) AS sold,
+                    COALESCE(SUM(CASE WHEN sales_items.quantity_purchased < 0 THEN ' . $line_total . ' ELSE 0 END), 0) AS returned
+                FROM ' . $sales_table . ' AS sales
+                INNER JOIN ' . $sales_items_table . ' AS sales_items ON sales.sale_id = sales_items.sale_id
+                WHERE (' . $where . ')
+                GROUP BY sales.sale_id, sales.sale_time
+            ) AS sale_totals';
+    }
 }

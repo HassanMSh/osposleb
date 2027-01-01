@@ -36,8 +36,8 @@ Detailed Sales was measured again on the same day, after the change for issue #5
 | Saved sales, for the Items list, with 5,000 items | About 55,000 (estimate) | About 150,000 (estimate) | Not reached; 17 s with 500,000 sales and 20,000 items |
 | Saved sales, for Daily Sales of one day | 100,000 (largest tested again; 0.3 s) | Not measured again | Not reached |
 | Sales in the period of a summary report or Daily Sales | About 15,000 (estimate) | About 80,000 (estimate) | Not reached; up to 71 s with 100,000 sales |
-| Sales in the period of Detailed Sales, to open it and turn pages | 100,000 (largest tested; 1.1 s) | Not reached | Not reached |
-| Sales in the period of Detailed Sales, for its totals, a search or a sort | About 9,000 (5 to 10 s) | 100,000 (largest tested; up to 77 s) | Not reached |
+| Sales in the period of Detailed Sales, to open it and turn pages | 100,000 (largest tested; 0.9 s) | Not reached | Not reached |
+| Sales in the period of Detailed Sales, for its totals, a search or a sort | About 9,000 (5 s) | 100,000 (largest tested; 61 s) | Not reached |
 | All saved sales, for the Reports overview | 100,000 (largest tested; 3.3 s) | Not reached | Not reached |
 | Lines in one sale, newer register | 150 | 200 (largest tested) | Not reached |
 | Lines in one sale, old register (estimate) | 35 | 200 | Not reached |
@@ -79,6 +79,10 @@ Minimum computer. The first two data sets have 5,000 items, the last one has 20,
 | Daily Sales, all sales within a year | 15 s | 43 s | Not measured |
 | Sales summary, all sales within a year | 12 s | 27 s | Not measured |
 | VAT summary, all sales within a year | 21 s | 71 s | Not measured |
+| Detailed Sales, 30 days: open, or turn a page | 0.3 s, 0.04 s | 0.5 s, 0.04 s | Not measured |
+| Detailed Sales, 30 days: totals, a search or a sort | 4.5 s | 4.6 s | Not measured |
+| Detailed Sales, all sales within a year: open, or turn a page | 0.4 s, 0.05 s | 0.9 s, 0.05 s | Not measured |
+| Detailed Sales, all sales within a year: totals, a search or a sort | 15 s | 61 s | Not measured |
 | Whole backup | Not measured | 10 s | 46 s |
 
 These are the times of the server. The browser adds a little more, for example 4.1 s instead of 3.3 s for the Items list. Importing 5,000 items took 16 s, also into a shop that already had 50,000 items.

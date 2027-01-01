@@ -509,11 +509,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 escape: true,
                 search: false,
                 exportOptions: {
-                    // Cells hold plain text or the edit link, which stays out of the file. Without this function the
-                    // export library parses each cell in a new document, and a few hundred sales take minutes.
-                    onCellHtmlData: function($cell, row, column, html) {
-                        return $cell[0].querySelector('a') ? '' : html;
-                    },
+                    // Without this function the export library parses each cell in a new document, and a few hundred
+                    // sales take minutes. The content stays the same.
+                    onCellHtmlData: function($cell, row, column, html) { return html; },
                     onAfterSaveToFile: function() {
                         if (exportState && exportState.sequence === state.sequence) {
                             cancelExport();

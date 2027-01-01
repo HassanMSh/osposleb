@@ -24,7 +24,7 @@ The latest `3.4` version is a complete overhaul of the original software. It use
 
 This fork uses `develop` for project work and is based on the stable OSPOS `3.4.1` release.
 Phase branches are reviewed through pull requests into `develop`, and required checks must pass before merging.
-GitHub Actions checks full-project PHP syntax on PHP 8.1 and 8.2, then validates Composer configuration and coding standards for changed PHP files on PHP 8.2.
+GitHub Actions checks full-project PHP syntax, then validates Composer configuration and coding standards for changed PHP files on PHP 8.2.
 The workflow publishes the shop image after all checks pass on `develop` or `mislmani`, except for merges from `docs/` and `chore/` branches, which publish nothing. Each branch has a moving tag and fixed `<branch>-<short sha>` tags.
 Pull requests from `docs/` branches, and their merges into `develop`, skip every check, so keep `docs/` branches free of code changes.
 The development stack uses a one-shot `assets` service to build front-end assets before the app starts.
@@ -176,7 +176,7 @@ NOTE: If you're running non-release code, please make sure you always run the la
 
 - If you have suhosin installed and face an issue with CSRF, please make sure you read [issue #1492](https://github.com/opensourcepos/opensourcepos/issues/1492).
 
-- PHP `≥ 8.1` is required to run this app.
+- PHP `≥ 8.2` is required to run this app.
 
 ## 🏃 Keep the Machine Running
 

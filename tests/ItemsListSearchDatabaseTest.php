@@ -65,13 +65,16 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
     public function testDateFilterIncludesRangeBoundariesAndListsItemsOnceForBothDateFormats(): void
     {
         $ids = [
-            'start'    => $this->createItem(' Start'),
-            'end'      => $this->createItem(' End'),
-            'before'   => $this->createItem(' Before'),
-            'after'    => $this->createItem(' After'),
-            'outside'  => $this->createItem(' Outside both'),
-            'multiple' => $this->createItem(' Several inside'),
-            'none'     => $this->createItem(' No movement'),
+            'start'     => $this->createItem(' Start'),
+            'end'       => $this->createItem(' End'),
+            'before'    => $this->createItem(' Before'),
+            'after'     => $this->createItem(' After'),
+            'outside'   => $this->createItem(' Outside both'),
+            'multiple'  => $this->createItem(' Several inside'),
+            'none'      => $this->createItem(' No movement'),
+            'newer'     => $this->createItem(' Inside and newer'),
+            'noon'      => $this->createItem(' Noon'),
+            'past_noon' => $this->createItem(' Just past noon'),
         ];
         $this->addMovement($ids['start'], '2026-05-10 00:00:00');
         $this->addMovement($ids['end'], '2026-05-12 23:59:59');
@@ -82,15 +85,30 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         $this->addMovement($ids['multiple'], '2026-05-10 10:00:00');
         $this->addMovement($ids['multiple'], '2026-05-11 10:00:00');
         $this->addMovement($ids['multiple'], '2026-05-12 20:00:00');
+        $this->addMovement($ids['newer'], '2026-05-11 12:00:00');
+        $this->addMovement($ids['newer'], '2026-05-20 12:00:00');
+        $this->addMovement($ids['noon'], '2026-05-12 12:00:00');
+        $this->addMovement($ids['past_noon'], '2026-05-12 12:00:01');
 
-        $expected                                             = [$ids['start'], $ids['end'], $ids['multiple']];
+        $expected                                             = [$ids['start'], $ids['end'], $ids['multiple'], $ids['newer'], $ids['noon'], $ids['past_noon']];
         config(OSPOS::class)->settings['date_or_time_format'] = '';
         $filters                                              = $this->filters('2026-05-10', '2026-05-12');
         $this->assertSame($expected, $this->resultIds($filters));
         $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
 
+        // A page opened before the time setting was turned off still sends times: whole days count.
+        $filters = $this->filters('2026-05-10 12:00:00', '2026-05-12 12:00:00');
+        $this->assertSame($expected, $this->resultIds($filters));
+        $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
+
         config(OSPOS::class)->settings['date_or_time_format'] = 'Y-m-d H:i:s';
         $filters                                              = $this->filters(rawurlencode('2026-05-10 00:00:00'), rawurlencode('2026-05-12 23:59:59'));
+        $this->assertSame($expected, $this->resultIds($filters));
+        $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
+
+        // The hours count: 10 May 10:00 to 12 May 12:00, both included.
+        $expected = [$ids['multiple'], $ids['newer'], $ids['noon']];
+        $filters  = $this->filters(rawurlencode('2026-05-10 10:00:00'), rawurlencode('2026-05-12 12:00:00'));
         $this->assertSame($expected, $this->resultIds($filters));
         $this->assertSame(count($expected), (int) $this->items()->get_found_rows($this->prefix, $filters));
     }

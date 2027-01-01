@@ -184,8 +184,8 @@ class Item extends Model
             ->select('movements.trans_date')
             ->where('movements.trans_items = items.item_id', null, false);
         if (empty($config['date_or_time_format'])) {
-            $start_date = $filters['start_date'];
-            $movements->where('movements.trans_date < ' . $this->db->escape($filters['end_date']) . ' + INTERVAL 1 DAY', null, false);
+            $start_date = substr($filters['start_date'] ?? '', 0, 10);    // A page opened before the time setting was turned off still sends a time.
+            $movements->where('movements.trans_date < ' . $this->db->escape(substr($filters['end_date'] ?? '', 0, 10)) . ' + INTERVAL 1 DAY', null, false);
         } else {
             $start_date = rawurldecode($filters['start_date'] ?? '');
             $movements->where('movements.trans_date <= ' . $this->db->escape(rawurldecode($filters['end_date'] ?? '')), null, false);

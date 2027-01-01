@@ -35,7 +35,7 @@ Daily Sales of 30 days and a year, the summary reports and the Reports overview 
 | Saved sales, for the Items list, with 5,000 items | About 55,000 (estimate) | About 150,000 (estimate) | Not reached; 17 s with 500,000 sales and 20,000 items |
 | Saved sales, for Daily Sales of one day | 100,000 (largest tested again; 0.3 s) | Not measured again | Not reached |
 | Sales in the period of a summary report or Daily Sales | About 15,000 (estimate) | About 80,000 (estimate) | Not reached; up to 71 s with 100,000 sales |
-| Sales in the period of Detailed Sales | See the last column | See the last column | About 3,000 sales with 6 items each (issue #546) |
+| Sales in the period of Detailed Sales | One page loads at a time | One page loads at a time | Export time: TO MEASURE |
 | All saved sales, for the Reports overview | 100,000 (largest tested; 3.3 s) | Not reached | Not reached |
 | Lines in one sale, newer register | 150 | 200 (largest tested) | Not reached |
 | Lines in one sale, old register (estimate) | 35 | 200 | Not reached |
@@ -93,7 +93,7 @@ A receipt with the same VAT rate both included and added on top takes more work.
 - A report over a period shows the sales as they were when it was opened. Open it again to see newer sales.
 - A backup during sales is fine.
 - Keep deliveries short until issue #543 is fixed: up to about 20 lines on an old register and 50 on a newer one. Enter the rest of the invoice as a second delivery with the same reference.
-- For Detailed Sales, choose a few days instead of a month.
+- Detailed Sales loads one page at a time. Export time is TO MEASURE.
 - In the restaurant version, show only the items that are really sold on the till. With 300 items on the menu and 50 lines in the sale, a tap took 0.4 s, or about 1.2 s on an old register (estimate).
 
 ## How exact the numbers are

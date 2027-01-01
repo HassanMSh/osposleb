@@ -30,16 +30,22 @@ class Sale_batches extends Model
         $table = $this->db->prefixTable($tableName);
 
         $emptyWhere = '(' . $where . ') AND sales.sale_id BETWEEN 0 AND 0';
-        $this->db->query(
+        if (! $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $table . ' (' . $keys . ') ENGINE=Aria TRANSACTIONAL=0 AS (' . $select($emptyWhere) . ')',
-        );
+        )) {
+            throw new DatabaseException('A report table could not be created: ' . $tableName);
+        }
 
-        if ($this->db->query('SELECT 1 FROM ' . $table . ' LIMIT 1')->getRowArray() !== null) {
+        $existing = $this->db->query('SELECT 1 FROM ' . $table . ' LIMIT 1');
+        if (! $existing) {
+            throw new DatabaseException('A report table could not be checked: ' . $tableName);
+        }
+        if ($existing->getRowArray() !== null) {
             return;
         }
 
         $salesTable = $this->db->prefixTable('sales');
-        $bounds     = $this->db->query(
+        $boundsQuery = $this->db->query(
             'SELECT MIN(batch_rows.sale_id) AS first_sale_id, MAX(batch_rows.sale_id) AS last_sale_id
             FROM (
                 SELECT sales.sale_id,
@@ -49,7 +55,11 @@ class Sale_batches extends Model
             ) AS batch_rows
             GROUP BY batch_rows.batch_number
             ORDER BY batch_rows.batch_number',
-        )->getResultArray();
+        );
+        if (! $boundsQuery) {
+            throw new DatabaseException('Sales report batches could not be listed.');
+        }
+        $bounds      = $boundsQuery->getResultArray();
 
         foreach ($bounds as $batch) {
             $batchWhere = '(' . $where . ') AND sales.sale_id BETWEEN ' . (int) $batch['first_sale_id'] . ' AND ' . (int) $batch['last_sale_id'];
@@ -108,7 +118,9 @@ class Sale_batches extends Model
     public function drop(string $tableName): void
     {
         $table = $this->db->prefixTable($tableName);
-        $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $table);
+        if (! $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $table)) {
+            throw new DatabaseException('A report table could not be cleared: ' . $tableName);
+        }
     }
 
     /**

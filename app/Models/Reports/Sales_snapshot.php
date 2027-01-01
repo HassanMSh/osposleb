@@ -2,6 +2,7 @@
 
 namespace App\Models\Reports;
 
+use CodeIgniter\Database\Exceptions\DatabaseException;
 use CodeIgniter\Model;
 use Config\OSPOS;
 
@@ -25,6 +26,19 @@ class Sales_snapshot extends Model
 
         $sales_table = $this->db->prefixTable('sales');
         $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $sales_table . ' WHERE ' . $where);
+    }
+
+    /**
+     * Copies only the given sales into the connection-local shadow table.
+     *
+     * @param non-empty-list<int> $sale_ids
+     */
+    public function takeSales(array $sale_ids): void
+    {
+        $this->drop();
+
+        $sales_table = $this->db->prefixTable('sales');
+        $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id)) SELECT * FROM ' . $sales_table . ' WHERE sale_id IN (' . implode(',', array_map('intval', $sale_ids)) . ')');
     }
 
     /**

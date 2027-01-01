@@ -41,5 +41,9 @@ ok("delivery of 20 at 5.55: VAT, LL", s.sql(f"SELECT vat_amount,lbp_total FROM o
 f = A.json_get(f"/sales/periodFigures?period=range&start_date={day}&end_date={day}"); print("day figures", json.dumps({k: f[k] for k in ("sold", "sales_count", "returns_count", "bought", "net", "item_profit")}, ensure_ascii=False)); ok("sold on the day", f["sold"]["store"], "$27.64"); ok("bought on the day", f["bought"], "$111.00" if inside else "$123.21")
 u = f"{day}/{day}"
 for q in ("summary_sales", "summary_items", "summary_categories", "summary_suppliers", "summary_taxes", "detailed_sales"):
-    st, _, h = A.raw("GET", f"/reports/{q}/{u}/complete/all"); ok(q, (st, "27.64" in clean(h)), (200, True))
+    if q == "detailed_sales":
+        total = A.json_get(f"/reports/{q}/{u}/complete/all?part=totals")["html"]
+        ok(q, "27.64" in clean(total), True)
+    else:
+        st, _, h = A.raw("GET", f"/reports/{q}/{u}/complete/all"); ok(q, (st, "27.64" in clean(h)), (200, True))
 ok("back to the shop layout", layout("shop"), (True, "shop")); h = C.get("/sales"); ok("scan box is back", 'name="item"' in h, True); print("wrong:", bad); sys.exit(bad > 0)

@@ -4,6 +4,8 @@ namespace App\Models\Reports;
 
 use App\Models\Sale;
 use CodeIgniter\Database\BaseBuilder;
+use CodeIgniter\Database\Exceptions\DatabaseException;
+use Generator;
 
 /**
  * @property Sale sale
@@ -92,6 +94,34 @@ class Detailed_sales extends Report
      */
     public function getData(array $inputs): array
     {
+        $data            = [];
+        $data['summary'] = $this->getSummaryRows($inputs);
+        $data['details'] = [];
+        $data['rewards'] = [];
+
+        foreach ($data['summary'] as $key => $summary_row) {
+            $data['details'][$key] = $this->getSaleLines((int) $summary_row['sale_id'], $inputs['definition_ids'] ?? []);
+            $data['rewards'][$key] = $this->getSaleRewards((int) $summary_row['sale_id']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Returns matching sale summaries in the report's stable time and id order.
+     */
+    public function getSummaryRows(array $inputs): array
+    {
+        return iterator_to_array($this->eachSummaryRow($inputs), false);
+    }
+
+    /**
+     * Hands out the matching sale summaries one by one, in the report's time and id order.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function eachSummaryRow(array $inputs): Generator
+    {
         $builder = $this->db->table('sales_items_temp');
         $builder->select('sale_id,
             MAX(CASE
@@ -120,23 +150,32 @@ class Detailed_sales extends Report
         $this->apply_filters($inputs, $builder);
 
         $builder->groupBy('sale_id');
-        $builder->orderBy('MAX(sale_time)');
+        $builder->orderBy('MAX(sale_time)', 'ASC', false);
+        $builder->orderBy('sale_id', 'ASC');
 
-        $data            = [];
-        $data['summary'] = $builder->get()->getResultArray();
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sales summaries could not be read.');
+        }
 
-        foreach ($data['summary'] as &$summary_row) {
+        while (($summary_row = $query->getUnbufferedRow('array')) !== null) {
             if (isset($summary_row['payment_type'])) {
                 $summary_row['payment_type'] = localize_payment_type_summary((string) $summary_row['payment_type']);
             }
-        }
-        unset($summary_row);
-        $data['details'] = [];
-        $data['rewards'] = [];
 
-        foreach ($data['summary'] as $key => $value) {
-            $builder = $this->db->table('sales_items_temp');
-            $builder->select('
+            yield $summary_row;
+        }
+    }
+
+    /**
+     * Returns one sale's grouped item lines with any requested attribute values and pack quantities.
+     *
+     * @param list<int> $definition_ids Attribute definitions shown in the report.
+     */
+    public function getSaleLines(int $sale_id, array $definition_ids): array
+    {
+        $builder = $this->db->table('sales_items_temp');
+        $builder->select('
                 MAX(name) AS name,
                 MAX(category) AS category,
                 MAX(quantity_purchased) AS quantity_purchased,
@@ -155,29 +194,115 @@ class Detailed_sales extends Report
                 MAX(discount_type) AS discount_type,
                 MAX(sale_status) AS sale_status');
 
-            if (count($inputs['definition_ids']) > 0) {
-                $format = $this->db->escape(dateformat_mysql());
-                $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
-                $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
-                $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
-                $builder->join('attribute_links', 'attribute_links.item_id = sales_items_temp.item_id AND attribute_links.sale_id = sales_items_temp.sale_id AND definition_id IN (' . implode(',', $inputs['definition_ids']) . ')', 'left');
-                $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
-            }
-
-            // A box line stays apart from the piece lines of the same item.
-            $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
-            $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
-            $builder->where('sales_items_temp.sale_id', $value['sale_id']);
-            helper('sale');
-            $data['details'][$key] = add_report_display_quantities($builder->get()->getResultArray());
-
-            $builder->select('used, earned');
-            $builder = $this->db->table('sales_reward_points');
-            $builder->where('sale_id', $value['sale_id']);
-            $data['rewards'][$key] = $builder->get()->getResultArray();
+        if ($definition_ids !== []) {
+            $format = $this->db->escape(dateformat_mysql());
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
+            $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
+            $builder->join('attribute_links', 'attribute_links.item_id = sales_items_temp.item_id AND attribute_links.sale_id = sales_items_temp.sale_id AND definition_id IN (' . implode(',', array_map('intval', $definition_ids)) . ')', 'left');
+            $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
         }
 
-        return $data;
+        // A box line stays apart from the piece lines of the same item.
+        $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
+        $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
+        $builder->where('sales_items_temp.sale_id', $sale_id);
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sale lines could not be read.');
+        }
+
+        helper('sale');
+
+        return add_report_display_quantities($query->getResultArray());
+    }
+
+    /**
+     * Returns reward point rows attached to one sale.
+     */
+    public function getSaleRewards(int $sale_id): array
+    {
+        $builder = $this->db->table('sales_reward_points');
+        $builder->select('used, earned');
+        $builder->where('sale_id', $sale_id);
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sale rewards could not be read.');
+        }
+
+        return $query->getResultArray();
+    }
+
+    /**
+     * Selects sales with at least one matching item without building detailed report tables.
+     *
+     * @return list<int> Sale ids ordered by sale time, then id.
+     */
+    public function getSaleIds(array $inputs): array
+    {
+        $sale  = model(Sale::class);
+        $items = $this->db->table('sales_items AS sales_items');
+        $items->select('1', false);
+        $items->join('items AS items', 'items.item_id = sales_items.item_id');
+        $items->where('sales_items.sale_id = sales.sale_id', null, false);
+        if (($inputs['location_id'] ?? 'all') != 'all') {
+            $items->where('sales_items.item_location', (int) $inputs['location_id']);
+        }
+
+        $builder = $this->db->table('sales AS sales');
+        $builder->select('sales.sale_id');
+        $builder->where($sale->getSalesPeriodCondition($inputs), null, false);
+        $builder->where('EXISTS (' . $items->getCompiledSelect() . ')', null, false);
+        $this->applyTypeFilter($inputs, $builder);
+        $builder->orderBy('sales.sale_time', 'ASC');
+        $builder->orderBy('sales.sale_id', 'ASC');
+
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sales ids could not be read.');
+        }
+
+        $sale_ids = [];
+
+        while (($row = $query->getUnbufferedRow('array')) !== null) {
+            $sale_ids[] = (int) $row['sale_id'];
+        }
+
+        return $sale_ids;
+    }
+
+    /**
+     * Checks one formatted summary row against a search text with the table's own rules: any column contains the text in
+     * upper or lower case, or passes a comparison such as `>3`.
+     * The edit button is left out, because its markup makes words such as "sale" match every row.
+     *
+     * @param array<string, mixed> $row Formatted report row.
+     */
+    public function matchesSearch(array $row, string $text): bool
+    {
+        if ($text === '') {
+            return true;
+        }
+
+        $needle = mb_strtolower($text);
+        preg_match('/(?:(<=|=>|=<|>=|>|<)(?:\s+)?(-?\d+)?|(-?\d+)?(\s+)?(<=|=>|=<|>=|>|<))/u', $text, $matches);
+        $operator   = ($matches[1] ?? '') !== '' ? $matches[1] : ($matches[5] ?? '') . 'l';
+        $comparison = $this->parseIntegerPrefix(($matches[2] ?? '') !== '' ? $matches[2] : ($matches[3] ?? ''));
+        unset($row['edit']);
+
+        foreach ($row as $value) {
+            if ($value === null) {
+                continue;
+            }
+
+            $number = $comparison === null ? null : $this->parseIntegerPrefix((string) $value);
+
+            if (($number !== null && $this->matchesIntegerComparison($number, $comparison, $operator)) || str_contains(mb_strtolower((string) $value), $needle)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -191,7 +316,11 @@ class Detailed_sales extends Report
         $builder->select('SUM(subtotal) AS subtotal, SUM(tax) AS tax, SUM(total) AS total, SUM(cost) AS cost, SUM(profit) AS profit');
         $this->apply_filters($inputs, $builder);
 
-        $summary              = $builder->get()->getRowArray();
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sales totals could not be read.');
+        }
+        $summary              = $query->getRowArray();
         $summary['lbp_total'] = complete_lbp_total($this->get_lbp_total_row($inputs));
 
         return $summary;
@@ -215,10 +344,15 @@ class Detailed_sales extends Report
 
         $matching_sales = $builder->getCompiledSelect();
 
-        return $this->db->query(
+        $query = $this->db->query(
             'SELECT SUM(matching_sales.lbp_total) AS lbp_total, COUNT(*) AS sale_count, SUM(matching_sales.lbp_total IS NULL) AS missing_count'
             . ' FROM (' . $matching_sales . ') AS matching_sales',
-        )->getRowArray();
+        );
+        if (! $query) {
+            throw new DatabaseException('Detailed sales pound totals could not be read.');
+        }
+
+        return $query->getRowArray();
     }
 
     /**
@@ -233,6 +367,14 @@ class Detailed_sales extends Report
             $builder->where('item_location', $inputs['location_id']);
         }
 
+        $this->applyTypeFilter($inputs, $builder);
+    }
+
+    /**
+     * Applies the report type/status condition to either the temporary rows or the light sales query.
+     */
+    public function applyTypeFilter(array $inputs, BaseBuilder $builder): void
+    {
         switch ($inputs['sale_type']) {
             case 'complete':
                 $builder->where('sale_status', COMPLETED);
@@ -270,5 +412,76 @@ class Detailed_sales extends Report
                 $builder->where('sale_type', SALE_TYPE_RETURN);
                 break;
         }
+    }
+
+    /**
+     * Checks the request's hyphen-separated sale ids and returns their integer values when bounded and valid.
+     *
+     * @return list<int>|null A valid list of at most 500 ids, or null for invalid input.
+     */
+    public static function validateSaleIds(string $value): ?array
+    {
+        if (preg_match('/^\d+(?:-\d+)*$/D', $value) !== 1) {
+            return null;
+        }
+
+        $parts = explode('-', $value);
+        if (count($parts) > 500) {
+            return null;
+        }
+
+        $ids = [];
+        foreach ($parts as $part) {
+            $trimmed = ltrim($part, '0');
+            $trimmed = $trimmed === '' ? '0' : $trimmed;
+            $max     = (string) PHP_INT_MAX;
+            if (strlen($trimmed) > strlen($max) || (strlen($trimmed) === strlen($max) && strcmp($trimmed, $max) > 0)) {
+                return null;
+            }
+            $ids[] = (int) $trimmed;
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Reports whether a requested summary field exists and is sortable in the table's configured columns.
+     */
+    public function isSortableSummaryField(string $field): bool
+    {
+        foreach ($this->getDataColumns()['summary'] as $column) {
+            $name = array_key_first($column);
+            if ($name === $field) {
+                return isset($column['sortable']) ? $column['sortable'] !== false : $column[$name] !== '';
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Parses the leading signed decimal integer the same way JavaScript parseInt(value, 10) does.
+     */
+    private function parseIntegerPrefix(string $value): ?float
+    {
+        if (preg_match('/^\s*([+-]?\d+)/u', $value, $matches) !== 1) {
+            return null;
+        }
+
+        return (float) $matches[1];
+    }
+
+    /**
+     * Applies bootstrap-table's <, >, <=, and >= comparison aliases to parsed integer values.
+     */
+    private function matchesIntegerComparison(float $value, float $comparison, string $operator): bool
+    {
+        return match ($operator) {
+            '>', '<l' => $value > $comparison,
+            '<', '>l' => $value < $comparison,
+            '<=', '=<', '>=l', '=>l' => $value <= $comparison,
+            '>=', '=>', '<=l', '=<l' => $value >= $comparison,
+            default => false,
+        };
     }
 }

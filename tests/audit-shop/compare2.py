@@ -30,8 +30,18 @@ def num(t):
 
 def page(p):
     """Reads a report page: its rows, and the totals printed below them."""
-    h = S.get(p); m = re.search(r"\bdata: (\[.*?\])(?:,\s*\n|\n)", h, re.S); rows = json.loads(m[1]) if m else []
-    i = h.find('id="report_summary"'); part = h[i:h.find("<script", i)] if i > 0 else ""; tot = dict(re.findall(r"([^:<>]+?):\s*([-−|\d.,$ LL]*\d[-|\d.,$ LL]*)", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "\n", part).replace("\n", " | "))))
+    h = S.get(p)
+    if "/reports/detailed_sales/" in p:
+        ids = S.json_get(p + "?part=ids")["ids"]
+        rows = []
+        for offset in range(0, len(ids), 500):
+            group = ids[offset:offset + 500]
+            rows.extend(S.json_get(p + "?part=rows&ids=" + "-".join(map(str, group)))["rows"])
+        part = S.json_get(p + "?part=totals")["html"]
+    else:
+        m = re.search(r"\bdata: (\[.*?\])(?:,\s*\n|\n)", h, re.S); rows = json.loads(m[1]) if m else []
+        i = h.find('id="report_summary"'); part = h[i:h.find("<script", i)] if i > 0 else ""
+    tot = dict(re.findall(r"([^:<>]+?):\s*([-−|\d.,$ LL]*\d[-|\d.,$ LL]*)", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "\n", part).replace("\n", " | "))))
     return rows, {k.strip(" |"): num(v) for k, v in tot.items()}
 
 def put(report, filt, period, figure, want, got):

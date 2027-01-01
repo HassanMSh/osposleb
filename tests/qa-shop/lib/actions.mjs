@@ -1,6 +1,26 @@
 // The shared parts of every check. ACTIONS do something, READERS return what the shop shows or saved.
 // A step in checklist.json is ["action", ...arguments] or ["expect", "reader", [arguments], "is|has|hasnt|match|near", value].
 import { settle } from "./shop.mjs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const acceptedColoursPath = fileURLToPath(new URL("../accepted-colours.tsv", import.meta.url));
+/** Reads the list of pale places the owner accepted. A wrong row stops the run and names its line. */
+export function parseAcceptedColours(text) {
+    const rows = [];
+    for (const [index, line] of text.split(/\r?\n/).entries()) {
+        if (!line || line.startsWith("#")) continue;
+        const columns = line.split("\t"); const number = index + 1;
+        if (columns.length !== 5) throw new Error(`${acceptedColoursPath}:${number}: expected five columns`);
+        const [theme, selector, value, contrast, source] = columns;
+        if (!["default", "dark", "tech", "earthy"].includes(theme)) throw new Error(`${acceptedColoursPath}:${number}: unknown theme ${theme}`);
+        if (!/^\d+\.\d{2}$/.test(contrast)) throw new Error(`${acceptedColoursPath}:${number}: contrast must have two decimals`);
+        if (value.startsWith("/") && value.endsWith("/")) { try { new RegExp(value.slice(1, -1)); } catch { throw new Error(`${acceptedColoursPath}:${number}: the expression cannot be read`); } }
+        rows.push({ theme, selector, value, contrast: Number(contrast), source });
+    }
+    return rows;
+}
+const acceptedColours = parseAcceptedColours(readFileSync(acceptedColoursPath, "utf8"));
 
 /** Western digits, plain spaces and no direction marks, so Arabic and English pages read the same. */
 export function plain(text) {
@@ -237,7 +257,7 @@ export const READERS = {
     /** Names the till fades on purpose are not counted as cut off. */
     async layout(c, root = "body") { return c.page.evaluate(LAYOUT, [root, false]); },
     /** Finds text whose contrast is too low to read. */
-    async faint(c, root = "body") { return c.page.evaluate(LAYOUT, [root, true]); },
+    async faint(c, root = "body") { return c.page.evaluate(LAYOUT, [root, true, acceptedColours]); },
 
     // ---- till ----
     async due(c) { return amount(await text(c.page, "#sale_amount_due")); },
@@ -299,32 +319,50 @@ export const READERS = {
 };
 
 /** Runs in the page: reports text that is cut off, off the screen or below the readable contrast. */
-function LAYOUT([rootSelector, faint]) {
+function LAYOUT([rootSelector, faint, accepted = []]) {
     const root = document.querySelector(rootSelector); if (!root) return "(not on the page)";
     const found = []; const width = document.documentElement.clientWidth;
+    const add = (message) => { if (!faint || !found.includes(message)) found.push(message); };
     if (!faint && document.documentElement.scrollWidth > width + 2) found.push(`page wider than the screen by ${document.documentElement.scrollWidth - width}px`);
     const rgb = (v) => { const m = v.match(/^rgba?\((.*)\)$/); if (m) { const p = m[1].replaceAll(",", " ").replace("/", " / ").trim().split(/\s+/); const alpha = p[3] === "/" ? p[4] : p[3]; return [Number(p[0]), Number(p[1]), Number(p[2]), alpha === undefined ? 1 : Number(alpha)]; } const s = v.match(/^color\(srgb\s+([\d.e+-]+)\s+([\d.e+-]+)\s+([\d.e+-]+)(?:\s*\/\s*([\d.e+-]+))?\s*\)$/i); if (s) return [...[1, 2, 3].map((i) => Math.min(1, Math.max(0, Number(s[i]))) * 255), s[4] === undefined ? 1 : Number(s[4])]; return null; };
     const lum = ([r, g, b]) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
     const over = (a, b) => { const k = a[3] ?? 1; return [0, 1, 2].map((i) => a[i] * k + b[i] * (1 - k)); };
+    const blend = (a, b) => { const alpha = a[3] + b[3] * (1 - a[3]); return [...[0, 1, 2].map((i) => alpha ? (a[i] * a[3] + b[i] * b[3] * (1 - a[3])) / alpha : 0), alpha]; };
     const seen = new Set();
     for (const el of root.querySelectorAll("*")) {
         const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ") || (["INPUT", "SELECT"].includes(el.tagName) && el.type !== "hidden" ? el.value : "");
-        if (!own || seen.has(own)) continue;
+        if (!own || (!faint && seen.has(own))) continue;
         const box = el.getBoundingClientRect(); const s = getComputedStyle(el);
         if (!box.width || !box.height || box.width < 3 || s.visibility === "hidden" || Number(s.opacity) === 0 || el.closest(".sr-only,.ui-helper-hidden-accessible,[aria-hidden=true],option") || ["checkbox", "radio"].includes(el.type)) continue;
-        seen.add(own); const label = own.replace(/\s+/g, " ").slice(0, 40);
+        seen.add(own); const fullText = own.replace(/\s+/g, " ").trim(); const label = fullText.slice(0, 40);
         if (!faint && (box.right < 0 || box.left > width || box.left < -4 || box.right > width + 4) && !el.closest(".fixed-table-body,.table-responsive")) found.push(`off the screen: ${label}`);
         if (!faint && !el.classList.contains("mk-fade") && el.scrollWidth > el.clientWidth + 3 && s.overflowX !== "visible" && s.textOverflow !== "ellipsis" && el.clientWidth > 0 && el.tagName !== "SELECT") found.push(`cut off: ${label}`);
         if (el.disabled || el.closest("[disabled],.disabled")) continue;
+        let opacity = 1; if (faint) for (let p = el; p; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity); if (!opacity) continue;
         const layers = []; let e = el; let picture = false;
-        while (e) { const st = getComputedStyle(e); if (st.backgroundImage !== "none") { picture = true; break; } const value = st.backgroundColor; const b = rgb(value); if (!b) { if (faint && value !== "transparent" && value !== "rgba(0, 0, 0, 0)") found.push(`colour not read (${value}): ${label}`); picture = true; break; } if (b[3] > 0) { layers.push(b); if (b[3] === 1) break; } e = e.parentElement; }
-        const foreground = rgb(s.color); if (!foreground) { if (faint) found.push(`colour not read (${s.color}): ${label}`); continue; }
+        while (e) { const st = getComputedStyle(e); if (st.backgroundImage !== "none") { picture = true; break; } const value = st.backgroundColor; const b = rgb(value); if (!b) { if (faint && value !== "transparent" && value !== "rgba(0, 0, 0, 0)") add(`colour not read (${value}): ${label}`); picture = true; break; } if (b[3] > 0) { layers.push(b); if (b[3] === 1) break; } e = e.parentElement; }
+        const foreground = rgb(s.color); if (!foreground) { if (faint) add(`colour not read (${s.color}): ${label}`); continue; }
         if (picture) continue;
         let bg = [255, 255, 255]; for (const l of layers.reverse()) bg = over(l, bg);
-        const fg = over(foreground, bg); const a = lum(fg); const b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        let fg = over(foreground, bg);
+        // A see-through box fades its text and its background together over what is behind it.
+        if (opacity < 1) { let front = foreground; let back = [0, 0, 0, 0]; for (let p = el; p; p = p.parentElement) { const st = getComputedStyle(p); const own = rgb(st.backgroundColor) ?? [0, 0, 0, 0]; [front, back] = [front, back].map((c) => { const c2 = blend(c, own); c2[3] *= Number(st.opacity); return c2; }); } bg = over(back, [255, 255, 255]); fg = over(front, [255, 255, 255]); }
+        const a = lum(fg); const b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
         if (!faint) continue;
         const large = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.6 && Number(s.fontWeight) >= 700);
-        if (ratio < (large ? 2 : 3)) found.push(`too faint (${ratio.toFixed(1)}): ${label}`);
+        if (ratio < (large ? 2 : 3)) {
+            const theme = document.documentElement.getAttribute("data-ospos-theme") || "default";
+            const row = accepted.find((item) => {
+                if (item.theme !== theme || !el.matches(item.selector)) return false;
+                if (item.value.startsWith("/") && item.value.endsWith("/")) { if (!new RegExp(item.value.slice(1, -1)).test(fullText)) return false; }
+                else if (!item.value.split(" | ").includes(fullText)) return false;
+                return true;
+            });
+            const rounded = Number(ratio.toFixed(2));
+            if (row && rounded >= row.contrast) continue;
+            const message = row ? `too faint (${rounded.toFixed(2)}, accepted at ${row.contrast.toFixed(2)}): ${label}` : `too faint (${ratio.toFixed(1)}): ${label}`;
+            add(message);
+        }
     }
     return found.length ? `${found.length > 12 ? `${found.length} found, the first 12: ` : ""}${found.slice(0, 12).join(" | ")}` : "ok";
 }

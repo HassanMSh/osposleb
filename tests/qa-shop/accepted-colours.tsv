@@ -1,0 +1,23 @@
+# theme	place	text	measured contrast	source
+default	.shop-till-layout #cart_contents small.text-muted	/^-?\$[\d,]+\.\d\d$/	1.92	owner 2027-01-01, #517: change nothing
+default	.footer-support a bdi	Shamseddine Tech	2.10	owner 2027-01-01, #517: change nothing
+default	.jumbotron.push-spaces a	opensourcepos.org	2.10	owner 2027-01-01, #517: change nothing
+default	.jumbotron.push-spaces a	/^(dev|[0-9a-f]{6})$/	2.10	owner 2027-01-01, #517: change nothing
+default	body:has(#title_bar [data-href^="employees/"]) #table td > a[href^="mailto:"]	/^[^\s@]+@[^\s@]+$/	2.29	owner 2027-01-01, #517: change nothing
+default	#complete_sale_button	Complete | إتمام البيع	2.41	owner 2027-01-01, #517: change nothing
+default	#complete_sale_button span	(F12)	2.41	owner 2027-01-01, #517: change nothing
+default	.receiving-missing-open	Open | فتح	2.41	owner 2027-01-01, #517: change nothing
+default	#finish_receiving_button	Finish | إنهاء	2.41	owner 2027-01-01, #517: change nothing
+default	#till_notice .alert-success	Sale suspend successful. | لقد تم تعليق عملية البيع بنجاح.	2.41	owner 2027-01-01, #517: change nothing
+default	#remove_line_cancel	Cancel | إلغاء	2.56	owner 2027-01-01, #517: change nothing
+default	.reports-overview-chart-buttons .btn-default	Hour | Week | Month | Year | ساعة | أسبوع | شهر | سنة	2.56	owner 2027-01-01, #517: change nothing
+default	#suspend_sale_button	Suspend | تعليق عملية البيع	2.56	owner 2027-01-01, #517: change nothing
+default	#apply_sale_discount_button	Apply | تطبيق	2.56	owner 2027-01-01, #517: change nothing
+default	.sales-period-button	This week | This month | This year | Date range | هذا الأسبوع | هذا الشهر | هذه السنة | فترة محددة	2.56	owner 2027-01-01, #517: change nothing
+default	.supplier-receivings-link	Receivings | الاستلامات	2.56	owner 2027-01-01, #517: change nothing
+default	#quick_categories_button	Categories | الفئات السريعة	2.56	owner 2027-01-01, #517: change nothing
+default	#show_suspended_sales_button	Suspended | المبيعات المعلقة	2.56	owner 2027-01-01, #517: change nothing
+tech	.receiving-missing-open	Open | فتح	2.18	owner 2027-01-01, #517: change nothing
+tech	#till_notice .alert-success	Sale suspend successful. | لقد تم تعليق عملية البيع بنجاح.	2.41	owner 2027-01-01, #517: change nothing
+earthy	.receiving-missing-open	Open | فتح	2.12	owner 2027-01-01, #517: change nothing
+earthy	#till_notice .alert-success	Sale suspend successful. | لقد تم تعليق عملية البيع بنجاح.	2.41	owner 2027-01-01, #517: change nothing

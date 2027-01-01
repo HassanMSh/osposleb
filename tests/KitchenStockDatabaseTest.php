@@ -484,7 +484,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->assertSame($filtered_lbp_total, $merchant_summary['lbp_total']);
 
         // Nobody has a grant for the location of this fixture.
-        $open_receiving = $this->createMock(Receiving::class);
+        $open_receiving = $this->getMockBuilder(Receiving::class)->onlyMethods(['can_open_saved'])->getMock();
         $open_receiving->method('can_open_saved')->with($saved_ids[0])->willReturn(true);
         Factories::injectMock('models', Receiving::class, $open_receiving);
         $row_data = json_decode($this->captureReceivingAction(static fn () => $report_controller->getGet_detailed_receivings_row((string) $saved_ids[0])), true);

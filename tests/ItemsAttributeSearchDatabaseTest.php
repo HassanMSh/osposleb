@@ -115,23 +115,23 @@ final class ItemsAttributeSearchDatabaseTest extends CIUnitTestCase
             'SELECT DATE_FORMAT(?, ?) AS formatted_date',
             ['2026-05-11', dateformat_mysql()],
         )->getRow('formatted_date');
-        $searches   = [
-            'red'         => [$item_ids['red'], $item_ids['dark_red']],
-            'dark red'    => [$item_ids['dark_red']],
-            "O'Neil"      => [$item_ids['oneil']],
-            'say "hi"'    => [$item_ids['quotes']],
-            '%'           => [$item_ids['percent']],
-            '50%'         => [$item_ids['percent']],
-            'a_b'         => [$item_ids['underscore']],
-            '\\'          => [$item_ids['backslash']],
-            '!'           => [$item_ids['exclamation']],
-            'أحمر'        => [$item_ids['arabic']],
-            '731.25'      => [$item_ids['decimal']],
-            'zzz'         => [],
-            "'red'"       => [],
+        $searches = [
+            'red'      => [$item_ids['red'], $item_ids['dark_red']],
+            'dark red' => [$item_ids['dark_red']],
+            "O'Neil"   => [$item_ids['oneil']],
+            'say "hi"' => [$item_ids['quotes']],
+            '%'        => [$item_ids['percent']],
+            '50%'      => [$item_ids['percent']],
+            'a_b'      => [$item_ids['underscore']],
+            '\\'       => [$item_ids['backslash']],
+            '!'        => [$item_ids['exclamation']],
+            'أحمر'     => [$item_ids['arabic']],
+            '731.25'   => [$item_ids['decimal']],
+            'zzz'      => [],
+            "'red'"    => [],
         ];
-        $searches[$long_value]            = [$item_ids['long']];
-        $searches[$long_value . 'x']      = [];
+        $searches[$long_value]           = [$item_ids['long']];
+        $searches[$long_value . 'x']     = [];
         $searches[(string) $date_search] = [$item_ids['date']];
 
         foreach (['shop', 'restaurant'] as $layout) {

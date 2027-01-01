@@ -152,7 +152,8 @@ class Item extends Model
     }
 
     /**
-     * Searches items by standard fields or shown attributes and counts the matching items.
+     * Searches items that have a stock movement in the selected date range, by their standard fields or by the shown attributes.
+     * Item ID is the fixed tie-break order. Returns the number of matching items when only the count is asked for.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'items.name', ?string $order = 'asc', ?bool $count_only = false)
     {
@@ -178,7 +179,22 @@ class Item extends Model
         if ($search !== '' && Till_layout::get_layout($config) !== 'restaurant') {
             $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
         }
+        // The date filter lists items whose newest movement up to the end date is not before the start date. MariaDB turns EXISTS into a read of all movements; this looks up one per item.
+        // Built before the main query, because each new builder clears the table names the previous one knows.
+        $movements = $this->db->table('inventory AS movements')
+            ->select('movements.trans_date')
+            ->where('movements.trans_items = items.item_id', null, false);
+        if (empty($config['date_or_time_format'])) {
+            $start_date = substr($filters['start_date'] ?? '', 0, 10);    // A page opened before the time setting was turned off still sends a time.
+            $movements->where('movements.trans_date < ' . $this->db->escape(substr($filters['end_date'] ?? '', 0, 10)) . ' + INTERVAL 1 DAY', null, false);
+        } else {
+            $start_date = rawurldecode($filters['start_date'] ?? '');
+            $movements->where('movements.trans_date <= ' . $this->db->escape(rawurldecode($filters['end_date'] ?? '')), null, false);
+        }
+        $newest_movement = $movements->orderBy('movements.trans_date', 'desc')->limit(1)->getCompiledSelect();
+
         $builder = $this->db->table('items AS items');    // TODO: I'm not sure if it's needed to write items AS items... I think you can just get away with items
+
         $attributes_enabled = count($filters['definition_ids']) > 0;
         $search_attributes  = ! empty($search) && $attributes_enabled && $filters['search_custom'];
 
@@ -215,14 +231,6 @@ class Item extends Model
             $builder->select('MAX(suppliers.account_number) AS account_number');
             $builder->select('MAX(suppliers.deleted) AS deleted');
 
-            $builder->select('MAX(inventory.trans_id) AS trans_id');
-            $builder->select('MAX(inventory.trans_items) AS trans_items');
-            $builder->select('MAX(inventory.trans_user) AS trans_user');
-            $builder->select('MAX(inventory.trans_date) AS trans_date');
-            $builder->select('MAX(inventory.trans_comment) AS trans_comment');
-            $builder->select('MAX(inventory.trans_location) AS trans_location');
-            $builder->select('MAX(inventory.trans_inventory) AS trans_inventory');
-
             if ($filters['stock_location_id'] > -1) {
                 $builder->select('MAX(item_quantities.item_id) AS qty_item_id');
                 $builder->select('MAX(item_quantities.location_id) AS location_id');
@@ -231,22 +239,19 @@ class Item extends Model
         }
 
         $builder->join('suppliers AS suppliers', 'suppliers.person_id = items.supplier_id', 'left');
-        $builder->join('inventory AS inventory', 'inventory.trans_items = items.item_id');
 
         if ($filters['stock_location_id'] > -1) {
             $builder->join('item_quantities AS item_quantities', 'item_quantities.item_id = items.item_id');
             $builder->where('location_id', $filters['stock_location_id']);
         }
-
-        $where = empty($config['date_or_time_format'])
-            ? 'DATE_FORMAT(trans_date, "%Y-%m-%d") BETWEEN ' . $this->db->escape($filters['start_date']) . ' AND ' . $this->db->escape($filters['end_date'])
-            : 'trans_date BETWEEN ' . $this->db->escape(rawurldecode($filters['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($filters['end_date']));
-        $builder->where($where);
+        $builder->where('(' . $newest_movement . ') >= ' . $this->db->escape($start_date), null, false);
 
         if ($search_attributes) {
-            $builder->havingLike('attribute_values', $search);
-            $builder->orHavingLike('attribute_dtvalues', $search);
-            $builder->orHavingLike('attribute_dvalues', $search);
+            // The query builder leaves these three characters with a special meaning: here they are found as typed.
+            $typed_word = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $builder->havingLike('attribute_values', $typed_word);
+            $builder->orHavingLike('attribute_dtvalues', $typed_word);
+            $builder->orHavingLike('attribute_dvalues', $typed_word);
         } elseif (! empty($search)) {
             $builder->groupStart();
             $builder->like('name', $search);
@@ -308,6 +313,9 @@ class Item extends Model
 
         // Order by name of item by default
         $builder->orderBy($sort, $order);
+        if ($sort !== 'items.item_id') {
+            $builder->orderBy('items.item_id', 'asc');
+        }
 
         if ($rows > 0) {
             $builder->limit($rows, $limit_from);

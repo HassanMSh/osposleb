@@ -285,15 +285,42 @@ class Receiving_lib
     }
 
     /**
-     * Returns a return's saved exchange rate or the current configured rate.
+     * Returns the saved exchange rate only for a Return cart with a line from a saved delivery.
      */
     public function get_exchange_rate(float|int|string|null $default): float|int|string|null
     {
-        if (! isset($this->session)) {
+        if (! isset($this->session)
+            || $this->get_mode() !== 'return'
+            || ! $this->get_cart_line_sources()['saved_receiving']
+        ) {
             return $default;
         }
 
         return $this->session->get('recv_exchange_rate') ?? $default;
+    }
+
+    /**
+     * Reports whether the cart has saved-delivery lines, other lines, or both.
+     *
+     * @return array{saved_receiving: bool, other: bool}
+     */
+    public function get_cart_line_sources(): array
+    {
+        $sources = ['saved_receiving' => false, 'other' => false];
+
+        foreach ($this->get_cart() as $line) {
+            if (! empty($line['saved_receiving'])) {
+                $sources['saved_receiving'] = true;
+            } else {
+                $sources['other'] = true;
+            }
+
+            if ($sources['saved_receiving'] && $sources['other']) {
+                break;
+            }
+        }
+
+        return $sources;
     }
 
     /**
@@ -394,10 +421,9 @@ class Receiving_lib
 
             $same_unit = ($item['pack_unit'] ?? null) === $packUnit
                 && (float) ($item['receiving_quantity'] ?? 1) === (float) ($receivingQuantity ?? 1);
-            // A returned line saved with VAT in its price keeps its own VAT rate, so a new scan never joins it.
-            $same_vat_rule = (bool) ($item['price_includes_vat'] ?? false) === $priceIncludesVat
-                && ! ($priceIncludesVat && ! empty($item['saved_receiving']));
-            if ($receivingId === null && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit && $same_vat_rule) {
+            $same_vat_rule = (bool) ($item['price_includes_vat'] ?? false) === $priceIncludesVat;
+            // A line of a saved delivery keeps its own price, VAT rate and exchange rate, so a new scan never joins it.
+            if ($receivingId === null && empty($item['saved_receiving']) && $item['item_id'] == $itemId && $item['item_location'] == $itemLocation && $same_unit && $same_vat_rule) {
                 $itemAlreadyInSale = true;
                 $updateKey         = $item['line'];
             }
@@ -809,7 +835,9 @@ class Receiving_lib
     }
 
     /**
-     * @param $line int|string The item_number or item_id of the item to be removed from the receiving.
+     * Removes a receiving line and clears the saved rate when no saved-delivery line remains.
+     *
+     * @param int|string $line The item_number or item_id of the item to remove.
      */
     public function delete_item($line): void
     {
@@ -817,7 +845,7 @@ class Receiving_lib
         unset($items[$line]);
         $this->set_cart($items);
 
-        if ($items === []) {
+        if (! $this->get_cart_line_sources()['saved_receiving']) {
             $this->set_exchange_rate(null);
         }
     }

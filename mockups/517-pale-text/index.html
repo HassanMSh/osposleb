@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Darker texts and buttons</title>
+<meta name="claude:search" content="Mockup of a shop sale till before and after its pale texts and buttons are made darker. Switch between before and after, Arabic and English, and four colour themes. One question at the end.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#14202b);--ink:light-dark(#1c2b39,#e8eef3);--soft:light-dark(#eaf0f4,#1f303f);--line:light-dark(#8798a6,#5d7489);--on:light-dark(#1c2b39,#9fd4f5);--onink:light-dark(#fff,#10202c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1400px;margin:auto;padding:16px}
+h1{font-size:32px;line-height:1.1;margin:8px 0}h2{font-size:23px;margin:32px 0 8px}
+p,li{max-width:75ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 20px;position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:1}
+fieldset{border:0;padding:0;margin:0;display:flex}
+legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.bar button{font:inherit;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;margin-inline-start:-1px}
+.bar button[aria-pressed=true]{background:var(--on);color:var(--onink)}
+button:focus-visible{outline:3px solid #2f8fd0;outline-offset:2px}
+.view{overflow:auto;border:1px solid var(--line);background:#fff}
+#till{display:block;border:0;width:1366px;height:1200px;transform-origin:0 0}
+#buttons{display:block;width:100%;height:380px;border:1px solid var(--line);background:#fff}
+@media(max-width:700px){#buttons{height:740px}}
+.q{background:var(--soft);padding:12px 16px;max-width:75ch}
+</style></head><body><main>
+<h1>Darker texts and buttons</h1>
+<p>Issues #517 and #630. This is the real sale till with made-up items. Press Before and After to compare.</p>
+<div class="bar">
+<fieldset id="version"><legend>Version</legend><button data-v="old" aria-pressed="false">Before</button><button data-v="new" aria-pressed="true">After</button></fieldset>
+<fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
+<fieldset id="theme"><legend>Colour theme</legend><button data-v="default" aria-pressed="true">Default</button><button data-v="dark" aria-pressed="false">Dark</button><button data-v="tech" aria-pressed="false">Tech</button><button data-v="earthy" aria-pressed="false">Earthy</button></fieldset>
+</div>
+<div class="view" tabindex="0" aria-label="The sale till"><iframe id="till" title="The sale till" src="till-ar.html#default-new"></iframe></div>
+<h2>What changes on the till</h2>
+<p>The number is the contrast between the text and what is behind it. Small text needs at least 4.5.</p>
+<ul>
+<li><b>Small dollar amounts</b> under the pound amounts: from 1.9 to 5.3.</li>
+<li><b>Grey buttons</b> (Suspended, Categories, Apply, Suspend): from 2.6 to 4.9. Still grey.</li>
+<li><b>Green Complete button:</b> from 2.4 to 4.8. Still green.</li>
+<li><b>Blue New Item button:</b> from 3.2 to 4.9. <b>Red Cancel button:</b> from 3.8 to 4.9.</li>
+<li><b>Grey hint inside the search box,</b> and the texts and links at the bottom of the page: now at least 4.5.</li>
+<li><b>English only:</b> the “Print after Sale” box moves inside its frame (#630).</li>
+</ul>
+<p>In Dark, Tech and Earthy this screen already passes, so Before and After have the same colours there. In Tech and Earthy, only the coloured messages below and the green Open button in Receivings change.</p>
+<h2>Other places with the same colours</h2>
+<iframe id="buttons" title="The shared buttons before and after" src="buttons-ar.html#default-new"></iframe>
+<ul>
+<li><b>Receivings:</b> the green Finish and Open buttons.</li>
+<li><b>Items, Reports and Show sales:</b> the grey buttons, such as the periods.</li>
+<li><b>Merchants:</b> the grey Receivings button in each row. <b>Employees:</b> the e-mail links.</li>
+<li><b>The “remove this item?” question:</b> its grey Cancel button.</li>
+<li><b>Messages:</b> green (after suspending a sale), blue and red get darker. Orange stays as it is, but its text turns from white to dark, because white is hard to read on orange.</li>
+<li><b>Every page:</b> the links at the bottom.</li>
+</ul>
+<p>Receipts, invoices and kitchen tickets do not change. No button moves or changes its size.</p>
+<h2>Question</h2>
+<div class="q"><b>Is this darker version right?</b> Example: the $1.33 under 120,000 LL goes from 1.9 to 5.3. Recommended: yes. These shades are only just dark enough to read well, so the till keeps its look.</div>
+</main>
+<script>
+{
+const state={version:'new',lang:'ar',theme:'default'},till=document.getElementById('till'),buttons=document.getElementById('buttons'),view=document.querySelector('.view');
+const draw=()=>{const h=`#${state.theme}-${state.version}`;till.src=`till-${state.lang}.html${h}`;buttons.src=`buttons-${state.lang}.html${h}`};
+const fit=()=>{const k=Math.min(1,Math.max(.6,view.clientWidth/1366));till.style.transform=`scale(${k})`;till.style.marginRight=`${1366*(k-1)}px`;till.style.marginBottom=`${1200*(k-1)}px`;if(state.lang==='ar')view.scrollLeft=9999};
+for(const k in state)document.getElementById(k).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const turned=k==='lang'&&state.lang!==b.dataset.v;state[k]=b.dataset.v;for(const x of b.parentNode.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);draw();if(turned)view.scrollLeft=state.lang==='ar'?9999:0});
+fit();addEventListener('resize',fit);
+}
+</script></body></html>

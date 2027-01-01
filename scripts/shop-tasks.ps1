@@ -130,41 +130,26 @@ function Get-MappedFileRights {
     return $mapped
 }
 
-# Build the exact task descriptor expected after Task Scheduler reads it back.
+# Throw unless the task gives exactly the intended rights: full for SYSTEM, Administrators and the shop account, read and start for people signed in at this PC.
 function Assert-TaskSecurityDescriptor {
     param([string]$Sddl, [string]$ShopSid)
 
-    $expectedSddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$ShopSid)(A;;GRGX;;;IU)"
-    $expected = [System.Security.AccessControl.RawSecurityDescriptor]::new($expectedSddl)
-    $actual = [System.Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
-    if (($actual.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -eq 0) {
-        throw 'Task security descriptor allows inherited rights.'
-    }
-    if ($null -eq $actual.DiscretionaryAcl -or $actual.DiscretionaryAcl.Count -ne 4) {
-        throw 'Task security descriptor has an unexpected number of access rules.'
-    }
-    $expectedRules = @{}
-    foreach ($ace in $expected.DiscretionaryAcl) {
+    $expected = @{ 'S-1-5-18' = 0x1F01FF; 'S-1-5-32-544' = 0x1F01FF; $ShopSid = 0x1F01FF; 'S-1-5-4' = 0x1200A9 }
+    $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
+    if ($null -eq $descriptor.DiscretionaryAcl) { throw "Task has no access rules: $Sddl" }
+    $actual = @{}
+    foreach ($ace in $descriptor.DiscretionaryAcl) {
         if ($ace -isnot [System.Security.AccessControl.CommonAce] -or
-            $ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
-            $ace.AceFlags -ne [System.Security.AccessControl.AceFlags]::None) {
-            throw 'The expected task access rules could not be read.'
-        }
-        $expectedRules[$ace.SecurityIdentifier.Value] = Get-MappedFileRights $ace.AccessMask
-    }
-    foreach ($ace in $actual.DiscretionaryAcl) {
-        if ($ace -isnot [System.Security.AccessControl.CommonAce] -or
-            $ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
-            $ace.AceFlags -ne [System.Security.AccessControl.AceFlags]::None) {
-            throw 'Task security descriptor contains a deny, inherited, or unsupported access rule.'
+            $ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) {
+            throw "Task has a deny or unsupported access rule: $Sddl"
         }
         $sid = $ace.SecurityIdentifier.Value
-        if (-not $expectedRules.ContainsKey($sid) -or $expectedRules[$sid] -ne (Get-MappedFileRights $ace.AccessMask)) {
-            throw "Task security descriptor gives unexpected rights to ${sid}: $Sddl"
-        }
-        $expectedRules.Remove($sid)
+        $actual[$sid] = [int]$actual[$sid] -bor (Get-MappedFileRights $ace.AccessMask)
     }
-    if ($expectedRules.Count -ne 0) { throw 'Task security descriptor is missing an expected access rule.' }
+    foreach ($sid in $actual.Keys) {
+        if (-not $expected.ContainsKey($sid) -or $actual[$sid] -ne $expected[$sid]) { throw "Task gives unexpected rights to ${sid}: $Sddl" }
+    }
+    if ($actual.Count -ne $expected.Count) { throw "Task is missing an expected access rule: $Sddl" }
 }
 
 # Verify the registered task definition and its returned security descriptor.

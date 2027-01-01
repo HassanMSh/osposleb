@@ -2544,10 +2544,6 @@ class Sale extends Model
      */
     private function create_temp_table_sales_payments_data(string $where): void
     {
-        if ($this->searchTablesWhere === $where) {
-            return;
-        }
-
         $builder = $this->db->table('sales_payments AS payments');
         $builder->select([
             'payments.sale_id',
@@ -2562,8 +2558,11 @@ class Sale extends Model
         $sub_query = $builder->getCompiledSelect();
         log_message('error', $sub_query);
 
-        $this->searchTablesWhere = null;
-        model(Sale_batches::class)->drop('sales_payments_temp');
+        if ($this->searchTablesWhere !== $where) {
+            $this->searchTablesWhere = null;
+            model(Sale_batches::class)->drop('sales_payments_temp');
+        }
+
         $this->db->query('CREATE TEMPORARY TABLE IF NOT EXISTS '
             . $this->db->prefixTable('sales_payments_temp')
             . ' (PRIMARY KEY(`sale_id`)) ENGINE=Aria TRANSACTIONAL=0 AS (' . $sub_query . ')');
@@ -2574,12 +2573,12 @@ class Sale extends Model
      */
     private function create_temp_table_sales_items_taxes_data(string $where): void
     {
-        if ($this->searchTablesWhere === $where) {
-            return;
+        $batches = model(Sale_batches::class);
+
+        if ($this->searchTablesWhere !== $where) {
+            $batches->drop('sales_items_taxes_temp');
         }
 
-        $batches = model(Sale_batches::class);
-        $batches->drop('sales_items_taxes_temp');
         $batches->fillSavedTaxes(str_replace($this->db->getPrefix() . 'sales.', 'sales.', $where), totals_decimals());
         $this->searchTablesWhere = $where;
     }

@@ -9,6 +9,175 @@
 
 #report_summary .summary_row {}
 
+.reports-detailed-sales[data-sales-loaded="false"] tbody,
+.reports-detailed-sales[data-sales-loaded="false"] .fixed-table-pagination {
+    visibility: hidden;
+}
+
+.reports-detailed-sales .fixed-table-loading {
+    display: none !important;
+}
+
+.reports-detailed-sales .fixed-table-container {
+    position: relative;
+    min-height: 120px;
+}
+
+.reports-detailed-sales .report-loading-busy {
+    min-height: 220px;
+}
+
+.reports-detailed-sales .report-loading-busy tbody {
+    opacity: .35;
+}
+
+.reports-detailed-sales .report-loading-failed tbody {
+    visibility: hidden;
+}
+
+.report-loading-export:not(.report-loading-error) .report-loading-failure,
+.report-loading-export:not(.report-loading-error) .report-loading-retry,
+.report-loading-export.report-loading-error .report-loading-spinner,
+.report-loading-export.report-loading-error .report-loading-text,
+.report-loading-export.report-loading-error .report-loading-note {
+    display: none;
+}
+
+.report-loading-page[hidden],
+.report-loading-export[hidden],
+.report-loading-export [hidden] {
+    display: none !important;
+}
+
+.report-loading-page {
+    position: absolute;
+    z-index: 3;
+    inset: 40px 0 0;
+    pointer-events: none;
+}
+
+.report-loading-box {
+    position: sticky;
+    top: 40vh;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 14px;
+    width: max-content;
+    max-width: 90%;
+    margin: 40px auto 0;
+    padding: 14px 20px;
+    border: 1px solid var(--ospos-border, #8fa3b2);
+    border-radius: 4px;
+    color: var(--ospos-text, #1c2b39);
+    background: var(--ospos-surface-raised, #fff);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+    pointer-events: auto;
+}
+
+.report-loading-spinner {
+    display: inline-block;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border: 4px solid color-mix(in srgb, var(--ospos-text, #333) 22%, transparent);
+    border-top-color: var(--ospos-btn-info, #18bc9c);
+    border-radius: 50%;
+    animation: report-loading-turn .9s linear infinite;
+}
+
+.report-loading-spinner-small {
+    width: 18px;
+    height: 18px;
+    border-width: 3px;
+}
+
+.report-loading-text {
+    font-weight: 700;
+}
+
+.report-loading-total,
+.report-loading-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+.report-loading-total {
+    min-height: 60px;
+}
+
+.report-loading-line {
+    justify-content: flex-start;
+    padding: 12px;
+}
+
+.report-loading-error,
+.report-loading-failure {
+    color: var(--ospos-btn-danger, #9b2c2c);
+    font-weight: 700;
+}
+
+.report-loading-export {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    clear: both;
+    padding: 12px 2px 8px;
+    color: var(--ospos-text, #1c2b39);
+}
+
+.report-loading-count {
+    font-weight: 700;
+}
+
+.report-loading-bar {
+    flex-basis: 100%;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--ospos-text, #333) 16%, transparent);
+}
+
+.report-loading-bar span {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--ospos-btn-info, #18bc9c);
+    transition: width .25s linear;
+}
+
+.report-loading-note {
+    flex-basis: 100%;
+    margin: 0;
+}
+
+.report-loading-offscreen {
+    position: absolute;
+    top: 0;
+    left: -100000px;
+    width: 1200px;
+    overflow: visible;
+}
+
+@keyframes report-loading-turn {
+    to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .report-loading-spinner {
+        animation: none;
+    }
+
+    .report-loading-bar span {
+        transition: none;
+    }
+}
+
 #chart_report_summary {
     text-align: center;
     margin-top: -100px;

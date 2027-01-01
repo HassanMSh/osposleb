@@ -898,6 +898,7 @@ async function adminTraces(ctx) {
     ]) {
         await admin.goto(`${base}/${url}`, { waitUntil: "domcontentloaded" });
         await settle(admin, 800);
+        await admin.waitForFunction(() => document.querySelectorAll("#table tbody tr[data-index]").length > 0, { timeout: 20000 });
         await run.screenshot(admin, what.split(":")[0].replace(/\W+/g, "-"));
         const ids = (await admin.locator("table tbody tr td:nth-child(2)").allInnerTexts())
             .map((t) => t.trim())

@@ -5,6 +5,7 @@ namespace Tests;
 use App\Controllers\Reports as ReportsController;
 use App\Models\Attribute;
 use App\Models\Employee;
+use App\Models\Receiving;
 use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Specific_supplier;
 use App\Models\Reports\Summary_suppliers;
@@ -32,6 +33,7 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         Factories::reset('config');
+        Factories::reset('models');
         parent::tearDown();
     }
 
@@ -117,6 +119,9 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
             ->with('103')
             ->willReturn($this->receivingSummary(103));
         $this->setControllerProperty($controller, 'detailed_receivings', $report);
+        $receiving = $this->createMock(Receiving::class);
+        $receiving->method('can_open_saved')->with(103)->willReturn(true);
+        Factories::injectMock('models', Receiving::class, $receiving);
 
         $row = json_decode($this->captureOutput(static function () use ($controller): void {
             $controller->getGet_detailed_receivings_row('103');

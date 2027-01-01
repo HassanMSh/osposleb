@@ -21,10 +21,11 @@
 259	Z-	Restaurant till: the chosen line is unreadable in the Dark theme
 514	U-return	Till: an empty frame stays above the totals in Return mode
 515	A-005	Reports: a report without permission shows an error page instead of the no-access page
-517	U-	Till and shared buttons: text with too little contrast, mostly in the default theme
+517	U-	Known pale colours accepted by the owner on 2027-01-01 are listed in accepted-colours.tsv; a pale text in a result is now a new finding
 518	I-030	Item form: a box saved without a type gets a misleading message
 519	U-quick-en	English till: mixed Arabic and Latin names are scrambled in the Categories window
 520	P-004	Receipt of a return has the sale title and no VAT line. Owner, 2026-12-29, agreed to "إيصال إرجاع" / "Return Receipt" with the VAT line
 522	U-till,U-held,U-showsales	Till, suspended sales and Show sales do not fit a phone screen
+629	U-receivings	Receivings: on a phone one long item name pushes the boxes off the screen
 243	O-007	Taxes report shows the English word "exempt" on Arabic screens
 294	A-010,U-employee	Employee form: permission names in English on Arabic screens

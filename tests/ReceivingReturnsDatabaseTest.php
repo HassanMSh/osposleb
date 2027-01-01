@@ -506,12 +506,11 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $source_id = $this->saveDirectReceiving([1 => $saved_line]);
             $library   = $this->prepareReceiving('return', 'USD', $layout);
             $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
-            $this->assertTrue($library->add_item((string) $new_item, 2, $this->location_id, 0, FIXED, 1.00));
 
             $this->changeMode($library, 'requisition');
             $this->changeMode($library, 'return');
             $cart = $library->get_cart();
-            $this->assertCount(2, $cart, $layout);
+            $this->assertCount(1, $cart, $layout);
             $this->assertSame(-2.0, (float) $cart[1]['quantity'], $layout);
             $this->assertSame('box', $cart[1]['pack_unit'], $layout);
             $this->assertSame(12.0, (float) $cart[1]['receiving_quantity'], $layout);
@@ -519,10 +518,6 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertSame(-1.0, (float) $cart[1]['free_quantity'], $layout);
             $this->assertSame(11.0, (float) $cart[1]['vat_rate'], $layout);
             $this->assertEqualsWithDelta(-5.55, (float) $cart[1]['total'], 0.000001, $layout);
-            $this->assertFalse($cart[2]['saved_receiving'], $layout);
-            $this->assertSame(-2.0, (float) $cart[2]['quantity'], $layout);
-            $this->assertSame(11.0, (float) $cart[2]['vat_rate'], $layout);
-            $this->assertEqualsWithDelta(-2.22, (float) $cart[2]['total'], 0.000001, $layout);
 
             $this->changeMode($library, 'requisition');
             $quantity_edit = $this->edit($library, 1, $saved_item, [
@@ -551,6 +546,16 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertSame(0.0, (float) $line['free_quantity'], $layout);
             $this->assertSame(11.0, (float) $line['vat_rate'], $layout);
             $this->assertEqualsWithDelta(-9.71, (float) $line['total'], 0.000001, $layout);
+
+            $new_return = $this->prepareReceiving('return', 'USD', $layout);
+            $this->assertTrue($new_return->add_item((string) $new_item, 2, $this->location_id, 0, FIXED, 1.00));
+            $this->changeMode($new_return, 'requisition');
+            $this->changeMode($new_return, 'return');
+            $new_line = $new_return->get_cart()[1];
+            $this->assertFalse($new_line['saved_receiving'], $layout);
+            $this->assertSame(-2.0, (float) $new_line['quantity'], $layout);
+            $this->assertSame(11.0, (float) $new_line['vat_rate'], $layout);
+            $this->assertEqualsWithDelta(-2.22, (float) $new_line['total'], 0.000001, $layout);
         }
 
         $item_id = $this->createItem('1.00', 1, 11, 0, 'Legacy requisition mode item');
@@ -719,7 +724,8 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
             $savedTotal = $savedPriceIncludesVat ? -11.10 : -12.32;
             $scanTotal  = $currentPriceIncludesVat ? -11.10 : -12.32;
-            $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+            // The page refuses this mix now; a return saved earlier can still hold it.
+            $this->assertTrue($return->add_item((string) $item_id, 1, $this->location_id));
             $cart = $return->get_cart();
 
             $this->assertCount(2, $cart);
@@ -765,8 +771,9 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
 
         $return = $this->prepareReceiving('return', 'USD', 'shop');
         $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
-        $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
-        $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+        // The page refuses this mix now; a return saved earlier can still hold it.
+        $this->assertTrue($return->add_item((string) $item_id, 1, $this->location_id));
+        $this->assertTrue($return->add_item((string) $item_id, 1, $this->location_id));
         $cart = $return->get_cart();
 
         $this->assertCount(2, $cart, 'The second new scan joins the first new scan only.');
@@ -1674,11 +1681,239 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         }
 
         $loaded = $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+        $this->assertStringContainsString('data-op-status="error"', $loaded);
+        $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $loaded);
+        $this->assertSame($before, $library->get_cart());
+
+        $library->empty_cart();
+        $loaded = $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
         $cart   = $library->get_cart();
         $this->assertStringContainsString('data-op-status="ok"', $loaded);
         $this->assertCount(1, $cart);
         $this->assertSame((float) -1, (float) $cart[1]['quantity']);
         $this->assertSame(5.0, (float) $cart[1]['price']);
+    }
+
+    /**
+     * Keeps a saved delivery's exchange rate through either intermediate mode and saves that rate on return.
+     */
+    public function testSavedDeliveryReturnRateSurvivesModeChangesAndIsSavedForBothCurrencies(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            foreach (['USD', 'LBP'] as $currency) {
+                foreach (['receive', 'requisition'] as $intermediate_mode) {
+                    $item_id                                            = $this->createItem('1.00', 1, 11, 0, 'Saved return rate item');
+                    config(OSPOS::class)->settings['lbp_exchange_rate'] = '90000';
+                    $delivery                                           = $this->prepareReceiving('receive', $currency, $layout);
+                    // Line prices are kept in dollars in both currencies: $1.00 is 90,000 LL.
+                    $delivery->add_item((string) $item_id, 10, $this->location_id, 0, FIXED, 1.00, '', '', 1, null, false, 0, 11);
+                    $delivery_id = $this->complete($delivery);
+                    $this->assertSame(10.0, $this->stockQuantity($item_id, $this->location_id), $layout . ' ' . $currency . ' stock after delivery');
+
+                    config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+                    $return                                             = $this->prepareReceiving('return', $currency, $layout);
+                    $loaded                                             = $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+                    $this->assertStringContainsString('data-op-status="ok"', $loaded, $layout . ' ' . $currency);
+                    $this->assertSame(90_000, (int) $return->get_exchange_rate(100_000), $layout . ' ' . $currency);
+                    $this->assertEqualsWithDelta(-11.10, (float) $return->get_total(), 0.000001, $layout . ' ' . $currency);
+
+                    $this->changeMode($return, $intermediate_mode);
+                    $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' ' . $currency . ' intermediate rate');
+                    if ($intermediate_mode === 'receive') {
+                        $this->assertSame(1_110_000, get_receiving_lbp_totals($return->get_cart(), 100_000, $currency)['total'], $layout . ' Receive total at today\'s rate');
+                    }
+                    $this->changeMode($return, 'return');
+                    $this->assertSame(90_000, (int) $return->get_exchange_rate(100_000), $layout . ' ' . $currency . ' restored rate');
+                    $this->assertSame(-10.0, (float) $return->get_cart()[1]['quantity'], $layout . ' ' . $currency);
+                    $this->assertEqualsWithDelta(-11.10, (float) $return->get_total(), 0.000001, $layout . ' ' . $currency);
+
+                    $return_id = $this->complete($return);
+                    $header    = $this->database->table('receivings')->select('lbp_total, lbp_exchange_rate, currency')->where('receiving_id', $return_id)->get()->getRowArray();
+                    $rows      = $this->receivingRows($return_id);
+                    $total     = array_sum(array_map(
+                        static fn (array $row): float => (float) $row['quantity_purchased'] * (float) $row['item_unit_price'] + (float) $row['vat_amount'],
+                        $rows,
+                    ));
+
+                    $this->assertSame(-999_000, (int) $header['lbp_total'], $layout . ' ' . $currency . ' saved local total');
+                    $this->assertSame(90_000, (int) $header['lbp_exchange_rate'], $layout . ' ' . $currency . ' saved rate');
+                    $this->assertSame($currency, $header['currency'], $layout . ' ' . $currency);
+                    $this->assertEqualsWithDelta(-11.10, $total, 0.000001, $layout . ' ' . $currency . ' saved total');
+                    $this->assertSame(0.0, $this->stockQuantity($item_id, $this->location_id), $layout . ' ' . $currency . ' stock after delivery and return');
+                }
+            }
+        }
+    }
+
+    /**
+     * Uses today's exchange rate for empty, ordinary, cleared, deleted, and rate-less return carts.
+     */
+    public function testReturnExchangeRateFallsBackWhenNoSavedDeliveryLineRemains(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+            $item_id                                            = $this->createItem('1.00', 1, 0, 0, 'Return fallback item');
+            $return                                             = $this->prepareReceiving('return', 'USD', $layout);
+            $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' empty cart');
+
+            $ordinary = $this->captureAction($this->makeController($return, ['item' => (string) $item_id]), 'postAdd');
+            $this->assertStringContainsString('data-op-status="ok"', $ordinary, $layout);
+            $this->assertFalse($return->get_cart()[1]['saved_receiving'], $layout);
+            $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' ordinary return');
+            $return->empty_cart();
+            $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' cleared cart');
+
+            $second_item                                        = $this->createItem('1.00', 1, 0, 0, 'Second saved return rate item');
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '80000';
+            $delivery                                           = $this->prepareReceiving('receive', 'USD', $layout);
+            $delivery->add_item((string) $item_id, 1, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 0);
+            $delivery_id = $this->complete($delivery);
+
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '70000';
+            $second_delivery                                    = $this->prepareReceiving('receive', 'USD', $layout);
+            $second_delivery->add_item((string) $second_item, 2, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 0);
+            $second_delivery_id = $this->complete($second_delivery);
+
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+            $return                                             = $this->prepareReceiving('return', 'USD', $layout);
+            $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $this->assertSame(80_000, (int) $return->get_exchange_rate(100_000), $layout . ' first delivery rate');
+            $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $second_delivery_id]), 'postAdd');
+            $this->assertSame(70_000, (int) $return->get_exchange_rate(100_000), $layout . ' replacement delivery rate');
+            $this->assertSame($second_item, (int) $return->get_cart()[1]['item_id'], $layout . ' replacement delivery lines');
+
+            $this->database->table('receivings')->where('receiving_id', $second_delivery_id)->update(['lbp_exchange_rate' => null]);
+            $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $second_delivery_id]), 'postAdd');
+            $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' delivery without saved rate');
+            $return->delete_item(1);
+            $this->assertSame(100_000, (int) $return->get_exchange_rate(100_000), $layout . ' deleted loaded line');
+        }
+
+        config(OSPOS::class)->settings['lbp_exchange_rate'] = '70000';
+        $item_id                                            = $this->createItem('1.00', 1, 11, 0, 'Equal return rate item');
+        $delivery                                           = $this->prepareReceiving('receive', 'USD', 'shop');
+        $delivery->add_item((string) $item_id, 10, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 11);
+        $delivery_id = $this->complete($delivery);
+        $return      = $this->prepareReceiving('return', 'USD', 'shop');
+        $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+        $before = $return->get_cart();
+        $this->changeMode($return, 'receive');
+        $this->assertSame(70_000, (int) $return->get_exchange_rate(70_000));
+        $this->changeMode($return, 'return');
+        $this->assertSame($before, $return->get_cart());
+        $this->assertSame(70_000, (int) $return->get_exchange_rate(70_000));
+        $this->assertEqualsWithDelta(-11.10, (float) $return->get_total(), 0.000001);
+    }
+
+    /**
+     * Refuses delivery and ordinary lines from being combined in Return while preserving the open receiving state.
+     */
+    public function testReturnSourceRefusalsKeepCartModeRateAndReference(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '90000';
+            $saved_item                                         = $this->createItem('1.00', 12, 0, 0, 'Loaded refusal item');
+            $other_item                                         = $this->createItem('2.00', 1, 0, 0, 'Other refusal item');
+            $kit_item                                           = $this->createItem('3.00', 1, 0, 0, 'Kit refusal item');
+            $delivery                                           = $this->prepareReceiving('receive', 'USD', $layout);
+            $delivery->add_item((string) $saved_item, 1, $this->location_id, 0, FIXED, 1, '', '', 12, null, false, 0, 0);
+            $delivery_id = $this->complete($delivery);
+            $return      = $this->prepareReceiving('return', 'USD', $layout);
+            $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $return->set_reference('saved-return-ref');
+
+            $rejected_items = [(string) $other_item, (string) $saved_item, 'KIT ' . $this->createKit($kit_item, 2)];
+            if ($layout === 'shop') {
+                $rejected_items[] = $this->saveBox($other_item, 'box', 12, null);
+            }
+
+            foreach ($rejected_items as $rejected_item) {
+                $before = [
+                    $return->get_cart(),
+                    $return->get_mode(),
+                    $return->get_exchange_rate(100_000),
+                    $return->get_reference(),
+                ];
+                $output = $this->captureAction($this->makeController($return, ['item' => $rejected_item]), 'postAdd');
+
+                $this->assertStringContainsString('data-op-status="error"', $output, $layout . ' ' . $rejected_item);
+                $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $output, $layout . ' ' . $rejected_item);
+                $this->assertSame($before, [
+                    $return->get_cart(),
+                    $return->get_mode(),
+                    $return->get_exchange_rate(100_000),
+                    $return->get_reference(),
+                ], $layout . ' ' . $rejected_item);
+            }
+
+            $assigned_barcode = 'assigned-return-' . bin2hex(random_bytes(5));
+            $before           = [$return->get_cart(), $return->get_mode(), $return->get_exchange_rate(100_000), $return->get_reference()];
+            $assigned         = $this->captureAction($this->makeController($return, [
+                'item'     => $assigned_barcode,
+                'item_id'  => (string) $other_item,
+                'new_item' => '1',
+            ]), 'postAddAssignedBarcode');
+            $this->assertSame('', $assigned, $layout . ' an unknown barcode is only assigned in Receive mode');
+            $this->assertSame($before, [$return->get_cart(), $return->get_mode(), $return->get_exchange_rate(100_000), $return->get_reference()], $layout . ' assigned barcode');
+
+            $ordinary = $this->prepareReceiving('return', 'USD', $layout);
+            $ordinary->add_item((string) $other_item, 1, $this->location_id, 0, FIXED, 2, '', '', 1, null, false, 0, 0);
+            $ordinary->set_reference('ordinary-return-ref');
+            $before  = [$ordinary->get_cart(), $ordinary->get_mode(), $ordinary->get_exchange_rate(100_000), $ordinary->get_reference()];
+            $refused = $this->captureAction($this->makeController($ordinary, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $this->assertStringContainsString('data-op-status="error"', $refused, $layout . ' delivery over ordinary lines');
+            $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $refused, $layout . ' delivery over ordinary lines');
+            $this->assertSame($before, [$ordinary->get_cart(), $ordinary->get_mode(), $ordinary->get_exchange_rate(100_000), $ordinary->get_reference()], $layout . ' delivery over ordinary lines');
+        }
+    }
+
+    /**
+     * Refuses a mixed cart's move into Return and lets remaining ordinary lines use today's rate after deletion.
+     */
+    public function testMixedReturnModeChangeIsRefusedButDeletingLoadedLineAllowsReturn(): void
+    {
+        foreach (['shop', 'restaurant'] as $layout) {
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '90000';
+            $saved_item                                         = $this->createItem('1.00', 1, 11, 0, 'Mixed mode saved item');
+            $new_item                                           = $this->createItem('2.00', 1, 11, 0, 'Mixed mode new item');
+            $delivery                                           = $this->prepareReceiving('receive', 'USD', $layout);
+            $delivery->add_item((string) $saved_item, 1, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 11);
+            $delivery_id = $this->complete($delivery);
+
+            config(OSPOS::class)->settings['lbp_exchange_rate'] = '100000';
+            $library                                            = $this->prepareReceiving('return', 'USD', $layout);
+            $this->captureAction($this->makeController($library, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $this->changeMode($library, 'receive');
+            $added = $this->captureAction($this->makeController($library, ['item' => (string) $new_item]), 'postAdd');
+            $this->assertStringContainsString('data-op-status="ok"', $added, $layout);
+            $library->set_reference('mixed-cart-ref');
+
+            $before  = [$library->get_cart(), $library->get_mode(), $library->get_exchange_rate(100_000), $library->get_reference()];
+            $refused = $this->captureAction($this->makeController($library, ['mode' => 'return']), 'postChangeMode');
+            $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $refused, $layout);
+            $this->assertSame($before, [$library->get_cart(), $library->get_mode(), $library->get_exchange_rate(100_000), $library->get_reference()], $layout);
+
+            // The same item scanned again stays apart from the loaded line, so it cannot go back at the old rate either.
+            $same = $this->prepareReceiving('return', 'USD', $layout);
+            $this->captureAction($this->makeController($same, ['item' => 'RECV ' . $delivery_id]), 'postAdd');
+            $this->changeMode($same, 'receive');
+            $this->captureAction($this->makeController($same, ['item' => (string) $saved_item]), 'postAdd');
+            $this->assertSame([1.0, 1.0], array_map(static fn (array $line): float => (float) $line['quantity'], array_values($same->get_cart())), $layout);
+            $this->changeMode($same, 'return');
+            $this->assertSame('receive', $same->get_mode(), $layout);
+
+            $library = $this->prepareReceiving('receive', 'USD', $layout);
+            $library->set_cart($before[0]);
+            $library->delete_item(1);
+            $this->assertSame(100_000, (int) $library->get_exchange_rate(100_000), $layout . ' after deleting loaded line');
+            $allowed = $this->captureAction($this->makeController($library, ['mode' => 'return']), 'postChangeMode');
+            $this->assertStringContainsString('data-op-status="ok"', $allowed, $layout);
+            $this->assertSame('return', $library->get_mode(), $layout);
+            $this->assertSame(-1.0, (float) $library->get_cart()[2]['quantity'], $layout);
+            $this->assertFalse($library->get_cart()[2]['saved_receiving'], $layout);
+            $this->assertSame(100_000, (int) $library->get_exchange_rate(100_000), $layout);
+            $this->assertEqualsWithDelta(-2.22, (float) $library->get_total(), 0.000001, $layout);
+        }
     }
 
     /**

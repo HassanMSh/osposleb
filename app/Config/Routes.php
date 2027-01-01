@@ -13,7 +13,14 @@ $routes->post('login', 'Login::index');
 
 $routes->add('no_access/index/(:segment)', 'No_access::index/$1');
 $routes->add('no_access/index/(:segment)/(:segment)', 'No_access::index/$1/$2');
+$routes->get('no_access', 'No_access::getIndex');
+$routes->get('no_access/(:segment)', 'No_access::getIndex/$1');
+$routes->get('no_access/(:segment)/(:segment)', 'No_access::getIndex/$1/$2');
 
+// Automatic addresses do not reach a controller that has its own routes, so every Reports address needs a line here.
+$routes->get('reports', 'Reports::getIndex');
+$routes->get('reports/get_detailed_sales_row/(:segment)', 'Reports::getGet_detailed_sales_row/$1');
+$routes->get('reports/get_detailed_receivings_row/(:segment)', 'Reports::getGet_detailed_receivings_row/$1');
 $routes->get('reports/overview/totals', 'Reports_overview::getTotals');
 $routes->get('reports/overview/graph', 'Reports_overview::getGraph');
 $routes->get('shop_power/others', 'Shop_power::getOthers');

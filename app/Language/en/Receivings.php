@@ -19,6 +19,7 @@ return [
     'date_required'                 => 'A correct date must be entered.',
     'date_type'                     => 'Date is a required field.',
     'delete_entire_sale'            => 'Delete Entire Sale',
+    'delivery_and_others_mixed'     => 'Items from a saved delivery and other items cannot be in the same return. Finish this return first, then return the other item separately.',
     'discount'                      => 'Discount',
     'edit'                          => 'Edit',
     'edit_item'                     => 'Edit item details',

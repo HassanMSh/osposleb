@@ -187,7 +187,8 @@ class Receivings extends Secure_Controller
     }
 
     /**
-     * Changes receiving mode or stock locations after checking and recovering the current receiving state.
+     * Changes receiving mode or stock locations after checking the cart and current location access.
+     * A Return mode change is refused when saved-delivery and other lines are both present.
      *
      * @noinspection PhpUnused
      */
@@ -208,14 +209,23 @@ class Receivings extends Secure_Controller
             return;
         }
 
+        $same_locations = (! $stock_source || $stock_source == $this->receiving_lib->get_stock_source())
+            && (! $stock_destination || $stock_destination == $this->receiving_lib->get_stock_destination());
+        $mode = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+
+        if ($same_locations && $mode === 'return') {
+            $line_sources = $this->receiving_lib->get_cart_line_sources();
+            if ($line_sources['saved_receiving'] && $line_sources['other']) {
+                $this->_reload(['error' => lang('Receivings.delivery_and_others_mixed')]);
+
+                return;
+            }
+        }
+
         $this->persistPostedSupplierSelection();
 
-        if ((! $stock_source || $stock_source == $this->receiving_lib->get_stock_source())
-            && (! $stock_destination || $stock_destination == $this->receiving_lib->get_stock_destination())
-        ) {
+        if ($same_locations) {
             $this->receiving_lib->clear_reference();
-            $this->receiving_lib->set_exchange_rate(null);
-            $mode          = $this->request->getPost('mode', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
             $previous_mode = $this->receiving_lib->get_mode();
             $this->receiving_lib->set_mode($mode);
             $this->receiving_lib->apply_mode_to_lines($previous_mode);
@@ -426,6 +436,7 @@ class Receivings extends Secure_Controller
 
     /**
      * Checks access, adds the requested entry, and reports owners for visible refused scans.
+     * A return never mixes the lines of a saved delivery with other lines.
      *
      * @noinspection PhpUnused
      */
@@ -460,24 +471,28 @@ class Receivings extends Secure_Controller
         $box = Till_layout::get_layout($this->config) === 'shop' && in_array($mode, ['receive', 'return'], true)
             ? model(Item_box::class)->get_by_number($scanned_barcode)
             : null;
+        $is_delivery_number = $box === null && $mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt);
+        $line_sources       = $this->receiving_lib->get_cart_line_sources();
 
-        if ($box !== null) {
+        if ($mode == 'return' && ! $is_delivery_number && $line_sources['saved_receiving']) {
+            $data['error'] = lang('Receivings.delivery_and_others_mixed');
+        } elseif ($box !== null) {
             if (! $this->addReceivingBox($box, $scanned_barcode, $quantity, $item_location, (float) $discount, (int) $discount_type)) {
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
-        } elseif ($mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt)) {
+        } elseif ($is_delivery_number) {
             $receipt_pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
             $receiving_id   = count($receipt_pieces) === 2 && in_array($receipt_pieces[0], ['RECV', 'KIT'], true)
                 ? $receipt_pieces[1]
                 : $this->receiving->get_receiving_by_reference($item_id_or_number_or_item_kit_or_receipt)->getRowArray()['receiving_id'];
 
             if ($this->hasSavedReceivingLocationAccess([$receiving_id])) {
-                if ($this->isPlainDelivery($receiving_id)) {
-                    if (! $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt)) {
-                        $data['error'] = lang('Receivings.pack_size_non_negative');
-                    }
-                } else {
+                if (! $this->isPlainDelivery($receiving_id)) {
                     $data['error'] = lang('Receivings.only_deliveries_returned');
+                } elseif ($line_sources['other']) {
+                    $data['error'] = lang('Receivings.delivery_and_others_mixed');
+                } elseif (! $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt)) {
+                    $data['error'] = lang('Receivings.pack_size_non_negative');
                 }
             } else {
                 $data['error'] = lang('Receivings.unable_to_add_item');

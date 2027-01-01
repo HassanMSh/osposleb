@@ -382,7 +382,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($closeClientParent) {
         Set-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $false
         Assert-StaffReadOnlyAccess -Path $clientParent -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $false
-        # Check again: until now the folder could be replaced.
+        # Check the owner and the client folder again: until now the folder could be replaced.
+        Assert-PathProtected -Path $clientParent -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
         Assert-ClientProtected -Path $clientDirectory -AllowedSids $allowedRepoSids -RightsMask $protectedFileRightsMask
     }
     Set-StaffReadOnlyAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid -IncludeContents $true

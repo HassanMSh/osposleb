@@ -153,7 +153,16 @@ class Detailed_sales extends Report
         $builder->orderBy('MAX(sale_time)', 'ASC', false);
         $builder->orderBy('sale_id', 'ASC');
 
-        $query = $builder->get();
+        // Rows stay on the database server until they are read, because a year of them does not fit in memory.
+        $result_mode          = $this->db->resultMode;
+        $this->db->resultMode = MYSQLI_USE_RESULT;
+
+        try {
+            $query = $builder->get();
+        } finally {
+            $this->db->resultMode = $result_mode;
+        }
+
         if (! $query) {
             throw new DatabaseException('Detailed sales summaries could not be read.');
         }
@@ -320,6 +329,27 @@ class Detailed_sales extends Report
         $summary['lbp_total'] = complete_lbp_total($this->get_lbp_total_row($inputs));
 
         return $summary;
+    }
+
+    /**
+     * Returns how many sales the totals cover and the sum of their ids, to check that a list has the same sales.
+     *
+     * @return array{count: int, id_sum: int}
+     */
+    public function getSaleCheck(array $inputs): array
+    {
+        $builder = $this->db->table('sales_items_temp');
+        $builder->select('COUNT(DISTINCT sale_id) AS sale_count, SUM(DISTINCT sale_id) AS id_sum');
+        $this->apply_filters($inputs, $builder);
+        $query = $builder->get();
+
+        if (! $query) {
+            throw new DatabaseException('Detailed sales could not be counted.');
+        }
+
+        $row = $query->getRowArray();
+
+        return ['count' => (int) $row['sale_count'], 'id_sum' => (int) $row['id_sum']];
     }
 
     /**

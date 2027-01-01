@@ -109,7 +109,8 @@ class Reports extends Secure_Controller
             session_write_close();
         }
 
-        $reads_chosen_sales = $method_name === 'detailed_sales' && in_array($report_part, ['rows', 'lines'], true);
+        // The Detailed Sales page itself shows no sales yet, and its rows and lines are read for chosen sales only.
+        $reads_chosen_sales = $method_name === 'detailed_sales' && ! in_array($report_part, ['ids', 'values', 'search', 'totals'], true);
 
         if ($has_permission && $reads_sales_period && ! $reads_chosen_sales && ! str_contains($method_name, 'expenses') && $request->getUri()->getTotalSegments() >= 4) {
             model(Sales_snapshot::class)->take(
@@ -1711,7 +1712,7 @@ class Reports extends Secure_Controller
         }
 
         $last = null;
-        if (in_array($part, ['values', 'search', 'totals'], true) && $this->request->getGet('last') !== null) {
+        if (in_array($part, ['ids', 'values', 'search', 'totals'], true) && $this->request->getGet('last') !== null) {
             $last = $this->parseWholeNumber($this->request->getGet('last'));
             if ($last === null) {
                 return $this->detailedSalesJson(['error' => 'Invalid last sale id.'], 400);
@@ -1719,10 +1720,6 @@ class Reports extends Secure_Controller
         }
 
         try {
-            if ($part === 'ids') {
-                return $this->detailedSalesJson(['ids' => $this->detailed_sales->getSaleIds($this->detailedSalesInputs($start_date, $end_date, $sale_type, $location_id))]);
-            }
-
             if ($part === 'rows') {
                 $requested_ids = $this->request->getGet('ids');
                 $sale_ids      = is_string($requested_ids) ? Detailed_sales::validateSaleIds($requested_ids) : null;
@@ -1777,6 +1774,10 @@ class Reports extends Secure_Controller
             if ($last !== null) {
                 $inputs['last_sale_id'] = $last;
             }
+
+            if ($part === 'ids') {
+                return $this->detailedSalesJson(['ids' => $this->detailed_sales->getSaleIds($inputs)]);
+            }
             $field = null;
             if ($part === 'values') {
                 $field = $this->request->getGet('field');
@@ -1787,7 +1788,7 @@ class Reports extends Secure_Controller
             $this->detailed_sales->create($inputs);
 
             if ($part === 'totals') {
-                return $this->detailedSalesJson(['html' => $this->formatDetailedSalesTotals($this->detailed_sales->getSummaryData($inputs))]);
+                return $this->detailedSalesJson(['html' => $this->formatDetailedSalesTotals($this->detailed_sales->getSummaryData($inputs))] + $this->detailed_sales->getSaleCheck($inputs));
             }
 
             $search = $this->request->getGet('search');

@@ -212,7 +212,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
         $this->detailedSales()->create(['sale_ids' => [$later, $first], 'sale_type' => 'all', 'location_id' => 'all']);
         $requestedRows = $this->detailedSales()->getSummaryRows(['sale_type' => 'all', 'location_id' => 'all']);
         $byId          = array_column($requestedRows, null, 'sale_id');
-        $this->assertSame([$later, $first], array_map(static fn (int $id): int => (int) $byId[$id]['sale_id'], [$later, $first]));
+        $this->assertSame([$first, $later], array_map(static fn (array $row): int => (int) $row['sale_id'], $requestedRows));
         $this->assertSame('9.01', bcadd((string) $byId[$first]['subtotal'], '0', 2));
         $this->assertSame('0.99', bcadd((string) $byId[$first]['tax'], '0', 2));
         $this->assertSame('10.00', bcadd((string) $byId[$first]['total'], '0', 2));
@@ -222,6 +222,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
         $limitedRows = $this->detailedSales()->getSummaryRows($limited);
         $this->assertSame([$first], array_map(static fn (array $row): int => (int) $row['sale_id'], $limitedRows));
         $this->assertSame('10.00', bcadd((string) $this->detailedSales()->getSummaryData($limited)['total'], '0', 2));
+        $this->assertSame(['count' => 1, 'id_sum' => $first], $this->detailedSales()->getSaleCheck($limited));
         $limitedValues = array_column($limitedRows, 'total', 'sale_id');
         $this->assertArrayNotHasKey($later, $limitedValues);
         $formattedRows = array_map(static fn (array $row): array => ['id' => (int) $row['sale_id'], 'total' => '$' . number_format((float) $row['total'], 2, '.', '')], $limitedRows);

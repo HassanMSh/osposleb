@@ -180,7 +180,10 @@ class Sales extends Secure_Controller
             throw PageNotFoundException::forPageNotFound();
         }
 
-        return $this->response->setBody($this->renderCustomerReceipt($sale_id, false));
+        // Printing this preview by its own address gives an empty page, because only getDailyPrint() records a copy.
+        $hideInPrint = '<style media="print">.daily-sales-preview { display: none !important; }</style>';
+
+        return $this->response->setBody($hideInPrint . '<div class="daily-sales-preview">' . $this->renderCustomerReceipt($sale_id, false) . '</div>');
     }
 
     /**

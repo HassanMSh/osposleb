@@ -297,6 +297,8 @@
         var listRequest = 0;
         var receiptRequest = 0;
         var currentPage = 1;
+        // Stays true until totals arrive, so a search during a slow first load asks for them again.
+        var figuresNeeded = true;
         var shownDate = root.dataset.date;
         var debounce = null;
         var printWindow = null;
@@ -338,7 +340,8 @@
             var url = new URL(root.dataset.listUrl, window.location.href);
             url.searchParams.set('search', search.value.trim());
             url.searchParams.set('page', String(page));
-            if (withFigures) {
+            figuresNeeded = figuresNeeded || withFigures;
+            if (figuresNeeded) {
                 url.searchParams.set('figures', '1');
             }
 
@@ -358,6 +361,7 @@
                 var dateChanged = data.date !== shownDate;
                 shownDate = data.date;
                 if (data.figures) {
+                    figuresNeeded = false;
                     setFigures(data.figures);
                 }
                 status.textContent = '';

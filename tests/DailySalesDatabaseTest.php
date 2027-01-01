@@ -381,7 +381,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         foreach (['shop', 'restaurant'] as $layout) {
             config(OSPOS::class)->settings['till_layout'] = $layout;
             $controller                                   = $this->makeController($this->employees[0]);
-            $this->assertSame('receipt view', $controller->getDailyReceipt($ownId)->getBody(), $layout);
+            $preview = (string) $controller->getDailyReceipt($ownId)->getBody();
+            $this->assertStringContainsString('<div class="daily-sales-preview">receipt view</div>', $preview, $layout);
+            $this->assertStringContainsString('<style media="print">.daily-sales-preview { display: none !important; }</style>', $preview, $layout);
         }
         $this->assertSame([false], $controller->recordedPrints);
         $this->assertSame($before, (int) ($this->database->table('audit_log')->selectMax('audit_id')->get()->getRow()->audit_id ?? 0));

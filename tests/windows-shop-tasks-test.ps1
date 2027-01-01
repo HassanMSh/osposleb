@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $taskCloseName = "OSPOS close shop test $suffix"
 $taskOpenName = "OSPOS open shop test $suffix"
-$testRoot = Join-Path $env:TEMP "ospos-shop-tasks-test-$suffix"
+# TEMP can be a short 8.3 path, and the task stores the long one.
+$testRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Temp\ospos-shop-tasks-test-$suffix"
 $repoCopy = Join-Path $testRoot 'repo'
 $scriptCopy = Join-Path $repoCopy 'scripts'
 $progressDirectory = Join-Path $testRoot 'progress'
@@ -105,7 +106,7 @@ function Wait-ForShopCall {
         Start-Sleep -Seconds 1
     }
     $taskInfo = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
-    $resultCode = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$taskInfo.LastTaskResult), 0)
+    $resultCode = [int64]$taskInfo.LastTaskResult
     if ($resultCode -eq 2147943712 -or $resultCode -eq 2147750688) { return $false }
     throw "Task '$TaskName' did not call the fake shop; last result was $resultCode."
 }
@@ -251,7 +252,7 @@ try {
         $expectedArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $taskScriptPath + '" ' + $mode
         if ($task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne 'powershell.exe' -or
             $task.Actions[0].Arguments -ne $expectedArguments -or $task.Actions[0].WorkingDirectory -ne $repoCopy) {
-            throw "Task '$($task.TaskName)' has the wrong action."
+            throw "Task '$($task.TaskName)' has the wrong action: $($task.Actions[0].Execute) $($task.Actions[0].Arguments) in $($task.Actions[0].WorkingDirectory)"
         }
         if ($task.Triggers.Count -ne 0) { throw "Task '$($task.TaskName)' has a trigger." }
         if ([string]$task.Settings.MultipleInstances -notin @('IgnoreNew', '2')) { throw "Task '$($task.TaskName)' does not ignore new instances." }

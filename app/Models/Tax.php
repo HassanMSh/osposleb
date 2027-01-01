@@ -258,7 +258,7 @@ class Tax extends Model
         $builder->join('tax_categories', 'rate_tax_category_id = tax_category_id', 'LEFT');
         $builder->join('tax_jurisdictions', 'rate_jurisdiction_id = jurisdiction_id', 'LEFT');
 
-        if (! empty($search)) {
+        if ($search !== '') {
             // The query builder leaves these three characters with a special meaning: here they are found as typed.
             $typed_word = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
             $builder->like('tax_code', $typed_word);

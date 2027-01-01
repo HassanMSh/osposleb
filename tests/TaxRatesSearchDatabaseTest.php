@@ -83,6 +83,7 @@ final class TaxRatesSearchDatabaseTest extends CIUnitTestCase
             '50%'             => [$ids['special']],
             'a_b'             => [$ids['special']],
             '50x'             => [$ids['other']],
+            '0'               => [$ids['other'], $ids['special']],
             'wow!'            => [$ids['vat']],
             ':tax_code_name:' => [],
         ] as $search => $expected) {

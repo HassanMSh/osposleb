@@ -10,10 +10,10 @@
 - 2027-01-01, "$ agreed": no $ button; a tap on the row opens the receipt.
 - 2027-01-01, "Edit, agreed": edit stays here for users with `sales_delete`, and is never in Daily Sales.
 - 2027-01-01, "Yes": page numbers, 25 sales per page ("lines per page" in Settings), all sorting kept, also by amount over the whole period. Work out only the amount of each sale for the sort, then the details of the 25 on the page. Measured on #510.
+- 2027-01-01, "Hide them": purchases, expenses and the net box are hidden when one user is chosen. They stay for all users.
 
 ## Open
-1. Purchases, expenses and net when one user is chosen: hide them?
-2. Remove the invoices and selected customer choices too?
-3. Deleted users in the list of users?
+1. Remove the invoices and selected customer choices too?
+2. Deleted users in the list of users?
 
 The owner said yes to the restaurant for Daily Sales (2027-01-01). Still to confirm for Show sales.

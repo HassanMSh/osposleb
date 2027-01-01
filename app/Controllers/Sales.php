@@ -2796,7 +2796,7 @@ class Sales extends Secure_Controller
         $data['selected_customer_name'] = $sale_info['customer_name'];
         $employee_info                  = $this->employee->get_info($sale_info['employee_id']);
         $data['selected_employee_id']   = $sale_info['employee_id'];
-        $data['selected_employee_name'] = $employee_info->first_name . ' ' . $employee_info->last_name;
+        $data['selected_employee_name'] = html_entity_decode($employee_info->first_name . ' ' . $employee_info->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $data['sale_info']              = $sale_info;
         $balance_due                    = round($sale_info['amount_due'] - $sale_info['amount_tendered'] + $sale_info['cash_refund'], totals_decimals(), PHP_ROUND_HALF_UP);
 
@@ -2860,28 +2860,6 @@ class Sales extends Secure_Controller
                     ? lang('Sales.unsuccessfully_deleted')
                     : lang('Sales.delete_return_first', [$blocked_sale_id]);
                 echo json_encode(['success' => false, 'message' => $message]);
-            }
-        }
-    }
-
-    public function restore(int $sale_id = NEW_ENTRY, bool $update_inventory = true): void
-    {
-        $employee_id = $this->employee->get_logged_in_employee_info()->person_id;
-        $has_grant   = $this->employee->has_grant('sales_delete', $employee_id);
-
-        if (! $has_grant) {
-            echo json_encode(['success' => false, 'message' => lang('Sales.not_authorized')]);
-        } else {
-            $sale_ids = $sale_id == NEW_ENTRY ? $this->request->getPost('ids', FILTER_SANITIZE_NUMBER_INT) : [$sale_id];
-
-            if ($this->sale->restore_list($sale_ids, $employee_id, $update_inventory)) {
-                echo json_encode([
-                    'success' => true,
-                    'message' => lang('Sales.successfully_restored') . ' ' . count($sale_ids) . ' ' . lang('Sales.one_or_multiple'),
-                    'ids'     => $sale_ids,
-                ]);
-            } else {
-                echo json_encode(['success' => false, 'message' => lang('Sales.unsuccessfully_restored')]);
             }
         }
     }

@@ -44,8 +44,6 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var reportUrl = window.location.pathname;
         var messageDirection = <?= json_encode($message_direction) ?>;
         var columns = <?= transform_headers(esc($headers['summary']), true) ?>;
-        // Customer names are shown as typed.
-        columns.filter(function(column) { return column.field === 'customer_name'; })[0].escape = true;
         var detailColumns = <?= transform_headers_readonly(esc($headers['details'])) ?>;
         var rewardColumns = <?= transform_headers_readonly(esc($headers['details_rewards'])) ?>;
         var customerRewardEnable = <?= $customer_reward_enable ? 'true' : 'false' ?>;
@@ -546,26 +544,23 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             return false;
         }
 
-        /** Returns the edit window's delete or restore action, which asks first. */
-        function saleAction(action) {
-            return function(resource, saleId) {
-                if (confirm($.fn.bootstrapTable.defaults.formatConfirmAction(action))) {
-                    // An export could still read the sale before the answer arrives.
-                    cancelExport();
-                    allowExport(false);
-                    $.post(resource + '/' + action, { 'ids[]': saleId }, function(response) {
-                        afterSaleChange(response);
-                        if (!response.success) {
-                            allowExport(true);
-                        }
-                    }, 'json').fail(function() { allowExport(true); });
-                }
-            };
+        /** Deletes the sale of the edit window after asking first. */
+        function deleteSale(resource, saleId) {
+            if (confirm($.fn.bootstrapTable.defaults.formatConfirmAction('delete'))) {
+                // An export could still read the sale before the answer arrives.
+                cancelExport();
+                allowExport(false);
+                $.post(resource + '/delete', { 'ids[]': saleId }, function(response) {
+                    afterSaleChange(response);
+                    if (!response.success) {
+                        allowExport(true);
+                    }
+                }, 'json').fail(function() { allowExport(true); });
+            }
         }
 
         table_support.handle_submit = function(resource, response) { return afterSaleChange(response); };
-        table_support.do_delete = saleAction('delete');
-        table_support.do_restore = saleAction('restore');
+        table_support.do_delete = deleteSale;
 
         $table
             .addClass('table-striped')

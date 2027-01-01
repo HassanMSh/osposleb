@@ -397,7 +397,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Summary Employees report.
+     * Summary Employees report, showing employee names as typed.
      */
     public function summary_employees(string $start_date, string $end_date, string $sale_type, string $location_id = 'all'): void
     {
@@ -417,7 +417,7 @@ class Reports extends Secure_Controller
 
         foreach ($report_data as $row) {
             $tabular_data[] = [
-                'employee_name' => $row['employee'],
+                'employee_name' => html_entity_decode((string) $row['employee'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 'sales'         => to_quantity_decimals($row['sales']),
                 'quantity'      => to_quantity_decimals($row['quantity_purchased']),
                 'subtotal'      => to_currency($row['subtotal']),
@@ -904,7 +904,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Graphical summary employees report
+     * Graphical summary employees report, with employee names shown as typed in the chart labels.
      */
     public function graphical_summary_employees(string $start_date, string $end_date, string $sale_type, string $location_id = 'all'): void
     {
@@ -924,8 +924,9 @@ class Reports extends Secure_Controller
         $series = [];
 
         foreach ($report_data as $row) {
-            $labels[] = $row['employee'];
-            $series[] = ['meta' => $row['employee'] . ' ' . round($row['total'] / $summary['total'] * 100, 2) . '%', 'value' => $row['total']];
+            $employee = html_entity_decode((string) $row['employee'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $labels[] = $employee;
+            $series[] = ['meta' => $employee . ' ' . round($row['total'] / $summary['total'] * 100, 2) . '%', 'value' => $row['total']];
         }
 
         $data = [
@@ -1164,9 +1165,9 @@ class Reports extends Secure_Controller
 
         foreach ($this->customer->get_all()->getResult() as $customer) {
             if (isset($customer->company_name)) {
-                $customers[$customer->person_id] = $customer->first_name . ' ' . $customer->last_name . '  [ ' . $customer->company_name . ' ] ';
+                $customers[$customer->person_id] = esc($customer->first_name . ' ' . $customer->last_name . '  [ ' . $customer->company_name . ' ] ');
             } else {
-                $customers[$customer->person_id] = $customer->first_name . ' ' . $customer->last_name;
+                $customers[$customer->person_id] = esc($customer->first_name . ' ' . $customer->last_name);
             }
         }
         $data['specific_input_data'] = $customers;
@@ -1190,7 +1191,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed customer report. Used in app/Config/Routes.php
+     * Detailed customer report with employee names shown as typed. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
@@ -1212,20 +1213,12 @@ class Reports extends Secure_Controller
         $details_data_rewards = [];
 
         foreach ($report_data['summary'] as $key => $row) {
-            if ($row['sale_status'] == CANCELED) {
-                $button_key   = 'data-btn-restore';
-                $button_label = lang('Common.restore');
-            } else {
-                $button_key   = 'data-btn-delete';
-                $button_label = lang('Common.delete');
-            }
-
             $summary_data[] = [
                 'id'            => $row['sale_id'],
                 'type_code'     => $row['type_code'],
                 'sale_time'     => to_datetime(strtotime($row['sale_time'])),
                 'quantity'      => to_quantity_decimals($row['items_purchased']),
-                'employee_name' => $row['employee_name'],
+                'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 'subtotal'      => to_currency($row['subtotal']),
                 'tax'           => to_currency_tax($row['tax']),
                 'total'         => to_currency($row['total']),
@@ -1237,8 +1230,8 @@ class Reports extends Secure_Controller
                     'sales/edit/' . $row['sale_id'],
                     '<span class="glyphicon glyphicon-edit"></span>',
                     [
-                        'class'           => 'modal-dlg print_hide',
-                        $button_key       => $button_label,
+                        'class' => 'modal-dlg print_hide',
+                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
                         'data-btn-submit' => lang('Common.submit'),
                         'title'           => lang('Sales.update'),
                     ],
@@ -1312,7 +1305,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed employee report. Used in app/Config/Routes.php
+     * Detailed employee report with the employee name shown as typed in the title. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
@@ -1334,14 +1327,6 @@ class Reports extends Secure_Controller
         $details_data_rewards = [];
 
         foreach ($report_data['summary'] as $key => $row) {
-            if ($row['sale_status'] == CANCELED) {
-                $button_key   = 'data-btn-restore';
-                $button_label = lang('Common.restore');
-            } else {
-                $button_key   = 'data-btn-delete';
-                $button_label = lang('Common.delete');
-            }
-
             $summary_data[] = [
                 'id'            => $row['sale_id'],
                 'type_code'     => $row['type_code'],
@@ -1359,8 +1344,8 @@ class Reports extends Secure_Controller
                     'sales/edit/' . $row['sale_id'],
                     '<span class="glyphicon glyphicon-edit"></span>',
                     [
-                        'class'           => 'modal-dlg print_hide',
-                        $button_key       => $button_label,
+                        'class' => 'modal-dlg print_hide',
+                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
                         'data-btn-submit' => lang('Common.submit'),
                         'title'           => lang('Sales.update'),
                     ],
@@ -1394,7 +1379,7 @@ class Reports extends Secure_Controller
         $employee_info = $this->employee->get_info($employee_id);
         // TODO: Duplicated Code
         $data = [
-            'title'                => $employee_info->first_name . ' ' . $employee_info->last_name . ' ' . lang('Reports.report'),
+            'title'                => html_entity_decode((string) $employee_info->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $employee_info->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . lang('Reports.report'),
             'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
             'headers'              => $headers,
             'editable'             => 'sales',
@@ -1408,7 +1393,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed discount report. Used in app/Config/Routes.php
+     * Detailed discount report with employee names shown as typed. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
@@ -1460,20 +1445,12 @@ class Reports extends Secure_Controller
         $details_data_rewards = [];
 
         foreach ($report_data['summary'] as $key => $row) {    // TODO: Duplicated Code
-            if ($row['sale_status'] == CANCELED) {
-                $button_key   = 'data-btn-restore';
-                $button_label = lang('Common.restore');
-            } else {
-                $button_key   = 'data-btn-delete';
-                $button_label = lang('Common.delete');
-            }
-
             $summary_data[] = [
                 'id'            => $row['sale_id'],
                 'type_code'     => $row['type_code'],
                 'sale_time'     => to_datetime(strtotime($row['sale_time'])),
                 'quantity'      => to_quantity_decimals($row['items_purchased']),
-                'employee_name' => $row['employee_name'],
+                'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 'customer_name' => $row['customer_name'],
                 'subtotal'      => to_currency($row['subtotal']),
                 'tax'           => to_currency_tax($row['tax']),
@@ -1486,8 +1463,8 @@ class Reports extends Secure_Controller
                     'sales/edit/' . $row['sale_id'],
                     '<span class="glyphicon glyphicon-edit"></span>',
                     [
-                        'class'           => 'modal-dlg print_hide',
-                        $button_key       => $button_label,
+                        'class' => 'modal-dlg print_hide',
+                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
                         'data-btn-submit' => lang('Common.submit'),
                         'title'           => lang('Sales.update'),
                     ],
@@ -1548,19 +1525,11 @@ class Reports extends Secure_Controller
 
         $report_data = $this->detailed_sales->getDataBySaleId($sale_id);
 
-        if ($report_data['sale_status'] == CANCELED) {
-            $button_key   = 'data-btn-restore';
-            $button_label = lang('Common.restore');
-        } else {
-            $button_key   = 'data-btn-delete';
-            $button_label = lang('Common.delete');
-        }
-
         $summary_data = [
             'sale_id'       => $report_data['sale_id'],
             'sale_time'     => to_datetime(strtotime($report_data['sale_time'])),
             'quantity'      => to_quantity_decimals($report_data['items_purchased']),
-            'employee_name' => $report_data['employee_name'],
+            'employee_name' => html_entity_decode((string) $report_data['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'customer_name' => $report_data['customer_name'],
             'subtotal'      => to_currency($report_data['subtotal']),
             'tax'           => to_currency_tax($report_data['tax']),
@@ -1574,8 +1543,8 @@ class Reports extends Secure_Controller
                 'sales/edit/' . $report_data['sale_id'],
                 '<span class="glyphicon glyphicon-edit"></span>',
                 [
-                    'class'           => 'modal-dlg print_hide',
-                    $button_key       => $button_label,
+                    'class' => 'modal-dlg print_hide',
+                    ...($report_data['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
                     'data-btn-submit' => lang('Common.submit'),
                     'title'           => lang('Sales.update'),
                 ],
@@ -1823,20 +1792,12 @@ class Reports extends Secure_Controller
      */
     private function formatDetailedSalesSummaryRow(array $row, bool $with_edit = true): array
     {
-        if ($row['sale_status'] == CANCELED) {
-            $button_key   = 'data-btn-restore';
-            $button_label = lang('Common.restore');
-        } else {
-            $button_key   = 'data-btn-delete';
-            $button_label = lang('Common.delete');
-        }
-
         return [
             'id'            => (int) $row['sale_id'],
             'type_code'     => $row['type_code'],
             'sale_time'     => to_datetime(strtotime($row['sale_time'])),
             'quantity'      => to_quantity_decimals($row['items_purchased']),
-            'employee_name' => $row['employee_name'],
+            'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'customer_name' => $row['customer_name'],
             'subtotal'      => to_currency($row['subtotal']),
             'tax'           => to_currency_tax($row['tax']),
@@ -1850,8 +1811,8 @@ class Reports extends Secure_Controller
                 'sales/edit/' . $row['sale_id'],
                 '<span class="glyphicon glyphicon-edit"></span>',
                 [
-                    'class'           => 'modal-dlg print_hide',
-                    $button_key       => $button_label,
+                    'class' => 'modal-dlg print_hide',
+                    ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
                     'data-btn-submit' => lang('Common.submit'),
                     'title'           => lang('Sales.update'),
                 ],
@@ -1975,7 +1936,7 @@ class Reports extends Secure_Controller
             'receiving_id'   => $report_data['receiving_id'],
             'receiving_time' => to_datetime(strtotime($report_data['receiving_time'])),
             'quantity'       => to_quantity_decimals($report_data['items_purchased']),
-            'employee_name'  => $report_data['employee_name'],
+            'employee_name'  => html_entity_decode((string) $report_data['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'supplier_name'  => html_entity_decode((string) ($report_data['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
             'currency'       => $report_data['currency'] ?? '',
             'total'          => to_currency($report_data['total']),
@@ -2005,7 +1966,7 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds, with receipt links when permitted.
+     * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds, with employee names as typed and receipt links when permitted.
      */
     public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): void
     {
@@ -2045,7 +2006,7 @@ class Reports extends Secure_Controller
                 'id'             => $row['receiving_id'],
                 'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
                 'quantity'       => to_quantity_decimals($row['items_purchased']),
-                'employee_name'  => $row['employee_name'],
+                'employee_name'  => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 'supplier_name'  => html_entity_decode((string) ($row['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
                 'currency'       => $row['currency'] ?? '',
                 'total'          => to_currency($row['total']),

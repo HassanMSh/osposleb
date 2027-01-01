@@ -259,7 +259,6 @@
         }));
         enable_actions();
         init_delete();
-        init_restore();
         toggle_column_visibility();
         dialog_support.init("button.modal-dlg");
     };
@@ -267,12 +266,6 @@
     var init_delete = function (confirmMessage) {
         $("#delete").click(function(event) {
             do_action("delete")();
-        });
-    };
-
-    var init_restore = function (confirmMessage) {
-        $("#restore").click(function(event) {
-            do_action("restore")();
         });
     };
 
@@ -322,7 +315,6 @@
         handle_submit: handle_submit,
         init: init,
         do_delete: do_action("delete"),
-        do_restore: do_action("restore"),
         refresh : refresh,
         selected_ids : selected_ids,
     });
@@ -367,6 +359,24 @@
     }, form_support.error);
 
 })(window.form_support = window.form_support || {}, jQuery);
+
+(function($) {
+
+    var table_export = $.fn.tableExport;
+
+    /** Exports a table. An Excel file shows the same text as the screen, although it is written as HTML. */
+    table_export && ($.fn.tableExport = function(options) {
+        if (options && options.type === 'excel') {
+            options = $.extend({}, options, {
+                onCellData: function($cell, row, column, text) {
+                    return typeof text === 'string' ? $.fn.bootstrapTable.utils.escapeHTML(text) : text;
+                }
+            });
+        }
+        return table_export.call(this, options);
+    });
+
+})(jQuery);
 
 function number_sorter(a, b) {
     a = +a.replace(/[^\-0-9]+/g, '');

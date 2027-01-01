@@ -54,7 +54,7 @@ The Linux version is one AppImage file for 64-bit Intel and AMD computers. It ru
 
 ## What prints where
 
-- Sales receipts, the restaurant kitchen ticket, receiving receipts, the Daily Sales period summary, and the Expenses list print to the receipt printer. With no sales selected, Daily Sales prints only the chosen period's totals. When sales are selected, their customer receipts print in one job without kitchen tickets, in both OSPOS Till and a browser.
+- Daily Sales on the till shows the signed-in cashier's own completed sales and today's totals, with a copy button for each receipt and a day summary; Show sales under Reports opens the full sales list and prints selected receipt copies or its summary on the receipt printer.
 - Barcode labels print silently to the selected label printer, one page per label. The label window closes after a successful print and stays open after a failure.
 - Invoices and other pages open the normal Windows print dialog. Ctrl+P also opens that dialog.
 - Reload, zoom, full screen and quit are in the OSPOS Till menu.
@@ -74,7 +74,7 @@ Windows may warn that the installer is from an unknown publisher because it is u
 Before using the app for sales, check these items on the shop computer:
 
 - Complete a sale. The receipt prints once on the receipt printer.
-- On Daily Sales, choose a period and print with no rows selected; check the summary figures and drawer accounts. Select several sales and check that their receipts print in order, in one job, without kitchen tickets, in OSPOS Till and a browser.
+- On Daily Sales, print the signed-in cashier's day summary and one receipt copy; check that a till-only cashier can open Daily Sales but cannot open Show sales under Reports.
 - On Expenses, apply a date range, filter and search, then print. Check that the full matching list and payment totals appear on an 80 mm slip.
 - Set the shop language to Arabic and print a receipt. Check Arabic letters and direction.
 - Print a barcode label. Check that one label uses the full label size and scan its barcode.

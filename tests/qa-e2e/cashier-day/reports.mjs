@@ -1,4 +1,4 @@
-// End of day: Daily Sales, the sales, tax, payment, receiving and inventory reports, and the receiving audit lines.
+// End of day: Show sales, the sales, tax, payment, receiving and inventory reports, and the receiving audit lines.
 import { settle, money } from "./lib.mjs";
 
 const digits = (text) =>
@@ -7,8 +7,8 @@ const digits = (text) =>
         .replace(/٬/g, ",")
         .replace(/٫/g, ".");
 
-/** Returns the payment lines under the Daily Sales table, such as "Cash: $36.73". */
-async function dailySalesFooter(page) {
+/** Returns the payment lines under Show sales, such as "Cash: $36.73". */
+async function showSalesFooter(page) {
     return (await page.locator("#payment_summary .summary_row").allInnerTexts()).map(digits);
 }
 
@@ -86,28 +86,27 @@ export async function reports(ctx) {
     const near = (tolerance) => (e, a) =>
         a !== null && Math.abs(Number(e) - Number(a)) <= Number(tolerance || 0) + 0.0001;
 
-    // Daily Sales from the till, as the English cashier.
+    // Show sales, as the English cashier.
     ctx.current = en;
-    await en.goto(`${ctx.base}/sales`, { waitUntil: "domcontentloaded" });
-    await en.locator("#sales_takings_button").click();
+    await en.goto(`${ctx.base}/sales/manage`, { waitUntil: "domcontentloaded" });
     await settle(en, 1500);
     const daily = digits(await en.locator("body").innerText());
-    await run.screenshot(en, "daily-sales-en");
-    ctx.dailyText = daily;
+    await run.screenshot(en, "show-sales-en");
+    ctx.showSalesText = daily;
     const dailyRows = await en.locator("#table tbody tr").count();
     run.check(
-        "Daily Sales lists every completed sale and the return",
+        "Show sales lists every completed sale and the return",
         D.count,
         dailyRows,
         (e, a) => Number(a) >= Number(e),
     );
 
-    await checkCashLines(ctx, en, "Daily Sales (English)", await dailySalesFooter(en), "Cash", "نقدي");
+    await checkCashLines(ctx, en, "Show sales (English)", await showSalesFooter(en), "Cash", "نقدي");
     ctx.current = ar;
     await ar.goto(`${ctx.base}/sales/manage`, { waitUntil: "domcontentloaded" });
     await settle(ar, 1500);
-    await run.screenshot(ar, "daily-sales-ar");
-    await checkCashLines(ctx, ar, "Daily Sales (Arabic)", await dailySalesFooter(ar), "نقدي", "Cash");
+    await run.screenshot(ar, "show-sales-ar");
+    await checkCashLines(ctx, ar, "Show sales (Arabic)", await showSalesFooter(ar), "نقدي", "Cash");
     ctx.current = en;
 
     // Summary Sales (Transactions).

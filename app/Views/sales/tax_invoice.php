@@ -20,7 +20,13 @@
  */
 ?>
 
-<?= view('partial/header') ?>
+<?php if (empty($daily_sales_embedded)) { ?>
+    <?= view('partial/header') ?>
+<?php } ?>
+
+<?php
+$can_show_sales = empty($daily_sales_copy) && ! empty($reprint_time) && model(\App\Models\Employee::class)->has_grant('reports_sales', session('person_id'));
+?>
 
 <?php
 if (isset($error_message)) {
@@ -56,6 +62,7 @@ if (isset($error_message)) {
 
 <?= view('partial/print_receipt', ['print_after_sale' => $print_after_sale, 'selected_printer' => 'invoice_printer']) ?>
 
+<?php if (empty($daily_sales_embedded)) { ?>
 <div class="print_hide" id="control_buttons" style="text-align: right;">
     <a href="javascript:printdoc();">
         <div class="btn btn-info btn-sm" id="show_print_button"><?= '<span class="glyphicon glyphicon-print">&nbsp;</span>' . lang('Common.print') ?></div>
@@ -71,8 +78,9 @@ if (isset($error_message)) {
         </a>
     <?php endif; ?>
     <?= anchor('sales', '<span class="glyphicon glyphicon-shopping-cart">&nbsp;</span>' . lang('Sales.register'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_sales_button']) ?>
-    <?= anchor('sales/manage', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang('Sales.takings'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_takings_button']) ?>
+    <?= anchor($can_show_sales ? 'sales/manage' : 'sales/daily', '<span class="glyphicon glyphicon-list-alt">&nbsp;</span>' . lang($can_show_sales ? 'Reports.period_show_sales' : 'Sales.takings'), ['class' => 'btn btn-info btn-sm', 'id' => 'show_takings_button']) ?>
 </div>
+<?php } ?>
 
 <div id="page-wrap">
     <div id="header"><?= lang('Sales.tax_invoice') ?></div>
@@ -264,4 +272,6 @@ foreach ($payments as $payment_id => $payment) {
     });
 </script>
 
-<?= view('partial/footer') ?>
+<?php if (empty($daily_sales_embedded)) { ?>
+    <?= view('partial/footer') ?>
+<?php } ?>

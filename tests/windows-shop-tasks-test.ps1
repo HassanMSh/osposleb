@@ -8,6 +8,7 @@ $repoCopy = Join-Path $testRoot 'repo'
 $scriptCopy = Join-Path $repoCopy 'scripts'
 $progressDirectory = Join-Path $testRoot 'progress'
 $shopLog = Join-Path $testRoot 'shop-calls.log'
+$probeErrorFile = Join-Path $testRoot 'probe-error.txt'
 $probeScript = Join-Path $testRoot 'user-probe.ps1'
 $shopTaskScript = Join-Path $scriptCopy 'shop-task.ps1'
 $shopTasksScript = Join-Path $scriptCopy 'shop-tasks.ps1'
@@ -17,6 +18,7 @@ $userCredential = $null
 $userSid = $null
 $registered = $false
 $noInteractiveSession = $false
+$scriptFailure = $null
 $environmentNames = @('OSPOS_CLOSE_TASK_NAME', 'OSPOS_OPEN_TASK_NAME', 'OSPOS_PROGRESS_DIR')
 $oldEnvironment = @{}
 foreach ($name in $environmentNames) { $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
@@ -47,13 +49,31 @@ function Set-TestFolderAccess {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+# Add a Users modify rule to one test path.
+function Add-TestUsersModify {
+    param([string]$Path, [string]$UsersSid)
+
+    $acl = Get-Acl -LiteralPath $Path
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        ([System.Security.Principal.SecurityIdentifier]::new($UsersSid)),
+        [System.Security.AccessControl.FileSystemRights]::Modify,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
 # Run the shop task installer in an isolated Windows PowerShell process.
 function Invoke-ShopTaskInstaller {
     param([string[]]$Arguments)
 
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1 | ForEach-Object { Write-Host "  installer: $_" }
-    $status = $LASTEXITCODE
-    return $status
+    $savedErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1 | ForEach-Object { Write-Host "  installer: $_" }
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $savedErrorActionPreference
+    }
 }
 
 # Run one permission probe as the temporary standard account.
@@ -61,11 +81,15 @@ function Invoke-StandardProbe {
     param([string]$Operation, [string]$TaskName, [string]$ProgressFile, [string]$Folder)
 
     $parts = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $probeScript + '"'))
-    foreach ($value in @($Operation, $TaskName, $ProgressFile, $Folder, $userSid)) {
+    [System.IO.File]::WriteAllText($probeErrorFile, '', [System.Text.Encoding]::ASCII)
+    foreach ($value in @($Operation, $TaskName, $ProgressFile, $Folder, $userSid, $probeErrorFile)) {
         $parts += ('"' + $value.Replace('"', '\"') + '"')
     }
     $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Credential $userCredential `
         -ArgumentList ($parts -join ' ') -Wait -PassThru -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
+    if ($process.ExitCode -eq 4 -and (Test-Path -LiteralPath $probeErrorFile)) {
+        Write-Host "  probe: $([System.IO.File]::ReadAllText($probeErrorFile))"
+    }
     return $process.ExitCode
 }
 
@@ -82,7 +106,7 @@ function Wait-ForShopCall {
     }
     $taskInfo = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
     $resultCode = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$taskInfo.LastTaskResult), 0)
-    if ($resultCode -eq 2147943712) { return $false }
+    if ($resultCode -eq 2147943712 -or $resultCode -eq 2147750688) { return $false }
     throw "Task '$TaskName' did not call the fake shop; last result was $resultCode."
 }
 
@@ -93,7 +117,8 @@ function Start-ShopTaskForTest {
     try {
         Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     } catch {
-        if (($_.Exception.HResult -band 0xFFFF) -eq 0x0520) { return $false }
+        $resultCode = '{0:X8}' -f $_.Exception.HResult
+        if ($resultCode -in @('80070520', '80041320')) { return $false }
         throw
     }
     return Wait-ForShopCall -ExpectedCall $ExpectedCall -TaskName $TaskName
@@ -126,8 +151,22 @@ try {
     $null = New-Item -ItemType Directory -Path $testRoot -Force
     Set-TestFolderAccess -Path $testRoot -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $null = New-Item -ItemType Directory -Path $scriptCopy -Force
+    $null = New-Item -ItemType Directory -Path (Join-Path $scriptCopy 'container') -Force
+    $null = New-Item -ItemType Directory -Path (Join-Path $repoCopy 'docker') -Force
     Copy-Item -LiteralPath (Join-Path $sourceScripts 'shop-task.ps1') -Destination $scriptCopy
     Copy-Item -LiteralPath (Join-Path $sourceScripts 'shop-tasks.ps1') -Destination $scriptCopy
+    [System.IO.File]::WriteAllText((Join-Path $repoCopy 'docker-compose.yml'), "services:`n  ospos: {}`n", [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText((Join-Path $repoCopy 'docker-compose.dev.yml'), "services:`n  ospos: {}`n", [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText((Join-Path $scriptCopy 'container\task-test.sh'), "#!/usr/bin/env bash`nexit 0`n", [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText((Join-Path (Join-Path $repoCopy 'docker') 'task-test.txt'), 'task test', [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText($probeErrorFile, '', [System.Text.Encoding]::ASCII)
+    $probeErrorAcl = Get-Acl -LiteralPath $probeErrorFile
+    $probeErrorRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        ([System.Security.Principal.SecurityIdentifier]::new($userSid)),
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    $probeErrorAcl.AddAccessRule($probeErrorRule)
+    Set-Acl -LiteralPath $probeErrorFile -AclObject $probeErrorAcl
 
     $logPathForBash = $shopLog.Replace('\', '/')
     $logPathForBash = $logPathForBash.Replace("'", "'\''")
@@ -137,13 +176,22 @@ set -euo pipefail
 printf '%s\n' "$@" >> '__LOG_PATH__'
 '@
     $fakeShop = $fakeShopTemplate.Replace('__LOG_PATH__', $logPathForBash)
-    Set-Content -LiteralPath (Join-Path $repoCopy 'shop') -Value $fakeShop -Encoding ASCII
+    $fakeShop = $fakeShop -replace "`r`n?", "`n"
+    [System.IO.File]::WriteAllText((Join-Path $repoCopy 'shop'), $fakeShop, [System.Text.Encoding]::ASCII)
     $null = New-Item -ItemType Directory -Path $progressDirectory -Force
     Set-TestFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
-    Set-Content -LiteralPath (Join-Path $progressDirectory 'shop-progress.json') -Value '{"state":"open","time":1798770000}' -Encoding ASCII
+    $oldProgressFile = Join-Path $progressDirectory 'shop-progress.json'
+    [System.IO.File]::WriteAllText($oldProgressFile, '{"state":"open","time":1798770000}', [System.Text.Encoding]::ASCII)
+    $oldProgressAcl = Get-Acl -LiteralPath $oldProgressFile
+    $oldProgressUsersRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        ([System.Security.Principal.SecurityIdentifier]::new($usersSid)),
+        [System.Security.AccessControl.FileSystemRights]::Modify,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    $oldProgressAcl.AddAccessRule($oldProgressUsersRule)
+    Set-Acl -LiteralPath $oldProgressFile -AclObject $oldProgressAcl
 
-    $userProbe = @'
-param([string]$Operation, [string]$TaskName, [string]$ProgressFile, [string]$Folder, [string]$ExpectedSid)
+$userProbe = @'
+param([string]$Operation, [string]$TaskName, [string]$ProgressFile, [string]$Folder, [string]$ExpectedSid, [string]$ErrorFile)
 $ErrorActionPreference = 'Stop'
 if ([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $ExpectedSid) { exit 3 }
 try {
@@ -164,7 +212,22 @@ try {
     }
     exit 2
 } catch {
-    exit 1
+    $accessDenied = $false
+    $exception = $_.Exception
+    while ($null -ne $exception) {
+        if ($exception -is [System.UnauthorizedAccessException] -or
+            ('{0:X8}' -f $exception.HResult) -eq '80070005') {
+            $accessDenied = $true
+        }
+        if ($exception -is [Microsoft.Management.Infrastructure.CimException] -and
+            (('{0:X8}' -f $exception.HResult) -eq '80041003' -or $exception.NativeErrorCode -eq 5)) {
+            $accessDenied = $true
+        }
+        $exception = $exception.InnerException
+    }
+    if ($accessDenied) { exit 1 }
+    [System.IO.File]::WriteAllText($ErrorFile, $_.Exception.Message, [System.Text.Encoding]::UTF8)
+    exit 4
 }
 '@
     Set-Content -LiteralPath $probeScript -Value $userProbe -Encoding ASCII
@@ -175,6 +238,8 @@ try {
     $installExit = Invoke-ShopTaskInstaller -Arguments @()
     if ($installExit -ne 0) { throw "shop-tasks.ps1 registration failed with exit code $installExit." }
     $registered = $true
+    if (Test-Path -LiteralPath $oldProgressFile) { throw 'Registration kept the old shop-progress.json with its own access rules.' }
+    [System.IO.File]::WriteAllText($oldProgressFile, '{"state":"open","time":1798770000}', [System.Text.Encoding]::ASCII)
 
     $closeTask = Get-ScheduledTask -TaskName $taskCloseName -ErrorAction Stop
     $openTask = Get-ScheduledTask -TaskName $taskOpenName -ErrorAction Stop
@@ -206,7 +271,8 @@ try {
     $taskLog = Join-Path $testRoot 'task-shop-calls.log'
     $logPathForBash = $taskLog.Replace('\', '/').Replace("'", "'\''")
     $fakeShop = $fakeShop.Replace($shopLog.Replace('\', '/').Replace("'", "'\''"), $logPathForBash)
-    Set-Content -LiteralPath (Join-Path $repoCopy 'shop') -Value $fakeShop -Encoding ASCII
+    $fakeShop = $fakeShop -replace "`r`n?", "`n"
+    [System.IO.File]::WriteAllText((Join-Path $repoCopy 'shop'), $fakeShop, [System.Text.Encoding]::ASCII)
     $shopLog = $taskLog
     Set-Content -LiteralPath $shopLog -Value '' -Encoding ASCII
 
@@ -273,6 +339,66 @@ try {
     $taskService.Connect()
     $taskFolder = $taskService.GetFolder('\')
     $closeSddlBefore = $taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4)
+    $composeFile = Join-Path $repoCopy 'docker-compose.yml'
+    $composeAclBefore = Get-Acl -LiteralPath $composeFile
+    Add-TestUsersModify -Path $composeFile -UsersSid $usersSid
+    $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    Set-Acl -LiteralPath $composeFile -AclObject $composeAclBefore
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a staff-writable docker-compose.yml.' }
+    if ((Get-Acl -LiteralPath $progressDirectory).Sddl -ne $progressAclBefore) { throw 'Compose ACL refusal changed the progress folder.' }
+    if ($taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4) -ne $closeSddlBefore) {
+        throw 'Compose ACL refusal changed a registered task.'
+    }
+
+    $containerScript = Join-Path $scriptCopy 'container\task-test.sh'
+    $containerScriptAclBefore = Get-Acl -LiteralPath $containerScript
+    Add-TestUsersModify -Path $containerScript -UsersSid $usersSid
+    $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    Set-Acl -LiteralPath $containerScript -AclObject $containerScriptAclBefore
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a staff-writable scripts\container file.' }
+    if ((Get-Acl -LiteralPath $progressDirectory).Sddl -ne $progressAclBefore) { throw 'Scripts ACL refusal changed the progress folder.' }
+    if ($taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4) -ne $closeSddlBefore) {
+        throw 'Scripts ACL refusal changed a registered task.'
+    }
+
+    $repoJunctionTarget = Join-Path $testRoot 'repo-junction-target'
+    $repoJunctionPath = Join-Path (Join-Path $scriptCopy 'container') 'repo-junction'
+    $null = New-Item -ItemType Directory -Path $repoJunctionTarget -Force
+    $null = New-Item -ItemType Junction -Path $repoJunctionPath -Target $repoJunctionTarget
+    $repoJunctionTargetSddlBefore = (Get-Acl -LiteralPath $repoJunctionTarget).Sddl
+    $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    Remove-Item -LiteralPath $repoJunctionPath -Force
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a link in the protected task paths.' }
+    if ((Get-Acl -LiteralPath $progressDirectory).Sddl -ne $progressAclBefore) { throw 'Repo link refusal changed the progress folder.' }
+    if ((Get-Acl -LiteralPath $repoJunctionTarget).Sddl -ne $repoJunctionTargetSddlBefore) {
+        throw 'Repo link refusal changed its target access rules.'
+    }
+    if ($taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4) -ne $closeSddlBefore) {
+        throw 'Repo link refusal changed a registered task.'
+    }
+
+    $staffOwnedFile = Join-Path $progressDirectory 'staff-owned.txt'
+    [System.IO.File]::WriteAllText($staffOwnedFile, 'staff data', [System.Text.Encoding]::ASCII)
+    $staffOwnedAcl = Get-Acl -LiteralPath $staffOwnedFile
+    $staffOwnedAcl.SetOwner([System.Security.Principal.SecurityIdentifier]::new($userSid))
+    Set-Acl -LiteralPath $staffOwnedFile -AclObject $staffOwnedAcl
+    $staffOwnedSddlBefore = (Get-Acl -LiteralPath $staffOwnedFile).Sddl
+    $staffOwnedContents = [System.IO.File]::ReadAllText($staffOwnedFile)
+    $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
+    if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a progress file owned by the standard account.' }
+    if ((Get-Acl -LiteralPath $progressDirectory).Sddl -ne $progressAclBefore) { throw 'Staff-owned progress file refusal changed the progress folder.' }
+    if ((Get-Acl -LiteralPath $staffOwnedFile).Sddl -ne $staffOwnedSddlBefore -or
+        [System.IO.File]::ReadAllText($staffOwnedFile) -ne $staffOwnedContents) {
+        throw 'Refusing a staff-owned progress file changed the file.'
+    }
+    if ($taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4) -ne $closeSddlBefore) {
+        throw 'Staff-owned progress file refusal changed a registered task.'
+    }
+    $staffOwnedAcl = Get-Acl -LiteralPath $staffOwnedFile
+    $staffOwnedAcl.SetOwner([System.Security.Principal.SecurityIdentifier]::new($shopSid))
+    Set-Acl -LiteralPath $staffOwnedFile -AclObject $staffOwnedAcl
+    Remove-Item -LiteralPath $staffOwnedFile -Force
+
     $usersWriteRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
         ([System.Security.Principal.SecurityIdentifier]::new($usersSid)),
         [System.Security.AccessControl.FileSystemRights]::Modify,
@@ -285,6 +411,10 @@ try {
     $refusedExit = Invoke-ShopTaskInstaller -Arguments @()
     Set-Acl -LiteralPath $repoCopy -AclObject $repoAclBefore
     if ($refusedExit -eq 0) { throw 'shop-tasks.ps1 accepted a repo folder writable by Users.' }
+    if ((Get-Acl -LiteralPath $composeFile).Sddl -ne $composeAclBefore.Sddl -or
+        (Get-Acl -LiteralPath $containerScript).Sddl -ne $containerScriptAclBefore.Sddl) {
+        throw 'Repo ACL refusal left protected files with changed access rules.'
+    }
     if (-not (Get-ScheduledTask -TaskName $taskCloseName -ErrorAction SilentlyContinue)) { throw 'Repo ACL refusal removed the close task.' }
     if ((Get-Acl -LiteralPath $progressDirectory).Sddl -ne $progressAclBefore) { throw 'Repo ACL refusal changed the progress folder.' }
     if ($taskFolder.GetTask($taskCloseName).GetSecurityDescriptor(4) -ne $closeSddlBefore) {
@@ -321,14 +451,26 @@ try {
     if (Get-ScheduledTask -TaskName $taskCloseName -ErrorAction SilentlyContinue) { throw 'A task was registered after refusing the progress junction.' }
     if ((Get-Acl -LiteralPath $junctionTarget).Sddl -ne $junctionTargetSddlBefore) { throw 'Refusing the progress junction changed its target access rules.' }
 
-    Write-Output 'Windows shop task registration and access tests passed.'
+} catch {
+    $scriptFailure = $_
 } finally {
     Remove-TestShopTasks
     foreach ($name in $environmentNames) { [Environment]::SetEnvironmentVariable($name, $oldEnvironment[$name], 'Process') }
     if ($createdUser) {
-        try { Remove-LocalUser -Name $createdUser -ErrorAction Stop } catch { Write-Warning 'Could not remove the temporary standard account.' }
+        try { Remove-LocalUser -Name $createdUser -ErrorAction Stop } catch { }
     }
     if (Test-Path -LiteralPath $testRoot) {
-        try { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop } catch { Write-Warning 'Could not remove the temporary shop task folder.' }
+        try { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop } catch { }
     }
 }
+
+$remainingTasks = @()
+foreach ($taskName in @($taskCloseName, $taskOpenName)) {
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { $remainingTasks += $taskName }
+}
+if ($remainingTasks.Count -gt 0) { throw "Temporary shop tasks remain: $($remainingTasks -join ', ')" }
+if ($createdUser -and (Get-LocalUser -Name $createdUser -ErrorAction SilentlyContinue)) {
+    throw "Temporary standard account remains: $createdUser"
+}
+if ($scriptFailure) { throw $scriptFailure }
+Write-Output 'Windows shop task registration and access tests passed.'

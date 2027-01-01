@@ -427,6 +427,10 @@ Nothing was changed.}"
                 fi
                 ;;
             stop)
+                if [[ ${OPEN_DURING_CLOSE:-0} == 1 && " $* " == *' ospos '* ]]; then
+                    if ./shop open-request >/dev/null 2>&1; then open_status=0; else open_status=$?; fi
+                    printf 'OPEN_DURING_CLOSE exit=%s\n' "$open_status" >> "$EVENTS"
+                fi
                 printf 'COMPOSE_STOP\n' >> "$EVENTS"
                 if [[ -n ${OSPOS_PROGRESS_DIR:-} && -f ${OSPOS_PROGRESS_DIR}/shop-progress.json ]]; then
                     printf 'progress_on_stop=%s\n' "$(<"$OSPOS_PROGRESS_DIR/shop-progress.json")" >> "$EVENTS"
@@ -582,11 +586,22 @@ CYGPATH
     cat > "$bin_dir/shutdown.exe" <<'SHUTDOWN'
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'SHUTDOWN %s' "$*" >> "$EVENTS"
+lock_directory="$OSPOS_DATA_DIR/.shop-command.lock"
+lock_state=free
+lock_command=none
+if [[ -d $lock_directory ]]; then
+    lock_state=held
+    [[ ! -r $lock_directory/command ]] || lock_command=$(<"$lock_directory/command")
+fi
+printf 'SHUTDOWN %s lock=%s command=%s' "$*" "$lock_state" "$lock_command" >> "$EVENTS"
 if [[ -n ${OSPOS_PROGRESS_DIR:-} && -f ${OSPOS_PROGRESS_DIR}/shop-progress.json ]]; then
     printf ' progress=%s' "$(<"$OSPOS_PROGRESS_DIR/shop-progress.json")" >> "$EVENTS"
 fi
 printf '\n' >> "$EVENTS"
+if [[ ${OPEN_DURING_SHUTDOWN:-0} == 1 && " $* " == *' -s '* ]]; then
+    if ./shop open-request >/dev/null 2>&1; then open_status=0; else open_status=$?; fi
+    printf 'OPEN_DURING_SHUTDOWN exit=%s\n' "$open_status" >> "$EVENTS"
+fi
 exit "${SHUTDOWN_EXIT_CODE:-0}"
 SHUTDOWN
     cat > "$bin_dir/uname" <<'UNAME'
@@ -4368,9 +4383,9 @@ write_shop_request() {
     printf '%s' "$1" > "$state_dir/container-request"
 }
 
-# Exercise one-use shutdown requests and the open task through the real shop child command.
+# Exercise one-use shutdown requests, lock ownership, and open requests through the shop command.
 run_shop_request_tests() {
-    local now timestamp progress_file before before_stop after_stop before_shutdown after_shutdown start_line cancel_line case_name request
+    local now timestamp progress_file before before_stop after_stop before_shutdown after_shutdown start_line cancel_line case_name request backup_job
 
     make_case shop-tasks-launcher
     if ! WINDOWS_MODE=1 run_shop shop-tasks; then cat "$output_file" >&2; exit 1; fi
@@ -4402,8 +4417,10 @@ run_shop_request_tests() {
     if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" CONTAINER_NOW="$now" run_shop run-request; then cat "$output_file" >&2; exit 1; fi
     progress_file="$progress_dir/shop-progress.json"
     assert_contains "$event_file" 'progress_on_stop={"state":"closing"'
-    assert_contains "$event_file" 'SHUTDOWN -s -t 60 progress={"state":"closing"'
+    assert_contains "$event_file" 'SHUTDOWN -s -t 60 lock=held command=run-request progress={"state":"closing"'
     assert_contains "$progress_file" '{"state":"closed","time":'
+    assert_contains "$event_file" 'SHUTDOWN -s -t 60 lock=held command=run-request'
+    [[ ! -d $data_dir/.shop-command.lock ]] || { printf 'run-request left the shop lock held after shutdown was ordered.\n' >&2; exit 1; }
     [[ ! -e $state_dir/container-request && -z $(compgen -G "$state_dir/container-request.claimed.*") ]] \
         || { printf 'A valid request was not consumed exactly once.\n' >&2; exit 1; }
     [[ $(grep -Fc 'SHUTDOWN -s -t 60' "$event_file") == 1 ]] \
@@ -4518,6 +4535,7 @@ run_shop_request_tests() {
         exit 1
     fi
     assert_contains "$progress_dir/shop-progress.json" '{"state":"refused","time":'
+    assert_contains "$data_dir/shop-task.log" 'command: update'
     assert_no_close_stop
     assert_not_contains "$event_file" 'SHUTDOWN'
 
@@ -4535,49 +4553,177 @@ run_shop_request_tests() {
     assert_contains "$progress_dir/shop-progress.json" '{"state":"failed","time":'
     [[ $(grep -Fc 'SHUTDOWN -s -t 60' "$event_file") == 1 ]] || { printf 'shutdown failure was not attempted exactly once.\n' >&2; exit 1; }
 
-    make_case shop-open-active
+    make_case shop-request-open-during-close
     prepare_windows_client
     data_dir=$windows_client_dir
     progress_dir="$case_root/progress"
     mkdir -p -- "$progress_dir"
     now=$(date +%s)
-    timestamp=$((now - 10))
-    printf '{"state":"closing","time":%s}\n' "$timestamp" > "$progress_dir/shop-progress.json"
-    before=$(<"$progress_dir/shop-progress.json")
-    if WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop open-request; then
-        printf 'open-request did not wait for a recent closing state.\n' >&2
+    write_shop_request "shutdown $now"
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" CONTAINER_NOW="$now" OPEN_DURING_CLOSE=1 run_shop run-request; then
+        cat "$output_file" >&2
         exit 1
     fi
-    [[ $(<"$progress_dir/shop-progress.json") == "$before" ]] || { printf 'Active closing progress was changed.\n' >&2; exit 1; }
-    assert_not_contains "$event_file" 'SHUTDOWN'
+    assert_contains "$event_file" 'OPEN_DURING_CLOSE exit=1'
+    assert_contains "$progress_dir/shop-progress.json" '{"state":"closed","time":'
+    assert_not_contains "$event_file" 'SHUTDOWN -a'
     assert_not_contains "$event_file" 'COMPOSE_UP'
+    [[ ! -d $data_dir/.shop-command.lock ]] || { printf 'run-request kept its lock after a close-time open attempt.\n' >&2; exit 1; }
 
-    make_case shop-open-old-closing
+    make_case shop-request-open-at-shutdown
     prepare_windows_client
     data_dir=$windows_client_dir
     progress_dir="$case_root/progress"
     mkdir -p -- "$progress_dir"
     now=$(date +%s)
-    timestamp=$((now - 901))
-    printf '{"state":"closing","time":%s}\n' "$timestamp" > "$progress_dir/shop-progress.json"
-    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop open-request; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$progress_dir/shop-progress.json" '{"state":"open","time":'
+    write_shop_request "shutdown $now"
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" CONTAINER_NOW="$now" OPEN_DURING_SHUTDOWN=1 run_shop run-request; then
+        cat "$output_file" >&2
+        exit 1
+    fi
+    assert_contains "$event_file" 'SHUTDOWN -s -t 60 lock=held command=run-request'
+    assert_contains "$event_file" 'OPEN_DURING_SHUTDOWN exit=1'
+    assert_contains "$progress_dir/shop-progress.json" '{"state":"closed","time":'
+    assert_not_contains "$event_file" 'SHUTDOWN -a'
+    assert_not_contains "$event_file" 'COMPOSE_UP'
+    [[ ! -d $data_dir/.shop-command.lock ]] || { printf 'run-request kept its lock after the shutdown command.\n' >&2; exit 1; }
+
+    make_case shop-request-backup-waits
+    prepare_windows_client
+    data_dir=$windows_client_dir
+    progress_dir="$case_root/progress"
+    mkdir -p -- "$progress_dir" "$data_dir/.shop-command.lock"
+    printf 'backup\n' > "$data_dir/.shop-command.lock/command"
+    now=$(date +%s)
+    write_shop_request "shutdown $now"
+    (
+        sleep 0.2
+        rm -f -- "$data_dir/.shop-command.lock/command"
+        rmdir -- "$data_dir/.shop-command.lock"
+    ) &
+    backup_job=$!
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" CONTAINER_NOW="$now" OSPOS_CLOSE_WAIT_SECONDS=2 OSPOS_CLOSE_POLL_SECONDS=1 run_shop run-request; then
+        wait "$backup_job" || true
+        cat "$output_file" >&2
+        cat "$data_dir/shop-task.log" >&2
+        exit 1
+    fi
+    wait "$backup_job"
+    assert_contains "$data_dir/shop-task.log" 'Waiting for the running backup to finish.'
+    assert_contains "$progress_dir/shop-progress.json" '{"state":"closed","time":'
+    [[ ! -d $data_dir/.shop-command.lock ]] || { printf 'run-request left its lock after waiting for backup.\n' >&2; exit 1; }
+
+    make_case shop-request-backup-times-out
+    prepare_windows_client
+    data_dir=$windows_client_dir
+    progress_dir="$case_root/progress"
+    mkdir -p -- "$progress_dir" "$data_dir/.shop-command.lock"
+    printf 'backup\n' > "$data_dir/.shop-command.lock/command"
+    now=$(date +%s)
+    write_shop_request "shutdown $now"
+    if WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" CONTAINER_NOW="$now" OSPOS_CLOSE_WAIT_SECONDS=1 OSPOS_CLOSE_POLL_SECONDS=1 run_shop run-request; then
+        printf 'run-request did not refuse a backup lock that reached the wait limit.\n' >&2
+        exit 1
+    fi
+    assert_contains "$progress_dir/shop-progress.json" '{"state":"refused","time":'
+    assert_contains "$data_dir/shop-task.log" 'The backup is still running after 1 seconds'
+    assert_no_close_stop
+    assert_not_contains "$event_file" 'SHUTDOWN'
+
+    for status in 0 92; do
+        make_case "shop-open-cancel-$status"
+        prepare_windows_client
+        data_dir=$windows_client_dir
+        progress_dir="$case_root/progress"
+        mkdir -p -- "$progress_dir"
+        now=$(date +%s)
+        printf '{"state":"closing","time":%s}\n' "$now" > "$progress_dir/shop-progress.json"
+        if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" SHUTDOWN_EXIT_CODE="$status" run_shop open-request; then
+            cat "$output_file" >&2
+            exit 1
+        fi
+        assert_contains "$event_file" 'SHUTDOWN -a'
+        assert_contains "$event_file" 'COMPOSE_UP'
+        assert_contains "$progress_dir/shop-progress.json" '{"state":"open","time":'
+        cancel_line=$(grep -n '^SHUTDOWN -a' "$event_file" | cut -d: -f1)
+        start_line=$(grep -n '^COMPOSE_UP' "$event_file" | cut -d: -f1)
+        [[ $cancel_line -lt $start_line ]] || { printf 'open-request started before cancelling shutdown.\n' >&2; exit 1; }
+    done
+
+    for status in 91 5; do
+        make_case "shop-open-cancel-fails-$status"
+        prepare_windows_client
+        data_dir=$windows_client_dir
+        progress_dir="$case_root/progress"
+        mkdir -p -- "$progress_dir"
+        now=$(date +%s)
+        printf '{"state":"closed","time":%s}\n' "$now" > "$progress_dir/shop-progress.json"
+        if WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" SHUTDOWN_EXIT_CODE="$status" run_shop open-request; then
+            printf 'open-request accepted shutdown cancellation exit code %s.\n' "$status" >&2
+            exit 1
+        fi
+        assert_contains "$progress_dir/shop-progress.json" '{"state":"failed","time":'
+        assert_contains "$event_file" 'SHUTDOWN -a'
+        assert_not_contains "$event_file" 'COMPOSE_UP'
+    done
+
+    make_case shop-start-recently-closed
+    prepare_windows_client
+    data_dir=$windows_client_dir
+    progress_dir="$case_root/progress"
+    mkdir -p -- "$progress_dir"
+    now=$(date +%s)
+    timestamp=$((now - 30))
+    printf '{"state":"closed","time":%s}\n' "$timestamp" > "$progress_dir/shop-progress.json"
+    before=$(<"$progress_dir/shop-progress.json")
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop start; then cat "$output_file" >&2; exit 1; fi
     assert_contains "$event_file" 'SHUTDOWN -a'
     assert_contains "$event_file" 'COMPOSE_UP'
-    cancel_line=$(grep -n '^SHUTDOWN -a' "$event_file" | cut -d: -f1)
-    start_line=$(grep -n '^COMPOSE_UP' "$event_file" | cut -d: -f1)
-    [[ $cancel_line -lt $start_line ]] || { printf 'open-request started the shop before cancelling shutdown.\n' >&2; exit 1; }
+    [[ $(<"$progress_dir/shop-progress.json") == "$before" ]] || { printf 'Manual start changed progress.\n' >&2; exit 1; }
 
-    make_case shop-open-after-closed
+    make_case shop-start-closed-121-seconds
     prepare_windows_client
     data_dir=$windows_client_dir
     progress_dir="$case_root/progress"
     mkdir -p -- "$progress_dir"
     now=$(date +%s)
-    printf '{"state":"closed","time":%s}\n' "$now" > "$progress_dir/shop-progress.json"
-    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop open-request; then cat "$output_file" >&2; exit 1; fi
-    assert_contains "$event_file" 'SHUTDOWN -a'
-    assert_contains "$progress_dir/shop-progress.json" '{"state":"open","time":'
+    timestamp=$((now - 121))
+    printf '{"state":"closed","time":%s}\n' "$timestamp" > "$progress_dir/shop-progress.json"
+    before=$(<"$progress_dir/shop-progress.json")
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$event_file" 'SHUTDOWN -a'
+    assert_contains "$event_file" 'COMPOSE_UP'
+    [[ $(<"$progress_dir/shop-progress.json") == "$before" ]] || { printf 'Old closed progress was changed by manual start.\n' >&2; exit 1; }
+
+    make_case shop-start-progress-open
+    prepare_windows_client
+    data_dir=$windows_client_dir
+    progress_dir="$case_root/progress"
+    mkdir -p -- "$progress_dir"
+    now=$(date +%s)
+    printf '{"state":"open","time":%s}\n' "$now" > "$progress_dir/shop-progress.json"
+    before=$(<"$progress_dir/shop-progress.json")
+    if ! WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" run_shop start; then cat "$output_file" >&2; exit 1; fi
+    assert_not_contains "$event_file" 'SHUTDOWN -a'
+    assert_contains "$event_file" 'COMPOSE_UP'
+    [[ $(<"$progress_dir/shop-progress.json") == "$before" ]] || { printf 'Open progress was changed by manual start.\n' >&2; exit 1; }
+
+    make_case shop-start-recent-cancel-fails
+    prepare_windows_client
+    data_dir=$windows_client_dir
+    progress_dir="$case_root/progress"
+    mkdir -p -- "$progress_dir"
+    now=$(date +%s)
+    timestamp=$((now - 30))
+    printf '{"state":"closed","time":%s}\n' "$timestamp" > "$progress_dir/shop-progress.json"
+    before=$(<"$progress_dir/shop-progress.json")
+    if WINDOWS_MODE=1 OSPOS_PROGRESS_DIR="$progress_dir" SHUTDOWN_EXIT_CODE=91 run_shop start; then
+        printf 'Manual start continued after shutdown cancellation failed.\n' >&2
+        exit 1
+    fi
+    assert_contains "$output_file" 'could not be cancelled'
+    assert_not_contains "$event_file" 'COMPOSE_UP'
+    [[ $(<"$progress_dir/shop-progress.json") == "$before" ]] || { printf 'Failed manual start changed progress.\n' >&2; exit 1; }
 
     make_case shop-open-start-failed
     prepare_windows_client

@@ -741,7 +741,7 @@ acquire_shop_lock() {
     mkdir -p -- "$data_dir" || fail "Could not create the client data directory: $data_dir"
     shop_lock_dir="$data_dir/.shop-command.lock"
     if ! mkdir -- "$shop_lock_dir" 2>/dev/null; then
-        [[ $target != close ]] || return 1
+        [[ $target != close && $target != run-request ]] || return 1
         fail "Another shop command or backup is running. If none is running, remove the lock folder: $shop_lock_dir"
     fi
     shop_lock_acquired=1
@@ -960,6 +960,23 @@ read_shop_progress() {
     progress_state=${BASH_REMATCH[1]}
     progress_time=${BASH_REMATCH[2]}
 }
+# Cancel a pending Windows shutdown, accepting both success and the no-shutdown result.
+cancel_pending_shutdown() {
+    local status=0
+    if shutdown.exe -a >/dev/null 2>&1; then return 0; else status=$?; fi
+    (( status == 92 ))
+}
+# Cancel only the shutdown recorded by a recent clean close before a manual start.
+cancel_recent_shop_shutdown() {
+    local now age
+    read_shop_progress || return 0
+    [[ $progress_state == closed ]] || return 0
+    now=$(date +%s)
+    [[ $now =~ ^[0-9]{1,12}$ ]] || return 0
+    age=$((10#$now - 10#$progress_time))
+    (( age >= 0 && age < 120 )) || return 0
+    cancel_pending_shutdown
+}
 # Consume one fresh shutdown request, close the shop, and request Windows shutdown.
 run_request() {
     local container_list container request_output request_line container_now requested_time age status=0
@@ -1008,7 +1025,14 @@ date +%s
         return 1
     fi
     write_shop_progress closing
-    "$repo_root/shop" close > "$data_dir/shop-task.log" 2>&1 || status=$?
+    trap 'write_shop_progress refused' EXIT
+    : > "$data_dir/shop-task.log" || return 1
+    exec >> "$data_dir/shop-task.log" 2>&1
+    acquire_close_lock
+    set +e
+    (set -e; read_client_settings; run_close) >> "$data_dir/shop-task.log" 2>&1
+    status=$?
+    set -e
     if (( status != 0 )); then
         if [[ -n $(project_ospos_container || true) ]]; then write_shop_progress refused; else write_shop_progress failed; fi
         return 1
@@ -1020,22 +1044,20 @@ date +%s
     write_shop_progress failed
     return 1
 }
-# Cancel pending shutdown and reopen the shop unless a recent close is still running.
+# Lock the shop, cancel shutdown, and reopen it through the normal start path.
 run_open_request() {
-    local now age status=0
+    local status=0
     [[ $platform == windows ]] || refuse_without_changes 'open-request is available only on Windows.' './shop status'
-    if read_shop_progress && [[ $progress_state == closing ]]; then
-        now=$(date +%s)
-        if [[ $now =~ ^[0-9]{1,12}$ ]]; then
-            age=$((10#$now - 10#$progress_time))
-            (( age >= 900 )) || return 1
-        else
-            return 1
-        fi
+    acquire_shop_lock
+    if ! cancel_pending_shutdown; then
+        write_shop_progress failed
+        return 1
     fi
-    shutdown.exe -a >/dev/null 2>&1 || true
     write_shop_progress starting
-    "$repo_root/shop" start > "$data_dir/shop-task.log" 2>&1 || status=$?
+    set +e
+    (set -e; run_start) > "$data_dir/shop-task.log" 2>&1
+    status=$?
+    set -e
     if (( status == 0 )); then write_shop_progress open; return 0; fi
     write_shop_progress failed
     return 1
@@ -2011,7 +2033,7 @@ run_stop() {
     printf 'This will stop the shop containers and keep the database and uploads volumes.\n'
     run_compose down
 }
-# Acquire the close lock, retrying backup ownership within one bounded loop.
+# Acquire a close-operation lock for close or run-request, retrying backup ownership within one bounded loop.
 acquire_close_lock() {
     local lock_directory="$data_dir/.shop-command.lock" owner_command sleep_seconds remaining elapsed wait_started=$SECONDS unknown_retry=0 backup_wait_announced=0
     [[ $close_wait_seconds =~ ^[0-9]+$ ]] \
@@ -2659,7 +2681,12 @@ main() {
                 certificate) run_certificate ;;
                 update) run_update ;;
                 rollback) run_rollback ;;
-                start) run_start ;;
+                start)
+                    if [[ $platform == windows ]] && ! cancel_recent_shop_shutdown; then
+                        refuse_without_changes 'The recent shop shutdown could not be cancelled; the shop was not started.' './shop status'
+                    fi
+                    run_start
+                    ;;
                 stop) run_stop ;;
                 logs)
                     read_rollback_config

@@ -24,6 +24,10 @@ function Assert-RepoPathProtected {
     param([string]$Path, [string[]]$AllowedSids)
 
     if (-not (Test-Path -LiteralPath $Path)) { throw "Required task path is missing: $Path" }
+    $item = Get-Item -LiteralPath $Path -Force
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$Path is a link or junction. Nothing was changed."
+    }
     $acl = Get-Acl -LiteralPath $Path
     $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
     if ($ownerSid -notin $AllowedSids) {
@@ -51,22 +55,59 @@ function Assert-RepoPathProtected {
     }
 }
 
-# Refuse an unsafe existing progress folder before any task or folder is changed.
+# Refuse an unsafe progress folder, file, or owner before changing any task or folder.
 function Assert-ProgressFolderSafe {
     param([string]$Path, [string[]]$AllowedOwnerSids)
 
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    $item = Get-Item -LiteralPath $Path -Force
-    if (-not $item.PSIsContainer) { throw "Progress path is not a folder: $Path. Nothing was changed." }
-    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Progress folder is a link or junction: $Path. Nothing was changed."
+    $rootItem = Get-Item -LiteralPath $Path -Force
+    if (-not $rootItem.PSIsContainer) { throw "Progress path is not a folder: $Path. Nothing was changed." }
+    $pending = @($rootItem)
+    while ($pending.Count -gt 0) {
+        $item = $pending[0]
+        if ($pending.Count -gt 1) { $pending = @($pending | Select-Object -Skip 1) } else { $pending = @() }
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Progress path is a link or junction: $($item.FullName). Nothing was changed."
+        }
+        $acl = Get-Acl -LiteralPath $item.FullName
+        $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($ownerSid -notin $AllowedOwnerSids) {
+            $ownerName = Get-IdentityName -Identity $acl.Owner
+            throw "Progress path $($item.FullName) is owned by $ownerName. Nothing was changed."
+        }
+        if ($item.PSIsContainer) {
+            foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop)) {
+                $pending += $child
+            }
+        }
     }
-    $acl = Get-Acl -LiteralPath $Path
-    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    if ($ownerSid -notin $AllowedOwnerSids) {
-        $ownerName = Get-IdentityName -Identity $acl.Owner
-        throw "Progress folder $Path is owned by $ownerName. Nothing was changed."
+}
+
+# List every protected task source path without traversing a link or junction.
+function Get-RepoTaskPaths {
+    param([string]$RepoRoot)
+
+    $paths = @($RepoRoot, (Join-Path $RepoRoot 'shop'))
+    foreach ($composeFile in @(Get-ChildItem -LiteralPath $RepoRoot -Filter 'docker-compose*.yml' -File -Force -ErrorAction Stop)) {
+        $paths += $composeFile.FullName
     }
+    foreach ($root in @((Join-Path $RepoRoot 'scripts'), (Join-Path $RepoRoot 'docker'))) {
+        if (-not (Test-Path -LiteralPath $root)) { throw "Required task path is missing: $root" }
+        $rootItem = Get-Item -LiteralPath $root -Force
+        if (-not $rootItem.PSIsContainer) { throw "Required task path is not a folder: $root" }
+        $pending = @($rootItem)
+        while ($pending.Count -gt 0) {
+            $item = $pending[0]
+            if ($pending.Count -gt 1) { $pending = @($pending | Select-Object -Skip 1) } else { $pending = @() }
+            $paths += $item.FullName
+            if ($item.PSIsContainer -and (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop)) {
+                    $pending += $child
+                }
+            }
+        }
+    }
+    return $paths
 }
 
 # Return an access mask with generic file rights replaced by the rights they stand for.
@@ -145,16 +186,15 @@ function Assert-RegisteredShopTask {
     Assert-TaskSecurityDescriptor -Sddl $sddl -ShopSid $ShopSid
 }
 
-# Remove a task by name and ignore only Task Scheduler's missing-task result.
+# Remove a task by name after checking that the task folder contains it.
 function Remove-ShopTask {
     param([object]$Folder, [string]$TaskName)
 
-    try {
-        $null = $Folder.GetTask($TaskName)
-    } catch {
-        if (($_.Exception.HResult -band 0xFFFF) -eq 0x130F) { return }
-        throw
+    $exists = $false
+    foreach ($task in @($Folder.GetTasks(1))) {
+        if ($task.Name -eq $TaskName) { $exists = $true; break }
     }
+    if (-not $exists) { return }
     $Folder.DeleteTask($TaskName, 0)
 }
 
@@ -169,7 +209,8 @@ function Set-ProgressFolderAccess {
     $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
         [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     $fullControl = [System.Security.AccessControl.FileSystemRights]::FullControl
-    $readAndExecute = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
+    $readAndExecute = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor
+        [System.Security.AccessControl.FileSystemRights]::Synchronize
     foreach ($sid in @($SystemSid, $AdministratorsSid, $ShopSid)) {
         $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
             ([System.Security.Principal.SecurityIdentifier]::new($sid)), $fullControl, $inheritance,
@@ -195,7 +236,8 @@ function Assert-ProgressFolderAccess {
     $expected[$SystemSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
     $expected[$AdministratorsSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
     $expected[$ShopSid] = [System.Security.AccessControl.FileSystemRights]::FullControl
-    $expected[$UsersSid] = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
+    $expected[$UsersSid] = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor
+        [System.Security.AccessControl.FileSystemRights]::Synchronize
     $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
         [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     foreach ($rule in $rules) {
@@ -278,18 +320,14 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
 
     $allowedRepoSids = @($systemSid, $administratorsSid, $trustedInstallerSid, $creatorOwnerSid, $shopSid)
-    foreach ($path in @(
-        $repoRoot,
-        (Join-Path $repoRoot 'shop'),
-        (Join-Path $repoRoot 'scripts'),
-        (Join-Path $repoRoot 'scripts\shop-task.ps1'),
-        (Join-Path $repoRoot 'scripts\shop-tasks.ps1')
-    )) {
+    foreach ($path in @(Get-RepoTaskPaths -RepoRoot $repoRoot)) {
         Assert-RepoPathProtected -Path $path -AllowedSids $allowedRepoSids
     }
     Assert-ProgressFolderSafe -Path $progressDirectory -AllowedOwnerSids @($systemSid, $administratorsSid, $shopSid)
 
     Set-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
+    $progressFile = Join-Path $progressDirectory 'shop-progress.json'
+    if (Test-Path -LiteralPath $progressFile) { Remove-Item -LiteralPath $progressFile -Force -ErrorAction Stop }
     Assert-ProgressFolderAccess -Path $progressDirectory -ShopSid $shopSid -SystemSid $systemSid -AdministratorsSid $administratorsSid -UsersSid $usersSid
     $script:taskService = $service
     $registeredNames = @()

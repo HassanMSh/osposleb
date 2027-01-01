@@ -577,3 +577,5 @@ if ($createdUser) {
 }
 if ($scriptFailure) { throw $scriptFailure }
 Write-Output 'Windows shop task registration and access tests passed.'
+# The refused installs above leave exit code 1 behind, which GitHub would report as a failure.
+exit 0

@@ -13,9 +13,9 @@
 - 2027-01-01, planner tab: "Why are mockups being mixed??", then "Yes for the mockup flow": one page per screen. This is not an approval of the design.
 - 2027-01-01, asked "may a cashier print a copy of their own receipts of today?": "Yes they can". The copy is marked COPY with the time and logged (#390).
 - 2027-01-01, on the line that explains the drawer total: "Go with your recommendation": a small line under the total, only when cash was paid out ("$88.25 cash - $8.00 expenses"). Nothing paid out, no line.
+- 2027-01-01, planner tab, on a return given by another cashier: "Since the other cashier returned the money his drawer would be affected not the main cashier's right?" The cashier who gives the money back has it taken from their drawer, as the app counts it today.
 
 ## Open
-3. Whose drawer pays for a return?
 4. Shop only, or also the restaurant? Counts for Show sales too.
 5. Start a return from this page? Recommended: not now.
 

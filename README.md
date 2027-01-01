@@ -24,7 +24,7 @@ The latest `3.4` version is a complete overhaul of the original software. It use
 
 This fork uses `develop` for project work and is based on the stable OSPOS `3.4.1` release.
 Phase branches are reviewed through pull requests into `develop`, and required checks must pass before merging.
-GitHub Actions checks full-project PHP syntax on PHP 8.1 and 8.2, then validates Composer configuration and coding standards for changed PHP files on PHP 8.2.
+GitHub Actions checks full-project PHP syntax, then validates Composer configuration and coding standards for changed PHP files on PHP 8.2.
 The workflow publishes the shop image after all checks pass on `develop` or `mislmani`, except for merges from `docs/` and `chore/` branches, which publish nothing. Each branch has a moving tag and fixed `<branch>-<short sha>` tags.
 Pull requests from `docs/` branches, and their merges into `develop`, skip every check, so keep `docs/` branches free of code changes.
 The development stack uses a one-shot `assets` service to build front-end assets before the app starts.
@@ -170,13 +170,13 @@ NOTE: If you're running non-release code, please make sure you always run the la
 
 - If the avatar pictures are not shown in items or at item save you get an error, please make sure your `writable` and subdirs are assigned to the correct owner and the access permission is set to `750`.
 
-- If you install OSPOS in Docker behind a proxy that performs `ssloffloading`, you can enable the URL generated to be HTTPS instead of HTTP, by activating the environment variable `FORCE_HTTPS = 1`.
+- If you install OSPOS in Docker behind a proxy that performs `ssloffloading`, you can enable the URL generated to be HTTPS instead of HTTP, by activating the environment variable `FORCE_HTTPS = true`. Also add the IP address of the proxy to `$proxyIPs` in `app/Config/App.php`, for example `public array $proxyIPs = ["10.0.0.5" => "X-Forwarded-For"];`, or sign-in ends with an error.
 
 - If you install OSPOS behind a proxy and OSPOS constantly drops your session, consider whitelisting the proxy IP address by setting `public array $proxyIPs = [];` in the [main PHP config file](https://github.com/opensourcepos/opensourcepos/blob/master/app/Config/App.php).
 
 - If you have suhosin installed and face an issue with CSRF, please make sure you read [issue #1492](https://github.com/opensourcepos/opensourcepos/issues/1492).
 
-- PHP `≥ 8.1` is required to run this app.
+- PHP `≥ 8.2` is required to run this app.
 
 ## 🏃 Keep the Machine Running
 

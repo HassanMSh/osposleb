@@ -164,6 +164,7 @@ class Item extends Model
 
     /**
      * Searches items that have a stock movement in the selected date range, by their standard fields or by the shown attributes.
+     * The low stock filter lists tracked items at or below their reorder level.
      * Item ID is the fixed tie-break order. Returns the number of matching items when only the count is asked for.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'items.name', ?string $order = 'asc', ?bool $count_only = false)
@@ -289,6 +290,7 @@ class Item extends Model
             $builder->where('item_number', null);
         }
         if ($filters['low_inventory']) {
+            $builder->where('items.stock_type', HAS_STOCK);
             $builder->where('item_quantities.quantity <= items.reorder_level', null, false);
         }
         if ($filters['is_serialized']) {

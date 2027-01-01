@@ -35,7 +35,8 @@ const saleCount = (shop) => Number(shop.one("SELECT IFNULL(MAX(sale_id),0) FROM 
 export const ACTIONS = {
     // ---- people, screens ----
     async as(c, user, options = {}) { c.user = user; c.page = await c.shop.page(user, options); },
-    async size(c, w, h) { await c.page.setViewportSize({ width: w, height: h }); await settle(c.page); },
+    /** Changes the screen size and waits until the page has not changed for 0.4 s, at most 3 s after its requests ended. */
+    async size(c, w, h) { await c.page.setViewportSize({ width: w, height: h }); await settle(c.page); await c.page.evaluate(() => new Promise((resolve) => { let timer; const finish = () => { observer.disconnect(); resolve(); }; const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(finish, 400); }); observer.observe(document, { childList: true, attributes: true, characterData: true, subtree: true }); timer = setTimeout(finish, 400); setTimeout(finish, 3000); })); },
     async theme(c, name) { await c.shop.theme(c.page, name); await settle(c.page, 200); },
     async open(c, url) { await go(c, url); },
     async reload(c) { await c.page.reload({ waitUntil: "domcontentloaded" }); await settle(c.page); },
@@ -56,7 +57,8 @@ export const ACTIONS = {
     async waitFor(c, sel, ms = 8000) { await c.page.locator(sel).first().waitFor({ timeout: ms }); },
     async signOut(c) { await go(c, "home/logout"); },
     async signInAs(c, user, password = "pointofsale") { await c.shop.signIn(c.page, user, password); },
-    async tryPassword(c, user, password) { await go(c, "login"); await c.page.fill("input[name=username]", user); await c.page.fill("input[name=password]", password); await c.page.keyboard.press("Enter"); await settle(c.page, 500); },
+    /** Signs in by hand and waits up to ms for the page that answers. Without an answer the old page stays, so the next expected value fails. */
+    async tryPassword(c, user, password, ms = 15000) { await go(c, "login"); await c.page.fill("input[name=username]", user); await c.page.fill("input[name=password]", password); await c.page.evaluate(() => { window.qaOldPage = true; }); await c.page.keyboard.press("Enter"); await c.page.waitForFunction(() => !window.qaOldPage && document.readyState !== "loading", null, { timeout: ms }).catch(() => {}); await settle(c.page, 500); },
     async expireSession(c) { c.shop.sql("DELETE FROM ospos_sessions"); },
     async offline(c, on = true) { await c.page.context().setOffline(on); },
     /** Lets the next request to a path reach the shop but loses its answer, after a wait when one is given. */
@@ -83,6 +85,14 @@ export const ACTIONS = {
     async doubleClick(c, sel) { await c.page.locator(sel).first().evaluate((e) => { e.click(); e.click(); }); await settle(c.page, 900); const id = saleCount(c.shop); if (id) c.sale = id; },
     /** Keeps a picture of this moment; the end of every check is always kept. */
     async shot(c, name) { await c.shoot(name); },
+    /** Takes a picture of every part of the open window, from its top to its bottom. Stops when the window hides a part that cannot be scrolled to. */
+    async shotParts(c, name) {
+        const body = c.page.locator(".modal.in .modal-body, .modal.show .modal-body").last(); if (!(await body.count())) throw new Error("There is no open dialog");
+        const scrollTo = (y) => body.evaluate((e, top) => { e.scrollTop = top; return { at: e.scrollTop, height: e.clientHeight, left: e.scrollHeight - e.clientHeight - e.scrollTop }; }, y);
+        if (await body.evaluate((e) => e.getBoundingClientRect().bottom > innerHeight + 1)) throw new Error("The window goes below the screen, so its end cannot be seen");
+        let now = await scrollTo(0); await c.shoot(`${name}-1`);
+        for (let part = 2; now.left > 1; part += 1) { const before = now.at; now = await scrollTo(before + Math.max(1, now.height - 60)); if (now.at <= before) throw new Error("The window hides a part that cannot be scrolled to"); await c.shoot(`${name}-${part}`); }
+    },
 
     // ---- till ----
     async till(c) { await go(c, "sales"); },
@@ -291,7 +301,7 @@ function LAYOUT([rootSelector, faint]) {
     const root = document.querySelector(rootSelector); if (!root) return "(not on the page)";
     const found = []; const width = document.documentElement.clientWidth;
     if (!faint && document.documentElement.scrollWidth > width + 2) found.push(`page wider than the screen by ${document.documentElement.scrollWidth - width}px`);
-    const rgb = (v) => { const m = v.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
+    const rgb = (v) => { const m = v.match(/^rgba?\((.*)\)$/); if (m) { const p = m[1].replaceAll(",", " ").replace("/", " / ").trim().split(/\s+/); const alpha = p[3] === "/" ? p[4] : p[3]; return [Number(p[0]), Number(p[1]), Number(p[2]), alpha === undefined ? 1 : Number(alpha)]; } const s = v.match(/^color\(srgb\s+([\d.e+-]+)\s+([\d.e+-]+)\s+([\d.e+-]+)(?:\s*\/\s*([\d.e+-]+))?\s*\)$/i); if (s) return [...[1, 2, 3].map((i) => Math.min(1, Math.max(0, Number(s[i]))) * 255), s[4] === undefined ? 1 : Number(s[4])]; return null; };
     const lum = ([r, g, b]) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
     const over = (a, b) => { const k = a[3] ?? 1; return [0, 1, 2].map((i) => a[i] * k + b[i] * (1 - k)); };
     const seen = new Set();
@@ -303,14 +313,16 @@ function LAYOUT([rootSelector, faint]) {
         seen.add(own); const label = own.replace(/\s+/g, " ").slice(0, 40);
         if (!faint && (box.right < 0 || box.left > width || box.left < -4 || box.right > width + 4) && !el.closest(".fixed-table-body,.table-responsive")) found.push(`off the screen: ${label}`);
         if (!faint && !el.classList.contains("mk-fade") && el.scrollWidth > el.clientWidth + 3 && s.overflowX !== "visible" && s.textOverflow !== "ellipsis" && el.clientWidth > 0 && el.tagName !== "SELECT") found.push(`cut off: ${label}`);
+        if (el.disabled || el.closest("[disabled],.disabled")) continue;
         const layers = []; let e = el; let picture = false;
-        while (e) { const st = getComputedStyle(e); if (st.backgroundImage !== "none") { picture = true; break; } const b = rgb(st.backgroundColor); if ((b[3] ?? 1) > 0) { layers.push(b); if ((b[3] ?? 1) === 1) break; } e = e.parentElement; }
-        if (picture || el.disabled || el.closest("[disabled],.disabled")) continue;
+        while (e) { const st = getComputedStyle(e); if (st.backgroundImage !== "none") { picture = true; break; } const value = st.backgroundColor; const b = rgb(value); if (!b) { if (faint && value !== "transparent" && value !== "rgba(0, 0, 0, 0)") found.push(`colour not read (${value}): ${label}`); picture = true; break; } if (b[3] > 0) { layers.push(b); if (b[3] === 1) break; } e = e.parentElement; }
+        const foreground = rgb(s.color); if (!foreground) { if (faint) found.push(`colour not read (${s.color}): ${label}`); continue; }
+        if (picture) continue;
         let bg = [255, 255, 255]; for (const l of layers.reverse()) bg = over(l, bg);
-        const fg = over(rgb(s.color), bg); const a = lum(fg); const b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        const fg = over(foreground, bg); const a = lum(fg); const b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
         if (!faint) continue;
         const large = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.6 && Number(s.fontWeight) >= 700);
         if (ratio < (large ? 2 : 3)) found.push(`too faint (${ratio.toFixed(1)}): ${label}`);
     }
-    return found.length ? found.slice(0, 12).join(" | ") : "ok";
+    return found.length ? `${found.length > 12 ? `${found.length} found, the first 12: ` : ""}${found.slice(0, 12).join(" | ")}` : "ok";
 }

@@ -31,7 +31,7 @@ LL means Lebanese pounds. Screen names are given in English, with the Arabic lab
 1. Open Settings > General and tick `Deliveries update the wholesale price (average)` (`تحدّث التوريدات سعر التكلفة بالمتوسط`). Clear it when deliveries should leave the wholesale price alone; staff can then update the price by hand in Items. Save.
 2. Tick `Wholesale prices include VAT (items and deliveries)` (`أسعار التكلفة تشمل الضريبة (الأصناف واستلام البضاعة)`) when merchant piece and box prices already include VAT; leave it clear when merchant prices exclude VAT.
 3. Check that the LL exchange rate in Settings is correct. Receivings refuses to finish without a valid rate.
-4. The administrator already has Receivings. For any other employee who receives deliveries, open Employees, edit the employee, tick Receivings and the stock location, and save.
+4. The administrator already has Receivings. For any other employee who receives deliveries, open Employees, edit the employee, tick Receivings and the stock location, and save. An employee opens and edits only the saved deliveries of the stock locations ticked here. A delivery or stock move with lines at several locations needs all of them; a deleted location does not count.
 5. A new cashier does not get Receivings unless an administrator ticks it.
 6. Open Merchant (`التاجر`) and add the goods and cost merchants the shop needs. The administrator has this page by default. To let another employee maintain it, open Employees, edit the employee, tick Merchant, and save. Receiving staff can use the picker without Merchant access.
 

@@ -1715,7 +1715,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             ->where('module_id', 'receivings')
             ->get()
             ->getResultArray();
-        $permission_ids = array_column($permission_rows, 'permission_id');
+        $permission_ids  = array_column($permission_rows, 'permission_id');
         $original_grants = $this->database->table('grants')
             ->where('person_id', $this->administrator_id)
             ->whereIn('permission_id', $permission_ids)
@@ -1726,8 +1726,8 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             ->whereIn('permission_id', $permission_ids)
             ->delete();
 
-        $first_permission_id  = $this->receivingPermission($this->location_id);
-        $second_permission_id = $this->receivingPermission($this->second_location_id);
+        $first_permission_id          = $this->receivingPermission($this->location_id);
+        $second_permission_id         = $this->receivingPermission($this->second_location_id);
         $second_location_delivery_ids = [];
         $mixed_locations_delivery_ids = [];
 
@@ -1746,7 +1746,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                     1 => $this->directLine($item_id, $this->second_location_id, 1, 2),
                 ]);
                 $second_location_delivery_ids[] = $second_location_delivery_id;
-                $mixed_locations_delivery_id = $this->saveDirectReceiving([
+                $mixed_locations_delivery_id    = $this->saveDirectReceiving([
                     1 => $this->directLine($item_id, $this->location_id, 1, 2),
                     2 => $this->directLine($item_id, $this->second_location_id, 1, 2, 2),
                 ]);
@@ -1766,9 +1766,9 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $this->captureAction($this->makeController($stock_move, ['payment_type' => lang('Sales.cash')]), 'postRequisitionComplete');
                 $stock_move_row = $this->database->table('receivings')->where('reference', $stock_move_reference)->get()->getRowArray();
                 $this->assertNotNull($stock_move_row, $layout);
-                $stock_move_id          = (int) $stock_move_row['receiving_id'];
-                $this->receiving_ids[]  = $stock_move_id;
-                $stock_move_locations   = array_map('intval', array_column($this->receivingRows($stock_move_id), 'item_location'));
+                $stock_move_id         = (int) $stock_move_row['receiving_id'];
+                $this->receiving_ids[] = $stock_move_id;
+                $stock_move_locations  = array_map('intval', array_column($this->receivingRows($stock_move_id), 'item_location'));
                 sort($stock_move_locations);
                 $this->assertSame([$this->location_id, $this->second_location_id], $stock_move_locations, $layout);
 
@@ -1789,22 +1789,23 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $this->assertTrue((new Receiving())->can_open_saved($unknown_receiving_id), $layout);
 
                 $this->database->table('receivings')->insert([
-                    'receiving_time' => date('Y-m-d H:i:s'),
-                    'supplier_id'    => null,
-                    'employee_id'    => $this->administrator_id,
-                    'payment_type'   => lang('Sales.cash'),
-                    'comment'        => '',
-                    'reference'      => $this->newReference('empty-receiving'),
-                    'lbp_total'      => null,
+                    'receiving_time'    => date('Y-m-d H:i:s'),
+                    'supplier_id'       => null,
+                    'employee_id'       => $this->administrator_id,
+                    'payment_type'      => lang('Sales.cash'),
+                    'comment'           => '',
+                    'reference'         => $this->newReference('empty-receiving'),
+                    'lbp_total'         => null,
                     'lbp_exchange_rate' => null,
-                    'currency'       => 'USD',
+                    'currency'          => 'USD',
                 ]);
-                $empty_receiving_id = (int) $this->database->insertID();
+                $empty_receiving_id    = (int) $this->database->insertID();
                 $this->receiving_ids[] = $empty_receiving_id;
                 $this->assertTrue((new Receiving())->can_open_saved($empty_receiving_id), $layout);
             }
 
             $this->database->table('stock_locations')->where('location_id', $this->second_location_id)->update(['deleted' => 1]);
+
             foreach (['shop', 'restaurant'] as $layout_index => $layout) {
                 config(OSPOS::class)->settings['till_layout'] = $layout;
 
@@ -1813,10 +1814,10 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $this->assertSavedDeliveryOpens($mixed_locations_delivery_ids[$layout_index], $layout);
 
                 $return_item_id = (int) $this->receivingRows($deleted_location_delivery_id)[0]['item_id'];
-                $return = $this->prepareReceiving('return', 'USD', $layout);
+                $return         = $this->prepareReceiving('return', 'USD', $layout);
                 $return->add_item((string) $return_item_id, 1, $this->location_id, 0, FIXED, 2, '', '', 1, null, false, 0, 0);
                 $return_before = $return->get_cart();
-                $return_scan  = $this->captureAction(
+                $return_scan   = $this->captureAction(
                     $this->makeController($return, ['item' => 'RECV ' . $deleted_location_delivery_id]),
                     'postAdd',
                 );
@@ -1828,6 +1829,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 ->where('person_id', $this->administrator_id)
                 ->whereIn('permission_id', $permission_ids)
                 ->delete();
+
             foreach ($original_grants as $grant) {
                 $this->database->table('grants')->insert($grant);
             }

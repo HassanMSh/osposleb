@@ -702,8 +702,10 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                         const finish_stopped = end_wait(false);
                         var message = scan_again ? "<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>" : "<?= esc(lang('Items.no_answer_check_item'), 'js') ?>";
                         if (! document.contains(form)) {
-                            if (finish_stopped) {
+                            if (finish_stopped && $('.receiving-finish-error').length) {
                                 $('.receiving-finish-error').text(message);
+                            } else if (finish_stopped) {
+                                $.notify(message, {type: 'danger', delay: 0, z_index: 2000});
                             }
 
                             return;

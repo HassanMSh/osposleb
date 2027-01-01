@@ -541,7 +541,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
         $this->assertStringContainsString('timeout: 30000,', $view);
         // A closed window shows nothing, unless the lost answer stopped a waiting Finish.
-        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped\) \{[^}]+\}\s+return;/', $noAnswer[1]);
+        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped && [^{]+\{[^}]+\} else if \(finish_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
         $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);

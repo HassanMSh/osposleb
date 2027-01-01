@@ -1827,7 +1827,12 @@
 
         var submitFinish = function() {
             var form = document.getElementById('finish_receiving_form');
-            if (!form || finishSubmitting) {
+            if (!form) {
+                // The last line is gone. Finish must be pressed again, so the next scan never saves the delivery.
+                finishRequested = false;
+                return;
+            }
+            if (finishSubmitting) {
                 return;
             }
             finishSubmitting = true;

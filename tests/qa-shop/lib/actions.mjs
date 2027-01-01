@@ -172,7 +172,7 @@ export const ACTIONS = {
     async itemSave(c) { await dialog(c.page).locator("#submit").click(); await settle(c.page, 700); },
     async itemSaveNew(c) { await dialog(c.page).locator("#new").click(); await settle(c.page, 900); },
     /** Presses Save in the item window and closes it at once, before the answer comes. */
-    async itemSaveAndClose(c) { const d = dialog(c.page); await d.locator("#submit").click(); await c.page.waitForTimeout(300); await d.locator(".close, .bootstrap-dialog-close-button").first().click(); await d.waitFor({ state: "hidden" }); },
+    async itemSaveAndClose(c) { const d = dialog(c.page); const sent = c.page.waitForRequest(/items\/save\//); await d.locator("#submit").click(); await sent; await d.locator(".close, .bootstrap-dialog-close-button").first().click(); await d.waitFor({ state: "hidden" }); },
     async dialogClose(c) { await dialog(c.page).locator(".close, .bootstrap-dialog-close-button").first().click(); await settle(c.page, 500); },
     async stockChange(c, id, by, comment) { await go(c, "items"); await c.page.locator(`a[href*='items/inventory/${id}']`).first().click(); await dialog(c.page).locator("#newquantity").waitFor(); await c.page.fill("#newquantity", String(by)); await c.page.fill("#trans_comment", comment); await dialog(c.page).locator("#submit").click(); await settle(c.page, 700); },
     async listSearch(c, value) { const l = c.page.locator('input[placeholder="بحث"]:visible, input[placeholder="Search"]:visible').last(); await l.fill(""); await l.pressSequentially(value, { delay: 15 }); await settle(c.page, 1200); },

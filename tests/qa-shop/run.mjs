@@ -33,7 +33,7 @@ async function runOne(shop, check) {
         for (const step of check.steps) {
             if (step[0] === "expect") {
                 const [, reader, a, op, value, why] = step; const want = flag("prove") ? spoil(op, value) : value; const actual = await READERS[reader](c, ...a); const ok = test(op, actual, want);
-                r.values.push({ step: r.steps + 1, what: check.words[r.steps], ok, expected: op === "near" ? `${want[0]} ± ${want[1]}` : want, actual: String(actual).slice(0, 700) }); if (!ok) { if (r.result !== "failed") await c.shoot("failed"); r.result = "failed"; } void why;
+                r.values.push({ step: r.steps + 1, what: check.words[r.steps], ok, expected: op === "near" ? `${want[0]} ± ${want[1]}` : want, actual: String(actual).slice(0, 2000) }); if (!ok) { if (r.result !== "failed") await c.shoot("failed"); r.result = "failed"; } void why;
             } else await ACTIONS[step[0]](c, ...step.slice(1));
             r.steps += 1;
         }

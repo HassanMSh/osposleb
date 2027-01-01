@@ -39,6 +39,8 @@ The expected amounts are for a rate of 90,000, 11% VAT included in the selling p
 
 ## Run it
 
+Run the browser-only self-test with `node --test self-test.mjs` from this folder, after `npm ci` in `../qa-e2e`; it needs Chrome and no shop.
+
 Needed: Podman or Docker, Node, Google Chrome, and about 3 GB of free memory for three test shops.
 
 ```bash
@@ -116,3 +118,4 @@ In the report, start with money and stock, then work that stops, then wrong text
 - **An assumption written as a decision.** The brief said the owner had decided that VAT is included in the wholesale price, before the owner had said it. Lesson: no words and date, no `owner`.
 - **A missing outcome.** Two suspicions were named during the run and left out of the report. Lesson: the report says how every suspicion ended.
 - **Two planted errors were accepted.** The proof changed an amount by exactly the allowed difference. Lesson: a planted error must be larger than the allowed difference.
+- **A fixed wait read the old login page.** The sign-in answer took longer than the wait, so the check read the old page and failed. Lesson: wait for the page that answers, not for a fixed time.

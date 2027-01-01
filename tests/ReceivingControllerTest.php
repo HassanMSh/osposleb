@@ -610,6 +610,7 @@ final class ReceivingControllerTest extends CIUnitTestCase
     {
         $saved_data = [];
         $receiving  = $this->createMock(Receiving::class);
+        $receiving->method('can_open_saved')->with(8)->willReturn(true);
         $receiving->expects($this->once())
             ->method('update_with_audit')
             ->with(8, $this->callback(static function (array $data) use (&$saved_data): bool {

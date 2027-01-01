@@ -903,8 +903,7 @@ class Receivings extends Secure_Controller
      */
     public function getEdit($receiving_id): void
     {
-        $receiving_id = (int) $receiving_id;
-        if (! $this->receiving->can_open_saved($receiving_id)) {
+        if (! $this->receiving->can_open_saved((int) $receiving_id)) {
             echo esc(lang('Receivings.location_not_allowed'));
 
             return;
@@ -1187,8 +1186,7 @@ class Receivings extends Secure_Controller
      */
     public function getReceipt($receiving_id): void
     {
-        $receiving_id = (int) $receiving_id;
-        if (! $this->receiving->can_open_saved($receiving_id)) {
+        if (! $this->receiving->can_open_saved((int) $receiving_id)) {
             $this->showReceivingNoAccess();
 
             return;

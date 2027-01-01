@@ -32,6 +32,7 @@ use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
 use Throwable;
+use TypeError;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
 require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
@@ -1753,6 +1754,14 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
                 $mixed_locations_delivery_ids[] = $mixed_locations_delivery_id;
 
                 $this->assertSavedDeliveryOpens($first_location_delivery_id, $layout);
+                $refused_text = false;
+
+                try {
+                    $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$first_location_delivery_id . 'oops']);
+                } catch (TypeError) {
+                    $refused_text = true;
+                }
+                $this->assertTrue($refused_text, $layout . ': a number with letters is not a delivery number');
                 $this->assertSavedDeliveryIsRefused($second_location_delivery_id, $layout);
                 $this->assertSavedDeliveryIsRefused($mixed_locations_delivery_id, $layout);
 

@@ -1779,7 +1779,6 @@ class Reports extends Secure_Controller
      */
     public function getGet_detailed_receivings_row(string $receiving_id): void
     {
-        $receiving_id = (string) (int) $receiving_id;
         if (! model(Receiving::class)->can_open_saved((int) $receiving_id)) {
             echo json_encode(['success' => false, 'message' => lang('Receivings.location_not_allowed')]);
 

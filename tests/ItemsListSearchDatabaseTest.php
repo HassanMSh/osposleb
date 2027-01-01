@@ -176,20 +176,26 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
         }
 
         $ids = [
-            'below'         => $this->createItem(' Below', ['reorder_level' => 5]),
-            'equal'         => $this->createItem(' Equal', ['reorder_level' => 5]),
-            'above'         => $this->createItem(' Above', ['reorder_level' => 5]),
-            'zero_equal'    => $this->createItem(' Zero equal', ['reorder_level' => 0]),
-            'zero_above'    => $this->createItem(' Zero above', ['reorder_level' => 0]),
-            'deleted_below' => $this->createItem(' Deleted below', ['reorder_level' => 5, 'deleted' => 1]),
+            'below'             => $this->createItem(' Below', ['stock_type' => HAS_STOCK, 'reorder_level' => 5]),
+            'equal'             => $this->createItem(' Equal', ['stock_type' => HAS_STOCK, 'reorder_level' => 5]),
+            'above'             => $this->createItem(' Above', ['stock_type' => HAS_STOCK, 'reorder_level' => 5]),
+            'zero_equal'        => $this->createItem(' Zero equal', ['stock_type' => HAS_STOCK, 'reorder_level' => 0]),
+            'zero_above'        => $this->createItem(' Zero above', ['stock_type' => HAS_STOCK, 'reorder_level' => 0]),
+            'deleted_below'     => $this->createItem(' Deleted below', ['stock_type' => HAS_STOCK, 'reorder_level' => 5, 'deleted' => 1]),
+            'untracked_zero'    => $this->createItem(' Untracked zero', ['stock_type' => HAS_NO_STOCK, 'reorder_level' => 0]),
+            'untracked_below'   => $this->createItem(' Untracked below', ['stock_type' => HAS_NO_STOCK, 'reorder_level' => 5]),
+            'deleted_untracked' => $this->createItem(' Deleted untracked', ['stock_type' => HAS_NO_STOCK, 'reorder_level' => 5, 'deleted' => 1]),
         ];
         $quantities = [
-            'below'         => 2,
-            'equal'         => 5,
-            'above'         => 6,
-            'zero_equal'    => 0,
-            'zero_above'    => 1,
-            'deleted_below' => 2,
+            'below'             => 2,
+            'equal'             => 5,
+            'above'             => 6,
+            'zero_equal'        => 0,
+            'zero_above'        => 1,
+            'deleted_below'     => 2,
+            'untracked_zero'    => 0,
+            'untracked_below'   => 2,
+            'deleted_untracked' => 2,
         ];
 
         foreach ($ids as $key => $item_id) {
@@ -221,7 +227,8 @@ final class ItemsListSearchDatabaseTest extends CIUnitTestCase
 
             $all_filters                      = $this->filters('2026-05-11', '2026-05-11');
             $all_filters['stock_location_id'] = $this->location_id;
-            $this->assertSame(array_values(array_slice($ids, 0, 5)), $this->resultIds($all_filters), $layout . ' all non-deleted items');
+            $expected_all                     = array_values(array_diff($ids, [$ids['deleted_below'], $ids['deleted_untracked']]));
+            $this->assertSame($expected_all, $this->resultIds($all_filters), $layout . ' all non-deleted items');
         }
     }
 

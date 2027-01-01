@@ -1798,7 +1798,7 @@ class Reports extends Secure_Controller
 
             // One row at a time, because a year of sales does not fit in memory at once.
             foreach ($this->detailed_sales->eachSummaryRow($inputs) as $summary_row) {
-                $row = $this->formatDetailedSalesSummaryRow($summary_row);
+                $row = $this->formatDetailedSalesSummaryRow($summary_row, false);
 
                 if ($part === 'values') {
                     $values[$row['id']] = $row[$field];
@@ -1816,11 +1816,11 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Formats the same report summary row used by pages, values, and search.
+     * Formats one sale as the report shows it. The edit button is only needed for a page, and making it is slow.
      *
      * @return array<string, int|string>
      */
-    private function formatDetailedSalesSummaryRow(array $row): array
+    private function formatDetailedSalesSummaryRow(array $row, bool $with_edit = true): array
     {
         if ($row['sale_status'] == CANCELED) {
             $button_key   = 'data-btn-restore';
@@ -1845,7 +1845,7 @@ class Reports extends Secure_Controller
             'profit'        => to_currency($row['profit']),
             'payment_type'  => $row['payment_type'],
             'comment'       => $row['comment'],
-            'edit'          => anchor(
+            'edit'          => ! $with_edit ? '' : anchor(
                 'sales/edit/' . $row['sale_id'],
                 '<span class="glyphicon glyphicon-edit"></span>',
                 [

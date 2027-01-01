@@ -608,17 +608,27 @@ function to_decimals(?string $number, ?string $decimals = null, int $type = Numb
         return '';
     }
 
-    $config = config(OSPOS::class)->settings;
-    $fmt    = new NumberFormatter($config['number_locale'], $type);
-    $fmt->setAttribute(NumberFormatter::MIN_FRACTION_DIGITS, empty($decimals) ? DEFAULT_PRECISION : $config[$decimals]);
-    $fmt->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, empty($decimals) ? DEFAULT_PRECISION : $config[$decimals]);
+    static $formatters = [];
 
-    if (empty($config['thousands_separator'])) {
-        $fmt->setTextAttribute(NumberFormatter::GROUPING_SEPARATOR_SYMBOL, '');
+    $config    = config(OSPOS::class)->settings;
+    $digits    = empty($decimals) ? DEFAULT_PRECISION : $config[$decimals];
+    $separator = ! empty($config['thousands_separator']);
+    $key       = json_encode([$config['number_locale'], $type, $digits, $separator, $config['currency_symbol']]);
+
+    // A report formats several amounts for each sale, and making a formatter takes far longer than using it.
+    if (! isset($formatters[$key])) {
+        $fmt = new NumberFormatter($config['number_locale'], $type);
+        $fmt->setAttribute(NumberFormatter::MIN_FRACTION_DIGITS, $digits);
+        $fmt->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, $digits);
+
+        if (! $separator) {
+            $fmt->setTextAttribute(NumberFormatter::GROUPING_SEPARATOR_SYMBOL, '');
+        }
+        $fmt->setSymbol(NumberFormatter::CURRENCY_SYMBOL, $config['currency_symbol']);
+        $formatters[$key] = $fmt;
     }
-    $fmt->setSymbol(NumberFormatter::CURRENCY_SYMBOL, $config['currency_symbol']);
 
-    return $fmt->format((float) $number);
+    return $formatters[$key]->format((float) $number);
 }
 
 /**

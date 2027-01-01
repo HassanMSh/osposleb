@@ -99,9 +99,9 @@ If the command refuses, its message says whether a delivery was changed and what
 ## Return goods to the merchant
 
 1. Open Receivings and set `Receiving Mode` to `Return` (`إرجاع للتاجر`).
-2. Scan the products or scan a saved delivery number to return its full contents. For a typed line, enter the quantity sent back, the price that was paid, and any free units without a minus sign. Typing 2 or -2 sends 2 back; after saving the page shows -2. A price of 0 stays 0.
-3. Returning a saved receiving keeps its merchant, saved VAT rate, price-includes-VAT rule, and exchange rate, even if the setting or the item's tax settings changed later.
-4. Keep deliveries and returns in separate receivings. If products are already on the page when you change between Receive and Return, all of them turn around: 4 received becomes 4 sent back, with its free units, discount, and VAT. Check the lines after changing the mode.
+2. Scan the products or scan a saved delivery number to return its full contents. For a typed line, enter the quantity sent back, the price that was paid, and any free units without a minus sign. Typing 2 or -2 sends 2 back; after saving the page shows -2. A price of 0 stays 0. A return without a delivery number uses today's exchange rate.
+3. Returning a saved receiving keeps its merchant, saved VAT rate, price-includes-VAT rule, and exchange rate, even if the setting or the item's tax settings changed later, and also after you change the mode and change it back to Return. A delivery saved without an exchange rate uses today's rate.
+4. Keep deliveries and returns in separate receivings. If products are already on the page when you change between Receive and Return, all of them turn around: 4 received becomes 4 sent back, with its free units, discount, and VAT. Check the lines after changing the mode. Items from a saved delivery and other items cannot be in the same return: finish the first return, then return the other items separately, at today's rate.
 5. Only a plain delivery can be returned by number. A return, a mixed receiving, or a stock move is refused. To undo a return, record a delivery or delete the return in Reports > Detailed Reports > Receivings. To undo a stock move, move the stock back.
 6. Choose Cash if the merchant's money goes into the drawer, or External (`خارجي`) if it does not. Press `Finish`. Stock goes down and the return is recorded in the report.
 

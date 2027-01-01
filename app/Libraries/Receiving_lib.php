@@ -285,15 +285,42 @@ class Receiving_lib
     }
 
     /**
-     * Returns a return's saved exchange rate or the current configured rate.
+     * Returns the saved exchange rate only for a Return cart with a line from a saved delivery.
      */
     public function get_exchange_rate(float|int|string|null $default): float|int|string|null
     {
-        if (! isset($this->session)) {
+        if (! isset($this->session)
+            || $this->get_mode() !== 'return'
+            || ! $this->get_cart_line_sources()['saved_receiving']
+        ) {
             return $default;
         }
 
         return $this->session->get('recv_exchange_rate') ?? $default;
+    }
+
+    /**
+     * Reports whether the cart has saved-delivery lines, other lines, or both.
+     *
+     * @return array{saved_receiving: bool, other: bool}
+     */
+    public function get_cart_line_sources(): array
+    {
+        $sources = ['saved_receiving' => false, 'other' => false];
+
+        foreach ($this->get_cart() as $line) {
+            if (! empty($line['saved_receiving'])) {
+                $sources['saved_receiving'] = true;
+            } else {
+                $sources['other'] = true;
+            }
+
+            if ($sources['saved_receiving'] && $sources['other']) {
+                break;
+            }
+        }
+
+        return $sources;
     }
 
     /**
@@ -809,7 +836,9 @@ class Receiving_lib
     }
 
     /**
-     * @param $line int|string The item_number or item_id of the item to be removed from the receiving.
+     * Removes a receiving line and clears the saved rate when no saved-delivery line remains.
+     *
+     * @param int|string $line The item_number or item_id of the item to remove.
      */
     public function delete_item($line): void
     {
@@ -817,7 +846,7 @@ class Receiving_lib
         unset($items[$line]);
         $this->set_cart($items);
 
-        if ($items === []) {
+        if (! $this->get_cart_line_sources()['saved_receiving']) {
             $this->set_exchange_rate(null);
         }
     }

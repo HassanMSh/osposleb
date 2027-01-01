@@ -122,20 +122,26 @@ function get_tax_jurisdictions_data_row($tax_jurisdiction_row): array
 }
 
 /**
- * Get the header for the taxes tabular view
+ * Returns the columns shown in the tax rates table.
  */
-function get_tax_rates_manage_table_headers(): string
+function tax_rates_headers(): array
 {
-    $headers = [
+    return [
         ['tax_code'           => lang('Taxes.tax_code')],
         ['tax_code_name'      => lang('Taxes.tax_code_name')],
         ['jurisdiction_name'  => lang('Taxes.jurisdiction_name')],
         ['tax_category'       => lang('Taxes.tax_category')],
         ['tax_rate'           => lang('Taxes.tax_rate')],
-        ['rounding_code_name' => lang('Taxes.rounding_code')]
+        ['rounding_code_name' => lang('Taxes.rounding_code')],
     ];
+}
 
-    return transform_headers($headers);
+/**
+ * Formats the tax rates columns for the table header.
+ */
+function get_tax_rates_manage_table_headers(): string
+{
+    return transform_headers(tax_rates_headers());
 }
 
 /**

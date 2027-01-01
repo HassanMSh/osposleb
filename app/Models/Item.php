@@ -152,7 +152,7 @@ class Item extends Model
     }
 
     /**
-     * Performs an item search and includes the item's taxability fields in each result.
+     * Searches items by standard fields or shown attributes and counts the matching items.
      */
     public function search(string $search, array $filters, ?int $rows = 0, ?int $limit_from = 0, ?string $sort = 'items.name', ?string $order = 'asc', ?bool $count_only = false)
     {
@@ -179,10 +179,16 @@ class Item extends Model
             $extra_barcodes = $this->db->table('item_barcodes')->select('item_id')->like('barcode', $search)->getCompiledSelect();
         }
         $builder = $this->db->table('items AS items');    // TODO: I'm not sure if it's needed to write items AS items... I think you can just get away with items
+        $attributes_enabled = count($filters['definition_ids']) > 0;
+        $search_attributes  = ! empty($search) && $attributes_enabled && $filters['search_custom'];
 
         // get_found_rows case
         if ($count_only) {
-            $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            if ($search_attributes) {
+                $builder->select('items.item_id');
+            } else {
+                $builder->select('COUNT(DISTINCT items.item_id) AS count');
+            }
         } else {
             $builder->select('MAX(items.item_id) AS item_id');
             $builder->select('MAX(items.name) AS name');
@@ -237,25 +243,21 @@ class Item extends Model
             : 'trans_date BETWEEN ' . $this->db->escape(rawurldecode($filters['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($filters['end_date']));
         $builder->where($where);
 
-        $attributes_enabled = count($filters['definition_ids']) > 0;
-
-        if (! empty($search)) {
-            if ($attributes_enabled && $filters['search_custom']) {
-                $builder->having("attribute_values LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dtvalues LIKE '%{$search}%'");
-                $builder->orHaving("attribute_dvalues LIKE '%{$search}%'");
-            } else {
-                $builder->groupStart();
-                $builder->like('name', $search);
-                $builder->orLike('item_number', $search);
-                $builder->orLike('items.item_id', $search);
-                if (Till_layout::get_layout($config) !== 'restaurant') {
-                    $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
-                }
-                $builder->orLike('company_name', $search);
-                $builder->orLike('items.category', $search);
-                $builder->groupEnd();
+        if ($search_attributes) {
+            $builder->havingLike('attribute_values', $search);
+            $builder->orHavingLike('attribute_dtvalues', $search);
+            $builder->orHavingLike('attribute_dvalues', $search);
+        } elseif (! empty($search)) {
+            $builder->groupStart();
+            $builder->like('name', $search);
+            $builder->orLike('item_number', $search);
+            $builder->orLike('items.item_id', $search);
+            if (Till_layout::get_layout($config) !== 'restaurant') {
+                $builder->orWhere('items.item_id IN (' . $extra_barcodes . ')', null, false);
             }
+            $builder->orLike('company_name', $search);
+            $builder->orLike('items.category', $search);
+            $builder->groupEnd();
         }
 
         if ($attributes_enabled) {
@@ -291,6 +293,13 @@ class Item extends Model
 
         // get_found_rows case
         if ($count_only) {
+            if ($search_attributes) {
+                $builder->groupBy('items.item_id');
+                $sql = $builder->getCompiledSelect();
+
+                return $this->db->query('SELECT COUNT(*) AS count FROM (' . $sql . ') AS found_items')->getRow()->count;
+            }
+
             return $builder->get()->getRow()->count;
         }
 

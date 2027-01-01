@@ -9,6 +9,7 @@
 
 #report_summary .summary_row {}
 
+.reports-detailed-sales[data-sales-loaded="false"] tbody,
 .reports-detailed-sales[data-sales-loaded="false"] .fixed-table-pagination {
     visibility: hidden;
 }

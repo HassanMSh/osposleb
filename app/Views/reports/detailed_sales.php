@@ -22,7 +22,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 <div id="report-loading-export" class="report-loading-export print_hide" role="status" dir="<?= esc($message_direction) ?>" hidden>
     <span class="report-loading-spinner" aria-hidden="true"></span>
     <span class="report-loading-text"><?= esc(lang('Reports.detailed_sales_exporting')) ?></span>
-    <bdi dir="ltr" class="report-loading-count"></bdi>
+    <bdi class="report-loading-count"></bdi>
     <button type="button" class="btn btn-default btn-sm report-loading-cancel"><?= esc(lang('Login.cancel')) ?></button>
     <div class="report-loading-bar" aria-hidden="true"><span></span></div>
     <p class="report-loading-note"><?= esc(lang('Reports.detailed_sales_export_note')) ?></p>

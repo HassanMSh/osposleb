@@ -63,7 +63,6 @@ jobs:
       fail-fast: false
       matrix:
         php-version:
-          - '8.1'
           - '8.2'
 
     steps:
@@ -132,10 +131,8 @@ jobs:
             vendor/bin/php-cs-fixer fix "$php_file" --verbose --ansi --dry-run --config=.php-cs-fixer.no-header.php --using-cache=no --diff
           done
 
-  # Runs on 8.2 only. composer.lock pins dev tooling (PHPUnit 11 and its
-  # sebastian/* dependencies) that requires PHP 8.2 or later, so the dev
-  # dependencies cannot be installed on 8.1 at all. The application itself still
-  # supports 8.1, which the syntax job above checks. Database tests need MariaDB;
+  # Runs on 8.2, the PHP version of the shop image and the lowest version the
+  # application and its dependencies support. Database tests need MariaDB;
   # fail-on-skipped catches a database setup failure instead of hiding it.
   tests:
     name: PHP 8.2 Tests

@@ -227,7 +227,7 @@ final class SettingsCacheFileHandler extends FileHandler
     public bool $throw_on_save        = false;
     public ?array $write_after_delete = null;
 
-    public function get(string $key)
+    public function get(string $key): mixed
     {
         if ($this->throw_on_get) {
             throw new TypeError('Cache file disappeared during the read.');
@@ -236,7 +236,7 @@ final class SettingsCacheFileHandler extends FileHandler
         return parent::get($key);
     }
 
-    public function save(string $key, $value, int $ttl = 60)
+    public function save(string $key, mixed $value, int $ttl = 60): bool
     {
         if ($this->throw_on_save) {
             throw new ErrorException('No space left on device.');
@@ -245,7 +245,7 @@ final class SettingsCacheFileHandler extends FileHandler
         return parent::save($key, $value, $ttl);
     }
 
-    public function delete(string $key)
+    public function delete(string $key): bool
     {
         if ($this->throw_on_delete) {
             throw new ErrorException('Cache file was already removed.');

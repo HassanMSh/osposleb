@@ -35,12 +35,14 @@ class Show_sales extends Model
             ->getResultArray();
 
         $nameCounts = [];
+
         foreach ($rows as $row) {
-            $key               = mb_strtolower(trim((string) $row['name']));
+            $key              = mb_strtolower(trim((string) $row['name']));
             $nameCounts[$key] = ($nameCounts[$key] ?? 0) + 1;
         }
 
         $users = [];
+
         foreach ($rows as $row) {
             $name     = trim((string) $row['name']);
             $username = trim((string) ($row['username'] ?? ''));
@@ -128,7 +130,7 @@ class Show_sales extends Model
         try {
             $this->dropSearchTables();
             $snapshot->take($startText, $endText, $employeeId);
-            $search = trim($search);
+            $search   = trim($search);
             $matchSql = $this->matchingSalesSql($search, $validReceipt);
             $count    = (int) $this->db->query('SELECT COUNT(*) AS sale_count FROM (' . $matchSql . ') AS matching_sales')->getRow()->sale_count;
             $sort     = in_array($sort, ['sale_id', 'sale_time', 'employee_name', 'amount_due', 'amount_tendered', 'change_due', 'payment_type', 'invoice_number'], true) ? $sort : 'sale_id';
@@ -153,12 +155,14 @@ class Show_sales extends Model
             $payments = $includeTotals ? model(Sale::class)->get_payments_summary($search, $filters) : [];
 
             $snapshot->takeSales($saleIds);
-            $saleRows = model(Sale::class)->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
+            $saleRows  = model(Sale::class)->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
             $salesById = [];
+
             foreach ($saleRows as $saleRow) {
                 $salesById[(int) $saleRow['sale_id']] = $saleRow;
             }
             $sales = [];
+
             foreach ($saleIds as $saleId) {
                 if (isset($salesById[$saleId])) {
                     $sales[] = $salesById[$saleId];

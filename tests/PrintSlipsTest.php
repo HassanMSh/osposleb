@@ -185,9 +185,9 @@ final class PrintSlipsTest extends CIUnitTestCase
 
         $controller = $this->makeSalesController(['reports_sales' => true, 'reports_receivings' => true], $this->createMock(Sale::class));
         $this->setSalesRequestValues($controller, [
-            'period'     => 'range',
-            'start_date' => '2026-12-01',
-            'end_date'   => '2026-12-13',
+            'period'      => 'range',
+            'start_date'  => '2026-12-01',
+            'end_date'    => '2026-12-13',
             'employee_id' => '42',
         ]);
         $this->setProperty($controller, 'periodReports', $overview);
@@ -195,6 +195,7 @@ final class PrintSlipsTest extends CIUnitTestCase
 
         $this->assertArrayHasKey('item_profit', $figures);
         $this->assertArrayHasKey('drawer', $figures);
+
         foreach (['bought', 'expenses', 'net'] as $periodField) {
             $this->assertArrayNotHasKey($periodField, $figures);
         }

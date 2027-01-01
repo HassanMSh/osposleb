@@ -350,11 +350,11 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             $this->createItem('Show sales card', '3.00'),
             $this->createItem('Show sales return', '2.00'),
         ];
-        $percentLine = $this->line($items[0], 1, '1.000', '10.00', '10.00', '0.99');
-        $amountLine  = $this->line($items[1], 1, '1.000', '8.00', '1.00', '0.00');
+        $percentLine                 = $this->line($items[0], 1, '1.000', '10.00', '10.00', '0.99');
+        $amountLine                  = $this->line($items[1], 1, '1.000', '8.00', '1.00', '0.00');
         $amountLine['discount_type'] = FIXED;
-        $weightLine = $this->line($items[2], 1, '0.250', '20.00', '0.00', '0.55');
-        $mixedLines = [
+        $weightLine                  = $this->line($items[2], 1, '0.250', '20.00', '0.00', '0.55');
+        $mixedLines                  = [
             $this->line($items[3], 1, '1.000', '10.00', '0.00', '1.10'),
             $this->line($items[4], 2, '1.000', '11.10', '0.00', '1.10', null, null, PERCENT, Tax_lib::TAX_TYPE_INCLUDED),
         ];
@@ -365,9 +365,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $roundSale   = $this->saveSale($this->employees[0], self::DAY . ' 08:40:00', [$this->line($items[5], 1, '1.000', '10.03', '0.00', '0.00')], 10.03, 902_700);
         $this->addPayment($roundSale, $this->employees[0], lang('Sales.cash_adjustment'), 0.02, self::DAY . ' 08:40:00');
         $this->database->table('sales_payments')->where('sale_id', $roundSale)->where('payment_amount', '0.02')->update(['cash_adjustment' => 1]);
-        $cardSale = $this->saveSale($this->employees[0], self::DAY . ' 08:50:00', [$this->line($items[6], 1, '1.000', '3.00', '0.00', '0.33')], 5.33, 299_700, 'Credit Card');
+        $cardSale     = $this->saveSale($this->employees[0], self::DAY . ' 08:50:00', [$this->line($items[6], 1, '1.000', '3.00', '0.00', '0.33')], 5.33, 299_700, 'Credit Card');
         $returnSource = $this->saveSale($this->employees[0], self::DAY . ' 09:00:00', [$this->line($items[7], 1, '1.000', '2.00', '0.00', '0.00')], 2.00, 180_000);
-        $returnSale = $this->savePartReturn($returnSource, 1, '-1.000', $this->employees[1], self::DAY . ' 09:10:00', -2.00, -180_000);
+        $returnSale   = $this->savePartReturn($returnSource, 1, '-1.000', $this->employees[1], self::DAY . ' 09:10:00', -2.00, -180_000);
 
         $start   = $this->bound(self::DAY, '00:00:00');
         $end     = $this->bound(self::DAY, '23:59:59');
@@ -385,9 +385,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             'is_valid_receipt'  => false,
         ];
         config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
-        $snapshot = new Sales_snapshot();
+        $snapshot                                             = new Sales_snapshot();
         $snapshot->take($filters['start_date'], $filters['end_date']);
-        $saleModel = new Sale();
+        $saleModel   = new Sale();
         $oldRows     = $saleModel->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
         $oldPayments = $saleModel->get_payments_summary('', $filters);
         $snapshot->drop();
@@ -396,6 +396,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertSame(8, $show['count']);
         $this->assertEqualsWithDelta(58.12, (float) $show['totals']['amount_due'], 0.000001);
         $this->assertSame($oldPayments, $show['payments']);
+
         foreach (['amount_due', 'amount_tendered', 'change_due'] as $field) {
             $this->assertEqualsWithDelta(array_sum(array_column($oldRows, $field)), (float) $show['totals'][$field], 0.000001, $field);
         }
@@ -417,6 +418,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->database->table('people')->whereIn('person_id', [$this->employees[0], $this->employees[1]])
             ->update(['first_name' => 'Same', 'last_name' => 'Name']);
         $this->database->table('employees')->where('person_id', $this->employees[2])->update(['deleted' => 1]);
+
         foreach (array_slice($this->employees, 0, 3) as $index => $employeeId) {
             $this->saveSale($employeeId, self::DAY . ' ' . sprintf('%02d:00:00', $index + 8), [
                 $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
@@ -433,11 +435,11 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         ]);
         $this->employees[] = $deletedWithoutSale;
 
-        $users        = (new Show_sales())->getUsers($this->bound(self::DAY, '00:00:00'), $this->bound(self::DAY, '23:59:59'));
-        $userIds      = array_column($users, 'id');
-        $firstUser    = $users[array_search($this->employees[0], $userIds, true)];
-        $secondUser   = $users[array_search($this->employees[1], $userIds, true)];
-        $deletedUser  = $users[array_search($this->employees[2], $userIds, true)];
+        $users         = (new Show_sales())->getUsers($this->bound(self::DAY, '00:00:00'), $this->bound(self::DAY, '23:59:59'));
+        $userIds       = array_column($users, 'id');
+        $firstUser     = $users[array_search($this->employees[0], $userIds, true)];
+        $secondUser    = $users[array_search($this->employees[1], $userIds, true)];
+        $deletedUser   = $users[array_search($this->employees[2], $userIds, true)];
         $firstAccount  = $this->database->table('employees')->select('username')->where('person_id', $this->employees[0])->get()->getRow()->username;
         $secondAccount = $this->database->table('employees')->select('username')->where('person_id', $this->employees[1])->get()->getRow()->username;
 
@@ -474,7 +476,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                 (int) round($amount * 90000),
                 $types[$index % count($types)],
             );
-            $paid      = $amount + ($index % 4);
+            $paid = $amount + ($index % 4);
             $this->database->table('sales_payments')->where('sale_id', $saleId)->update(['payment_amount' => number_format($paid, 2, '.', '')]);
             $this->database->table('sales')->where('sale_id', $saleId)->update([
                 'invoice_number' => 'INV-' . str_pad((string) (60 - $index), 3, '0', STR_PAD_LEFT),
@@ -497,14 +499,15 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             'is_valid_receipt'  => false,
         ];
         config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
-        $snapshot = new Sales_snapshot();
+        $snapshot                                             = new Sales_snapshot();
         $snapshot->take($filters['start_date'], $filters['end_date']);
-        $saleModel = new Sale();
+        $saleModel   = new Sale();
         $oldRows     = $saleModel->search('', $filters, 0, 0, 'sales.sale_time', 'desc')->getResultArray();
         $oldPayments = $saleModel->get_payments_summary('', $filters);
         $snapshot->drop();
 
         $expectedTotals = [];
+
         foreach (['amount_due', 'amount_tendered', 'change_due'] as $field) {
             $expectedTotals[$field] = array_sum(array_column($oldRows, $field));
         }
@@ -513,6 +516,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $all  = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
         $this->assertSame(60, $all['count']);
         $this->assertSame($oldPayments, $all['payments']);
+
         foreach ($expectedTotals as $field => $amount) {
             $this->assertEqualsWithDelta($amount, (float) $all['totals'][$field], 0.000001, $field);
         }
@@ -532,8 +536,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
                     return $direction === 'asc' ? $compare : -$compare;
                 });
                 $actualIds = [];
+
                 for ($offset = 0; $offset < 60; $offset += 25) {
-                    $page = $show->getPage($start, $end, null, '', false, $sort, $direction, $offset, 25, false);
+                    $page      = $show->getPage($start, $end, null, '', false, $sort, $direction, $offset, 25, false);
                     $actualIds = array_merge($actualIds, array_column($page['sales'], 'sale_id'));
                 }
 

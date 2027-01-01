@@ -24,7 +24,6 @@ use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
 use App\Models\Item_offer;
-use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Show_sales;
@@ -307,10 +306,10 @@ class Sales extends Secure_Controller
         if ($this->config['invoice_enable']) {
             $headers[] = ['invoice_number' => lang('Sales.invoice_number')];
         }
-        $sortValue = $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $sort      = $this->sanitizeSortColumn($headers, is_string($sortValue) ? $sortValue : null, 'sale_id');
-        $order     = $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $offset    = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
+        $sortValue  = $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $sort       = $this->sanitizeSortColumn($headers, is_string($sortValue) ? $sortValue : null, 'sale_id');
+        $order      = $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $offset     = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
         $limitValue = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
         $limit      = is_string($limitValue) ? (int) $limitValue : 0;
         $showTotals = $this->request->getGet('totals') === '1';
@@ -328,6 +327,7 @@ class Sales extends Secure_Controller
         );
 
         $dataRows = [];
+
         foreach ($result['sales'] as $sale) {
             $dataRows[] = get_sale_data_row((object) $sale);
         }
@@ -347,8 +347,8 @@ class Sales extends Secure_Controller
         }
 
         return $this->response->setHeader('Cache-Control', 'no-store')->setJSON([
-            'total'          => $result['count'],
-            'rows'           => $dataRows,
+            'total'           => $result['count'],
+            'rows'            => $dataRows,
             'payment_summary' => $paymentSummary,
             'totals_included' => $showTotals,
         ]);
@@ -383,7 +383,7 @@ class Sales extends Secure_Controller
         $showSales     = model(Show_sales::class);
         $users         = $showSales->getUsers($start, $end);
         if ($employeeId === null) {
-            $figures = $periodReports->getReceiptData($start, $end, $includeCosts);
+            $figures   = $periodReports->getReceiptData($start, $end, $includeCosts);
             $userLabel = lang('Sales.show_sales_all_users');
         } else {
             $figures = $includeCosts
@@ -394,15 +394,15 @@ class Sales extends Secure_Controller
         $startDisplay = $this->formatDisplayDate($start);
         $endDisplay   = $this->formatDisplayDate($end);
         $dateLabel    = $this->getSalesTitleDate($this->request->getGet('period'), $startDisplay, $endDisplay);
-        $result        = [
-            'start_date' => $this->formatPeriodBoundary($start),
-            'end_date'   => $this->formatPeriodBoundary($end),
-            'users'      => $users,
+        $result       = [
+            'start_date'      => $this->formatPeriodBoundary($start),
+            'end_date'        => $this->formatPeriodBoundary($end),
+            'users'           => $users,
             'users_all_label' => lang('Sales.show_sales_all_users'),
-            'employee_id' => $employeeId,
-            'user_label' => $userLabel,
-            'title'      => lang('Reports.period_show_sales') . ' — ' . $userLabel . ' — ' . $dateLabel,
-            'sold'       => [
+            'employee_id'     => $employeeId,
+            'user_label'      => $userLabel,
+            'title'           => lang('Reports.period_show_sales') . ' — ' . $userLabel . ' — ' . $dateLabel,
+            'sold'            => [
                 'store' => to_currency($figures['sales_total']['total']),
                 'lbp'   => $figures['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($figures['sales_total']['lbp_total']),
             ],
@@ -492,15 +492,15 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
-        $data['include_receiving_lines']     = $includeCosts;
-        $data['include_period_totals']       = $includeCosts && $employeeId === null;
+        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_at']              = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['include_receiving_lines'] = $includeCosts;
+        $data['include_period_totals']   = $includeCosts && $employeeId === null;
         if ($employeeId === null) {
             $data['period_user_name'] = lang('Sales.show_sales_all_users');
         } else {
-            $showSales               = model(Show_sales::class);
-            $users                   = $showSales->getUsers($start, $end);
+            $showSales                = model(Show_sales::class);
+            $users                    = $showSales->getUsers($start, $end);
             $data['period_user_name'] = $this->getPeriodUserLabel($users, $showSales, $employeeId);
         }
         $data['receiving_cost_includes_vat'] = ! empty($this->config['receiving_cost_includes_vat'] ?? false);
@@ -559,7 +559,7 @@ class Sales extends Secure_Controller
     /**
      * Returns the requested employee id, null for All users, or false for malformed input.
      */
-    private function getRequestedSalesEmployeeId(): int|null|false
+    private function getRequestedSalesEmployeeId(): false|int|null
     {
         $employeeId = $this->request->getGet('employee_id');
         if ($employeeId === null || $employeeId === '' || $employeeId === 'all') {
@@ -609,6 +609,7 @@ class Sales extends Secure_Controller
         }
 
         $hasSameName = false;
+
         foreach ($users as $periodUser) {
             if (mb_strtolower(trim($periodUser['name'])) === $selectedName) {
                 $hasSameName = true;

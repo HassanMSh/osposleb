@@ -72,12 +72,9 @@ $script:restoreMarkerOwner = $false
 . ([ScriptBlock]::Create($args[3]))
 $null = $args[1].Signal()
 $args[2].Wait()
-try {
-    if ($args[4] -eq 'Enter-BackupLock') { Enter-BackupLock } else { Enter-RestoreLock }
-    'owned'
-} catch {
-    'blocked'
-}
+try { if ($args[4] -eq 'Enter-BackupLock') { Enter-BackupLock } else { Enter-RestoreLock } } catch { $null = $_ }
+# Two owners can disturb each other while they write the owner files, so the flag counts and not the error.
+if ($script:shopLockOwned -or $script:restoreLockOwned) { 'owned' } else { 'blocked' }
 '@
 
     $pool = [RunspaceFactory]::CreateRunspacePool(1, 8)
@@ -222,5 +219,6 @@ try {
     foreach ($name in $originalEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
     }
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    # A warning only: a cleanup error here would hide the reason of a failed test.
+    try { if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force } } catch { Write-Warning "Could not remove $tempRoot`: $_" }
 }

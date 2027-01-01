@@ -70,7 +70,7 @@ final class ReceiptReprintMarkTest extends CIUnitTestCase
     {
         $source = (string) file_get_contents(APPPATH . 'Controllers/Sales.php');
 
-        foreach (['getReceipt', 'getInvoice', 'renderCustomerReceiptForPrint'] as $method) {
+        foreach (['getReceipt', 'getInvoice', 'renderCustomerReceipt'] as $method) {
             $body = $this->methodBody($source, $method);
             $this->assertStringContainsString('recordReprint(', $body, $method);
             $this->assertStringContainsString("['reprint_time']", $body, $method);

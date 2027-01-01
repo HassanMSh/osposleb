@@ -39,7 +39,8 @@ function Assert-RepoPathProtected {
         [int][System.Security.AccessControl.FileSystemRights]::Delete -bor
         [int][System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
         [int][System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
-        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership
+        [int][System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
+        0x10000000 -bor 0x40000000
     foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
         if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
         if ($rule.IdentityReference.Value -in $AllowedSids) { continue }
@@ -68,6 +69,18 @@ function Assert-ProgressFolderSafe {
     }
 }
 
+# Return an access mask with generic file rights replaced by the rights they stand for.
+function Get-MappedFileRights {
+    param([int]$Mask)
+
+    $mapped = $Mask -band 0x1FFFFF
+    if ($Mask -band 0x10000000) { $mapped = $mapped -bor 0x1F01FF }
+    if ($Mask -band 0x20000000) { $mapped = $mapped -bor 0x1200A0 }
+    if ($Mask -band 0x40000000) { $mapped = $mapped -bor 0x120116 }
+    if ($Mask -lt 0) { $mapped = $mapped -bor 0x120089 }
+    return $mapped
+}
+
 # Build the exact task descriptor expected after Task Scheduler reads it back.
 function Assert-TaskSecurityDescriptor {
     param([string]$Sddl, [string]$ShopSid)
@@ -88,7 +101,7 @@ function Assert-TaskSecurityDescriptor {
             $ace.AceFlags -ne [System.Security.AccessControl.AceFlags]::None) {
             throw 'The expected task access rules could not be read.'
         }
-        $expectedRules[$ace.SecurityIdentifier.Value] = $ace.AccessMask
+        $expectedRules[$ace.SecurityIdentifier.Value] = Get-MappedFileRights $ace.AccessMask
     }
     foreach ($ace in $actual.DiscretionaryAcl) {
         if ($ace -isnot [System.Security.AccessControl.CommonAce] -or
@@ -97,8 +110,8 @@ function Assert-TaskSecurityDescriptor {
             throw 'Task security descriptor contains a deny, inherited, or unsupported access rule.'
         }
         $sid = $ace.SecurityIdentifier.Value
-        if (-not $expectedRules.ContainsKey($sid) -or $expectedRules[$sid] -ne $ace.AccessMask) {
-            throw "Task security descriptor gives unexpected rights to $sid."
+        if (-not $expectedRules.ContainsKey($sid) -or $expectedRules[$sid] -ne (Get-MappedFileRights $ace.AccessMask)) {
+            throw "Task security descriptor gives unexpected rights to ${sid}: $Sddl"
         }
         $expectedRules.Remove($sid)
     }

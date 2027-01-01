@@ -51,7 +51,7 @@ function Set-TestFolderAccess {
 function Invoke-ShopTaskInstaller {
     param([string[]]$Arguments)
 
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1 | Out-Null
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shopTasksScript @Arguments 2>&1 | ForEach-Object { Write-Host "  installer: $_" }
     $status = $LASTEXITCODE
     return $status
 }
@@ -65,7 +65,7 @@ function Invoke-StandardProbe {
         $parts += ('"' + $value.Replace('"', '\"') + '"')
     }
     $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Credential $userCredential `
-        -ArgumentList ($parts -join ' ') -Wait -PassThru -WindowStyle Hidden
+        -ArgumentList ($parts -join ' ') -Wait -PassThru -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
     return $process.ExitCode
 }
 
@@ -118,7 +118,7 @@ try {
 
     $passwordText = 'OSpos-' + [Guid]::NewGuid().ToString('N') + 'aA1!'
     $userPassword = ConvertTo-SecureString $passwordText -AsPlainText -Force
-    $createdUser = 'OSPOSShopTest' + $suffix
+    $createdUser = 'ospostest' + $suffix
     $localUser = New-LocalUser -Name $createdUser -Password $userPassword -PasswordNeverExpires -UserMayNotChangePassword
     $userSid = $localUser.SID.Value
     $userCredential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$createdUser", $userPassword)
@@ -243,12 +243,17 @@ try {
     if ((Get-Item -LiteralPath $shopLog).Length -ne 0) { throw 'An invalid shop-task.ps1 argument called the fake shop.' }
 
     foreach ($taskName in @($taskCloseName, $taskOpenName)) {
+        Set-Content -LiteralPath $shopLog -Value '' -Encoding ASCII
         if ((Invoke-StandardProbe -Operation 'start' -TaskName $taskName -ProgressFile '' -Folder '') -ne 0) {
             throw "The standard account could not start '$taskName'."
         }
+        $expectedCall = if ($taskName -eq $taskCloseName) { 'run-request' } else { 'open-request' }
+        if (-not $noInteractiveSession -and -not (Wait-ForShopCall -ExpectedCall $expectedCall -TaskName $taskName)) {
+            throw "'$taskName' did not run after the standard account started it."
+        }
         foreach ($operation in @('change', 'disable', 'delete')) {
-            if ((Invoke-StandardProbe -Operation $operation -TaskName $taskName -ProgressFile '' -Folder '') -eq 0) {
-                throw "The standard account could $operation task '$taskName'."
+            if ((Invoke-StandardProbe -Operation $operation -TaskName $taskName -ProgressFile '' -Folder '') -ne 1) {
+                throw "The standard account was not refused when it tried to $operation task '$taskName'."
             }
         }
     }
@@ -257,8 +262,8 @@ try {
         throw 'The standard account could not read the progress file.'
     }
     foreach ($operation in @('write', 'delete-progress', 'create-progress')) {
-        if ((Invoke-StandardProbe -Operation $operation -TaskName '' -ProgressFile $progressFile -Folder $progressDirectory) -eq 0) {
-            throw "The standard account could $operation in the progress folder."
+        if ((Invoke-StandardProbe -Operation $operation -TaskName '' -ProgressFile $progressFile -Folder $progressDirectory) -ne 1) {
+            throw "The standard account was not refused $operation in the progress folder."
         }
     }
 

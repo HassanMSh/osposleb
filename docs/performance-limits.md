@@ -4,12 +4,13 @@ This page helps to choose a computer for a new shop and shows which screens get 
 
 The numbers come from tests on 2026-12-30 (issue #545) with version `mislmani-ea4c3de`.
 Daily Sales of 30 days and a year, the summary reports and the Reports overview were measured again on 2027-01-01, after the change for issue #549.
+Detailed Sales was measured again on the same day, after the change for issue #546.
 
 ## In short
 
 - Selling stays fast on every size tested, also with 500,000 saved sales.
 - The screens that look back get slow first: the Items list, Daily Sales, and the reports.
-- A bigger computer does not make those screens faster. They need changes in the app (issues #571, #572 and #546).
+- A bigger computer does not make those screens faster. They need changes in the app (issues #571 and #572).
 - At normal selling pace, 16 registers worked at the same time on the minimum computer.
 
 ## Computer sizes
@@ -35,7 +36,8 @@ Daily Sales of 30 days and a year, the summary reports and the Reports overview 
 | Saved sales, for the Items list, with 5,000 items | About 55,000 (estimate) | About 150,000 (estimate) | Not reached; 17 s with 500,000 sales and 20,000 items |
 | Saved sales, for Daily Sales of one day | 100,000 (largest tested again; 0.3 s) | Not measured again | Not reached |
 | Sales in the period of a summary report or Daily Sales | About 15,000 (estimate) | About 80,000 (estimate) | Not reached; up to 71 s with 100,000 sales |
-| Sales in the period of Detailed Sales | One page loads at a time | One page loads at a time | Export time: TO MEASURE |
+| Sales in the period of Detailed Sales, to open it and turn pages | 100,000 (largest tested; 1.1 s) | Not reached | Not reached |
+| Sales in the period of Detailed Sales, for its totals, a search or a sort | About 9,000 (5 to 10 s) | 100,000 (largest tested; up to 77 s) | Not reached |
 | All saved sales, for the Reports overview | 100,000 (largest tested; 3.3 s) | Not reached | Not reached |
 | Lines in one sale, newer register | 150 | 200 (largest tested) | Not reached |
 | Lines in one sale, old register (estimate) | 35 | 200 | Not reached |
@@ -93,7 +95,7 @@ A receipt with the same VAT rate both included and added on top takes more work.
 - A report over a period shows the sales as they were when it was opened. Open it again to see newer sales.
 - A backup during sales is fine.
 - Keep deliveries short until issue #543 is fixed: up to about 20 lines on an old register and 50 on a newer one. Enter the rest of the invoice as a second delivery with the same reference.
-- Detailed Sales loads one page at a time. Export time is TO MEASURE.
+- Detailed Sales loads one page at a time, so it opens fast for any period. Its totals, a search, a sort and an export read all sales of the period, so choose a few days for these when you can.
 - In the restaurant version, show only the items that are really sold on the till. With 300 items on the menu and 50 lines in the sale, a tap took 0.4 s, or about 1.2 s on an old register (estimate).
 
 ## How exact the numbers are

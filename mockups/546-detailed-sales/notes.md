@@ -4,7 +4,7 @@
 - Page: https://claude.ai/artifact/ESFS8Ru2aPiNodeYQ3QGTb
 - Branch: `fix/detailed-sales-pages`
 - Made: 2027-01-01, from the real Detailed Sales page (`mislmani-dev` 2e1164e78) of a test shop with made-up sales. Arabic first, with switches for English, the four themes and phone size.
-- Status: approved on 2027-01-01, being built.
+- Status: approved and built on 2027-01-01.
 
 ## Decided
 - 2027-01-01, owner, worker tab: "Yes". Answer to: do you approve this mockup, for both the shop and the restaurant?

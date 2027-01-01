@@ -688,6 +688,25 @@ class Receiving extends Model
     }
 
     /**
+     * Tells whether the signed-in employee can open a saved delivery with the same location rule as the Return scan.
+     * Every line at an existing stock location needs access to that location. A line at a deleted location does not block.
+     */
+    public function can_open_saved(int $receiving_id): bool
+    {
+        $stock_location = model(Stock_location::class);
+        $existing       = array_map('intval', array_column($stock_location->get_all()->getResultArray(), 'location_id'));
+        $used           = array_map('intval', array_column($this->get_receiving_items($receiving_id)->getResultArray(), 'item_location'));
+
+        foreach (array_intersect($existing, $used) as $location_id) {
+            if (! $stock_location->is_allowed_location($location_id, 'receivings')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Gets receiving form options with Cash first as the default and External last.
      */
     public function get_payment_options(): array

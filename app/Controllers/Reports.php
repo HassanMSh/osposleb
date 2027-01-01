@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Models\Attribute;
 use App\Models\Customer;
+use App\Models\Receiving;
 use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Inventory_low;
@@ -1778,6 +1779,12 @@ class Reports extends Secure_Controller
      */
     public function getGet_detailed_receivings_row(string $receiving_id): void
     {
+        if (! model(Receiving::class)->can_open_saved((int) $receiving_id)) {
+            echo json_encode(['success' => false, 'message' => lang('Receivings.location_not_allowed')]);
+
+            return;
+        }
+
         $inputs = ['receiving_id' => $receiving_id];
 
         $this->detailed_receivings->create($inputs);

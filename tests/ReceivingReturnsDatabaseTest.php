@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Controllers\Receivings as ReceivingsController;
+use App\Controllers\Reports as ReportsController;
 use App\Database\Migrations\Migration_item_barcodes;
 use App\Database\Migrations\Migration_item_boxes;
 use App\Database\Migrations\Migration_item_offers;
@@ -31,6 +32,7 @@ use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
 use Throwable;
+use TypeError;
 
 require_once APPPATH . 'Database/Migrations/20261212030001_audit_log.php';
 require_once APPPATH . 'Database/Migrations/20261212050000_item_offers.php';
@@ -143,6 +145,14 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             }
 
             if ($this->second_location_id > 0) {
+                $location_permission_ids = array_column(
+                    $this->database->table('permissions')->select('permission_id')->where('location_id', $this->second_location_id)->get()->getResultArray(),
+                    'permission_id',
+                );
+                if ($location_permission_ids !== []) {
+                    $this->database->table('grants')->whereIn('permission_id', $location_permission_ids)->delete();
+                }
+                $this->database->table('permissions')->where('location_id', $this->second_location_id)->delete();
                 $this->database->table('item_quantities')->where('location_id', $this->second_location_id)->delete();
                 $this->database->table('stock_locations')->where('location_id', $this->second_location_id)->delete();
             }
@@ -1695,6 +1705,147 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Checks that a caller can open a saved delivery with the same location rule as the Return scan in both till layouts.
+     */
+    public function testASavedDeliveryOpensWithTheSameLocationRuleAsTheReturnScan(): void
+    {
+        $this->createSecondLocation();
+
+        $permission_rows = $this->database->table('permissions')
+            ->select('permission_id, location_id')
+            ->where('module_id', 'receivings')
+            ->get()
+            ->getResultArray();
+        $permission_ids  = array_column($permission_rows, 'permission_id');
+        $original_grants = $this->database->table('grants')
+            ->where('person_id', $this->administrator_id)
+            ->whereIn('permission_id', $permission_ids)
+            ->get()
+            ->getResultArray();
+        $this->database->table('grants')
+            ->where('person_id', $this->administrator_id)
+            ->whereIn('permission_id', $permission_ids)
+            ->delete();
+
+        $first_permission_id          = $this->receivingPermission($this->location_id);
+        $second_permission_id         = $this->receivingPermission($this->second_location_id);
+        $second_location_delivery_ids = [];
+        $mixed_locations_delivery_ids = [];
+
+        try {
+            $this->grantLocation($first_permission_id);
+
+            foreach (['shop', 'restaurant'] as $layout) {
+                config(OSPOS::class)->settings['till_layout'] = $layout;
+
+                $item_id = $this->createItem('2.00', 1, 0, 10, 'Saved delivery item');
+                $this->ensureStockRow($item_id, $this->second_location_id, 0);
+                $first_location_delivery_id = $this->saveDirectReceiving([
+                    1 => $this->directLine($item_id, $this->location_id, 1, 2),
+                ]);
+                $second_location_delivery_id = $this->saveDirectReceiving([
+                    1 => $this->directLine($item_id, $this->second_location_id, 1, 2),
+                ]);
+                $second_location_delivery_ids[] = $second_location_delivery_id;
+                $mixed_locations_delivery_id    = $this->saveDirectReceiving([
+                    1 => $this->directLine($item_id, $this->location_id, 1, 2),
+                    2 => $this->directLine($item_id, $this->second_location_id, 1, 2, 2),
+                ]);
+                $mixed_locations_delivery_ids[] = $mixed_locations_delivery_id;
+
+                $this->assertSavedDeliveryOpens($first_location_delivery_id, $layout);
+                $refused_text = false;
+
+                try {
+                    $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$first_location_delivery_id . 'oops']);
+                } catch (TypeError) {
+                    $refused_text = true;
+                }
+                $this->assertTrue($refused_text, $layout . ': a number with letters is not a delivery number');
+                $this->assertSavedDeliveryIsRefused($second_location_delivery_id, $layout);
+                $this->assertSavedDeliveryIsRefused($mixed_locations_delivery_id, $layout);
+
+                $this->grantLocation($second_permission_id);
+                $stock_move = $this->prepareReceiving('requisition', 'USD', $layout);
+                $stock_move->set_stock_source($this->location_id);
+                $stock_move->set_stock_destination((string) $this->second_location_id);
+                $this->assertTrue($stock_move->add_item((string) $item_id, 2, $this->location_id, 0, FIXED, 2, '', '', 1, null, false, 0, 0), $layout);
+                $stock_move_reference = $this->newReference('saved-stock-move');
+                $stock_move->set_reference($stock_move_reference);
+                $this->captureAction($this->makeController($stock_move, ['payment_type' => lang('Sales.cash')]), 'postRequisitionComplete');
+                $stock_move_row = $this->database->table('receivings')->where('reference', $stock_move_reference)->get()->getRowArray();
+                $this->assertNotNull($stock_move_row, $layout);
+                $stock_move_id         = (int) $stock_move_row['receiving_id'];
+                $this->receiving_ids[] = $stock_move_id;
+                $stock_move_locations  = array_map('intval', array_column($this->receivingRows($stock_move_id), 'item_location'));
+                sort($stock_move_locations);
+                $this->assertSame([$this->location_id, $this->second_location_id], $stock_move_locations, $layout);
+
+                $this->database->table('grants')
+                    ->where('person_id', $this->administrator_id)
+                    ->where('permission_id', $second_permission_id)
+                    ->delete();
+                $this->assertSavedDeliveryIsRefused($stock_move_id, $layout);
+
+                $this->grantLocation($second_permission_id);
+                $this->assertSavedDeliveryOpens($stock_move_id, $layout);
+                $this->database->table('grants')
+                    ->where('person_id', $this->administrator_id)
+                    ->where('permission_id', $second_permission_id)
+                    ->delete();
+
+                $unknown_receiving_id = (int) $this->database->table('receivings')->selectMax('receiving_id')->get()->getRow()->receiving_id + 1_000_000;
+                $this->assertTrue((new Receiving())->can_open_saved($unknown_receiving_id), $layout);
+
+                $this->database->table('receivings')->insert([
+                    'receiving_time'    => date('Y-m-d H:i:s'),
+                    'supplier_id'       => null,
+                    'employee_id'       => $this->administrator_id,
+                    'payment_type'      => lang('Sales.cash'),
+                    'comment'           => '',
+                    'reference'         => $this->newReference('empty-receiving'),
+                    'lbp_total'         => null,
+                    'lbp_exchange_rate' => null,
+                    'currency'          => 'USD',
+                ]);
+                $empty_receiving_id    = (int) $this->database->insertID();
+                $this->receiving_ids[] = $empty_receiving_id;
+                $this->assertTrue((new Receiving())->can_open_saved($empty_receiving_id), $layout);
+            }
+
+            $this->database->table('stock_locations')->where('location_id', $this->second_location_id)->update(['deleted' => 1]);
+
+            foreach (['shop', 'restaurant'] as $layout_index => $layout) {
+                config(OSPOS::class)->settings['till_layout'] = $layout;
+
+                $deleted_location_delivery_id = $second_location_delivery_ids[$layout_index];
+                $this->assertSavedDeliveryOpens($deleted_location_delivery_id, $layout);
+                $this->assertSavedDeliveryOpens($mixed_locations_delivery_ids[$layout_index], $layout);
+
+                $return_item_id = (int) $this->receivingRows($deleted_location_delivery_id)[0]['item_id'];
+                $return         = $this->prepareReceiving('return', 'USD', $layout);
+                $return->add_item((string) $return_item_id, 1, $this->location_id, 0, FIXED, 2, '', '', 1, null, false, 0, 0);
+                $return_before = $return->get_cart();
+                $return_scan   = $this->captureAction(
+                    $this->makeController($return, ['item' => 'RECV ' . $deleted_location_delivery_id]),
+                    'postAdd',
+                );
+                $this->assertStringContainsString(lang('Receivings.unable_to_add_item'), $return_scan, $layout);
+                $this->assertSame($return_before, $return->get_cart(), $layout);
+            }
+        } finally {
+            $this->database->table('grants')
+                ->where('person_id', $this->administrator_id)
+                ->whereIn('permission_id', $permission_ids)
+                ->delete();
+
+            foreach ($original_grants as $grant) {
+                $this->database->table('grants')->insert($grant);
+            }
+        }
+    }
+
+    /**
      * The typed number is read in one place, so the page loads exactly the delivery that was checked.
      */
     public function testTheTypedNumberIsReadInOnePlaceSoThePageLoadsExactlyTheDeliveryThatWasChecked(): void
@@ -2277,6 +2428,128 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Opens, saves, and returns the row for a saved delivery with the same location rule as the Return scan.
+     */
+    private function assertSavedDeliveryOpens(int $receiving_id, string $layout): void
+    {
+        $receipt = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+        $this->assertStringContainsString('id="receipt_wrapper"', $receipt, $layout);
+
+        $edit = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getEdit', [$receiving_id]);
+        $this->assertStringContainsString('id="receivings_edit_form"', $edit, $layout);
+
+        $header = $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $saved  = $this->captureAction($this->makeController(new Receiving_lib(), [
+            'date'        => to_datetime(strtotime($header['receiving_time'])),
+            'employee_id' => (string) $this->administrator_id,
+            'comment'     => 'Saved delivery update',
+            'reference'   => (string) $header['reference'],
+        ]), 'postSave', [$receiving_id]);
+        $saved_result = json_decode($saved, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertTrue($saved_result['success'], $layout);
+        $this->assertSame('Saved delivery update', $this->database->table('receivings')->select('comment')->where('receiving_id', $receiving_id)->get()->getRow()->comment, $layout);
+
+        $report = json_decode($this->reportRow($receiving_id), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertArrayHasKey((string) $receiving_id, $report, $layout);
+    }
+
+    /**
+     * Returns the same refusal seen when opening a saved delivery with the same location rule as the Return scan.
+     */
+    private function assertSavedDeliveryIsRefused(int $receiving_id, string $layout): void
+    {
+        $header_before = $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray();
+        $items_before  = $this->receivingRows($receiving_id);
+
+        $receipt = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getReceipt', [$receiving_id]);
+        $this->assertStringContainsString(lang('Error.no_permission_module'), $receipt, $layout);
+        $this->assertStringNotContainsString('id="receipt_wrapper"', $receipt, $layout);
+
+        $edit = $this->captureAction($this->makeController(new Receiving_lib(), []), 'getEdit', [$receiving_id]);
+        $this->assertSame(esc(lang('Receivings.location_not_allowed')), $edit, $layout);
+
+        $header = $header_before;
+        $saved  = $this->captureAction($this->makeController(new Receiving_lib(), [
+            'date'        => to_datetime(strtotime($header['receiving_time'])),
+            'employee_id' => (string) $this->administrator_id,
+            'comment'     => 'Refused delivery update',
+            'reference'   => (string) $header['reference'],
+        ]), 'postSave', [$receiving_id]);
+        $this->assertSame([
+            'success' => false,
+            'message' => lang('Receivings.location_not_allowed'),
+        ], json_decode($saved, true, 512, JSON_THROW_ON_ERROR), $layout);
+
+        $this->assertSame([
+            'success' => false,
+            'message' => lang('Receivings.location_not_allowed'),
+        ], json_decode($this->reportRow($receiving_id), true, 512, JSON_THROW_ON_ERROR), $layout);
+
+        $this->assertSame($header_before, $this->database->table('receivings')->where('receiving_id', $receiving_id)->get()->getRowArray(), $layout);
+        $this->assertSame($items_before, $this->receivingRows($receiving_id), $layout);
+    }
+
+    /**
+     * Returns the report row for a saved delivery with the same location rule as the Return scan.
+     */
+    private function reportRow(int $receiving_id): string
+    {
+        $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
+
+        return $this->captureAction(
+            $this->makeReportsController(),
+            'getGet_detailed_receivings_row',
+            [(string) $receiving_id],
+        );
+    }
+
+    /**
+     * Creates a report controller for a saved delivery with the same location rule as the Return scan.
+     */
+    private function makeReportsController(): ReportsController
+    {
+        $controller = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
+        $this->setControllerProperty($controller, 'employee', new Employee());
+        $this->setControllerProperty($controller, 'detailed_receivings', new Detailed_receivings());
+
+        return $controller;
+    }
+
+    /**
+     * Returns the Receivings permission for a location used to open a saved delivery with the same location rule as the Return scan.
+     */
+    private function receivingPermission(int $location_id): string
+    {
+        $permission = $this->database->table('permissions')
+            ->select('permission_id')
+            ->where('module_id', 'receivings')
+            ->where('location_id', $location_id)
+            ->get()
+            ->getRowArray();
+        if ($permission === null) {
+            throw new RuntimeException('No Receivings permission exists to open a saved delivery with the same location rule as the Return scan.');
+        }
+
+        return (string) $permission['permission_id'];
+    }
+
+    /**
+     * Grants one location so an employee can open a saved delivery with the same location rule as the Return scan.
+     */
+    private function grantLocation(string $permission_id): void
+    {
+        if ($this->database->table('grants')->where('person_id', $this->administrator_id)->where('permission_id', $permission_id)->countAllResults() > 0) {
+            return;
+        }
+
+        $this->database->table('grants')->insert([
+            'permission_id' => $permission_id,
+            'person_id'     => $this->administrator_id,
+            'menu_group'    => '--',
+        ]);
+    }
+
+    /**
      * Adds a saved legacy receiving line without applying its historical stock movement again.
      */
     private function saveLegacyReceivingFixture(int $item_id, float $receiving_quantity, float $price, float $vat_rate, string $currency = 'USD'): int
@@ -2385,7 +2658,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
      *
      * @param list<mixed> $arguments
      */
-    private function captureAction(ReceivingsController $controller, string $method, array $arguments = []): string
+    private function captureAction(object $controller, string $method, array $arguments = []): string
     {
         $level = ob_get_level();
         ob_start();

@@ -58,6 +58,7 @@ if ($header_assets_built) {
             <div class="container">
                 <div class="navbar-left">
                     <div id="liveclock"><?= date($config['dateformat'] . ' ' . $config['timeformat']) ?></div>
+                    <?= view('partial/shop_power') ?>
                 </div>
 
                 <div class="navbar-right" style="margin: 0;">

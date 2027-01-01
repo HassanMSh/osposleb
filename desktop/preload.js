@@ -3,7 +3,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('posApp', Object.freeze({
-  print: (kind) => ipcRenderer.invoke('posApp:print', kind)
+  print: (kind) => ipcRenderer.invoke('posApp:print', kind),
+  canShutDownShop: () => ipcRenderer.invoke('posApp:canShutDownShop'),
+  shutDownShop: (language) => ipcRenderer.invoke('posApp:shutDownShop', language)
 }));
 
 contextBridge.executeInMainWorld({

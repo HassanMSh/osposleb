@@ -19,6 +19,57 @@ a.none {
     padding: 0.2em;
 }
 
+.topbar.shop-power-enabled #liveclock {
+    display: inline-block;
+}
+
+#shop-power-button {
+    display: inline-flex;
+    margin-inline-start: 16px;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 12px;
+    border: 1px solid #fff;
+    border-radius: 8px;
+    background: #c62828 !important;
+    color: #fff !important;
+    font: inherit;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#shop-power-button:hover,
+#shop-power-button:active {
+    border-color: #fff;
+    background: #b71c1c !important;
+    color: #fff !important;
+}
+
+#shop-power-button:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px #182735;
+}
+
+#shop-power-button[hidden] {
+    display: none !important;
+}
+
+.shop-power-warning-title {
+    font-weight: 700;
+}
+
+.shop-power-warning p {
+    margin: 0;
+}
+
+/* The theme's white text on orange is hard to read. The dark theme has its own colours. */
+html:not([data-ospos-theme="dark"]) .shop-power-warning {
+    color: #1f1f1f;
+}
+
 /* Add container-xxl width from Bootstrap 5 */
 @media (min-width: 1400px) {
     .container {

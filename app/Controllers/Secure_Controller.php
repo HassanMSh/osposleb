@@ -17,7 +17,7 @@ use Config\Services;
  * @property Module module
  * @property Session session
  */
-class Secure_Controller extends BaseController
+abstract class Secure_Controller extends BaseController
 {
     public array $global_view_data;
     protected Employee $employee;
@@ -39,7 +39,7 @@ class Secure_Controller extends BaseController
 
         $logged_in_employee_info = $this->employee->get_logged_in_employee_info();
         if (
-            ! $this->employee->has_module_grant($module_id, $logged_in_employee_info->person_id)
+            ($module_id !== '' && ! $this->employee->has_module_grant($module_id, $logged_in_employee_info->person_id))
             || (isset($submodule_id) && ! $this->employee->has_module_grant($submodule_id, $logged_in_employee_info->person_id))
         ) {
             header('Location:' . base_url("no_access/{$module_id}/{$submodule_id}"));

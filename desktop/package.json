@@ -27,6 +27,9 @@
       "settings.js",
       "settings-preload.js",
       "waiting.html",
+      "closed.html",
+      "closed.js",
+      "closed-preload.js",
       "lib.js"
     ],
     "win": {

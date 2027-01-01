@@ -1,16 +1,24 @@
 'use strict';
 
 const { app, BrowserWindow, clipboard, dialog, Menu, net, session, shell } = require('electron');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const {
   DEFAULT_SETTINGS,
   createPrinter,
+  isLocalShopAddress,
+  isProgressFromCurrentBoot,
   isHttpUrl,
+  nextShopPowerState,
   nextZoom,
   normalizeSettings,
+  parseShopProgress,
+  progressSincePress,
   runsWithoutSandbox,
+  shopTaskArguments,
   sameOrigin,
   zoomKeyAction
 } = require('./lib');
@@ -21,6 +29,7 @@ const RETRY_INTERVAL_MS = 3000;
 const appDir = __dirname;
 const waitingPage = path.join(appDir, 'waiting.html');
 const settingsPage = path.join(appDir, 'settings.html');
+const closedPage = path.join(appDir, 'closed.html');
 const waitingPageUrl = pathToFileURL(waitingPage).href;
 const lock = app.requestSingleInstanceLock();
 
@@ -28,12 +37,23 @@ if (!lock) {
   app.quit();
 } else {
   let mainWindow = null;
+  let closedWindow = null;
   let settingsWindow = null;
   let shopSettings = { ...DEFAULT_SETTINGS };
   let retryTimer = null;
   let retryGeneration = 0;
   let checkingShop = false;
   let creatingSettingsWindow = false;
+  let creatingClosedWindow = false;
+  let closedMode = false;
+  let shopPowerLanguage = 'en';
+  let shopPowerPressedAt = 0;
+  let shopPowerOpening = false;
+  let shopPowerLaunchFailed = false;
+  let shopPowerBefore = null;
+  let shopPowerLast = null;
+  let startupClosedProgress = null;
+  let shopTasksFound = null;
   let secondLaunchPending = false;
 
   app.setName('OSPOS Till');
@@ -41,6 +61,12 @@ if (!lock) {
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
 
   app.on('second-instance', () => {
+    if (closedWindow && !closedWindow.isDestroyed()) {
+      closedWindow.show();
+      closedWindow.focus();
+      return;
+    }
+
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -64,9 +90,46 @@ if (!lock) {
     }
   }
 
+  /** Returns whether a main frame is the bundled closed-shop page. */
+  function isClosedFrame(frame) {
+    if (!frame || frame.parent !== null) return false;
+
+    try {
+      const url = new URL(frame.url);
+      url.search = '';
+      url.hash = '';
+      return path.resolve(fileURLToPath(url)) === path.resolve(closedPage);
+    } catch {
+      return false;
+    }
+  }
+
   function requireSettingsFrame(event) {
     if (!isSettingsFrame(event.senderFrame)) {
       throw new Error('Settings are available only from the local settings page.');
+    }
+  }
+
+  /** Refuses a closed-page request unless it came from the guarded local window. */
+  function requireClosedFrame(event) {
+    if (!closedMode || !isClosedFrame(event.senderFrame)) {
+      throw new Error('Shop power is available only from the local closed-shop page.');
+    }
+  }
+
+  /** Refuses shop power requests unless they came from the configured shop origin. */
+  function requireShopFrame(event) {
+    const frame = event.senderFrame;
+    if (!frame || frame.parent !== null || !sameOrigin(frame.url, shopSettings.shopAddress)) {
+      throw new Error('Shop power is available only from the shop.');
+    }
+  }
+
+  /** Refuses shutdown calls unless they came from the main shop window and its configured origin. */
+  function requireMainShopFrame(event) {
+    requireShopFrame(event);
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      throw new Error('Shop power is available only from the main shop window.');
     }
   }
 
@@ -179,7 +242,7 @@ if (!lock) {
     contents.on('zoom-changed', (event, direction) => changeZoom(contents, direction === 'in' ? 0.1 : -0.1));
 
     contents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (contents === mainWindow?.webContents && isMainFrame && errorCode !== -3) {
+      if (contents === mainWindow?.webContents && isMainFrame && errorCode !== -3 && !closedMode) {
         void showWaitingAndRetry();
       }
     });
@@ -213,6 +276,20 @@ if (!lock) {
       openExternalIfWebUrl(url);
       return { action: 'deny' };
     });
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+  }
+
+  /** Keeps the closed-shop window on its bundled page and blocks external content. */
+  function attachClosedWindow(contents) {
+    attachContextMenu(contents);
+
+    contents.on('will-navigate', (event, url) => {
+      if (!isClosedFrame({ parent: null, url })) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isClosedFrame({ parent: null, url })) event.preventDefault();
+    });
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-attach-webview', (event) => event.preventDefault());
   }
 
@@ -303,6 +380,142 @@ if (!lock) {
     return { ...shopSettings };
   }
 
+  /** Runs one fixed Task Scheduler command without passing text through a shell. */
+  function runShopTask(action, task) {
+    const executable = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'schtasks.exe');
+    const args = shopTaskArguments(action, task);
+
+    return new Promise((resolve) => {
+      execFile(executable, args, { timeout: 5000, windowsHide: true }, (error) => resolve(!error));
+    });
+  }
+
+  /**
+   * Says whether this Windows app can show the shutdown button and start either fixed task.
+   * Windows is asked once per app start, so tasks set up while the app is open count after it is restarted.
+   */
+  async function canShutDownShop() {
+    if (process.platform !== 'win32' || !isLocalShopAddress(shopSettings.shopAddress)) return false;
+
+    shopTasksFound ??= Promise.all([
+      runShopTask('query', 'close'),
+      runShopTask('query', 'open')
+    ]);
+    return (await shopTasksFound).every(Boolean);
+  }
+
+  /** Reads a complete progress record from the protected Windows progress folder. */
+  async function readShopProgress() {
+    if (process.platform !== 'win32') return null;
+
+    const directory = process.env.ProgramData || 'C:\\ProgramData';
+    try {
+      return parseShopProgress(await fs.readFile(path.win32.join(directory, 'OSPOS', 'shop-progress.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  /** Creates the guarded local page before the fixed task starts, then hides the shop window. */
+  async function showClosedPage(language, pressedAt, before = null) {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+
+    closedMode = true;
+    retryGeneration++;
+    checkingShop = false;
+    clearTimeout(retryTimer);
+    shopPowerLanguage = language === 'ar' ? 'ar' : 'en';
+    shopPowerPressedAt = pressedAt;
+    shopPowerOpening = false;
+    shopPowerLaunchFailed = false;
+    shopPowerBefore = before;
+    shopPowerLast = null;
+
+    if (!closedWindow || closedWindow.isDestroyed()) {
+      creatingClosedWindow = true;
+      closedWindow = new BrowserWindow({
+        ...mainWindow.getBounds(),
+        fullscreen: mainWindow.isFullScreen(),
+        show: false,
+        title: 'OSPOS Till',
+        webPreferences: secureWebPreferences(path.join(appDir, 'closed-preload.js'))
+      });
+      creatingClosedWindow = false;
+      closedWindow.on('closed', () => {
+        closedWindow = null;
+        // The fixed task goes on without the app, so closing this page closes the app.
+        if (closedMode) app.quit();
+      });
+    }
+
+    try {
+      await closedWindow.loadFile(closedPage, { query: { language: shopPowerLanguage } });
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMaximized()) closedWindow.maximize();
+        mainWindow.hide();
+      }
+      closedWindow.show();
+      closedWindow.focus();
+      return true;
+    } catch {
+      closedMode = false;
+      if (closedWindow && !closedWindow.isDestroyed()) closedWindow.close();
+      return false;
+    }
+  }
+
+  /** Restores the existing shop window and either checks now or resumes its normal retry loop. */
+  async function returnToShop(checkNow = true) {
+    closedMode = false;
+    shopPowerOpening = false;
+    if (closedWindow && !closedWindow.isDestroyed()) closedWindow.close();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    mainWindow.show();
+    await mainWindow.loadFile(waitingPage).catch(() => {});
+    if (checkNow) void startShopCheck();
+  }
+
+  /** Reads progress and returns a safe display state without exposing file contents. */
+  async function getClosedPageState() {
+    // A read that fails while the file is being replaced keeps the last answer.
+    shopPowerLast = progressSincePress(await readShopProgress(), shopPowerBefore) ?? shopPowerLast;
+    const progress = shopPowerLast;
+    const now = Math.floor(Date.now() / 1000);
+    const state = nextShopPowerState(
+      progress,
+      shopPowerPressedAt,
+      now,
+      shopPowerOpening,
+      shopPowerLaunchFailed
+    );
+
+    if (shopPowerOpening && ['closed', 'refused', 'no-answer'].includes(state)) {
+      return { state: 'starting' };
+    }
+
+    if (state === 'starting') shopPowerOpening = true;
+    if (state === 'open') {
+      await returnToShop(true);
+      return { state: 'starting' };
+    }
+
+    return {
+      state,
+      closedTime: state === 'closed' && progress ? progress.time : null,
+      showPowerOff: state === 'closed' && progress ? now - progress.time < 90 : false
+    };
+  }
+
+  /** Checks boot-time close progress only when the local shop tasks are registered. */
+  async function findStartupClosedProgress() {
+    if (!await canShutDownShop()) return null;
+
+    const progress = await readShopProgress();
+    const now = Date.now() / 1000;
+    return isProgressFromCurrentBoot(progress, now, os.uptime()) ? progress : null;
+  }
+
   function openSettings() {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.show();
@@ -381,7 +594,7 @@ if (!lock) {
   }
 
   function reloadMainWindow() {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed() || closedMode) return;
     if (mainWindow.webContents.getURL() === waitingPageUrl) {
       void startShopCheck();
     } else {
@@ -390,7 +603,7 @@ if (!lock) {
   }
 
   async function showWaitingAndRetry() {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed() || closedMode) return;
     retryGeneration++;
     checkingShop = false;
     clearTimeout(retryTimer);
@@ -409,7 +622,7 @@ if (!lock) {
   function scheduleShopCheck(delay, generation = retryGeneration) {
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
-      if (generation === retryGeneration) void startShopCheck();
+      if (generation === retryGeneration && !closedMode) void startShopCheck();
     }, delay);
   }
 
@@ -445,7 +658,7 @@ if (!lock) {
   }
 
   async function startShopCheck() {
-    if (!mainWindow || mainWindow.isDestroyed() || checkingShop) return;
+    if (!mainWindow || mainWindow.isDestroyed() || closedMode || checkingShop) return;
     clearTimeout(retryTimer);
     checkingShop = true;
     const generation = ++retryGeneration;
@@ -460,6 +673,7 @@ if (!lock) {
       if (location && !sameOrigin(new URL(location, address).href, address)) {
         throw new Error('The shop redirected to a different address.');
       }
+      startupClosedProgress = null;
 
       try {
         await mainWindow.loadURL(address);
@@ -471,6 +685,12 @@ if (!lock) {
     } catch {
       if (generation !== retryGeneration) return;
       checkingShop = false;
+      if (startupClosedProgress) {
+        const progress = startupClosedProgress;
+        startupClosedProgress = null;
+        await showClosedPage('ar', progress.time);
+        return;
+      }
       const elapsed = Date.now() - startedAt;
       scheduleShopCheck(Math.max(0, RETRY_INTERVAL_MS - elapsed), generation);
     }
@@ -500,12 +720,51 @@ if (!lock) {
     });
 
     ipcMain.handle('posApp:print', async (event, kind) => {
-      const frame = event.senderFrame;
-      if (!frame || frame.parent !== null || !sameOrigin(frame.url, shopSettings.shopAddress)) {
-        throw new Error('Printing is available only from the shop.');
-      }
+      requireShopFrame(event);
 
       return print(event.sender, kind);
+    });
+
+    ipcMain.handle('posApp:canShutDownShop', async (event) => {
+      requireMainShopFrame(event);
+      return canShutDownShop();
+    });
+
+    ipcMain.handle('posApp:shutDownShop', async (event, language) => {
+      requireMainShopFrame(event);
+      if (!await canShutDownShop()) return false;
+
+      const opened = await showClosedPage(language, Math.floor(Date.now() / 1000), await readShopProgress());
+      if (!opened) return false;
+
+      shopPowerLaunchFailed = !await runShopTask('run', 'close');
+      return true;
+    });
+
+    ipcMain.handle('shop-power:state', (event) => {
+      requireClosedFrame(event);
+      return getClosedPageState();
+    });
+
+    ipcMain.handle('shop-power:open', async (event) => {
+      requireClosedFrame(event);
+      const current = await getClosedPageState();
+      if (!['closed', 'failed', 'open-failed'].includes(current.state)) return false;
+      shopPowerLaunchFailed = false;
+      shopPowerBefore = await readShopProgress();
+      shopPowerLast = null;
+      shopPowerOpening = true;
+      shopPowerPressedAt = Math.floor(Date.now() / 1000);
+      shopPowerLaunchFailed = !await runShopTask('run', 'open');
+      return !shopPowerLaunchFailed;
+    });
+
+    ipcMain.handle('shop-power:return', async (event) => {
+      requireClosedFrame(event);
+      const current = await getClosedPageState();
+      if (!['refused', 'no-answer'].includes(current.state)) return false;
+      await returnToShop(true);
+      return true;
     });
 
     // Electron on Windows can leave text boxes dead after alert() or confirm(). Moving focus away and back fixes it.
@@ -518,7 +777,8 @@ if (!lock) {
   }
 
   app.on('web-contents-created', (_event, contents) => {
-    if (creatingSettingsWindow) attachSettingsWindow(contents);
+    if (creatingClosedWindow) attachClosedWindow(contents);
+    else if (creatingSettingsWindow) attachSettingsWindow(contents);
     else attachShopWindow(contents);
   });
 
@@ -533,6 +793,7 @@ if (!lock) {
 
     const stored = await readSettings();
     shopSettings = stored.settings;
+    startupClosedProgress = await findStartupClosedProgress();
     mainWindow = new BrowserWindow({
       width: 1365,
       height: 900,

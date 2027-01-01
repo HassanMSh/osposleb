@@ -265,6 +265,16 @@ if ([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $Ex
 try {
     switch ($Operation) {
         'start' { Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop; exit 0 }
+        'schtasks-query' {
+            & (Join-Path $env:SystemRoot 'System32\schtasks.exe') /query /tn $TaskName *> $null
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            exit 1
+        }
+        'schtasks-run' {
+            & (Join-Path $env:SystemRoot 'System32\schtasks.exe') /run /tn $TaskName *> $null
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            exit 1
+        }
         'change' {
             $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
             $task.Settings.Enabled = $false
@@ -414,8 +424,11 @@ try {
 
     foreach ($taskName in @($taskCloseName, $taskOpenName)) {
         Set-Content -LiteralPath $shopLog -Value '' -Encoding ASCII
-        if ((Invoke-StandardProbe -Operation 'start' -TaskName $taskName -ProgressFile '' -Folder '') -ne 0) {
-            throw "The standard account could not start '$taskName'."
+        if ((Invoke-StandardProbe -Operation 'schtasks-query' -TaskName $taskName -ProgressFile '' -Folder '') -ne 0) {
+            throw "The standard account could not query '$taskName' with schtasks."
+        }
+        if ((Invoke-StandardProbe -Operation 'schtasks-run' -TaskName $taskName -ProgressFile '' -Folder '') -ne 0) {
+            throw "The standard account could not run '$taskName' with schtasks."
         }
         $expectedCall = if ($taskName -eq $taskCloseName) { 'run-request' } else { 'open-request' }
         if (-not $noInteractiveSession -and -not (Wait-ForShopCall -ExpectedCall $expectedCall -TaskName $taskName)) {

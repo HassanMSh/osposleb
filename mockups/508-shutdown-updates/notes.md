@@ -4,7 +4,7 @@
 - Page: https://claude.ai/artifact/8BMfwpFZnv1Tj2CDfsUv1E
 - Branch: `feat/shop-shutdown-updates`
 - Made: 2026-12-31, from the real OSPOS pages of a test shop with made-up names. Arabic first, with a switch for English. The top bar is shown in all four colour themes.
-- Status: approved 2027-01-01 (button, flow and warnings). Being built. The update part moved to `mockups/508-updates/`.
+- Status: approved 2027-01-01 (button, flow and warnings) and built: PRs #606, #615 and #625. Not tested on a shop PC yet. The update part moved to `mockups/508-updates/`.
 
 ## Decided (owner, 2026-12-31)
 - "Don't catch windows shutdown just add a shutdown shop button."
@@ -24,4 +24,5 @@
 1. Should `./shop stop` later stop the same clean way? Recommended: yes, after the Windows test. The shop then comes back at the next PC start.
 
 ## Next step
-Step 1, `./shop close`, is merged (PR #606). Step 2, the two Windows tasks, is next, with a check on GitHub's Windows machine.
+Step 1, `./shop close` (PR #606), and step 2, the two Windows tasks (PR #615), are merged. Step 3 is the button and its messages (PR #625).
+Differences from the mockup: the warning text is dark on orange because white was hard to read, and the app also has pages for "closing", "not closed", "did not close cleanly" and "did not start".

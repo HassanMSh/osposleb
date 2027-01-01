@@ -258,7 +258,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertStringContainsString(to_currency('1.22'), $old_receipt, $layout);
             $this->assertStringContainsString(to_currency('12.32'), $old_receipt, $layout);
             $return_old = $this->prepareReceiving('return', 'USD', $layout);
-            $this->assertTrue($return_old->return_entire_receiving('RECV ' . $old_id));
+            $this->assertTrue($return_old->return_entire_receiving($old_id));
             $this->assertFalse($return_old->get_cart()[1]['price_includes_vat']);
             $this->assertEqualsWithDelta(-12.32, (float) $return_old->get_cart()[1]['total'], 0.000001, $layout);
             $return_old_id  = $this->complete($return_old);
@@ -281,7 +281,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->assertStringContainsString(to_currency('10.00'), $new_receipt, $layout);
             $this->assertStringContainsString(to_currency('1.10'), $new_receipt, $layout);
             $this->assertStringContainsString(to_currency('11.10'), $new_receipt, $layout);
-            $this->assertTrue($return_new->return_entire_receiving('RECV ' . $new_id));
+            $this->assertTrue($return_new->return_entire_receiving($new_id));
             $this->assertTrue($return_new->get_cart()[1]['price_includes_vat']);
             $this->assertEqualsWithDelta(-11.10, (float) $return_new->get_cart()[1]['total'], 0.000001, $layout);
             $return_new_id  = $this->complete($return_new);
@@ -469,7 +469,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $source_id = $this->complete($source);
 
             $library = $this->prepareReceiving('return', 'LBP', $layout);
-            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $this->assertTrue($library->return_entire_receiving($source_id));
             $this->assertEqualsWithDelta(-999_000.00, (float) $library->get_total(), 0.000001, $layout . ' before Requisition');
             $this->changeMode($library, 'requisition');
             $this->changeMode($library, 'receive');
@@ -505,7 +505,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $this->prepareReceiving('receive', 'USD', $layout);
             $source_id = $this->saveDirectReceiving([1 => $saved_line]);
             $library   = $this->prepareReceiving('return', 'USD', $layout);
-            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $this->assertTrue($library->return_entire_receiving($source_id));
 
             $this->changeMode($library, 'requisition');
             $this->changeMode($library, 'return');
@@ -592,7 +592,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
 
         foreach (['shop', 'restaurant'] as $layout) {
             $library = $this->prepareReceiving('return', 'USD', $layout);
-            $this->assertTrue($library->return_entire_receiving('RECV ' . $source_id));
+            $this->assertTrue($library->return_entire_receiving($source_id));
             $before = $library->get_cart();
             $this->assertCount(100, $before, $layout);
             $this->assertCount(100, array_unique(array_column($before, 'item_id')), $layout);
@@ -721,7 +721,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
             $currentPriceIncludesVat                                      = ! $savedPriceIncludesVat;
             config(OSPOS::class)->settings['receiving_cost_includes_vat'] = $currentPriceIncludesVat;
             $return                                                       = $this->prepareReceiving('return', 'USD', 'shop');
-            $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
+            $this->assertTrue($return->return_entire_receiving($source_id));
             $savedTotal = $savedPriceIncludesVat ? -11.10 : -12.32;
             $scanTotal  = $currentPriceIncludesVat ? -11.10 : -12.32;
             // The page refuses this mix now; a return saved earlier can still hold it.
@@ -770,7 +770,7 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->database->table('items_taxes')->where('item_id', $item_id)->update(['percent' => '11.000']);
 
         $return = $this->prepareReceiving('return', 'USD', 'shop');
-        $this->assertTrue($return->return_entire_receiving('RECV ' . $source_id));
+        $this->assertTrue($return->return_entire_receiving($source_id));
         // The page refuses this mix now; a return saved earlier can still hold it.
         $this->assertTrue($return->add_item((string) $item_id, 1, $this->location_id));
         $this->assertTrue($return->add_item((string) $item_id, 1, $this->location_id));
@@ -1692,6 +1692,120 @@ final class ReceivingReturnsDatabaseTest extends CIUnitTestCase
         $this->assertCount(1, $cart);
         $this->assertSame((float) -1, (float) $cart[1]['quantity']);
         $this->assertSame(5.0, (float) $cart[1]['price']);
+    }
+
+    /**
+     * The typed number is read in one place, so the page loads exactly the delivery that was checked.
+     */
+    public function testTheTypedNumberIsReadInOnePlaceSoThePageLoadsExactlyTheDeliveryThatWasChecked(): void
+    {
+        $this->createSecondLocation();
+
+        foreach (['shop', 'restaurant'] as $layout) {
+            $number_item         = $this->createItem('5.00', 1, 0, 0, 'Number delivery item');
+            $reference_item      = $this->createItem('6.00', 1, 0, 0, 'Reference delivery item');
+            $special_item        = $this->createItem('7.00', 1, 0, 0, 'RECV reference delivery item');
+            $other_location_item = $this->createItem('8.00', 1, 0, 0, 'Other location delivery item');
+            $kit_item            = $this->createItem('9.00', 1, 0, 0, 'Kit return item');
+            $cart_item           = $this->createItem('1.00', 1, 0, 0, 'Existing return cart item');
+
+            $number_delivery = $this->prepareReceiving('receive', 'USD', $layout);
+            $number_delivery->add_item((string) $number_item, 2, $this->location_id, 0, FIXED, 5, '', '', 1, null, false, 0, 0);
+            $number_delivery_id = $this->complete($number_delivery);
+
+            $reference          = $this->newReference('plain-reference');
+            $reference_delivery = $this->prepareReceiving('receive', 'USD', $layout);
+            $reference_delivery->add_item((string) $reference_item, 3, $this->location_id, 0, FIXED, 6, '', '', 1, null, false, 0, 0);
+            $reference_delivery->set_reference($reference);
+            $reference_delivery_id = $this->complete($reference_delivery);
+
+            $special_reference = 'RECV-INV ' . $number_delivery_id;
+            $special_delivery  = $this->prepareReceiving('receive', 'USD', $layout);
+            $special_delivery->add_item((string) $special_item, 4, $this->location_id, 0, FIXED, 7, '', '', 1, null, false, 0, 0);
+            $special_delivery->set_reference($special_reference);
+            $special_delivery_id = $this->complete($special_delivery);
+
+            $other_location_delivery = $this->prepareReceiving('receive', 'USD', $layout);
+            $other_location_delivery->add_item((string) $other_location_item, 5, $this->second_location_id, 0, FIXED, 8, '', '', 1, null, false, 0, 0);
+            $other_location_delivery_id = $this->complete($other_location_delivery);
+
+            $collision_delivery_id = null;
+
+            foreach ([$number_delivery_id, $reference_delivery_id, $special_delivery_id] as $candidate_id) {
+                if ($this->database->table('item_kits')->where('item_kit_id', $candidate_id)->countAllResults() === 0) {
+                    $collision_delivery_id = $candidate_id;
+                    break;
+                }
+            }
+
+            while ($collision_delivery_id === null) {
+                $collision_delivery = $this->prepareReceiving('receive', 'USD', $layout);
+                $collision_delivery->add_item((string) $cart_item, 1, $this->location_id, 0, FIXED, 1, '', '', 1, null, false, 0, 0);
+                $candidate_id = $this->complete($collision_delivery);
+                if ($this->database->table('item_kits')->where('item_kit_id', $candidate_id)->countAllResults() === 0) {
+                    $collision_delivery_id = $candidate_id;
+                }
+            }
+
+            $return        = $this->prepareReceiving('return', 'USD', $layout);
+            $assert_loaded = function (string $typed_number, int $expected_item, float $expected_quantity) use ($return, $layout): void {
+                $loaded = $this->captureAction($this->makeController($return, ['item' => $typed_number]), 'postAdd');
+                $cart   = array_values($return->get_cart());
+                $this->assertStringContainsString('data-op-status="ok"', $loaded, $layout . ' ' . $typed_number);
+                $this->assertCount(1, $cart, $layout . ' ' . $typed_number);
+                $this->assertSame($expected_item, (int) $cart[0]['item_id'], $layout . ' ' . $typed_number);
+                $this->assertSame($expected_quantity, (float) $cart[0]['quantity'], $layout . ' ' . $typed_number);
+            };
+
+            $assert_loaded('RECV ' . $number_delivery_id, $number_item, -2.0);
+            $assert_loaded($reference, $reference_item, -3.0);
+            $assert_loaded($special_reference, $special_item, -4.0);
+
+            $return->empty_cart();
+            $return->add_item((string) $cart_item, 1, $this->location_id);
+            $before         = $return->get_cart();
+            $stock_location = $this->getMockBuilder(Stock_location::class)
+                ->onlyMethods(['get_allowed_locations', 'is_allowed_location'])
+                ->getMock();
+            $stock_location->method('get_allowed_locations')->willReturn([$this->location_id => 'Return test location']);
+            $stock_location->method('is_allowed_location')->willReturnCallback(
+                fn (int $location_id, string $module_id): bool => $location_id === $this->location_id,
+            );
+            $denied_controller = $this->makeController($return, ['item' => 'RECV ' . $other_location_delivery_id]);
+            $this->setControllerProperty($denied_controller, 'stock_location', $stock_location);
+            $denied = $this->captureAction($denied_controller, 'postAdd');
+            $this->assertStringContainsString(lang('Receivings.unable_to_add_item'), $denied, $layout);
+            $this->assertSame($before, $return->get_cart(), $layout);
+
+            $missing_id = (int) $this->database->table('receivings')->selectMax('receiving_id')->get()->getRow()->receiving_id + 1_000_000;
+            $missing    = $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $missing_id]), 'postAdd');
+            $this->assertStringContainsString(lang('Receivings.unable_to_add_item'), $missing, $layout);
+            $this->assertSame($before, $return->get_cart(), $layout);
+
+            $this->database->table('item_kits')->insert([
+                'item_kit_id' => $collision_delivery_id,
+                'name'        => 'Delivery ID collision kit',
+                'description' => 'Delivery ID collision kit',
+            ]);
+            $this->database->table('item_kit_items')->insert(['item_kit_id' => $collision_delivery_id, 'item_id' => $kit_item, 'quantity' => 3]);
+            $this->kit_ids[] = $collision_delivery_id;
+
+            $return->empty_cart();
+            $kit_loaded = $this->captureAction($this->makeController($return, ['item' => 'KIT ' . $collision_delivery_id]), 'postAdd');
+            $kit_cart   = array_values($return->get_cart());
+            $this->assertStringContainsString('data-op-status="ok"', $kit_loaded, $layout);
+            $this->assertCount(1, $kit_cart, $layout);
+            $this->assertSame($kit_item, (int) $kit_cart[0]['item_id'], $layout);
+            $this->assertSame(-3.0, (float) $kit_cart[0]['quantity'], $layout);
+
+            $return->empty_cart();
+            $this->captureAction($this->makeController($return, ['item' => 'RECV ' . $collision_delivery_id]), 'postAdd');
+            $before = $return->get_cart();
+            $this->assertTrue($return->get_cart_line_sources()['saved_receiving'], $layout);
+            $mixed = $this->captureAction($this->makeController($return, ['item' => 'KIT ' . $collision_delivery_id]), 'postAdd');
+            $this->assertStringContainsString(lang('Receivings.delivery_and_others_mixed'), $mixed, $layout);
+            $this->assertSame($before, $return->get_cart(), $layout);
+        }
     }
 
     /**

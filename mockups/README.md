@@ -8,3 +8,4 @@ Every mockup shown to the owner is saved here, so any agent can pick the work up
 - Keep a rejected mockup, with the reason in `notes.md`.
 - This repository is public. Use only made-up data: no client names, shop figures, addresses, logins or tokens. Check captured pages before saving them.
 - The folder is not part of the shop image.
+- One screen per page and per folder, with only its own questions. When a new design replaces an old one, the old one leaves the page; Git keeps it.

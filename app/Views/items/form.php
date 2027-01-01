@@ -695,14 +695,14 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     var $form = $(form);
                     var $form_dialog = $form.closest('.bootstrap-dialog');
                     const stay_open = dialog_support.clicked_id() != 'submit';
-                    // Finish in Receivings waits until this save has an answer.
-                    const end_wait = typeof table_support.item_save_waiting === 'function' ? table_support.item_save_waiting() : function() { return false; };
-                    // The item may be saved already, so Save stays blocked. A closed window needs a message only when it stopped a waiting Finish.
+                    // Finish and mode changes in Receivings wait until this save has an answer.
+                    const end_wait = typeof table_support.item_save_waiting === 'function' ? table_support.item_save_waiting(handle_submit.barcode) : function() { return false; };
+                    // The item may be saved already, so Save stays blocked. A closed window needs a message when it stopped a waiting Finish or mode change.
                     var show_no_answer_notice = function() {
-                        const finish_stopped = end_wait(false);
+                        const wait_stopped = end_wait(false);
                         var message = scan_again ? "<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>" : "<?= esc(lang('Items.no_answer_check_item'), 'js') ?>";
                         if (! document.contains(form)) {
-                            if (finish_stopped) {
+                            if (wait_stopped) {
                                 $.notify(message, {type: 'danger', delay: 0, z_index: 2000});
                             }
 

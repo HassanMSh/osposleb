@@ -1,8 +1,8 @@
 {
 // Turns the captured OSPOS page into the proposed one. Figures are from a test shop with made-up sales.
-const root = document.documentElement, ar = root.lang.startsWith('ar'), daily = document.body.dataset.page === 'daily';
-const T = ar ? {daily:'المبيع اليومي', show:'عرض المبيعات', all:'كل المستخدمين', today:'اليوم', drawer:'نقد الدرج', cash:'نقدي', card:'بطاقة إئتمانية', total:'المجموع', user:'المستخدم', rows:n=>`عرض 1 إلى ${n} من ${n} صفوف`}
- : {daily:'Daily Sales', show:'Show sales', all:'All users', today:'Today', drawer:'Drawer cash', cash:'Cash', card:'Credit Card', total:'Total', user:'User', rows:n=>`Showing 1 to ${n} of ${n} rows`};
+const root = document.documentElement, ar = root.lang.startsWith('ar');
+const T = ar ? {daily:'المبيع اليومي', all:'كل المستخدمين', today:'اليوم', drawer:'نقد الدرج', cash:'نقدي', card:'بطاقة إئتمانية', total:'المجموع', user:'المستخدم', rows:n=>`عرض 1 إلى ${n} من ${n} صفوف`}
+ : {daily:'Daily Sales', all:'All users', today:'Today', drawer:'Drawer cash', cash:'Cash', card:'Credit Card', total:'Total', user:'User', rows:n=>`Showing 1 to ${n} of ${n} rows`};
 const c1='كاشير واحد', c2='كاشير اثنان', m='مدير مبيعات';
 const F = {
  '': {before:'$274.00',sold:'$303.59',cost:'$167.00',p1:'$107.00',p2:'$136.59',lbp:'27,172,000 LL'},
@@ -20,7 +20,7 @@ $('#daterangepicker').value='12/31/2026 - 12/31/2026';
 
 const title=document.createElement('h3'); title.id='sales-page-title'; title.style.cssText='margin:4px 0 12px';
 $('.sales-period-controls').before(title);
-const setTitle=who=>{title.innerHTML=''; const parts=[daily?T.daily:T.show, who||T.all, `${T.today} 12/31/2026`];
+const setTitle=who=>{title.innerHTML=''; const parts=[T.daily, who||T.all, `${T.today} 12/31/2026`];
  parts.forEach((p,i)=>{if(i) title.append(' — '); const b=document.createElement('bdi'); b.textContent=p; title.append(b)})};
 
 const body=[...$('#table').tBodies[0].rows], last=body.pop();
@@ -34,18 +34,17 @@ const figures=who=>{const f=F[who]; set('sales-period-sales-before-vat',f.before
  ['bought','expenses','net'].forEach(k=>{const t=$('#sales-period-'+k)?.closest('.sales-period-tile'); if(t) t.style.display=who?'none':''});
  [...$('#sales-period-drawer-body').rows].forEach(r=>r.hidden=!!who&&!r.textContent.includes(who));
  ['cash-in','receivings','expenses','total'].forEach((k,i)=>set('sales-period-drawer-'+k,f.row[i]))};
-if(daily){
+{
  setTitle(c1); list(c1); figures(c1);
  $('.sales-period-controls').remove(); $('#sales-period-item-profit-title').nextElementSibling.remove(); $('#sales-period-item-profit-title').remove(); $('#sales-period-totals-title').remove();
  const tile=$('#sales-period-bought').closest('.sales-period-tile'); tile.style.display=''; tile.querySelector('span').textContent=T.drawer; set('sales-period-bought',F[c1].drawer);
  ['expenses','net'].forEach(k=>$('#sales-period-'+k).closest('.sales-period-tile').remove());
+ // Shown only when cash was paid out of the drawer; a part of 0 is left out.
+ const how=document.createElement('small'); how.id='drawer-working';
+ (ar?[['$88.25','نقد مقبوض'],['$8.00','مصاريف']]:[['$88.25','cash'],['$8.00','expenses']]).forEach(([v,w],i)=>{if(i) how.append(' − '); const b=document.createElement('bdi'); b.dir='ltr'; b.textContent=v; how.append(b,' '+w)});
+ tile.append(how);
  $('.sales-period-drawer').remove(); $('#toolbar').remove();
  const head=[...$('#table').tHead.rows[0].cells], drop=head.map((h,i)=>['checkbox','invoice','receipt','edit'].includes(h.dataset.field)?i:-1).filter(i=>i>=0).reverse();
  [...$('#table').rows].forEach(r=>drop.forEach(i=>r.cells[i]?.remove()));
-}else{
- const sel=document.createElement('select'); sel.id='user-filter'; sel.className='form-control input-sm'; sel.setAttribute('aria-label',T.user); sel.style.cssText='width:auto;display:inline-block;min-width:150px';
- [['',T.all],[c2,c2],[c1,c1],[m,m]].forEach(([v,t])=>sel.add(new Option(t,v)));
- $('#toolbar .bootstrap-select').replaceWith(sel);
- const go=()=>{setTitle(sel.value); list(sel.value); figures(sel.value)}; sel.addEventListener('change',go); go();
 }
 }

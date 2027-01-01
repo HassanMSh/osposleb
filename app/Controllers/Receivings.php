@@ -471,7 +471,10 @@ class Receivings extends Secure_Controller
         $box = Till_layout::get_layout($this->config) === 'shop' && in_array($mode, ['receive', 'return'], true)
             ? model(Item_box::class)->get_by_number($scanned_barcode)
             : null;
-        $is_delivery_number = $box === null && $mode == 'return' && $this->receiving->is_valid_receipt($item_id_or_number_or_item_kit_or_receipt);
+        $receiving_id = $box === null && $mode == 'return'
+            ? $this->receiving->get_id_by_number($item_id_or_number_or_item_kit_or_receipt)
+            : null;
+        $is_delivery_number = $receiving_id !== null;
         $line_sources       = $this->receiving_lib->get_cart_line_sources();
 
         if ($mode == 'return' && ! $is_delivery_number && $line_sources['saved_receiving']) {
@@ -481,17 +484,12 @@ class Receivings extends Secure_Controller
                 $data['error'] = lang('Receivings.unable_to_add_item');
             }
         } elseif ($is_delivery_number) {
-            $receipt_pieces = explode(' ', $item_id_or_number_or_item_kit_or_receipt);
-            $receiving_id   = count($receipt_pieces) === 2 && in_array($receipt_pieces[0], ['RECV', 'KIT'], true)
-                ? $receipt_pieces[1]
-                : $this->receiving->get_receiving_by_reference($item_id_or_number_or_item_kit_or_receipt)->getRowArray()['receiving_id'];
-
             if ($this->hasSavedReceivingLocationAccess([$receiving_id])) {
                 if (! $this->isPlainDelivery($receiving_id)) {
                     $data['error'] = lang('Receivings.only_deliveries_returned');
                 } elseif ($line_sources['other']) {
                     $data['error'] = lang('Receivings.delivery_and_others_mixed');
-                } elseif (! $this->receiving_lib->return_entire_receiving($item_id_or_number_or_item_kit_or_receipt)) {
+                } elseif (! $this->receiving_lib->return_entire_receiving($receiving_id)) {
                     $data['error'] = lang('Receivings.pack_size_non_negative');
                 }
             } else {

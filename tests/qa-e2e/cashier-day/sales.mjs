@@ -362,12 +362,11 @@ export async function returns(ctx) {
     await en.locator("select[name=mode]").selectOption("sale");
     await settle(en, 600);
 
-    // Reprint S2 from Daily Sales.
+    // Reprint S2 from Show sales.
     ctx.current = ar;
-    await ar.goto(`${ctx.base}/sales`, { waitUntil: "domcontentloaded" });
-    await ar.locator("#sales_takings_button").click();
+    await ar.goto(`${ctx.base}/sales/manage`, { waitUntil: "domcontentloaded" });
     await settle(ar, 1200);
-    await run.screenshot(ar, "daily-sales-ar");
+    await run.screenshot(ar, "show-sales-ar");
     const receiptLink = ar.locator(`a[href$='sales/receipt/${ctx.ids.S2}']`).first();
     if (await receiptLink.count()) {
         const [popup] = await Promise.all([
@@ -382,7 +381,7 @@ export async function returns(ctx) {
         const reprint = digits(await page.locator("body").innerText());
         await run.screenshot(page, "S2-reprint");
         run.check(
-            "Reprint of S2 from Daily Sales shows the same total",
+            "Reprint of S2 from Show sales shows the same total",
             "$14.23 and 1,274,000 LL",
             reprint.includes("$14.23") && reprint.includes("1,274,000 LL")
                 ? "$14.23 and 1,274,000 LL"
@@ -390,6 +389,6 @@ export async function returns(ctx) {
         );
         if (popup) await popup.close();
     } else {
-        run.check("Reprint of S2 from Daily Sales", "a receipt link for S2", "no link found", () => false);
+        run.check("Reprint of S2 from Show sales", "a receipt link for S2", "no link found", () => false);
     }
 }

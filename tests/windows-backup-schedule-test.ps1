@@ -72,9 +72,10 @@ $script:restoreMarkerOwner = $false
 . ([ScriptBlock]::Create($args[3]))
 $null = $args[1].Signal()
 $args[2].Wait()
-try { if ($args[4] -eq 'Enter-BackupLock') { Enter-BackupLock } else { Enter-RestoreLock } } catch { $null = $_ }
+$failure = ''
+try { if ($args[4] -eq 'Enter-BackupLock') { Enter-BackupLock } else { Enter-RestoreLock } } catch { $failure = $_.Exception.Message }
 # Two owners can disturb each other while they write the owner files, so the flag counts and not the error.
-if ($script:shopLockOwned -or $script:restoreLockOwned) { 'owned' } else { 'blocked' }
+if ($script:shopLockOwned -or $script:restoreLockOwned) { "owned:$failure" } else { 'blocked' }
 '@
 
     $pool = [RunspaceFactory]::CreateRunspacePool(1, 8)
@@ -95,14 +96,18 @@ if ($script:shopLockOwned -or $script:restoreLockOwned) { 'owned' } else { 'bloc
             $readySignal.Wait()
             $startSignal.Set()
             $ownedCount = 0
+            $ownerFailure = ''
             foreach ($worker in $workers) {
                 $result = @($worker.PowerShell.EndInvoke($worker.Handle))
-                if ($result -contains 'owned') { $ownedCount++ }
+                foreach ($line in $result) {
+                    if ([string]$line -like 'owned:*') { $ownedCount++; $ownerFailure += ([string]$line).Substring(6) }
+                }
                 $worker.PowerShell.Dispose()
             }
             $startSignal.Dispose()
             $readySignal.Dispose()
             if ($ownedCount -ne 1) { throw "$FunctionName collision round $round had $ownedCount owners; expected 1." }
+            if ($ownerFailure) { throw "$FunctionName collision round $round stopped its owner: $ownerFailure" }
             if ($round -eq 300) {
                 foreach ($ownerFile in @('pid', 'host', 'command', 'started', 'started_epoch')) {
                     if (-not (Test-Path -LiteralPath (Join-Path $lockDirectory $ownerFile) -PathType Leaf)) {

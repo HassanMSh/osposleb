@@ -2,29 +2,26 @@
 
 namespace Tests;
 
+use CodeIgniter\Config\Factories;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\OSPOS;
+use ReflectionClass;
 
 /**
  * @internal
  */
 final class NumberFormatSettingsTest extends CIUnitTestCase
 {
-    /**
-     * @var array<string, mixed>
-     */
-    private array $savedSettings;
-
     protected function setUp(): void
     {
         parent::setUp();
         helper('locale');
-        $this->savedSettings = config(OSPOS::class)->settings;
+        Factories::injectMock('config', OSPOS::class, (new ReflectionClass(OSPOS::class))->newInstanceWithoutConstructor());
     }
 
     protected function tearDown(): void
     {
-        config(OSPOS::class)->settings = $this->savedSettings;
+        Factories::reset('config');
         parent::tearDown();
     }
 
@@ -61,6 +58,6 @@ final class NumberFormatSettingsTest extends CIUnitTestCase
      */
     private function useSettings(array $settings): void
     {
-        config(OSPOS::class)->settings = $settings + $this->savedSettings;
+        config(OSPOS::class)->settings = $settings;
     }
 }

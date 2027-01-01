@@ -7,6 +7,7 @@
         var config;
         var queue = [];
         var itemSavesWaiting = 0;
+        var finishDropped = false;
         var inFlight = false;
         var requestCompleting = false;
         var stopped = false;
@@ -855,6 +856,11 @@
                     (side.querySelector('.receiving-summary-panel') || side).appendChild(serverFinishForm.cloneNode(true));
                 } else if (!serverFinishForm && currentFinish) {
                     currentFinish.parentNode.removeChild(currentFinish);
+                    // The list is empty, so a waiting Finish must be pressed again, unless a scan is already on its way.
+                    if (finishRequested && !queue.some(function(job) { return job.type === 'add'; })) {
+                        finishRequested = false;
+                        finishDropped = itemSavesWaiting > 0;
+                    }
                 }
             }
             var serverRoot = $partial[0];
@@ -1828,7 +1834,7 @@
         var submitFinish = function() {
             var form = document.getElementById('finish_receiving_form');
             if (!form) {
-                // The last line is gone. Finish must be pressed again, so the next scan never saves the delivery.
+                // Nothing to finish. Finish must be pressed again, so the next scan never saves the delivery.
                 finishRequested = false;
                 return;
             }
@@ -2689,7 +2695,7 @@
         });
 
         window.table_support = window.table_support || {};
-        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish, and then it returns true. */
+        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish. It returns true then, and also when Finish was dropped because the last line was removed meanwhile. */
         table_support.item_save_waiting = function() {
             itemSavesWaiting++;
             var ended = false;
@@ -2700,7 +2706,11 @@
                 }
                 ended = true;
                 itemSavesWaiting--;
-                if (!saved && finishRequested) {
+                var finishWasDropped = finishDropped;
+                if (itemSavesWaiting === 0) {
+                    finishDropped = false;
+                }
+                if (!saved && (finishRequested || finishWasDropped)) {
                     finishRequested = false;
                     $('.receiving-finish-error').empty();
 

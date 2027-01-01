@@ -541,7 +541,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
         $this->assertStringContainsString('timeout: 30000,', $view);
         // A closed window shows nothing, unless the lost answer stopped a waiting Finish.
-        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped && [^{]+\{[^}]+\} else if \(finish_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
+        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped\) \{\s+\$\.notify\(message, .+?\}\);\s+\}\s+return;/', $noAnswer[1]);
         $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
@@ -566,7 +566,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
         $this->assertMatchesRegularExpression('/var maybeFinish = function\(\) \{\s+if \([^{]*itemSavesWaiting > 0[^{]*\{\s+return;/', $receivings);
         $this->assertSame(1, preg_match('/table_support\.item_save_waiting = function\(\) \{(.*?)\n        \};/s', $receivings, $waiting));
-        $this->assertMatchesRegularExpression('/if \(!saved && finishRequested\) \{\s+finishRequested = false;/', $waiting[1]);
+        $this->assertMatchesRegularExpression('/if \(!saved && \(finishRequested \|\| finishWasDropped\)\) \{\s+finishRequested = false;/', $waiting[1]);
         $this->assertStringContainsString('maybeFinish();', $waiting[1]);
 
         $this->assertLessThan(strpos($view, '$(form).ajaxSubmit({'), strpos($view, 'table_support.item_save_waiting()'));

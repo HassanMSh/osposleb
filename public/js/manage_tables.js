@@ -364,9 +364,9 @@
 
     var table_export = $.fn.tableExport;
 
-    /** Exports a table. An Excel file shows the same text as the screen, although it is written as HTML. */
+    /** Exports a table. Excel and XML files show the same text as the screen, although they are written as HTML and XML. */
     table_export && ($.fn.tableExport = function(options) {
-        if (options && options.type === 'excel') {
+        if (options && (options.type === 'excel' || options.type === 'xml')) {
             options = $.extend({}, options, {
                 onCellData: function($cell, row, column, text) {
                     return typeof text === 'string' ? $.fn.bootstrapTable.utils.escapeHTML(text) : text;

@@ -70,6 +70,7 @@ class Customers extends Persons
 
         $data_row = get_customer_data_row($person, $stats);
 
+        $this->response->setContentType('application/json');
         echo json_encode($data_row);
     }
 
@@ -106,6 +107,7 @@ class Customers extends Persons
             $data_rows[] = get_customer_data_row($person, $stats);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows]);
     }
 

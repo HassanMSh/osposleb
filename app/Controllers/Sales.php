@@ -290,6 +290,7 @@ class Sales extends Secure_Controller
         $sale_info = $this->sale->get_info($row_id)->getRow();
         $data_row  = get_sale_data_row($sale_info);
 
+        $this->response->setContentType('application/json');
         echo json_encode($data_row);
     }
 
@@ -329,6 +330,7 @@ class Sales extends Secure_Controller
             $data_rows[] = get_sale_data_last_row($sales);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows, 'payment_summary' => $payment_summary]);
     }
 

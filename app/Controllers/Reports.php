@@ -1551,6 +1551,7 @@ class Reports extends Secure_Controller
             ),
         ];
 
+        service('response')->setContentType('application/json');
         echo json_encode([$sale_id => $summary_data]);
     }
 
@@ -1962,6 +1963,7 @@ class Reports extends Secure_Controller
             ],
         );
 
+        service('response')->setContentType('application/json');
         echo json_encode([$receiving_id => $summary_data]);
     }
 

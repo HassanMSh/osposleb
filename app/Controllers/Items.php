@@ -135,6 +135,7 @@ class Items extends Secure_Controller
             }
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows]);
     }
 
@@ -253,6 +254,7 @@ class Items extends Secure_Controller
             $result[$item_info->item_id] = get_item_data_row($item_info);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode($result);
     }
 

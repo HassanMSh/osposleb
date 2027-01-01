@@ -701,7 +701,7 @@ class Employee extends Person
     }
 
     /**
-     * Get search suggestions to find employees
+     * Get search suggestions to find employees, with names and phone numbers as typed.
      */
     public function get_search_suggestions(string $search, int $limit = 25, bool $unique = false): array
     {
@@ -722,7 +722,7 @@ class Employee extends Person
         $builder->orderBy('last_name', 'asc');
 
         foreach ($builder->get()->getResult() as $row) {
-            $suggestions[] = ['value' => $row->person_id, 'label' => $row->first_name . ' ' . $row->last_name];
+            $suggestions[] = ['value' => $row->person_id, 'label' => html_entity_decode($row->first_name . ' ' . $row->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8')];
         }
 
         $builder = $this->db->table('employees');
@@ -750,7 +750,7 @@ class Employee extends Person
         $builder->orderBy('username', 'asc');
 
         foreach ($builder->get()->getResult() as $row) {
-            $suggestions[] = ['value' => $row->person_id, 'label' => $row->username];
+            $suggestions[] = ['value' => $row->person_id, 'label' => html_entity_decode((string) $row->username, ENT_QUOTES | ENT_HTML5, 'UTF-8')];
         }
 
         $builder = $this->db->table('employees');
@@ -764,7 +764,7 @@ class Employee extends Person
         $builder->orderBy('phone_number', 'asc');
 
         foreach ($builder->get()->getResult() as $row) {
-            $suggestions[] = ['value' => $row->person_id, 'label' => $row->phone_number];
+            $suggestions[] = ['value' => $row->person_id, 'label' => html_entity_decode((string) $row->phone_number, ENT_QUOTES | ENT_HTML5, 'UTF-8')];
         }
 
         // Only return $limit suggestions

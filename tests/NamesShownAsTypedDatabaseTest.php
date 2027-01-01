@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Controllers\Reports as ReportsController;
 use App\Controllers\Sales as SalesController;
+use App\Models\Employee;
 use App\Models\Receiving;
 use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Specific_discount;
@@ -313,12 +314,14 @@ final class NamesShownAsTypedDatabaseTest extends CIUnitTestCase
         $this->assertSame([$sale_id], $this->detailedSalesPart(['part' => 'search', 'search' => "O'Neil"])['ids']);
         $this->assertSame([], $this->detailedSalesPart(['part' => 'search', 'search' => '&#039;'])['ids']);
 
+        service('response')->setContentType('text/html');
         $single = json_decode($this->openReport('get_detailed_sales_row', (string) $sale_id), true, 512, JSON_THROW_ON_ERROR)[$sale_id];
         $this->assertSame("O'Neil ليلى", $single['employee_name']);
+        $this->assertStringStartsWith('application/json', service('response')->getHeaderLine('Content-Type'));
     }
 
     /**
-     * Shows the employee of a sale as typed in the sale edit window.
+     * Shows the employee of a sale, and the employees to choose from, as typed in the sale edit window.
      */
     public function testSaleEditWindowShowsTheEmployeeAsTyped(): void
     {
@@ -337,6 +340,10 @@ final class NamesShownAsTypedDatabaseTest extends CIUnitTestCase
 
         $this->assertSame(1, preg_match('/<input[^>]*name="employee_name"[^>]*value="([^"]*)"/', $output, $match));
         $this->assertSame("O'Neil ليلى", html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $this->assertContains(['value' => (string) $this->employeeId, 'label' => "O'Neil ليلى"], array_map(
+            static fn (array $suggestion): array => ['value' => (string) $suggestion['value'], 'label' => $suggestion['label']],
+            model(Employee::class)->get_search_suggestions('Neil', 25, true),
+        ));
     }
 
     /**

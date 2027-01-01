@@ -2,7 +2,6 @@
 
 namespace App\Models\Reports;
 
-use App\Libraries\Sale_line;
 use Config\OSPOS;
 
 class Summary_payments extends Summary_report
@@ -165,19 +164,19 @@ class Summary_payments extends Summary_report
     {
         // TODO: convert to using QueryBuilder. Use App/Models/Reports/Summary_taxes.php getData() as a reference template
         $decimals = totals_decimals();
+        $batches  = model(Sale_batches::class);
 
-        $paid_lines = Sale_line::sql_paid_lines(
-            $this->db->prefixTable('sales'),
-            $this->db->prefixTable('sales_items'),
-            $where,
-            $decimals,
-        );
+        foreach (['sales_paid_lines_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+            $batches->drop($table);
+        }
+
+        $batches->fillPaidLines($where, $decimals);
 
         $trans_amount = 'COALESCE(SUM(paid_lines.paid), 0) AS trans_amount';
 
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sumpay_taxes_temp') .
-                ' (INDEX(sale_id)) ENGINE=MEMORY
+                ' (PRIMARY KEY(sale_id)) ENGINE=Aria TRANSACTIONAL=0
             (
                 SELECT sales.sale_id, SUM(sales_taxes.sale_tax_amount) AS total_taxes
                 FROM ' . $this->db->prefixTable('sales') . ' AS sales
@@ -190,11 +189,11 @@ class Summary_payments extends Summary_report
 
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sumpay_items_temp') .
-                ' (INDEX(sale_id)) ENGINE=MEMORY
+                ' (PRIMARY KEY(sale_id)) ENGINE=Aria TRANSACTIONAL=0
             (
                 SELECT sales.sale_id, ' . $trans_amount
                 . ' FROM ' . $this->db->prefixTable('sales') . ' AS sales '
-                . 'LEFT OUTER JOIN (' . $paid_lines . ') AS paid_lines '
+                . 'LEFT OUTER JOIN ' . $this->db->prefixTable('sales_paid_lines_temp') . ' AS paid_lines '
                 . 'ON sales.sale_id = paid_lines.sale_id '
                 . 'LEFT OUTER JOIN ' . $this->db->prefixTable('sumpay_taxes_temp') . ' AS sumpay_taxes '
                 . 'ON sales.sale_id = sumpay_taxes.sale_id '
@@ -208,7 +207,7 @@ class Summary_payments extends Summary_report
 
         $this->db->query(
             'CREATE TEMPORARY TABLE IF NOT EXISTS ' . $this->db->prefixTable('sumpay_payments_temp') .
-                ' (INDEX(sale_id)) ENGINE=MEMORY
+                ' (PRIMARY KEY(sale_id)) ENGINE=Aria TRANSACTIONAL=0
             (
                 SELECT sales.sale_id, COUNT(sales.sale_id) AS number_payments,
                 SUM(CASE WHEN sales_payments.cash_adjustment = 0 THEN sales_payments.payment_amount ELSE 0 END) AS total_payments,

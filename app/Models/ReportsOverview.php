@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Sales_snapshot;
+use App\Models\Reports\Sales_totals;
 use App\Models\Reports\Summary_payments;
 use App\Models\Reports\Summary_sales;
 use CodeIgniter\Model;
@@ -20,6 +21,7 @@ class ReportsOverview extends Model
     private Summary_sales $summarySales;
     private Summary_payments $summaryPayments;
     private Detailed_receivings $detailedReceivings;
+    private Sales_totals $salesTotals;
 
     /**
      * @var array<string, list<string>>
@@ -35,6 +37,7 @@ class ReportsOverview extends Model
         $this->summarySales       = model(Summary_sales::class);
         $this->summaryPayments    = model(Summary_payments::class);
         $this->detailedReceivings = model(Detailed_receivings::class);
+        $this->salesTotals        = model(Sales_totals::class);
     }
 
     /**
@@ -150,7 +153,7 @@ class ReportsOverview extends Model
     /**
      * Returns the highest day, Monday week, and month totals across all completed sales.
      *
-     * The Summary Sales query groups and ranks periods in SQL; only each winning period's saved pound total is loaded.
+     * One day-total query feeds all three period rankings; saved pound totals are loaded only for the winners.
      *
      * @return array{day: array<string, mixed>|null, week: array<string, mixed>|null, month: array<string, mixed>|null} Best periods.
      */
@@ -158,19 +161,43 @@ class ReportsOverview extends Model
     {
         $firstSaleDate = new DateTimeImmutable('1000-01-01 00:00:00', $now->getTimezone());
         $inputs        = $this->getSalesInputs($firstSaleDate, $now);
-        $best          = [];
+        $dailyRows     = $this->salesTotals->getTotals($inputs['start_date'], $inputs['end_date'], 'day');
+        $periodTotals  = ['day' => [], 'week' => [], 'month' => []];
+        $decimals      = max(2, totals_decimals()); // Saved cash rounding keeps its cents.
+
+        foreach ($dailyRows as $row) {
+            $saleDate = new DateTimeImmutable($row['sale_date'], $now->getTimezone());
+            $keys     = [
+                'day'   => $saleDate->format('Y-m-d'),
+                'week'  => $saleDate->modify('monday this week')->format('Y-m-d'),
+                'month' => $saleDate->format('Y-m-01'),
+            ];
+
+            foreach ($keys as $period => $key) {
+                $periodTotals[$period][$key] = bcadd($periodTotals[$period][$key] ?? '0', (string) $row['total'], $decimals);
+            }
+        }
+
+        $best = [];
 
         foreach (['day', 'week', 'month'] as $period) {
-            $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-            $winner = $this->summarySales->getBestPeriodData($inputs, $period);
+            $winnerKey   = null;
+            $winnerTotal = null;
 
-            if ($winner === null) {
+            foreach ($periodTotals[$period] as $key => $total) {
+                if ($winnerTotal === null || bccomp($total, $winnerTotal, $decimals) > 0) {
+                    $winnerKey   = $key;
+                    $winnerTotal = $total;
+                }
+            }
+
+            if ($winnerKey === null || $winnerTotal === null) {
                 $best[$period] = null;
 
                 continue;
             }
 
-            $start     = new DateTimeImmutable($winner[$period === 'day' ? 'sale_date' : 'sale_period'], $now->getTimezone());
+            $start     = new DateTimeImmutable($winnerKey, $now->getTimezone());
             $periodEnd = match ($period) {
                 'week'  => $start->modify('+6 days')->setTime(23, 59, 59),
                 'month' => $start->modify('last day of this month')->setTime(23, 59, 59),
@@ -182,7 +209,7 @@ class ReportsOverview extends Model
             $best[$period] = [
                 'start'     => $start->format('Y-m-d'),
                 'end'       => $periodEnd->format('Y-m-d'),
-                'total'     => (float) $winner['total'],
+                'total'     => (float) $winnerTotal,
                 'lbp_total' => complete_lbp_total($lbpRows[0] ?? null),
             ];
         }
@@ -261,33 +288,29 @@ class ReportsOverview extends Model
                 $period = 'day';
             }
 
-            $buckets = $this->getGraphBuckets($period, $now);
-            $values  = array_fill_keys(array_column($buckets, 'key'), 0.0);
-            $start   = $buckets[0]['start'];
-            $inputs  = $this->getSalesInputs($start, $now);
-            $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
+            $buckets     = $this->getGraphBuckets($period, $now);
+            $valueTotals = array_fill_keys(array_column($buckets, 'key'), '0');
+            $start       = $buckets[0]['start'];
+            $inputs      = $this->getSalesInputs($start, $now);
+            $grouping    = $period === 'hour' ? 'hour' : 'day';
+            $rows        = $this->salesTotals->getTotals($inputs['start_date'], $inputs['end_date'], $grouping);
 
-            if ($period === 'hour') {
-                $inputs['group_by_hour'] = true;
-                $rows                    = $this->summarySales->getData($inputs);
-
-                foreach ($rows as $row) {
-                    $values[substr($row['sale_hour'], 11, 2)] = (float) $row['total'];
-                }
-            } else {
-                foreach ($this->summarySales->getData($inputs) as $row) {
+            foreach ($rows as $row) {
+                if ($period === 'hour') {
+                    $key = substr($row['sale_hour'], 11, 2);
+                } else {
                     $saleDate = new DateTimeImmutable($row['sale_date'], new DateTimeZone(date_default_timezone_get()));
                     $key      = $this->getGraphBucketKey($period, $saleDate);
+                }
 
-                    if (array_key_exists($key, $values)) {
-                        $values[$key] += (float) $row['total'];
-                    }
+                if (array_key_exists($key, $valueTotals)) {
+                    $valueTotals[$key] = bcadd($valueTotals[$key], (string) $row['total'], max(2, totals_decimals()));
                 }
             }
 
             return [
                 'labels' => array_column($buckets, 'label'),
-                'values' => array_values($values),
+                'values' => array_map('floatval', array_values($valueTotals)),
             ];
         });
     }
@@ -316,18 +339,19 @@ class ReportsOverview extends Model
     }
 
     /**
-     * Returns the Summary Sales total and its saved pound total for a date range.
+     * Returns the per-sale total and saved pound total for a date range.
      *
      * @return array{total: float, lbp_total: int|null} Sales total and saved pound total.
      */
     private function getSalesSummary(DateTimeImmutable $start, DateTimeImmutable $end): array
     {
-        $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-        $summary = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end));
+        $inputs  = $this->getSalesInputs($start, $end);
+        $summary = $this->salesTotals->getTotals($inputs['start_date'], $inputs['end_date']);
+        $lbpRows = $this->summarySales->get_lbp_totals($inputs, false);
 
         return [
-            'total'     => (float) ($summary['total'] ?? 0),
-            'lbp_total' => $summary['lbp_total'] ?? null,
+            'total'     => (float) ($summary[0]['total'] ?? 0),
+            'lbp_total' => complete_lbp_total($lbpRows[0] ?? null),
         ];
     }
 

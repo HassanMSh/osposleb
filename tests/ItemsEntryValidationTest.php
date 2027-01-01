@@ -545,8 +545,8 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
         $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $view, $successHandler));
-        // Only an answer that says success false is a refusal. Both checks end before the form is freed.
-        $this->assertMatchesRegularExpression('/^\s+if \(! response \|\| \(! response\.success && response\.success !== false\)\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $successHandler[1]);
+        // An answer without a clear yes or no is no refusal. Both checks end before the form is freed.
+        $this->assertMatchesRegularExpression('/^\s+if \(! response \|\| typeof response\.success !== \'boolean\'\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $successHandler[1]);
         $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $errorHandler));
         $this->assertMatchesRegularExpression('/^\s+\/\/[^\n]+\s+if \(xhr\.status < 400 \|\| xhr\.status >= 500\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $errorHandler[1]);
         $this->assertStringContainsString("return pendingDialogAction.type !== 'refresh';", $receivings);

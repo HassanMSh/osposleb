@@ -710,7 +710,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     $(form).ajaxSubmit({
                         timeout: 30000,
                         success: function(response) {
-                            if (! response || (! response.success && response.success !== false)) {
+                            if (! response || typeof response.success !== 'boolean') {
                                 show_no_answer_notice();
 
                                 return;

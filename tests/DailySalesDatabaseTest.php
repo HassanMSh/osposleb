@@ -286,11 +286,68 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertContains($sale330, $idsFor($daily->getPage($start, $end, $this->employees[0], '33', 1, 25)));
         $this->assertContains($fiveReturn, $idsFor($daily->getPage($start, $end, $this->employees[0], '5.55', 1, 25)));
         $this->assertSame(0, $daily->getPage($start, $end, $this->employees[0], 'zzz', 1, 25)['total']);
+        $this->assertSame([$sale330], $idsFor($daily->getPage($start, $end, $this->employees[0], "\u{200F}٢٩٬٧٠٠٬٠٠٠", 1, 25)));
 
         $other = $daily->getPage($start, $end, $this->employees[1], (string) $sale33, 1, 25);
         $this->assertSame(0, $other['total']);
         $this->assertSame(0, $daily->getPage($start, $end, $this->employees[1], 'أرز%_', 1, 25)['total']);
         $this->assertSame(0, $daily->getPage($start, $end, $this->employees[1], '33.3', 1, 25)['total']);
+    }
+
+    /**
+     * Keeps VAT in the list and its search after another cashier's figures were read on the same connection.
+     */
+    public function testListKeepsItsVatAfterAnotherCashiersFigures(): void
+    {
+        $item  = $this->createItem('Taxed item', '10.00');
+        $own   = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [$this->line($item, 1, '1.000', '10.00', '0.00', '1.10')], 11.10, 999_000);
+        $daily = new Daily_sales();
+        $start = $this->bound(self::DAY, '00:00:00');
+        $end   = $this->bound(self::DAY, '23:59:59');
+        $this->saveSale($this->employees[1], self::DAY . ' 09:00:00', [$this->line($item, 1, '2.000', '10.00', '0.00', '2.20')], 22.20, 1_998_000);
+
+        $this->assertSame([11.10], array_column($daily->getPage($start, $end, $this->employees[0], '', 1, 25)['sales'], 'total'));
+        $this->assertSame(22.20, (new ReportsOverview())->getEmployeeReceiptData($start, $end, $this->employees[1])['sales_total']['total']);
+        $this->assertSame([11.10], array_column($daily->getPage($start, $end, $this->employees[0], '', 1, 25)['sales'], 'total'));
+        (new ReportsOverview())->getEmployeeReceiptData($start, $end, $this->employees[1]);
+        $this->assertSame([$own], array_column($daily->getPage($start, $end, $this->employees[0], '11.10', 1, 25)['sales'], 'sale_id'));
+    }
+
+    /**
+     * Names only real payments in a row, so cash rounding never looks like a second payment.
+     */
+    public function testRowPaymentLeavesOutCashRounding(): void
+    {
+        $item    = $this->createItem('Rounded item', '10.03');
+        $rounded = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [$this->line($item, 1, '1.000', '10.03', '0.00', '0.00')], 10.03, 902_700);
+        $split   = $this->saveSale($this->employees[0], self::DAY . ' 09:00:00', [$this->line($item, 1, '1.000', '10.03', '0.00', '0.00')], 4.03, 902_700);
+        $this->addPayment($split, $this->employees[0], lang('Sales.credit'), 6.00, self::DAY . ' 09:00:00');
+        $this->addPayment($rounded, $this->employees[0], lang('Sales.cash_adjustment'), 0.02, self::DAY . ' 08:00:00');
+        $this->database->table('sales_payments')->where('sale_id', $rounded)->where('payment_amount', '0.02')->update(['cash_adjustment' => 1]);
+        $sales  = (new Daily_sales())->getPage($this->bound(self::DAY, '00:00:00'), $this->bound(self::DAY, '23:59:59'), $this->employees[0], '', 1, 25)['sales'];
+        $labels = array_column($sales, 'payment_type', 'sale_id');
+
+        $this->assertSame(lang('Sales.cash'), $labels[$rounded]);
+        $this->assertStringContainsString(lang('Sales.cash') . ' 4.03', $labels[$split]);
+        $this->assertStringContainsString(lang('Sales.credit') . ' 6.00', $labels[$split]);
+    }
+
+    /**
+     * Explains the drawer only when cash was paid out, and never lists a zero part.
+     */
+    public function testDrawerNoteNeedsCashPaidOut(): void
+    {
+        $controller = $this->makeController($this->employees[0]);
+        $noteMethod = (new ReflectionClass(SalesController::class))->getMethod('getDrawerNote');
+        $signs      = static fn (float $cash, float $expenses, float $deliveries): ?array => ($note = $noteMethod->invoke($controller, [
+            'cash_in' => ['total' => $cash], 'cash_expenses' => ['total' => $expenses], 'cash_receivings' => ['total' => $deliveries],
+        ])) === null ? null : array_column($note, 'sign');
+
+        $this->assertNull($signs(50.00, 0.00, 0.00));
+        $this->assertNull($signs(50.00, 0.00, -7.00));
+        $this->assertSame(['−'], $signs(0.00, 8.00, 0.00));
+        $this->assertSame(['', '−'], $signs(88.25, 8.00, 0.00));
+        $this->assertSame(['', '−', '+'], $signs(88.25, 8.00, -7.00));
     }
 
     /**

@@ -203,11 +203,6 @@
         min-width: 44px;
     }
 
-    :dir(rtl) .daily-sales-arrow {
-        display: inline-block;
-        transform: rotate(180deg);
-    }
-
     .daily-sales-empty {
         margin: 16px 0;
     }
@@ -346,11 +341,7 @@
             }
 
             try {
-                var response = await fetch(url.toString(), {headers: {'Accept': 'application/json'}});
-                if (!response.ok) {
-                    throw new Error('Daily Sales request failed');
-                }
-                var data = await response.json();
+                var data = await $.ajax({url: url.toString(), dataType: 'json'});
                 if (request !== listRequest) {
                     return;
                 }
@@ -383,6 +374,9 @@
             loadList(currentPage, true);
         });
         search.addEventListener('input', function() {
+            // An answer for the earlier text must not appear under the new one.
+            listRequest++;
+            receiptRequest++;
             window.clearTimeout(debounce);
             debounce = window.setTimeout(function() {
                 loadList(1, false);
@@ -430,11 +424,7 @@
             var currentListRequest = listRequest;
 
             try {
-                var response = await fetch(row.dataset.receiptUrl, {headers: {'Accept': 'text/html'}});
-                if (!response.ok) {
-                    throw new Error('Daily receipt request failed');
-                }
-                var receipt = await response.text();
+                var receipt = await $.ajax({url: row.dataset.receiptUrl, dataType: 'html'});
                 if (currentReceiptRequest !== receiptRequest || currentListRequest !== listRequest || !row.isConnected || row.getAttribute('aria-expanded') !== 'true') {
                     return;
                 }

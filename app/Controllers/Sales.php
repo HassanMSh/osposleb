@@ -156,11 +156,12 @@ class Sales extends Secure_Controller
             'daily_sales_expenses'   => (float) $receipt['cash_expenses']['total'],
             'daily_sales_deliveries' => (float) $receipt['cash_receivings']['total'],
         ], static fn (float $amount): bool => $amount !== 0.0);
-        if ($paidOut === []) {
+        if ($paidOut === [] || max($paidOut) < 0) {
             return null;
         }
 
-        $note = [['sign' => '', 'amount' => to_currency($receipt['cash_in']['total']), 'label' => lang('Sales.daily_sales_cash')]];
+        $cashIn = (float) $receipt['cash_in']['total'];
+        $note   = $cashIn === 0.0 ? [] : [['sign' => '', 'amount' => to_currency($cashIn), 'label' => lang('Sales.daily_sales_cash')]];
 
         foreach ($paidOut as $label => $amount) {
             $note[] = ['sign' => $amount > 0 ? '−' : '+', 'amount' => to_currency(abs($amount)), 'label' => lang('Sales.' . $label)];

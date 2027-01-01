@@ -29,6 +29,8 @@ class Daily_sales extends Model
         $snapshot                                             = model(Sales_snapshot::class);
 
         try {
+            // An earlier report on this connection can leave these tables behind with another employee's sales.
+            $this->dropSearchTables();
             $snapshot->take($start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), $employee_id);
             $filters = [
                 'sale_type'         => 'all',
@@ -113,9 +115,7 @@ class Daily_sales extends Model
                 'sales' => $this->formatPageRows($salePage),
             ];
         } finally {
-            foreach (['sales_items_taxes_temp', 'sales_payments_temp'] as $table) {
-                $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable($table));
-            }
+            $this->dropSearchTables();
             $snapshot->drop();
 
             if ($hadMode) {
@@ -123,6 +123,16 @@ class Daily_sales extends Model
             } else {
                 unset(config(OSPOS::class)->settings['date_or_time_format']);
             }
+        }
+    }
+
+    /**
+     * Removes the tax and payment tables that Sale::search() fills, so the next search reads the current sales.
+     */
+    private function dropSearchTables(): void
+    {
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp'] as $table) {
+            $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable($table));
         }
     }
 
@@ -173,10 +183,10 @@ class Daily_sales extends Model
      */
     private function getAmountSearchPrefix(string $search): ?string
     {
-        $search = str_replace(['٫', '$', ',', 'ل.ل'], ['.', '', '', ''], $this->toLatinDigits($search));
+        $search = str_replace(['٫', '٬', '$', ',', 'ل.ل'], ['.', '', '', '', ''], $this->toLatinDigits($search));
         $search = str_ireplace('LL', '', $search);
         $search = preg_replace('/\s+/u', '', $search) ?? '';
-        $search = preg_replace('/\A[+-]/', '', $search) ?? '';
+        $search = preg_replace('/\A[+\-−]/u', '', $search) ?? '';
 
         return preg_match('/\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/', $search) === 1 ? $search : null;
     }
@@ -197,10 +207,12 @@ class Daily_sales extends Model
     }
 
     /**
-     * Converts both Arabic decimal digit sets to Western digits.
+     * Converts both Arabic digit sets to Western digits and leaves out invisible text direction marks.
      */
     private function toLatinDigits(string $value): string
     {
+        $value = preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $value) ?? '';
+
         return strtr($value, [
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
             '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
@@ -231,8 +243,8 @@ class Daily_sales extends Model
 
         $paymentTypes = [];
 
-        foreach ($this->db->table('sales_payments')->select('sale_id, payment_type')->whereIn('sale_id', $saleIds)->groupBy(['sale_id', 'payment_type'])->get()->getResultArray() as $row) {
-            $paymentTypes[(int) $row['sale_id']][] = (string) $row['payment_type'];
+        foreach ($this->db->table('sales_payments')->select('sale_id, payment_type, SUM(payment_amount - cash_refund) AS paid', false)->whereIn('sale_id', $saleIds)->where('cash_adjustment', 0)->groupBy(['sale_id', 'payment_type'])->get()->getResultArray() as $row) {
+            $paymentTypes[(int) $row['sale_id']][(string) $row['payment_type']] = (string) $row['paid'];
         }
 
         $returnLinks = [];
@@ -246,15 +258,17 @@ class Daily_sales extends Model
         foreach ($sales as $sale) {
             $saleId  = (int) $sale['sale_id'];
             $types   = $paymentTypes[$saleId] ?? [];
-            $payment = count($types) === 1
-                ? localize_payment_type($types[0])
-                : localize_payment_type_summary((string) ($sale['payment_type'] ?? ''));
+            $payment = [];
+
+            foreach ($types as $type => $paid) {
+                $payment[] = localize_payment_type((string) $type) . (count($types) > 1 ? ' ' . $paid : '');
+            }
             $formatted[] = [
                 'sale_id'      => $saleId,
                 'sale_time'    => (string) $sale['sale_time'],
                 'total'        => (float) ($sale['total'] ?? 0),
                 'lbp_total'    => $pounds[$saleId] ?? null,
-                'payment_type' => $payment,
+                'payment_type' => implode(', ', $payment),
                 'return_of'    => $returnLinks[$saleId] ?? [],
             ];
         }

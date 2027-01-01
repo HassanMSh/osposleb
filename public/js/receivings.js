@@ -2617,10 +2617,8 @@
             lineGoneReason = '';
             var kind = this.getAttribute('data-retry-kind');
             var key = this.getAttribute('data-retry-key');
-            if (kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1 && !(failedScans[key] && failedScans[key].noAnswer)) {
-                // The item of this refused scan is being saved, and its answer adds the piece.
-                return;
-            }
+            // The item of this refused scan is being saved, and its answer adds the piece.
+            var itemSaving = kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1;
             if (stopped) {
                 if (queue.length && queue[0].type === 'add') {
                     // It is being sent again. A second press must not add it twice.
@@ -2629,11 +2627,14 @@
                 }
                 stopped = false;
                 // A refused scan picked here is sent too, after the saves that were waiting.
-                if (kind !== 'scan' || !failedScans[key]) {
+                if (kind !== 'scan' || !failedScans[key] || itemSaving) {
                     renderLineFailures();
                     runQueue();
                     return;
                 }
+            }
+            if (itemSaving) {
+                return;
             }
             if (kind === 'line' && failedLines[key]) {
                 var pieces = key.split(':');

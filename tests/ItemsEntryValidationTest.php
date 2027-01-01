@@ -601,7 +601,8 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $retryStart = strpos($receivings, "$(document).off('click.receivingretry')");
         $this->assertNotFalse($retryStart);
         $retryClick = substr($receivings, $retryStart);
-        $this->assertLessThan(strpos($retryClick, 'if (stopped)'), strpos($retryClick, "kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1 && !(failedScans[key] && failedScans[key].noAnswer)"));
+        $this->assertStringContainsString("var itemSaving = kind === 'scan' && itemSaveBarcodes.indexOf(key) !== -1;", $retryClick);
+        $this->assertMatchesRegularExpression('/if \(kind !== \'scan\' \|\| !failedScans\[key\] \|\| itemSaving\) \{\s+renderLineFailures\(\);\s+runQueue\(\);\s+return;\s+\}\s+\}\s+if \(itemSaving\) \{\s+return;/', $retryClick);
         $this->assertSame(1, preg_match('/else if \(kind === \'scan\' && failedScans\[key\]\) \{(.*?)\n\s+\} else if/s', $retryClick, $retryScan));
         $this->assertStringNotContainsString('noAnswer', $retryScan[1]);
     }

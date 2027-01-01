@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Show sales in Reports</title>
+<meta name="claude:search" content="Mockup of a shop report page: the sales of all users for chosen dates, with a list to pick one user. Arabic or English, light or dark. Numbered design questions with number examples below.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#14202b);--ink:light-dark(#1c2b39,#e8eef3);--soft:light-dark(#eaf0f4,#1f303f);--line:light-dark(#b9c7d2,#40566a);--on:light-dark(#1c2b39,#9fd4f5);--onink:light-dark(#fff,#10202c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif}
+main,header{max-width:1280px;margin:auto;padding:16px}
+h1{font-size:32px;line-height:1.1;margin:8px 0}h2{font-size:24px;margin:32px 0 8px}
+p,li{max-width:75ch}
+.bar{display:flex;flex-wrap:wrap;gap:12px 20px}
+fieldset{border:0;padding:0;margin:0;display:flex}
+legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+fieldset{flex-wrap:wrap}.bar button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;margin-inline-start:-1px}
+.bar button[aria-pressed=true]{background:var(--on);color:var(--onink)}
+button:focus-visible{outline:3px solid #2f8fd0;outline-offset:2px}
+iframe{display:block;width:100%;height:min(86vh,1050px);border:1px solid var(--line);background:#fff;margin-top:14px}
+ol{padding-inline-start:26px}ol li{margin:0 0 18px}
+.rec{display:block;background:var(--soft);padding:8px 12px;margin-top:6px}
+</style></head><body>
+<header><h1>Show sales in Reports</h1>
+<p>Mockup for #510, made from the real OSPOS page. The sales are made up. Try the list of users above the table. Only today's figures are in the mockup, so the period buttons, search and Print do nothing here.</p>
+<div class="bar">
+<fieldset id="lang"><legend>Language</legend><button data-v="ar" aria-pressed="true">العربية</button><button data-v="en" aria-pressed="false">English</button></fieldset>
+<fieldset id="look"><legend>Colours</legend><button data-v="light" aria-pressed="true">Light</button><button data-v="dark" aria-pressed="false">Dark</button></fieldset>
+</div></header>
+<main style="padding-top:0"><iframe id="frame" title="Mockup of the page" src="show-ar.html#light"></iframe>
+<h2>What changes</h2>
+<ul><li>A list of users replaces the old filter list (payment types, invoices, selected customer). It starts with all users. A deleted user is in the list, marked as deleted, only when they have sales in the chosen dates (not drawn here).</li>
+<li>The chosen user changes the rows, the totals, the drawer table and the printed slip. Purchases, expenses and the net box are hidden for one user.</li>
+<li>The title says whose sales and which dates are shown.</li>
+<li>The $ button is gone: a tap on a sale opens its receipt under it. The edit button stays for users who may delete sales.</li>
+<li>Long lists are split into pages with the "lines per page" number from Settings. Every column still sorts, also by amount, over the whole period.</li></ul>
+<p>For the shop and the restaurant.</p></main>
+<script>
+{
+const state={lang:'ar',look:'light'},frame=document.getElementById('frame');
+for(const k in state)document.getElementById(k).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state[k]=b.dataset.v;for(const x of b.parentNode.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);frame.src=`show-${state.lang}.html#${state.look}`});
+}
+</script></body></html>

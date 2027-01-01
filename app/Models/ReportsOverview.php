@@ -226,13 +226,33 @@ class ReportsOverview extends Model
      */
     public function getReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer): array
     {
-        return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer): array {
+        return $this->getReceiptDataForSnapshot($start, $end, $includeDrawer, null);
+    }
+
+    /**
+     * Returns one employee's sales, payment, and drawer figures for the selected period.
+     *
+     * @return array<string, mixed> Employee-only sales totals, counts, payments, and cash drawer parts.
+     */
+    public function getEmployeeReceiptData(DateTimeImmutable $start, DateTimeImmutable $end, int $employeeId): array
+    {
+        return $this->getReceiptDataForSnapshot($start, $end, true, $employeeId);
+    }
+
+    /**
+     * Calculates receipt figures over one sales snapshot, optionally limited to one employee.
+     *
+     * @return array<string, mixed> Receipt figures and any drawer data requested by the caller.
+     */
+    private function getReceiptDataForSnapshot(DateTimeImmutable $start, DateTimeImmutable $end, bool $includeDrawer, ?int $employeeId): array
+    {
+        return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer, $employeeId): array {
             // Every figure below comes from the same sales, also when a register finishes a sale meanwhile.
             $snapshot = model(Sales_snapshot::class);
-            $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end));
+            $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end), $employeeId);
 
             $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer]);
+            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer && $employeeId === null]);
             $salesSummary = [
                 'total'     => (float) ($summary['total'] ?? 0),
                 'lbp_total' => $summary['lbp_total'] ?? null,
@@ -246,7 +266,7 @@ class ReportsOverview extends Model
                 'payments'      => $payments,
             ];
 
-            if ($includeDrawer) {
+            if ($includeDrawer && $employeeId === null) {
                 $cost                = (float) ($summary['cost'] ?? 0);
                 $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
                 $bought              = $this->getReceivingTotal($start, $end);
@@ -268,6 +288,12 @@ class ReportsOverview extends Model
                 $data['cash_receivings'] = $drawer['receivings'];
                 $data['cash_expenses']   = $drawer['expenses'];
                 $data['cash_accounts']   = $drawer['accounts'];
+            } elseif ($includeDrawer) {
+                $drawer                  = $this->getDrawerFigures($start, $end, $employeeId);
+                $data['drawer_cash']     = ['total' => $drawer['total']];
+                $data['cash_in']         = $drawer['cash_in'];
+                $data['cash_receivings'] = $drawer['receivings'];
+                $data['cash_expenses']   = $drawer['expenses'];
             }
 
             $snapshot->drop();
@@ -361,9 +387,9 @@ class ReportsOverview extends Model
      *
      * @return array{total: float, cash_in: array{total: float}, receivings: array{total: float}, expenses: array{total: float}, accounts: list<array<string, mixed>>} Dollar-only drawer total, its three checkable parts, and the same figures per account.
      */
-    private function getDrawerFigures(DateTimeImmutable $start, DateTimeImmutable $end): array
+    private function getDrawerFigures(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
-        $accounts   = $this->getDrawerAccountFigures($start, $end);
+        $accounts   = $this->getDrawerAccountFigures($start, $end, $employeeId);
         $cashSales  = round(array_sum(array_column($accounts, 'cash_in')), 8);
         $receivings = round(array_sum(array_column($accounts, 'receivings')), 8);
         $expenses   = round(array_sum(array_column($accounts, 'expenses')), 8);
@@ -386,7 +412,7 @@ class ReportsOverview extends Model
      *
      * @return list<array{id: int|null, name: string, username: string|null, total: float, cash_in: float, receivings: float, expenses: float}> Account totals and their drawer parts.
      */
-    private function getDrawerAccountFigures(DateTimeImmutable $start, DateTimeImmutable $end): array
+    private function getDrawerAccountFigures(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
         $cashLabels = $this->getLocalizedCashLabels('Sales.php');
         $groups     = [
@@ -394,6 +420,12 @@ class ReportsOverview extends Model
             'receivings' => $this->getCashReceivingsByEmployee($start, $end),
             'expenses'   => $this->getCashExpensesByEmployee($start, $end),
         ];
+        if ($employeeId !== null) {
+            foreach ($groups as &$rows) {
+                $rows = array_values(array_filter($rows, static fn (array $row): bool => (int) ($row['employee_id'] ?? 0) === $employeeId));
+            }
+            unset($rows);
+        }
         $employeeIds = [];
 
         foreach ($groups as $rows) {

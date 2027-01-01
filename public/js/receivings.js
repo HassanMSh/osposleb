@@ -6,6 +6,7 @@
         }
         var config;
         var queue = [];
+        var itemSavesWaiting = 0;
         var inFlight = false;
         var requestCompleting = false;
         var stopped = false;
@@ -1850,7 +1851,7 @@
         };
 
         var maybeFinish = function() {
-            if (!finishRequested || inFlight || queue.length || stopped) {
+            if (!finishRequested || inFlight || queue.length || itemSavesWaiting > 0 || stopped) {
                 return;
             }
             if (hasFailures()) {
@@ -2683,6 +2684,28 @@
         });
 
         window.table_support = window.table_support || {};
+        /** Makes Finish wait for an item save on its way. The returned function ends the wait: a save that failed or got no answer stops a waiting Finish, and then it returns true. */
+        table_support.item_save_waiting = function() {
+            itemSavesWaiting++;
+            var ended = false;
+
+            return function(saved) {
+                if (ended) {
+                    return false;
+                }
+                ended = true;
+                itemSavesWaiting--;
+                if (!saved && finishRequested) {
+                    finishRequested = false;
+                    $('.receiving-finish-error').empty();
+
+                    return true;
+                }
+                maybeFinish();
+
+                return false;
+            };
+        };
         /** Returns the pending action when it belongs to this form's item, and the form's own action when another window was opened meanwhile. */
         var itemFormAction = function(itemId) {
             var formItem = Number(itemId) > 0 ? String(itemId) : '';

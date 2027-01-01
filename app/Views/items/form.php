@@ -695,12 +695,19 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                     var $form = $(form);
                     var $form_dialog = $form.closest('.bootstrap-dialog');
                     const stay_open = dialog_support.clicked_id() != 'submit';
-                    // The item may be saved already, so Save stays blocked. A closed window needs no message.
+                    // Finish in Receivings waits until this save has an answer.
+                    const end_wait = typeof table_support.item_save_waiting === 'function' ? table_support.item_save_waiting() : function() { return false; };
+                    // The item may be saved already, so Save stays blocked. A closed window needs a message only when it stopped a waiting Finish.
                     var show_no_answer_notice = function() {
+                        const finish_stopped = end_wait(false);
+                        var message = scan_again ? "<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>" : "<?= esc(lang('Items.no_answer_check_item'), 'js') ?>";
                         if (! document.contains(form)) {
+                            if (finish_stopped) {
+                                $('.receiving-finish-error').text(message);
+                            }
+
                             return;
                         }
-                        var message = scan_again ? "<?= esc(lang('Items.no_answer_scan_again'), 'js') ?>" : "<?= esc(lang('Items.no_answer_check_item'), 'js') ?>";
                         var notice = $.notify(message, {type: 'danger', delay: 0, z_index: 2000});
                         $form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);
                         $form_dialog.one('hidden.bs.modal', function() {
@@ -716,6 +723,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 return;
                             }
                             if (! response.success) {
+                                end_wait(false);
                                 $.notify($('<div>').text((response && response.message) || "<?= esc(lang('Items.error_adding_updating'), 'js') ?>").html(), {type: 'danger', z_index: 2000});
                                 $form.removeData('saving');
                                 if (document.contains(form)) {
@@ -729,6 +737,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
                                 $.notify(notice_html, {type: 'warning', delay: 10000, z_index: 2000});
                             }
                             handle_submit('items', response);
+                            end_wait(true);
                             if (! document.contains(form)) {
                                 return;
                             }
@@ -762,6 +771,7 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
 
                                 return;
                             }
+                            end_wait(false);
                             $.notify("<?= esc(lang('Items.error_adding_updating'), 'js') ?>", {type: 'danger', z_index: 2000});
                             $form.removeData('saving');
                             if (document.contains(form)) {

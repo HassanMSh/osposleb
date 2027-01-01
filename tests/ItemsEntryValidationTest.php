@@ -540,7 +540,8 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringNotContainsString("removeData('saving')", $noAnswer[1]);
         $this->assertStringNotContainsString("prop('disabled', false)", $noAnswer[1]);
         $this->assertStringContainsString('timeout: 30000,', $view);
-        $this->assertMatchesRegularExpression('/^\s+if \(! document\.contains\(form\)\) \{\s+return;/', $noAnswer[1]);
+        // A closed window shows nothing, unless the lost answer stopped a waiting Finish.
+        $this->assertMatchesRegularExpression('/if \(! document\.contains\(form\)\) \{\s+if \(finish_stopped\) \{[^}]+\}\s+return;/', $noAnswer[1]);
         $this->assertStringContainsString("\$form_dialog.find('#submit').prop('disabled', true).css('opacity', 0.5);", $noAnswer[1]);
         $this->assertMatchesRegularExpression("/one\\('hidden\\.bs\\.modal', function\\(\\) \\{\\s+notice\\.close\\(\\);/", $noAnswer[1]);
         $this->assertStringContainsString('xhr.status < 400 || xhr.status >= 500', $view);
@@ -554,6 +555,27 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
         $this->assertSame('Server error. The change may already be saved. Close this window and check the item before you save it again.', lang('Items.no_answer_check_item', [], 'en'));
         $this->assertSame('خطأ من الخادم. ربما حُفظ التغيير بالفعل. أغلق هذه النافذة وتحقق من الصنف قبل حفظه مرة أخرى.', lang('Items.no_answer_check_item', [], 'ar-LB'));
+    }
+
+    /**
+     * Finish in Receivings waits for an item save on its way, and every kind of answer ends that wait.
+     */
+    public function testFinishWaitsForAnItemSaveUntilItHasAnAnswer(): void
+    {
+        $view       = (string) file_get_contents(APPPATH . 'Views/items/form.php');
+        $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
+        $this->assertMatchesRegularExpression('/var maybeFinish = function\(\) \{\s+if \([^{]*itemSavesWaiting > 0[^{]*\{\s+return;/', $receivings);
+        $this->assertSame(1, preg_match('/table_support\.item_save_waiting = function\(\) \{(.*?)\n        \};/s', $receivings, $waiting));
+        $this->assertMatchesRegularExpression('/if \(!saved && finishRequested\) \{\s+finishRequested = false;/', $waiting[1]);
+        $this->assertStringContainsString('maybeFinish();', $waiting[1]);
+
+        $this->assertLessThan(strpos($view, '$(form).ajaxSubmit({'), strpos($view, 'table_support.item_save_waiting()'));
+        // The item is queued before the wait ends, so Finish also waits for its line.
+        $this->assertMatchesRegularExpression("/handle_submit\\('items', response\\);\\s+end_wait\\(true\\);/", $view);
+        // A lost answer, a refusal by the shop and a refused request.
+        $this->assertMatchesRegularExpression('/show_no_answer_notice = function\(\) \{\s+const finish_stopped = end_wait\(false\);/', $view);
+        $this->assertMatchesRegularExpression('/if \(! response\.success\) \{\s+end_wait\(false\);/', $view);
+        $this->assertSame(3, substr_count($view, 'end_wait(false);'));
     }
 
     /**

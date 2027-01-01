@@ -677,9 +677,9 @@ echo form_radio($radio_button) ?> <?= esc(lang('Items.form_item_type_kit')) ?>
         });
 
         // Taken while this window opens, so its answer never uses the delivery line of a window opened later.
-        const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer();
+        const scan_again = typeof table_support.scan_again_after_no_answer === 'function' && table_support.scan_again_after_no_answer(<?= (int) $item_info->item_id ?>);
         const handle_submit = typeof table_support.item_save_handler === 'function'
-            ? table_support.item_save_handler()
+            ? table_support.item_save_handler(<?= (int) $item_info->item_id ?>)
             : function(resource, response) {
                 table_support.handle_submit('items', response);
             };

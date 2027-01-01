@@ -549,7 +549,7 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertMatchesRegularExpression('/^\s+if \(! response \|\| typeof response\.success !== \'boolean\'\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $successHandler[1]);
         $this->assertSame(1, preg_match('/error: function\(xhr\) \{(.*?)\n\s+\},/s', $view, $errorHandler));
         $this->assertMatchesRegularExpression('/^\s+\/\/[^\n]+\s+if \(xhr\.status < 400 \|\| xhr\.status >= 500\) \{\s+show_no_answer_notice\(\);\s+return;\s+\}/', $errorHandler[1]);
-        $this->assertStringContainsString("return pendingDialogAction.type !== 'refresh';", $receivings);
+        $this->assertStringContainsString("return itemFormAction(itemId).type !== 'refresh';", $receivings);
         $this->assertSame('No answer from the server. The item may already be saved. Close this window and scan the item again.', lang('Items.no_answer_scan_again', [], 'en'));
         $this->assertSame('لم يصل رد من الخادم. ربما حُفظ الصنف بالفعل. أغلق هذه النافذة وامسح الصنف مرة أخرى.', lang('Items.no_answer_scan_again', [], 'ar-LB'));
         $this->assertSame('Server error. The change may already be saved. Close this window and check the item before you save it again.', lang('Items.no_answer_check_item', [], 'en'));
@@ -565,8 +565,8 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $receivings = (string) file_get_contents(ROOTPATH . 'public/js/receivings.js');
         $this->assertSame(1, preg_match('/submitHandler: function\(form, event\) \{(.*?)\n\s+\},\n\n\s+errorLabelContainer/s', $view, $submitHandler));
         // The window takes its handler while it opens, before the form can be saved.
-        $this->assertLessThan(strpos($view, 'var init_validation = function()'), strpos($view, 'table_support.item_save_handler()'));
-        $this->assertSame(1, substr_count($view, 'table_support.item_save_handler()'));
+        $this->assertLessThan(strpos($view, 'var init_validation = function()'), strpos($view, 'table_support.item_save_handler(<?= (int) $item_info->item_id ?>)'));
+        $this->assertSame(1, substr_count($view, 'table_support.item_save_handler(<?= (int) $item_info->item_id ?>)'));
         $this->assertStringContainsString("table_support.handle_submit('items', response);", $view);
         $this->assertStringNotContainsString('dialog_support.hide()', $view);
         $this->assertSame(1, preg_match('/success: function\(response\) \{(.*?)\n\s+\},\n\s+error:/s', $submitHandler[1], $successCallback));
@@ -581,15 +581,19 @@ final class ItemsEntryValidationTest extends CIUnitTestCase
         $this->assertStringContainsString("\$form.closest('.bootstrap-dialog-message')", $submitHandler[1]);
         $this->assertStringNotContainsString("$('#item_form').closest('.bootstrap-dialog-message')", $submitHandler[1]);
 
-        $this->assertSame(1, preg_match('/table_support\.item_save_handler = function\(\) \{(.*?)\n\s+\};\s+\/\*\* Adds or refreshes/s', $receivings, $itemSaveHandler));
-        $this->assertStringContainsString('var action = pendingDialogAction;', $itemSaveHandler[1]);
+        $this->assertSame(1, preg_match('/table_support\.item_save_handler = function\(itemId\) \{(.*?)\n\s+\};\s+\/\*\* Adds or refreshes/s', $receivings, $itemSaveHandler));
+        $this->assertStringContainsString('var action = itemFormAction(itemId);', $itemSaveHandler[1]);
         $this->assertStringContainsString('return function(resource, response)', $itemSaveHandler[1]);
         $this->assertStringContainsString('if (pendingDialogAction === action)', $itemSaveHandler[1]);
         $this->assertSame(1, substr_count($itemSaveHandler[1], "pendingDialogAction = { type: 'add' };"));
         $this->assertStringContainsString("if (action.type === 'refresh')", $itemSaveHandler[1]);
         $this->assertStringContainsString("} else if (action.type === 'missingAdd')", $itemSaveHandler[1]);
+        // A window uses the pending action only when it belongs to its own item.
+        $this->assertSame(1, preg_match('/var itemFormAction = function\(itemId\) \{(.*?)\n        \};/s', $receivings, $formAction));
+        $this->assertStringContainsString("if (String(pendingDialogAction.itemId || '') === formItem) {", $formAction[1]);
+        $this->assertStringContainsString("return formItem ? { type: 'refresh', itemId: formItem } : { type: 'add' };", $formAction[1]);
         $this->assertSame(1, preg_match('/table_support\.handle_submit = function\(resource, response\) \{(.*?)\n\s+\};/s', $receivings, $handleSubmit));
-        $this->assertStringContainsString('table_support.item_save_handler()(resource, response);', $handleSubmit[1]);
+        $this->assertStringContainsString('table_support.item_save_handler(pendingDialogAction.itemId)(resource, response);', $handleSubmit[1]);
     }
 
     /**

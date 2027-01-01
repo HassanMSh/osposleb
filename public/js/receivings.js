@@ -2683,13 +2683,21 @@
         });
 
         window.table_support = window.table_support || {};
-        /** Allows a new scan after a lost item save, unless this form edits an existing receiving line. */
-        table_support.scan_again_after_no_answer = function() {
-            return pendingDialogAction.type !== 'refresh';
+        /** Returns the pending action when it belongs to this form's item, and the form's own action when another window was opened meanwhile. */
+        var itemFormAction = function(itemId) {
+            var formItem = Number(itemId) > 0 ? String(itemId) : '';
+            if (String(pendingDialogAction.itemId || '') === formItem) {
+                return pendingDialogAction;
+            }
+            return formItem ? { type: 'refresh', itemId: formItem } : { type: 'add' };
         };
-        /** Captures the action for one item form so a later dialog cannot receive its answer. */
-        table_support.item_save_handler = function() {
-            var action = pendingDialogAction;
+        /** Allows a new scan after a lost item save, unless this form edits an existing receiving line. */
+        table_support.scan_again_after_no_answer = function(itemId) {
+            return itemFormAction(itemId).type !== 'refresh';
+        };
+        /** Captures the action for the form of one item, or of a new item (-1), so a later dialog cannot receive its answer. */
+        table_support.item_save_handler = function(itemId) {
+            var action = itemFormAction(itemId);
             return function(resource, response) {
                 if (pendingDialogAction === action) {
                     pendingDialogAction = { type: 'add' };
@@ -2707,7 +2715,7 @@
         };
         /** Adds or refreshes a receiving line after an item form saves successfully. */
         table_support.handle_submit = function(resource, response) {
-            table_support.item_save_handler()(resource, response);
+            table_support.item_save_handler(pendingDialogAction.itemId)(resource, response);
         };
 
         var bootstrapReference = $('#recv_reference').val() || '';

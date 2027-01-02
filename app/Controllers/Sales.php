@@ -369,7 +369,16 @@ class Sales extends Secure_Controller
             'rows'            => $dataRows,
             'payment_summary' => $paymentSummary,
             'totals_included' => $showTotals,
-            'revision'        => $result['completed_sales'] . ':' . $lastSaleChange,
+            // The page keeps its totals only while the dates, the sales, their edits and the cost access stay the same.
+            'revision' => implode(':', [
+                $this->formatPeriodBoundary($start),
+                $this->formatPeriodBoundary($end),
+                $result['completed_sales'],
+                $lastSaleChange,
+                (int) $this->hasSalesPermission('reports_receivings'),
+            ]),
+            // A sale was edited or deleted while this answer was built, so its parts can differ.
+            'stale' => $showSales->getLastSaleChange() !== $lastSaleChange,
         ];
         if ($figures !== null) {
             $response['figures'] = $figures;

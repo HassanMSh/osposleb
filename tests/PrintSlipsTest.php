@@ -289,9 +289,36 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertArrayHasKey('figures', $json);
         $this->assertNotSame('', $json['figures']['start_date']);
-        $this->assertSame('2:0', $json['revision']);
+        $this->assertSame($json['figures']['start_date'] . ':' . $json['figures']['end_date'] . ':2:0:0', $json['revision']);
+        $this->assertFalse($json['stale']);
         $this->assertArrayNotHasKey('completed_sales', $json);
         $this->assertArrayNotHasKey('completed_sales', $json['figures']);
+    }
+
+    /**
+     * Gives equal sales another revision for other dates and for other cost access, and marks an answer that an edit overtook.
+     */
+    public function testShowSalesRevisionCoversDatesAccessAndEditsDuringTheAnswer(): void
+    {
+        $this->requireTestDatabase();
+        helper('tabular');
+        $answer = function (string $day, bool $costs, int $before, int $after): array {
+            $showSales = $this->createMock(Show_sales::class);
+            $showSales->method('getPage')->willReturn(['count' => 0, 'completed_sales' => 1, 'sales' => [], 'payments' => [], 'totals' => null]);
+            $showSales->method('getLastSaleChange')->willReturnOnConsecutiveCalls($before, $after);
+            Factories::injectMock('models', Show_sales::class, $showSales);
+            $controller = $this->makeSalesController(['reports_sales' => true, 'reports_receivings' => $costs], $this->createMock(Sale::class));
+            $this->setSalesRequestValues($controller, ['period' => 'range', 'start_date' => $day, 'end_date' => $day, 'totals' => '0']);
+
+            return json_decode($controller->getSearch()->getBody(), true);
+        };
+        $first = $answer('2031-03-04', true, 7, 7);
+
+        $this->assertSame('2031-03-04:2031-03-04:1:7:1', $first['revision']);
+        $this->assertFalse($first['stale']);
+        $this->assertSame('2031-03-05:2031-03-05:1:7:1', $answer('2031-03-05', true, 7, 7)['revision']);
+        $this->assertSame('2031-03-04:2031-03-04:1:7:0', $answer('2031-03-04', false, 7, 7)['revision']);
+        $this->assertTrue($answer('2031-03-04', true, 7, 8)['stale']);
     }
 
     /**
@@ -316,7 +343,7 @@ final class PrintSlipsTest extends CIUnitTestCase
         $json = json_decode($controller->getSearch()->getBody(), true);
 
         $this->assertArrayNotHasKey('figures', $json);
-        $this->assertSame('4:0', $json['revision']);
+        $this->assertStringEndsWith(':4:0:0', $json['revision']);
         $this->assertArrayNotHasKey('completed_sales', $json);
     }
 
@@ -347,7 +374,7 @@ final class PrintSlipsTest extends CIUnitTestCase
 
         $json = json_decode($controller->getSearch()->getBody(), true);
 
-        $this->assertSame('3:0', $json['revision']);
+        $this->assertStringEndsWith(':3:0:0', $json['revision']);
         $this->assertSame(1, $json['figures']['sales_count']);
         $this->assertSame(1, $json['figures']['returns_count']);
         $this->assertArrayNotHasKey('completed_sales', $json['figures']);

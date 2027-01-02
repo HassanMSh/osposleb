@@ -170,6 +170,13 @@
                 return;
             }
 
+            if (response.stale) {
+                kept = null;
+                table_support.refresh();
+
+                return;
+            }
+
             var rows = response.rows || [];
             var hasSaleRow = rows.some(function(row) {
                 return row.sale_id !== '-';

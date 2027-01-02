@@ -37,15 +37,16 @@ class Show_sales extends Model
         $nameCounts = [];
 
         foreach ($rows as $row) {
-            $key              = mb_strtolower(trim((string) $row['name']));
+            $name             = trim(html_entity_decode((string) $row['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $key              = mb_strtolower($name);
             $nameCounts[$key] = ($nameCounts[$key] ?? 0) + 1;
         }
 
         $users = [];
 
         foreach ($rows as $row) {
-            $name     = trim((string) $row['name']);
-            $username = trim((string) ($row['username'] ?? ''));
+            $name     = trim(html_entity_decode((string) $row['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $username = trim(html_entity_decode((string) ($row['username'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $deleted  = (bool) $row['deleted'];
             $label    = $name === '' ? (string) $row['id'] : $name;
             if (($nameCounts[mb_strtolower($name)] ?? 0) > 1 && $username !== '') {
@@ -85,8 +86,8 @@ class Show_sales extends Model
             return ['id' => $employeeId, 'name' => '', 'username' => null, 'deleted' => true, 'label' => (string) $employeeId];
         }
 
-        $name     = trim((string) $row['name']);
-        $username = trim((string) ($row['username'] ?? ''));
+        $name     = trim(html_entity_decode((string) $row['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $username = trim(html_entity_decode((string) ($row['username'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $label    = $name === '' ? (string) $employeeId : $name;
         if ((bool) $row['deleted']) {
             $label .= ' ' . lang('Sales.show_sales_deleted');
@@ -104,7 +105,7 @@ class Show_sales extends Model
     /**
      * Returns one ordered page, a whole-period total row when requested, and the number of matching sales.
      *
-     * @return array{count: int, sales: list<array<string, mixed>>, payments: array, totals: array{amount_due: string, amount_tendered: string, change_due: string}|null}
+     * @return array{count: int, completed_sales: int, sales: list<array<string, mixed>>, payments: array, totals: array{amount_due: string, amount_tendered: string, change_due: string}|null}
      */
     public function getPage(
         DateTimeImmutable $start,
@@ -130,10 +131,17 @@ class Show_sales extends Model
         try {
             $this->dropSearchTables();
             $snapshot->take($startText, $endText, $employeeId);
+            if ($validReceipt && preg_match('/\A\S+\s+([0-9]+)\z/', $search, $receiptMatches) === 1) {
+                $search = 'POS ' . $receiptMatches[1];
+            }
             $search = trim($search);
             if ($search === '0') {
                 $search = '';
             }
+            $completedSales = (int) $this->db->table('sales')
+                ->where('sale_status', COMPLETED)
+                ->whereIn('sale_type', [SALE_TYPE_POS, SALE_TYPE_INVOICE, SALE_TYPE_RETURN])
+                ->countAllResults();
             $matchSql = $this->matchingSalesSql($search, $validReceipt);
             $count    = (int) $this->db->query('SELECT COUNT(*) AS sale_count FROM (' . $matchSql . ') AS matching_sales')->getRow()->sale_count;
             $sort     = in_array($sort, ['sale_id', 'sale_time', 'employee_name', 'amount_due', 'amount_tendered', 'change_due', 'payment_type', 'invoice_number'], true) ? $sort : 'sale_id';
@@ -172,7 +180,7 @@ class Show_sales extends Model
                 }
             }
 
-            return ['count' => $count, 'sales' => $sales, 'payments' => $payments, 'totals' => $totals];
+            return ['count' => $count, 'completed_sales' => $completedSales, 'sales' => $sales, 'payments' => $payments, 'totals' => $totals];
         } finally {
             $this->dropSearchTables();
             $snapshot->drop();

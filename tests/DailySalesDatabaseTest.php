@@ -9,9 +9,11 @@ use App\Models\Daily_sales;
 use App\Models\Employee;
 use App\Models\Item;
 use App\Models\Reports\Sales_snapshot;
+use App\Models\Reports\Summary_sales;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Show_sales;
+use CodeIgniter\Config\Factories;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -138,7 +140,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         if ($this->database !== null) {
-            foreach (['sales', 'sales_items_taxes_temp', 'sales_payments_temp', 'sales_items_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp', 'receivings_items_temp', 'sales_daily_snapshot'] as $table) {
+            foreach (['sales', 'sales_items_taxes_temp', 'sales_payments_temp', 'sales_paid_lines_temp', 'sales_items_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp', 'receivings_items_temp', 'sales_daily_snapshot'] as $table) {
                 $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable($table));
             }
 
@@ -432,11 +434,66 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Counts completed sales independently from the text used to filter the rows and payments.
+     */
+    public function testShowSalesCompletedCountIgnoresSearchText(): void
+    {
+        $item = $this->createItem('Show sales count fixture', '10.00');
+        $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $this->saveSale($this->employees[1], self::DAY . ' 09:00:00', [
+            $this->line($item, 1, '2.000', '10.00', '0.00', '0.00'),
+        ], 20.00, 1_800_000);
+        $show  = new Show_sales();
+        $start = $this->bound(self::DAY, '00:00:00');
+        $end   = $this->bound(self::DAY, '23:59:59');
+        $all   = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $none  = $show->getPage($start, $end, null, 'no matching customer', false, 'sale_id', 'asc', 0, 25, true);
+
+        $this->assertSame(2, $all['completed_sales']);
+        $this->assertSame(0, $none['count']);
+        $this->assertSame(2, $none['completed_sales']);
+    }
+
+    /**
+     * Normalizes a valid hash-prefixed receipt once for rows, amount totals, and payments.
+     */
+    public function testShowSalesHashPrefixedReceiptSearchMatchesRowsTotalsAndPayments(): void
+    {
+        // By hand: sale 42 contains $10.00 with no TVA, so due, tendered, and cash payments are each $10.00.
+        $item   = $this->createItem('Show sales receipt search fixture', '10.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $page = (new Show_sales())->getPage(
+            $this->bound(self::DAY, '00:00:00'),
+            $this->bound(self::DAY, '23:59:59'),
+            null,
+            '#POS ' . $saleId,
+            true,
+            'sale_id',
+            'asc',
+            0,
+            25,
+            true,
+        );
+
+        $this->assertSame(1, $page['count']);
+        $this->assertSame([$saleId], array_map('intval', array_column($page['sales'], 'sale_id')));
+        $this->assertEqualsWithDelta(10.00, (float) $page['totals']['amount_due'], 0.000001);
+        $this->assertEqualsWithDelta(10.00, (float) $page['totals']['amount_tendered'], 0.000001);
+        $this->assertCount(1, $page['payments']);
+        $this->assertSame(lang('Sales.cash'), $page['payments'][0]['payment_type']);
+        $this->assertEqualsWithDelta(10.00, (float) $page['payments'][0]['payment_amount'], 0.000001);
+    }
+
+    /**
      * Drops employee report snapshots and temporary payment tables before another all-user sales page uses the connection.
      */
     public function testShowSalesPageSurvivesEmployeeFiguresOnSameConnection(): void
     {
-        // By hand: the $10.00 and $20.00 sales total $30.00 due and tendered; the employee figures call must not change that.
+        // By hand: the $10.00 and $20.00 sales total $30.00 due and tendered, with no TVA on either fixture.
         $item    = $this->createItem('Show sales connection fixture', '10.00');
         $firstId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
             $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
@@ -444,22 +501,106 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $secondId = $this->saveSale($this->employees[1], self::DAY . ' 09:00:00', [
             $this->line($item, 1, '2.000', '10.00', '0.00', '0.00'),
         ], 20.00, 1_800_000);
-        $show  = new Show_sales();
-        $start = $this->bound(self::DAY, '00:00:00');
-        $end   = $this->bound(self::DAY, '23:59:59');
-        $first = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $previousMode                                         = config(OSPOS::class)->settings['date_or_time_format'] ?? '';
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+        $start                                                = $this->bound(self::DAY, '00:00:00');
+        $end                                                  = $this->bound(self::DAY, '23:59:59');
+        $filters                                              = [
+            'sale_type'         => 'all',
+            'location_id'       => 'all',
+            'start_date'        => $start->format('Y-m-d H:i:s'),
+            'end_date'          => $end->format('Y-m-d H:i:s'),
+            'only_cash'         => false,
+            'only_due'          => false,
+            'only_check'        => false,
+            'selected_customer' => false,
+            'only_creditcard'   => false,
+            'only_invoices'     => false,
+            'is_valid_receipt'  => false,
+        ];
+        $search  = static fn (): array => (new Sale())->search('', $filters, 0, 0, 'sales.sale_id', 'asc')->getResultArray();
+        $amounts = static function (array $rows) use ($firstId, $secondId): array {
+            $amounts = [];
 
-        (new ReportsOverview())->getShowSalesEmployeeReceiptData($start, $end, $this->employees[0]);
+            foreach ($rows as $row) {
+                if (in_array((int) $row['sale_id'], [$firstId, $secondId], true)) {
+                    $amounts[(int) $row['sale_id']] = [
+                        'amount_due'      => (float) $row['amount_due'],
+                        'amount_tendered' => (float) $row['amount_tendered'],
+                    ];
+                }
+            }
+            ksort($amounts);
+
+            return $amounts;
+        };
+
+        try {
+            $before = $amounts($search());
+            (new ReportsOverview())->getShowSalesEmployeeReceiptData($start, $end, $this->employees[0]);
+            $after = $amounts($search());
+        } finally {
+            config(OSPOS::class)->settings['date_or_time_format'] = $previousMode;
+        }
+
+        $this->assertSame($before, $after);
+        $this->assertSame([
+            $firstId  => ['amount_due' => 10.0, 'amount_tendered' => 10.0],
+            $secondId => ['amount_due' => 20.0, 'amount_tendered' => 20.0],
+        ], $after);
+    }
+
+    /**
+     * Drops every report working table after a summary model fails halfway through scoped figures.
+     */
+    public function testShowSalesFailedEmployeeFiguresRestoreTheRealSalesTable(): void
+    {
+        $item   = $this->createItem('Show sales cleanup fixture', '10.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $outsideId = $this->saveSale($this->employees[0], '2031-03-04 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_paid_lines_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+            $prefixedTable = $this->database->prefixTable($table);
+            $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $prefixedTable);
+            $this->database->query('CREATE TEMPORARY TABLE ' . $prefixedTable . ' (id INT)');
+        }
+        $summary = $this->createMock(Summary_sales::class);
+        $summary->method('getSummaryData')->willThrowException(new RuntimeException('injected summary failure'));
+        Factories::injectMock('models', Summary_sales::class, $summary);
+        $reports = new ReportsOverview();
+
+        try {
+            $reports->getEmployeeSalesReceiptData(
+                $this->bound(self::DAY, '00:00:00'),
+                $this->bound(self::DAY, '23:59:59'),
+                $this->employees[0],
+            );
+            $this->fail('The injected summary failure was not raised.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('injected summary failure', $exception->getMessage());
+        } finally {
+            Factories::reset('models');
+        }
 
         $visibleSaleIds = array_map('intval', array_column(
-            $this->database->table('sales')->select('sale_id')->whereIn('sale_id', [$firstId, $secondId])->orderBy('sale_id', 'asc')->get()->getResultArray(),
+            $this->database->table('sales')->select('sale_id')->whereIn('sale_id', [$saleId, $outsideId])->orderBy('sale_id', 'asc')->get()->getResultArray(),
             'sale_id',
         ));
-        $second = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $this->assertSame([$saleId, $outsideId], $visibleSaleIds);
 
-        $this->assertSame($first, $second);
-        $this->assertEqualsWithDelta(30.00, (float) $first['totals']['amount_due'], 0.000001);
-        $this->assertSame([$firstId, $secondId], $visibleSaleIds);
+        foreach (['sales_items_taxes_temp', 'sales_payments_temp', 'sales_paid_lines_temp', 'sumpay_taxes_temp', 'sumpay_items_temp', 'sumpay_payments_temp'] as $table) {
+            try {
+                $this->database->query('SELECT 1 FROM ' . $this->database->prefixTable($table) . ' LIMIT 1');
+                $exists = true;
+            } catch (Throwable) {
+                $exists = false;
+            }
+            $this->assertFalse($exists, $table . ' should be dropped after the failed report.');
+        }
     }
 
     /**
@@ -467,7 +608,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
      */
     public function testShowSalesPaymentTypeSortLocalizesLegacyCashLabels(): void
     {
-        // By hand: both cash labels become the current Cash label; the distinct Credit Card label follows both cash rows.
+        // By hand, in English: both cash labels become Cash, and Cash comes before Credit Card.
+        $previousLocale = service('language')->getLocale();
+        service('language')->setLocale('en');
         $item      = $this->createItem('Show sales payment sort fixture', '1.00');
         $englishId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
             $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
@@ -478,7 +621,8 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $creditId = $this->saveSale($this->employees[0], self::DAY . ' 08:02:00', [
             $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
         ], 1.00, 90_000, lang('Sales.credit', [], 'en'));
-        $this->database->table('sales_payments')->where('sale_id', $arabicId)->update(['payment_type' => lang('Sales.cash', [], 'ar')]);
+        $this->database->table('sales_payments')->where('sale_id', $arabicId)->update(['payment_type' => lang('Sales.cash', [], 'ar-LB')]);
+        $storedArabicLabel = $this->database->table('sales_payments')->select('payment_type')->where('sale_id', $arabicId)->get()->getRow()->payment_type;
 
         $page = (new Show_sales())->getPage(
             $this->bound(self::DAY, '00:00:00'),
@@ -492,6 +636,7 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             25,
             false,
         );
+        service('language')->setLocale($previousLocale);
         $saleIds            = array_map('intval', array_column($page['sales'], 'sale_id'));
         $englishPosition    = array_search($englishId, $saleIds, true);
         $arabicPosition     = array_search($arabicId, $saleIds, true);
@@ -500,7 +645,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertNotFalse($englishPosition);
         $this->assertNotFalse($arabicPosition);
         $this->assertNotFalse($creditCardPosition);
-        $this->assertSame(1, abs($englishPosition - $arabicPosition));
+        $this->assertSame('نقدي', $storedArabicLabel);
+        $this->assertLessThan($creditCardPosition, $englishPosition);
+        $this->assertLessThan($creditCardPosition, $arabicPosition);
     }
 
     /**
@@ -590,6 +737,34 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString('(' . $secondAccount . ')', $secondUser['label']);
         $this->assertTrue($deletedUser['deleted']);
         $this->assertStringContainsString(lang('Sales.show_sales_deleted'), $deletedUser['label']);
+    }
+
+    /**
+     * Decodes stored HTML entities in Show sales user labels and drawer account names.
+     */
+    public function testShowSalesDecodesEncodedEmployeeNamesAndUsernames(): void
+    {
+        $item = $this->createItem('Show sales encoded employee fixture', '1.00');
+        $this->database->table('people')->where('person_id', $this->employees[0])->update([
+            'first_name' => 'O&#039;Neil',
+            'last_name'  => '',
+        ]);
+        $this->database->table('employees')->where('person_id', $this->employees[0])->update(['username' => 'o&#039;neil']);
+        $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000);
+        $show    = new Show_sales();
+        $start   = $this->bound(self::DAY, '00:00:00');
+        $end     = $this->bound(self::DAY, '23:59:59');
+        $users   = $show->getUsers($start, $end);
+        $user    = $show->getUser($this->employees[0]);
+        $figures = (new ReportsOverview())->getShowSalesEmployeeReceiptData($start, $end, $this->employees[0]);
+
+        $this->assertSame("O'Neil", $users[0]['label']);
+        $this->assertSame("o'neil", $users[0]['username']);
+        $this->assertSame("O'Neil", $user['label']);
+        $this->assertSame("o'neil", $user['username']);
+        $this->assertSame("O'Neil", $figures['cash_accounts'][0]['name']);
     }
 
     /**

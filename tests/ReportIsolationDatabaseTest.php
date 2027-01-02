@@ -257,6 +257,8 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
         $snapshot      = new class (function () use (&$later_sale_id, $today): void {
             $later_sale_id = $this->save_snapshot_sale($this->get_write_database(), $today . ' 12:00:00');
         }) extends Sales_snapshot {
+            private int $takeCount = 0;
+
             public function __construct(private readonly Closure $afterTake)
             {
                 parent::__construct();
@@ -265,7 +267,9 @@ final class ReportIsolationDatabaseTest extends CIUnitTestCase
             public function take(string $start_date, string $end_date, ?int $employee_id = null): void
             {
                 parent::take($start_date, $end_date, $employee_id);
-                ($this->afterTake)();
+                if (++$this->takeCount === 2) {
+                    ($this->afterTake)();
+                }
             }
         };
         Factories::injectMock('models', Sales_snapshot::class, $snapshot);

@@ -261,15 +261,101 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
+     * Returns figures and rows together for a named period without date parameters, and exposes the snapshot count.
+     */
+    public function testShowSalesSearchReturnsFiguresAndCompletedCountForToday(): void
+    {
+        $this->requireTestDatabase();
+        helper('tabular');
+        $showSales = $this->createMock(Show_sales::class);
+        $showSales->method('getUsers')->willReturn([]);
+        $showSales->method('getPage')->willReturn([
+            'count'           => 0,
+            'completed_sales' => 2,
+            'sales'           => [],
+            'payments'        => [],
+            'totals'          => null,
+        ]);
+        Factories::injectMock('models', Show_sales::class, $showSales);
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->method('getReceiptData')->willReturn($this->periodReceiptData());
+        $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+        $this->setProperty($controller, 'periodReports', $overview);
+        $this->setSalesRequestValues($controller, ['period' => 'today', 'totals' => '1']);
+
+        $response = $controller->getSearch();
+        $json     = json_decode($response->getBody(), true);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertArrayHasKey('figures', $json);
+        $this->assertNotSame('', $json['figures']['start_date']);
+        $this->assertSame(2, $json['completed_sales']);
+        $this->assertSame(2, $json['figures']['completed_sales']);
+    }
+
+    /**
+     * Omits figures when the table already has them and returns the completed count on every page answer.
+     */
+    public function testShowSalesSearchWithoutTotalsReturnsOnlyCompletedCount(): void
+    {
+        $this->requireTestDatabase();
+        helper('tabular');
+        $showSales = $this->createMock(Show_sales::class);
+        $showSales->method('getPage')->willReturn([
+            'count'           => 0,
+            'completed_sales' => 4,
+            'sales'           => [],
+            'payments'        => [],
+            'totals'          => null,
+        ]);
+        Factories::injectMock('models', Show_sales::class, $showSales);
+        $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+        $this->setSalesRequestValues($controller, ['period' => 'today', 'totals' => '0']);
+
+        $json = json_decode($controller->getSearch()->getBody(), true);
+
+        $this->assertArrayNotHasKey('figures', $json);
+        $this->assertSame(4, $json['completed_sales']);
+    }
+
+    /**
+     * Rebuilds the figures exactly once when the unfiltered page snapshot count differs from the first figures snapshot.
+     */
+    public function testShowSalesSearchRebuildsFiguresOnceWhenSnapshotCountsDiffer(): void
+    {
+        $this->requireTestDatabase();
+        helper('tabular');
+        $showSales = $this->createMock(Show_sales::class);
+        $showSales->method('getUsers')->willReturn([]);
+        $showSales->method('getPage')->willReturn([
+            'count'           => 0,
+            'completed_sales' => 3,
+            'sales'           => [],
+            'payments'        => [],
+            'totals'          => null,
+        ]);
+        Factories::injectMock('models', Show_sales::class, $showSales);
+        $secondFigures = array_replace($this->periodReceiptData(), ['sales_count' => 2, 'returns_count' => 1]);
+        $overview      = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->exactly(2))
+            ->method('getReceiptData')
+            ->willReturnOnConsecutiveCalls($this->periodReceiptData(), $secondFigures);
+        $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
+        $this->setProperty($controller, 'periodReports', $overview);
+        $this->setSalesRequestValues($controller, ['period' => 'today', 'totals' => '1']);
+
+        $json = json_decode($controller->getSearch()->getBody(), true);
+
+        $this->assertSame(3, $json['completed_sales']);
+        $this->assertSame(3, $json['figures']['completed_sales']);
+    }
+
+    /**
      * Shows the cost amounts beside their labels for each setting state and hides them without receiving access.
      */
     public function testWholesalePriceSettingAndReceivingPermissionControlSlipCosts(): void
     {
-        try {
-            \Config\Database::connect('tests')->initialize();
-        } catch (Throwable $exception) {
-            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
-        }
+        $this->requireTestDatabase();
 
         $settings = config(OSPOS::class)->settings;
 
@@ -325,11 +411,7 @@ final class PrintSlipsTest extends CIUnitTestCase
      */
     public function testSalesManagePageHasConditionalCostLinesBehindReceivingPermission(): void
     {
-        try {
-            \Config\Database::connect('tests')->initialize();
-        } catch (Throwable $exception) {
-            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
-        }
+        $this->requireTestDatabase();
 
         $settings = config(OSPOS::class)->settings;
 
@@ -768,6 +850,18 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->configureSalesController($controller, $grants, $sale, []);
 
         return $controller;
+    }
+
+    /**
+     * Skips the test when there is no test database, because the action sets the isolation level on it.
+     */
+    private function requireTestDatabase(): void
+    {
+        try {
+            \Config\Database::connect('tests')->initialize();
+        } catch (Throwable $exception) {
+            $this->markTestSkipped('The test database is unavailable: ' . $exception->getMessage());
+        }
     }
 
     /**

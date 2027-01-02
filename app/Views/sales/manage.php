@@ -15,35 +15,27 @@
 
 <script>
     $(document).ready(function() {
-        var salesPeriodRequest = 0;
-        var tableRequest = 0;
-        var currentSalesPeriod = 'today';
-        var salesTableInitialized = false;
-        var latestSignature = '';
-        var totalsSignature = '';
-        var totalsInFlightSignature = '';
-        var totalsGeneration = 0;
-        var cachedTotalRow = null;
-        var cachedPaymentSummary = '';
-        var cachedTotalCount = null;
-        var currentUserId = 'all';
-        var shownStart = <?= json_encode($period_start) ?>;
-        var shownEnd = <?= json_encode($period_end) ?>;
+        var activeRequest = null;
+        var requestRunning = false;
+        var wanted = {
+            period: 'today',
+            start: <?= json_encode($period_start) ?>,
+            end: <?= json_encode($period_end) ?>,
+            user: 'all'
+        };
+        var shown = {start: wanted.start, end: wanted.end, user: wanted.user};
+        var kept = null;
         var currentPreviewId = null;
         var previewRequest = 0;
         var printWindow = null;
 
         <?= view('partial/daterangepicker') ?>
 
-        start_date = <?= json_encode($period_start) ?>;
-        end_date = <?= json_encode($period_end) ?>;
+        start_date = shown.start;
+        end_date = shown.end;
 
-        function periodSignature(start, end, userId, search) {
-            return JSON.stringify([start, end, userId, search || '', totalsGeneration]);
-        }
-
-        function selectedUserId() {
-            return $('#sales-user').val() || currentUserId || 'all';
+        function signatureFor(search) {
+            return JSON.stringify([wanted.period, wanted.start, wanted.end, wanted.user, search || '']);
         }
 
         function setPeriodButton(period) {
@@ -139,7 +131,95 @@
                 select.append($('<option>').val(selected).text(data.user_label || previousLabel));
             }
             select.val(selected);
-            currentUserId = selected;
+            wanted.user = selected;
+            shown.user = selected;
+        }
+
+        function loadingTargets() {
+            return $('#show-sales-title, #sales-period-figures, #table_holder .fixed-table-container, #table_holder .fixed-table-pagination, #payment_summary');
+        }
+
+        function setLoading(loading) {
+            requestRunning = loading;
+            loadingTargets()
+                .toggleClass('show-sales-loading', loading)
+                .attr('aria-busy', loading ? 'true' : null);
+            $('#sales-print-button').prop('disabled', loading || !kept);
+        }
+
+        function hideLoading() {
+            requestRunning = false;
+            loadingTargets().removeAttr('aria-busy');
+            $('#sales-print-button').prop('disabled', true);
+        }
+
+        function showLoadError(xhr) {
+            var message = xhr.responseJSON && xhr.responseJSON.error
+                ? xhr.responseJSON.error
+                : <?= json_encode(lang('Sales.daily_sales_load_error')) ?>;
+            var retry = $('<button type="button">')
+                .addClass('btn btn-default btn-xs sales-period-retry')
+                .text(<?= json_encode(lang('Sales.daily_sales_retry')) ?>);
+            $('#sales-period-error').empty().append($('<span>').text(message), ' ', retry);
+        }
+
+        function applyAnswer(response, tableSuccess, search) {
+            if (response.figures) {
+                var figures = response.figures;
+                wanted.start = figures.start_date;
+                wanted.end = figures.end_date;
+                shown = {
+                    start: figures.start_date,
+                    end: figures.end_date,
+                    user: figures.employee_id === null ? 'all' : String(figures.employee_id)
+                };
+                start_date = shown.start;
+                end_date = shown.end;
+                setPeriodButton(wanted.period);
+                updateDatePicker(shown.start, shown.end);
+                renderUsers(figures);
+                renderPeriodFigures(figures);
+
+                var totalRow = null;
+                response.rows = (response.rows || []).filter(function(row) {
+                    if (row.sale_id === '-') {
+                        totalRow = row;
+                        return false;
+                    }
+
+                    return true;
+                });
+                if (totalRow) {
+                    response.rows.push(totalRow);
+                }
+                kept = {
+                    signature: signatureFor(search),
+                    totalRow: totalRow,
+                    paymentSummary: response.payment_summary || '',
+                    completedSales: Number(response.completed_sales)
+                };
+                $('#sales-period-error').empty();
+                response.payment_summary = kept.paymentSummary;
+                tableSuccess(response);
+                setLoading(false);
+
+                return;
+            }
+
+            if (!kept || Number(response.completed_sales) !== kept.completedSales) {
+                kept = null;
+                $('#sales-print-button').prop('disabled', true);
+                table_support.refresh();
+
+                return;
+            }
+
+            if (kept.totalRow) {
+                response.rows.push(kept.totalRow);
+            }
+            response.payment_summary = kept.paymentSummary;
+            tableSuccess(response);
+            setLoading(false);
         }
 
         function initializeSalesTable() {
@@ -147,9 +227,9 @@
 
             table_support.query_params = function() {
                 return {
-                    start_date: start_date,
-                    end_date: end_date,
-                    employee_id: selectedUserId()
+                    start_date: shown.start,
+                    end_date: shown.end,
+                    employee_id: shown.user
                 };
             };
 
@@ -175,81 +255,45 @@
                     };
                 },
                 queryParams: function(params) {
-                    var values = $.extend(params, table_support.query_params());
-                    var signature = periodSignature(values.start_date, values.end_date, values.employee_id, values.search || '');
-                    var sendTotals = signature !== totalsSignature && signature !== totalsInFlightSignature;
-                    values.client_signature = signature;
-                    values.totals = sendTotals ? '1' : '0';
-                    latestSignature = signature;
-                    if (sendTotals) {
-                        totalsInFlightSignature = signature;
-                    }
-
+                    var values = $.extend(params, {
+                        period: wanted.period,
+                        start_date: wanted.start,
+                        end_date: wanted.end,
+                        employee_id: wanted.user
+                    });
+                    values.totals = kept && kept.signature === signatureFor(values.search || '') ? '0' : '1';
                     return values;
                 },
                 ajax: function(params) {
-                    var requestNumber = ++tableRequest;
-                    var signature = params.data.client_signature;
-                    var requestedTotals = params.data.totals === '1';
                     var tableSuccess = params.success;
-                    var tableError = params.error;
-                    delete params.data.client_signature;
+                    var search = params.data.search || '';
+                    var request;
+                    if (activeRequest) {
+                        activeRequest.abort();
+                    }
+                    setLoading(true);
+                    params.timeout = 120000;
                     params.success = function(response) {
-                        var refreshCurrentTable = false;
-                        if (response.totals_included && totalsInFlightSignature === signature) {
-                            totalsInFlightSignature = '';
-                        }
-                        if (response.totals_included && signature === latestSignature) {
-                            cachedTotalRow = null;
-                            (response.rows || []).forEach(function(row) {
-                                if (row.sale_id === '-') {
-                                    cachedTotalRow = row;
-                                }
-                            });
-                            cachedPaymentSummary = response.payment_summary || '';
-                            cachedTotalCount = response.total;
-                            totalsSignature = signature;
-                            refreshCurrentTable = requestNumber !== tableRequest;
-                        }
-                        if (requestNumber !== tableRequest) {
-                            if (refreshCurrentTable && salesTableInitialized) {
-                                table_support.refresh();
-                            }
+                        if (request !== activeRequest) {
                             return;
                         }
-                        if (!response.totals_included && signature === latestSignature) {
-                            if (totalsSignature === signature && Number(response.total) !== Number(cachedTotalCount)) {
-                                totalsSignature = '';
-                                totalsInFlightSignature = '';
-                                totalsGeneration++;
-                                response.payment_summary = '';
-                                tableSuccess(response);
-                                // The figures above the list changed too, so both are loaded again.
-                                loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd);
-                                return;
-                            }
-                            if (totalsSignature === signature) {
-                                if (cachedTotalRow) {
-                                    response.rows.push(cachedTotalRow);
-                                }
-                                response.payment_summary = cachedPaymentSummary;
-                            } else {
-                                response.payment_summary = '';
-                            }
-                        }
-                        tableSuccess(response);
+                        activeRequest = null;
+                        applyAnswer(response, tableSuccess, search);
                     };
-                    params.error = function(xhr) {
-                        if (totalsInFlightSignature === signature) {
-                            totalsInFlightSignature = '';
+                    params.error = function(xhr, status) {
+                        if (status === 'abort' || xhr.statusText === 'abort') {
+                            return;
                         }
-                        if (requestNumber === tableRequest) {
-                            tableError(xhr);
-                        } else if (requestedTotals && signature === latestSignature) {
-                            table_support.refresh();
+                        if (request !== activeRequest) {
+                            return;
                         }
+                        activeRequest = null;
+                        kept = null;
+                        hideLoading();
+                        showLoadError(xhr);
                     };
-                    $.ajax(params);
+                    request = $.ajax(params);
+                    activeRequest = request;
                 },
                 columns: {
                     invoice: {
@@ -257,8 +301,6 @@
                     }
                 }
             });
-            salesTableInitialized = true;
-
             $('#table').on('load-success.bs.table', function(event, response) {
                 $('#table tbody tr.show-sales-preview-row').remove();
                 currentPreviewId = null;
@@ -267,21 +309,33 @@
             });
 
             $('#table').on('click', 'tbody tr.show-sales-sale-row', function(event) {
+                if (requestRunning || !kept) {
+                    return;
+                }
                 if (event.target.closest('a, button, input, select, textarea')) {
                     return;
                 }
                 toggleReceiptPreview($(this));
             });
             $('#table').on('keydown', 'tbody tr.show-sales-sale-row', function(event) {
+                if (requestRunning || !kept) {
+                    return;
+                }
                 if ((event.key === 'Enter' || event.key === ' ') && !event.target.closest('a, button, input, select, textarea')) {
                     event.preventDefault();
                     toggleReceiptPreview($(this));
                 }
             });
             $('#table').on('click', '.show-sales-preview-copy', function() {
+                if (requestRunning || !kept) {
+                    return;
+                }
                 openShowSalesPrintWindow(<?= json_encode(site_url('sales/printReceipts')) ?> + '/' + $(this).data('sale-id'));
             });
             $('#table').on('click', '.show-sales-preview-retry', function() {
+                if (requestRunning || !kept) {
+                    return;
+                }
                 loadReceiptPreview(String($(this).closest('tr').data('sale-id')));
             });
         }
@@ -343,85 +397,36 @@
         }
         window.openShowSalesPrintWindow = openShowSalesPrintWindow;
 
-        function loadSalesPeriod(period, start, end, refreshList) {
-            var requestNumber = ++salesPeriodRequest;
-            latestSignature = '';
-            tableRequest++;
-            var query = {period: period, employee_id: selectedUserId()};
-            if (period === 'range') {
-                query.start_date = start;
-                query.end_date = end;
-            }
-
-            if (salesTableInitialized) {
-                $('#table').bootstrapTable('uncheckAll');
-            }
+        function reload(resetPage) {
+            kept = null;
             $('#sales-print-button').prop('disabled', true);
-            setPeriodButton(period);
-            $.getJSON(<?= json_encode(site_url('sales/periodFigures')) ?>, query)
-                .done(function(data) {
-                    if (requestNumber !== salesPeriodRequest) {
-                        return;
-                    }
-
-                    start_date = data.start_date;
-                    end_date = data.end_date;
-                    shownStart = start_date;
-                    shownEnd = end_date;
-                    currentSalesPeriod = period;
-                    currentUserId = data.employee_id === null ? 'all' : String(data.employee_id);
-                    setPeriodButton(period);
-                    updateDatePicker(start_date, end_date);
-                    renderUsers(data);
-                    renderPeriodFigures(data);
-                    $('#sales-period-error').text('');
-                    if (!salesTableInitialized) {
-                        initializeSalesTable();
-                    } else if (refreshList !== false) {
-                        $('#table').one('load-success.bs.table load-error.bs.table', function() {
-                            if (requestNumber === salesPeriodRequest) {
-                                $('#sales-print-button').prop('disabled', false);
-                            }
-                        });
-                        table_support.refresh();
-                        return;
-                    }
-                    $('#sales-print-button').prop('disabled', false);
-                })
-                .fail(function(response) {
-                    if (requestNumber !== salesPeriodRequest) {
-                        return;
-                    }
-
-                    setPeriodButton(currentSalesPeriod);
-                    start_date = shownStart;
-                    end_date = shownEnd;
-                    updateDatePicker(start_date, end_date);
-                    var message = response.responseJSON && response.responseJSON.error
-                        ? response.responseJSON.error
-                        : <?= json_encode(lang('Sales.invalid_date_range')) ?>;
-                    $('#sales-period-error').text(message);
-                    if (!salesTableInitialized) {
-                        initializeSalesTable();
-                    }
-                    $('#sales-print-button').prop('disabled', false);
-                });
+            $('#table').bootstrapTable('uncheckAll');
+            if (resetPage) {
+                $('#table').bootstrapTable('refresh', {pageNumber: 1});
+            } else {
+                table_support.refresh();
+            }
         }
 
         $('#sales-user').on('change', function() {
-            currentUserId = selectedUserId();
-            totalsSignature = '';
-            totalsInFlightSignature = '';
-            totalsGeneration++;
-            loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd);
+            wanted.user = $(this).val() || 'all';
+            reload(true);
         });
 
         $('#daterangepicker').on('apply.daterangepicker', function(event, picker) {
             var dateFormat = <?= json_encode(empty($config['date_or_time_format']) ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss') ?>;
-            loadSalesPeriod('range', picker.startDate.format(dateFormat), picker.endDate.format(dateFormat));
+            wanted.period = 'range';
+            wanted.start = picker.startDate.format(dateFormat);
+            wanted.end = picker.endDate.format(dateFormat);
+            setPeriodButton(wanted.period);
+            reload(true);
         });
         $('#daterangepicker').on('cancel.daterangepicker', function() {
-            setPeriodButton(currentSalesPeriod);
+            setPeriodButton(wanted.period);
+        });
+
+        $('#sales-period-error').on('click', '.sales-period-retry', function() {
+            reload(false);
         });
 
         $('.sales-period-button').on('click', function() {
@@ -432,7 +437,9 @@
                 return;
             }
 
-            loadSalesPeriod(period);
+            wanted.period = period;
+            setPeriodButton(wanted.period);
+            reload(true);
         });
 
         $(document).on('ajaxSuccess', function(event, xhr, settings, response) {
@@ -441,14 +448,12 @@
             }
 
             if (response && response.success) {
-                totalsSignature = '';
-                totalsInFlightSignature = '';
-                totalsGeneration++;
-                loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd, /sales\/save/i.test(settings.url));
+                reload(false);
             }
         });
 
-        loadSalesPeriod('today');
+        setPeriodButton(wanted.period);
+        initializeSalesTable();
     });
 </script>
 
@@ -635,6 +640,12 @@
         font-weight: bold;
     }
 
+    .show-sales-loading {
+        opacity: .45;
+        pointer-events: none;
+        transition: opacity .2s ease .3s;
+    }
+
     #sales-period-error:empty {
         display: none;
     }
@@ -698,6 +709,7 @@
 
 <div id="sales-period-error" class="text-danger" role="status" aria-live="polite"></div>
 
+<div id="sales-period-figures">
 <?php if ($can_view_receivings) { ?>
     <section id="sales-period-item-profit" aria-labelledby="sales-period-item-profit-title">
         <h4 id="sales-period-item-profit-title"><?= esc(lang('Reports.item_profit')) ?></h4>
@@ -791,6 +803,8 @@
         </div>
     </section>
 <?php } ?>
+
+</div>
 
 <div id="toolbar" class="print_hide">
     <div class="pull-left form-inline" role="toolbar">

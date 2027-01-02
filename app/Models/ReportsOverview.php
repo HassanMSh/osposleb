@@ -337,7 +337,14 @@ class ReportsOverview extends Model
                 return $data;
             } finally {
                 try {
-                    $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
+                    $this->dropTemporaryTables([
+                        'sales_items_taxes_temp',
+                        'sales_payments_temp',
+                        'sales_paid_lines_temp',
+                        'sumpay_taxes_temp',
+                        'sumpay_items_temp',
+                        'sumpay_payments_temp',
+                    ]);
                 } finally {
                     $snapshot->drop();
                 }
@@ -616,11 +623,12 @@ class ReportsOverview extends Model
         $employees = [];
 
         foreach ($rows as $row) {
-            $name = trim((string) ($row['name'] ?? ''));
+            $name     = trim(html_entity_decode((string) ($row['name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $username = trim(html_entity_decode((string) ($row['username'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             if ($name !== '') {
                 $employees[(int) $row['id']] = [
                     'name'     => $name,
-                    'username' => (string) $row['username'],
+                    'username' => $username,
                 ];
             }
         }

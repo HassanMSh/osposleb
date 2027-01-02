@@ -218,7 +218,7 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_by']                  = trim(html_entity_decode((string) ($employeeInfo->first_name . ' ' . $employeeInfo->last_name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
         $data['include_receiving_lines']     = false;
         $data['receiving_cost_includes_vat'] = false;
@@ -276,8 +276,8 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Lists completed sales for the Show sales table. Needs Sales Reports (`reports_sales`).
-     * The rows, their number and the payment summary come from the same sales, also while registers sell.
+     * Lists completed sales and selected-period figures for Show sales. Needs Sales Reports (`reports_sales`).
+     * Its unfiltered completed-sale count detects a sale saved between the separate figures and page snapshots.
      */
     public function getSearch(): ResponseInterface
     {
@@ -292,9 +292,10 @@ class Sales extends Secure_Controller
 
         $this->readWithoutLocks();
 
+        $period    = $this->request->getGet('period') ?? 'range';
         $startDate = $this->request->getGet('start_date');
         $endDate   = $this->request->getGet('end_date');
-        $range     = $this->getPeriodDateBounds('range', is_string($startDate) ? $startDate : '', is_string($endDate) ? $endDate : '');
+        $range     = $this->getPeriodDateBounds($period, is_string($startDate) ? $startDate : '', is_string($endDate) ? $endDate : '');
         if ($range === null) {
             return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_date_range')]);
         }
@@ -314,6 +315,7 @@ class Sales extends Secure_Controller
         $limitValue = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
         $limit      = is_string($limitValue) ? (int) $limitValue : 0;
         $showTotals = $this->request->getGet('totals') === '1';
+        $figures    = $showTotals ? $this->buildPeriodFigures($start, $end, $employeeId, $period) : null;
         $result     = model(Show_sales::class)->getPage(
             $start,
             $end,
@@ -326,6 +328,9 @@ class Sales extends Secure_Controller
             $limit > 0 ? $limit : max(1, (int) ($this->config['lines_per_page'] ?? 25)),
             $showTotals,
         );
+        if ($figures !== null && $result['completed_sales'] !== $figures['completed_sales']) {
+            $figures = $this->buildPeriodFigures($start, $end, $employeeId, $period);
+        }
 
         $dataRows = [];
 
@@ -347,12 +352,18 @@ class Sales extends Secure_Controller
             $paymentSummary = get_sales_manage_payments_summary($result['payments']);
         }
 
-        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON([
+        $response = [
             'total'           => $result['count'],
             'rows'            => $dataRows,
             'payment_summary' => $paymentSummary,
             'totals_included' => $showTotals,
-        ]);
+            'completed_sales' => $result['completed_sales'],
+        ];
+        if ($figures !== null) {
+            $response['figures'] = $figures;
+        }
+
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($response);
     }
 
     /**
@@ -369,8 +380,9 @@ class Sales extends Secure_Controller
             return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_employee_id')]);
         }
 
-        $range = $this->getPeriodDateBounds(
-            $this->request->getGet('period') ?? 'range',
+        $period = $this->request->getGet('period') ?? 'range';
+        $range  = $this->getPeriodDateBounds(
+            $period,
             $this->request->getGet('start_date') ?? '',
             $this->request->getGet('end_date') ?? '',
         );
@@ -379,6 +391,17 @@ class Sales extends Secure_Controller
         }
 
         [$start, $end] = $range;
+
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($this->buildPeriodFigures($start, $end, $employeeId, $period));
+    }
+
+    /**
+     * Builds the selected period's sales figures and, when granted, item profit, costs, and drawer data.
+     *
+     * @return array<string, mixed> Formatted sales figures for the selected employee and period.
+     */
+    private function buildPeriodFigures(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId, mixed $period): array
+    {
         $periodReports = $this->getPeriodReportsModel();
         $includeCosts  = $this->hasSalesPermission('reports_receivings');
         $showSales     = model(Show_sales::class);
@@ -394,7 +417,7 @@ class Sales extends Secure_Controller
         }
         $startDisplay = $this->formatDisplayDate($start);
         $endDisplay   = $this->formatDisplayDate($end);
-        $dateLabel    = $this->getSalesTitleDate($this->request->getGet('period'), $startDisplay, $endDisplay);
+        $dateLabel    = $this->getSalesTitleDate($period, $startDisplay, $endDisplay);
         $result       = [
             'start_date'      => $this->formatPeriodBoundary($start),
             'end_date'        => $this->formatPeriodBoundary($end),
@@ -407,9 +430,10 @@ class Sales extends Secure_Controller
                 'store' => to_currency($figures['sales_total']['total']),
                 'lbp'   => $figures['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($figures['sales_total']['lbp_total']),
             ],
-            'sales_count'   => $figures['sales_count'],
-            'returns_count' => $figures['returns_count'],
-            'payments'      => array_map(static fn (string $type, array $payment): array => [
+            'sales_count'     => $figures['sales_count'],
+            'returns_count'   => $figures['returns_count'],
+            'completed_sales' => $figures['sales_count'] + $figures['returns_count'],
+            'payments'        => array_map(static fn (string $type, array $payment): array => [
                 'type'   => $type,
                 'amount' => to_currency($payment['total']),
             ], array_keys($figures['payments']), array_values($figures['payments'])),
@@ -443,7 +467,7 @@ class Sales extends Secure_Controller
             }
         }
 
-        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($result);
+        return $result;
     }
 
     /**
@@ -493,7 +517,7 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']              = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_by']              = trim(html_entity_decode((string) ($employeeInfo->first_name . ' ' . $employeeInfo->last_name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $data['printed_at']              = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
         $data['include_receiving_lines'] = $includeCosts;
         $data['include_period_totals']   = $includeCosts && $employeeId === null;

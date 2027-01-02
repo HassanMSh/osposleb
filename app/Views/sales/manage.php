@@ -156,7 +156,7 @@
         function showLoadError(xhr) {
             var message = xhr.responseJSON && xhr.responseJSON.error
                 ? xhr.responseJSON.error
-                : <?= json_encode(lang('Sales.daily_sales_load_error')) ?>;
+                : <?= json_encode(lang('Sales.show_sales_load_error')) ?>;
             var retry = $('<button type="button">')
                 .addClass('btn btn-default btn-xs sales-period-retry')
                 .text(<?= json_encode(lang('Sales.daily_sales_retry')) ?>);

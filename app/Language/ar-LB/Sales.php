@@ -74,6 +74,7 @@ return [
     'daily_sales_search'               => 'ابحث بالصنف أو المبلغ أو رقم الإيصال',
     'show_sales_all_users'             => 'كل المستخدمين',
     'show_sales_deleted'               => '(محذوف)',
+    'show_sales_load_error'            => 'تعذّر تحميل المبيعات.',
     'show_sales_receipt_error'         => 'تعذّر تحميل معاينة الإيصال.',
     'show_sales_receipt_preview'       => 'معاينة الإيصال',
     'show_sales_user'                  => 'مستخدم المبيعات',

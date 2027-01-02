@@ -74,6 +74,7 @@ return [
     'daily_sales_search'               => 'Search by item, amount or receipt number',
     'show_sales_all_users'             => 'All users',
     'show_sales_deleted'               => '(deleted)',
+    'show_sales_load_error'            => 'The sales could not be loaded.',
     'show_sales_receipt_error'         => 'The receipt preview could not be loaded.',
     'show_sales_receipt_preview'       => 'Receipt preview',
     'show_sales_user'                  => 'Sales user',

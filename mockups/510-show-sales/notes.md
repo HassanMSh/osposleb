@@ -3,7 +3,7 @@
 - Issue: HassanMSh/osposleb#510
 - Page: https://claude.ai/artifact/4eZQfsFxxfN841s6f5qTtD
 - Made: 2026-12-31, from the real OSPOS page of a test shop with made-up sales. Arabic first, with switches for English and for light and dark. Its own page since 2027-01-01.
-- Status: approved; built on feat/show-sales-per-user, waiting for the review and the pull request (2027-01-01).
+- Status: approved and built; pull request into mislmani-dev open (2027-01-02).
 
 ## Decided (owner)
 - 2026-12-29: "the show sales, is not clear what does it show. If it shows all sales for today for all users then it should be filtered per user not per sale type."

@@ -960,7 +960,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Returns the cash receiving total used by the drawer for the test date range.
+     * Returns the cash receiving total used by the drawer from yesterday to tomorrow.
      */
     private function cashReceivingTotal(): float
     {
@@ -968,7 +968,7 @@ final class ReceivingAverageCostDatabaseTest extends CIUnitTestCase
         $method   = new ReflectionMethod(ReportsOverview::class, 'getDrawerFigures');
         $method->setAccessible(true);
 
-        return $method->invoke($overview, new DateTimeImmutable('2026-01-01 00:00:00'), new DateTimeImmutable('2027-01-01 00:00:00'))['receivings']['total'];
+        return $method->invoke($overview, new DateTimeImmutable('yesterday'), new DateTimeImmutable('tomorrow'))['receivings']['total'];
     }
 
     /**

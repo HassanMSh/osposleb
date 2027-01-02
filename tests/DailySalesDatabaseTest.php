@@ -410,6 +410,145 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps the legacy empty-search behavior when the user types zero.
+     */
+    public function testShowSalesZeroSearchMatchesEmptySearch(): void
+    {
+        // By hand: one $10.00 item with no TVA has $10.00 due and tendered, $0.00 change, and $10.00 cash payments.
+        $item = $this->createItem('Show sales zero search fixture', '10.00');
+        $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $show  = new Show_sales();
+        $start = $this->bound(self::DAY, '00:00:00');
+        $end   = $this->bound(self::DAY, '23:59:59');
+        $empty = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+        $zero  = $show->getPage($start, $end, null, '0', false, 'sale_id', 'asc', 0, 25, true);
+
+        $this->assertSame(1, $empty['count']);
+        $this->assertSame($empty['count'], $zero['count']);
+        $this->assertSame($empty['totals'], $zero['totals']);
+        $this->assertSame($empty['payments'], $zero['payments']);
+    }
+
+    /**
+     * Drops employee report snapshots and temporary payment tables before another all-user sales page uses the connection.
+     */
+    public function testShowSalesPageSurvivesEmployeeFiguresOnSameConnection(): void
+    {
+        // By hand: the $10.00 and $20.00 sales total $30.00 due and tendered; the employee figures call must not change that.
+        $item    = $this->createItem('Show sales connection fixture', '10.00');
+        $firstId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $secondId = $this->saveSale($this->employees[1], self::DAY . ' 09:00:00', [
+            $this->line($item, 1, '2.000', '10.00', '0.00', '0.00'),
+        ], 20.00, 1_800_000);
+        $show  = new Show_sales();
+        $start = $this->bound(self::DAY, '00:00:00');
+        $end   = $this->bound(self::DAY, '23:59:59');
+        $first = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+
+        (new ReportsOverview())->getShowSalesEmployeeReceiptData($start, $end, $this->employees[0]);
+
+        $visibleSaleIds = array_map('intval', array_column(
+            $this->database->table('sales')->select('sale_id')->whereIn('sale_id', [$firstId, $secondId])->orderBy('sale_id', 'asc')->get()->getResultArray(),
+            'sale_id',
+        ));
+        $second = $show->getPage($start, $end, null, '', false, 'sale_id', 'asc', 0, 25, true);
+
+        $this->assertSame($first, $second);
+        $this->assertEqualsWithDelta(30.00, (float) $first['totals']['amount_due'], 0.000001);
+        $this->assertSame([$firstId, $secondId], $visibleSaleIds);
+    }
+
+    /**
+     * Sorts legacy Arabic and English cash labels together using the same localized label as the visible rows.
+     */
+    public function testShowSalesPaymentTypeSortLocalizesLegacyCashLabels(): void
+    {
+        // By hand: both cash labels become the current Cash label; the distinct Credit Card label follows both cash rows.
+        $item      = $this->createItem('Show sales payment sort fixture', '1.00');
+        $englishId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000, lang('Sales.cash', [], 'en'));
+        $arabicId = $this->saveSale($this->employees[0], self::DAY . ' 08:01:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000, lang('Sales.cash', [], 'en'));
+        $creditId = $this->saveSale($this->employees[0], self::DAY . ' 08:02:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000, lang('Sales.credit', [], 'en'));
+        $this->database->table('sales_payments')->where('sale_id', $arabicId)->update(['payment_type' => lang('Sales.cash', [], 'ar')]);
+
+        $page = (new Show_sales())->getPage(
+            $this->bound(self::DAY, '00:00:00'),
+            $this->bound(self::DAY, '23:59:59'),
+            null,
+            '',
+            false,
+            'payment_type',
+            'asc',
+            0,
+            25,
+            false,
+        );
+        $saleIds            = array_map('intval', array_column($page['sales'], 'sale_id'));
+        $englishPosition    = array_search($englishId, $saleIds, true);
+        $arabicPosition     = array_search($arabicId, $saleIds, true);
+        $creditCardPosition = array_search($creditId, $saleIds, true);
+
+        $this->assertNotFalse($englishPosition);
+        $this->assertNotFalse($arabicPosition);
+        $this->assertNotFalse($creditCardPosition);
+        $this->assertSame(1, abs($englishPosition - $arabicPosition));
+    }
+
+    /**
+     * Keeps an unpaid sale's empty tendered amount ahead of zero and negative payment amounts.
+     */
+    public function testShowSalesAmountTenderedSortKeepsUnpaidSaleEmpty(): void
+    {
+        // By hand: no payment is NULL, a $0.00 payment is zero, and a -$1.00 payment is negative; NULL sorts first ascending.
+        $item     = $this->createItem('Show sales tender sort fixture', '1.00');
+        $unpaidId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000);
+        $zeroId = $this->saveSale($this->employees[0], self::DAY . ' 08:01:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000);
+        $negativeId = $this->saveSale($this->employees[0], self::DAY . ' 08:02:00', [
+            $this->line($item, 1, '1.000', '1.00', '0.00', '0.00'),
+        ], 1.00, 90_000);
+        $this->database->table('sales_payments')->where('sale_id', $unpaidId)->delete();
+        $this->database->table('sales_payments')->where('sale_id', $zeroId)->update(['payment_amount' => '0.00']);
+        $this->database->table('sales_payments')->where('sale_id', $negativeId)->update(['payment_amount' => '-1.00']);
+
+        $page = (new Show_sales())->getPage(
+            $this->bound(self::DAY, '00:00:00'),
+            $this->bound(self::DAY, '23:59:59'),
+            null,
+            '',
+            false,
+            'amount_tendered',
+            'asc',
+            0,
+            25,
+            false,
+        );
+        $saleIds          = array_map('intval', array_column($page['sales'], 'sale_id'));
+        $unpaidPosition   = array_search($unpaidId, $saleIds, true);
+        $zeroPosition     = array_search($zeroId, $saleIds, true);
+        $negativePosition = array_search($negativeId, $saleIds, true);
+
+        $this->assertSame($unpaidId, $saleIds[0]);
+        $this->assertNotFalse($unpaidPosition);
+        $this->assertNotFalse($zeroPosition);
+        $this->assertNotFalse($negativePosition);
+        $this->assertLessThan($zeroPosition, $unpaidPosition);
+        $this->assertLessThan($negativePosition, $unpaidPosition);
+    }
+
+    /**
      * Lists duplicate names with usernames and keeps only deleted employees who made a sale in the period.
      */
     public function testShowSalesUserListLabelsDuplicateAndDeletedEmployees(): void
@@ -524,6 +663,13 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
         foreach (['sale_id', 'sale_time', 'employee_name', 'amount_due', 'amount_tendered', 'change_due', 'payment_type', 'invoice_number'] as $sort) {
             foreach (['asc', 'desc'] as $direction) {
                 $expectedRows = $oldRows;
+                if ($sort === 'payment_type') {
+                    // The list sorts by the payment text that the row shows, not by the saved label.
+                    foreach ($expectedRows as &$expectedRow) {
+                        $expectedRow['payment_type'] = localize_payment_type_summary((string) $expectedRow['payment_type']);
+                    }
+                    unset($expectedRow);
+                }
                 usort($expectedRows, static function (array $left, array $right) use ($direction, $sort): int {
                     $numeric = in_array($sort, ['sale_id', 'amount_due', 'amount_tendered', 'change_due'], true);
                     $compare = $numeric

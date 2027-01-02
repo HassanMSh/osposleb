@@ -95,4 +95,15 @@ final class DailySalesTest extends CIUnitTestCase
         $this->assertTrue(method_exists(Sales::class, 'getDailySummary'));
         $this->assertStringContainsString("noAccessUnlessGranted('reports_sales')", file_get_contents(APPPATH . 'Controllers/Sales.php'));
     }
+
+    /**
+     * Lets the Show sales table refresh its totals and payment summary after a saved sale edit.
+     */
+    public function testSalesFormDoesNotRequestTheShowSalesSearchSeparately(): void
+    {
+        $form = file_get_contents(APPPATH . 'Views/sales/form.php');
+
+        $this->assertIsString($form);
+        $this->assertStringNotContainsString('/search?', $form);
+    }
 }

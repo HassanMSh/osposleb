@@ -22,8 +22,10 @@
         var latestSignature = '';
         var totalsSignature = '';
         var totalsInFlightSignature = '';
+        var totalsGeneration = 0;
         var cachedTotalRow = null;
         var cachedPaymentSummary = '';
+        var cachedTotalCount = null;
         var currentUserId = 'all';
         var shownStart = <?= json_encode($period_start) ?>;
         var shownEnd = <?= json_encode($period_end) ?>;
@@ -37,7 +39,7 @@
         end_date = <?= json_encode($period_end) ?>;
 
         function periodSignature(start, end, userId, search) {
-            return JSON.stringify([start, end, userId, search || '']);
+            return JSON.stringify([start, end, userId, search || '', totalsGeneration]);
         }
 
         function selectedUserId() {
@@ -188,6 +190,7 @@
                 ajax: function(params) {
                     var requestNumber = ++tableRequest;
                     var signature = params.data.client_signature;
+                    var requestedTotals = params.data.totals === '1';
                     var tableSuccess = params.success;
                     var tableError = params.error;
                     delete params.data.client_signature;
@@ -204,6 +207,7 @@
                                 }
                             });
                             cachedPaymentSummary = response.payment_summary || '';
+                            cachedTotalCount = response.total;
                             totalsSignature = signature;
                             refreshCurrentTable = requestNumber !== tableRequest;
                         }
@@ -214,10 +218,23 @@
                             return;
                         }
                         if (!response.totals_included && signature === latestSignature) {
-                            if (cachedTotalRow) {
-                                response.rows.push(cachedTotalRow);
+                            if (totalsSignature === signature && Number(response.total) !== Number(cachedTotalCount)) {
+                                totalsSignature = '';
+                                totalsInFlightSignature = '';
+                                totalsGeneration++;
+                                response.payment_summary = '';
+                                tableSuccess(response);
+                                table_support.refresh();
+                                return;
                             }
-                            response.payment_summary = cachedPaymentSummary;
+                            if (totalsSignature === signature) {
+                                if (cachedTotalRow) {
+                                    response.rows.push(cachedTotalRow);
+                                }
+                                response.payment_summary = cachedPaymentSummary;
+                            } else {
+                                response.payment_summary = '';
+                            }
                         }
                         tableSuccess(response);
                     };
@@ -227,6 +244,8 @@
                         }
                         if (requestNumber === tableRequest) {
                             tableError(xhr);
+                        } else if (requestedTotals && signature === latestSignature) {
+                            table_support.refresh();
                         }
                     };
                     $.ajax(params);
@@ -244,12 +263,6 @@
                 currentPreviewId = null;
                 previewRequest++;
                 $('#payment_summary').html(response.payment_summary || '');
-                $('#table tbody tr').each(function() {
-                    if ($(this).find('td:first').text().trim() === '-') {
-                        $(this).removeAttr('tabindex role data-sale-id').removeClass('show-sales-sale-row').css('font-weight', 'bold');
-                        $(this).find('td:first').text('');
-                    }
-                });
             });
 
             $('#table').on('click', 'tbody tr.show-sales-sale-row', function(event) {
@@ -398,6 +411,7 @@
             currentUserId = selectedUserId();
             totalsSignature = '';
             totalsInFlightSignature = '';
+            totalsGeneration++;
             loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd);
         });
 
@@ -428,6 +442,7 @@
             if (response && response.success) {
                 totalsSignature = '';
                 totalsInFlightSignature = '';
+                totalsGeneration++;
                 loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd, /sales\/save/i.test(settings.url));
             }
         });
@@ -613,6 +628,10 @@
 
     html[dir="rtl"] .show-sales-preview-content .daily-sales-preview td.total-value {
         text-align: left;
+    }
+
+    .show-sales-total-row {
+        font-weight: bold;
     }
 
     #sales-period-error:empty {

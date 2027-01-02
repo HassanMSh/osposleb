@@ -130,7 +130,10 @@ class Show_sales extends Model
         try {
             $this->dropSearchTables();
             $snapshot->take($startText, $endText, $employeeId);
-            $search   = trim($search);
+            $search = trim($search);
+            if ($search === '0') {
+                $search = '';
+            }
             $matchSql = $this->matchingSalesSql($search, $validReceipt);
             $count    = (int) $this->db->query('SELECT COUNT(*) AS sale_count FROM (' . $matchSql . ') AS matching_sales')->getRow()->sale_count;
             $sort     = in_array($sort, ['sale_id', 'sale_time', 'employee_name', 'amount_due', 'amount_tendered', 'change_due', 'payment_type', 'invoice_number'], true) ? $sort : 'sale_id';
@@ -251,7 +254,21 @@ class Show_sales extends Model
      */
     private function getPaymentTypeValuesSql(string $matchSql): string
     {
-        $paymentsSql = $this->getPaymentsSql('sales.sale_id IN (' . $matchSql . ')');
+        $paymentType = 'CASE TRIM(payments.payment_type)';
+
+        foreach (get_payment_type_lines() as $line) {
+            foreach (get_translated_payment_labels($line) as $label) {
+                $paymentType .= ' WHEN ' . $this->db->escape($label) . ' THEN ' . $this->db->escape(lang($line));
+            }
+        }
+
+        $paymentType .= ' ELSE payments.payment_type END';
+        $paymentsSql = 'SELECT payments.sale_id,
+                GROUP_CONCAT(CONCAT(' . $paymentType . ', " ", (payments.payment_amount - payments.cash_refund)) SEPARATOR ", ") AS payment_type
+            FROM ' . $this->db->prefixTable('sales_payments') . ' AS payments
+            INNER JOIN ' . $this->db->prefixTable('sales') . ' AS sales ON sales.sale_id = payments.sale_id
+            WHERE (sales.sale_id IN (' . $matchSql . '))
+            GROUP BY payments.sale_id';
 
         return 'SELECT sales.sale_id, payments.payment_type AS sort_value
             FROM ' . $this->db->prefixTable('sales') . ' AS sales
@@ -269,7 +286,7 @@ class Show_sales extends Model
         $where      = 'sales.sale_status = ' . COMPLETED . ' AND sales.sale_id IN (' . $matchSql . ')';
         $payments   = $this->getPaymentsSql($where);
         $decimals   = totals_decimals();
-        $tendered   = 'COALESCE(MAX(payments.sale_payment_amount), 0)';
+        $tendered   = 'MAX(payments.sale_payment_amount)';
         $due        = $this->getSaleDueExpression($decimals);
         $value      = match ($sort) {
             'amount_tendered' => $tendered,

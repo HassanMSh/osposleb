@@ -269,72 +269,79 @@ class ReportsOverview extends Model
         return $this->withTimestampReportBoundaries(function () use ($start, $end, $includeDrawer, $employeeId, $includeEmployeeProfit): array {
             // Every figure below comes from the same sales, also when a register finishes a sale meanwhile.
             $snapshot = model(Sales_snapshot::class);
-            $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end), $employeeId);
 
-            $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
-            $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer && ($employeeId === null || $includeEmployeeProfit)]);
-            $salesSummary = [
-                'total'     => (float) ($summary['total'] ?? 0),
-                'lbp_total' => $summary['lbp_total'] ?? null,
-            ];
-            $payments = $this->getPaymentTotals($start, $end);
+            try {
+                $snapshot->take($this->formatReportBoundary($start), $this->formatReportBoundary($end), $employeeId);
 
-            $data = [
-                'sales_total'   => $salesSummary,
-                'sales_count'   => $this->getSaleCount($start, $end, [SALE_TYPE_POS, SALE_TYPE_INVOICE]),
-                'returns_count' => $this->getSaleCount($start, $end, [SALE_TYPE_RETURN]),
-                'payments'      => $payments,
-            ];
-
-            if ($includeDrawer && $employeeId === null) {
-                $cost                = (float) ($summary['cost'] ?? 0);
-                $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
-                $bought              = $this->getReceivingTotal($start, $end);
-                $expenses            = $this->getExpenseTotal($start, $end);
-                $drawer              = $this->getDrawerFigures($start, $end);
-                $data['item_profit'] = [
-                    'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
-                    'sales_with_tax'    => (float) ($summary['total'] ?? 0),
-                    'cost'              => $cost,
-                    'cost_with_tax'     => $costWithTax,
-                    'profit_before_tax' => (float) ($summary['profit'] ?? 0),
-                    'profit_with_tax'   => round((float) ($summary['total'] ?? 0) - $costWithTax, 8),
+                $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
+                $summary      = $this->summarySales->getSummaryData($this->getSalesInputs($start, $end) + ['include_cost_with_vat' => $includeDrawer && ($employeeId === null || $includeEmployeeProfit)]);
+                $salesSummary = [
+                    'total'     => (float) ($summary['total'] ?? 0),
+                    'lbp_total' => $summary['lbp_total'] ?? null,
                 ];
-                $data['bought_total']    = $bought;
-                $data['expenses_total']  = $expenses;
-                $data['net_total']       = round($salesSummary['total'] - $bought - $expenses, totals_decimals(), PHP_ROUND_HALF_UP);
-                $data['drawer_cash']     = ['total' => $drawer['total']];
-                $data['cash_in']         = $drawer['cash_in'];
-                $data['cash_receivings'] = $drawer['receivings'];
-                $data['cash_expenses']   = $drawer['expenses'];
-                $data['cash_accounts']   = $drawer['accounts'];
-            } elseif ($includeDrawer && $includeEmployeeProfit) {
-                $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
-                $drawer              = $this->getDrawerFigures($start, $end, $employeeId);
-                $data['item_profit'] = [
-                    'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
-                    'sales_with_tax'    => $salesSummary['total'],
-                    'cost'              => (float) ($summary['cost'] ?? 0),
-                    'cost_with_tax'     => $costWithTax,
-                    'profit_before_tax' => (float) ($summary['profit'] ?? 0),
-                    'profit_with_tax'   => round($salesSummary['total'] - $costWithTax, 8),
+                $payments = $this->getPaymentTotals($start, $end);
+
+                $data = [
+                    'sales_total'   => $salesSummary,
+                    'sales_count'   => $this->getSaleCount($start, $end, [SALE_TYPE_POS, SALE_TYPE_INVOICE]),
+                    'returns_count' => $this->getSaleCount($start, $end, [SALE_TYPE_RETURN]),
+                    'payments'      => $payments,
                 ];
-                $data['drawer_cash']     = ['total' => $drawer['total']];
-                $data['cash_in']         = $drawer['cash_in'];
-                $data['cash_receivings'] = $drawer['receivings'];
-                $data['cash_expenses']   = $drawer['expenses'];
-                $data['cash_accounts']   = $drawer['accounts'];
-            } elseif ($includeDrawer) {
-                $drawer                  = $this->getDrawerFigures($start, $end, $employeeId);
-                $data['drawer_cash']     = ['total' => $drawer['total']];
-                $data['cash_in']         = $drawer['cash_in'];
-                $data['cash_receivings'] = $drawer['receivings'];
-                $data['cash_expenses']   = $drawer['expenses'];
+
+                if ($includeDrawer && $employeeId === null) {
+                    $cost                = (float) ($summary['cost'] ?? 0);
+                    $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
+                    $bought              = $this->getReceivingTotal($start, $end);
+                    $expenses            = $this->getExpenseTotal($start, $end);
+                    $drawer              = $this->getDrawerFigures($start, $end);
+                    $data['item_profit'] = [
+                        'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
+                        'sales_with_tax'    => (float) ($summary['total'] ?? 0),
+                        'cost'              => $cost,
+                        'cost_with_tax'     => $costWithTax,
+                        'profit_before_tax' => (float) ($summary['profit'] ?? 0),
+                        'profit_with_tax'   => round((float) ($summary['total'] ?? 0) - $costWithTax, 8),
+                    ];
+                    $data['bought_total']    = $bought;
+                    $data['expenses_total']  = $expenses;
+                    $data['net_total']       = round($salesSummary['total'] - $bought - $expenses, totals_decimals(), PHP_ROUND_HALF_UP);
+                    $data['drawer_cash']     = ['total' => $drawer['total']];
+                    $data['cash_in']         = $drawer['cash_in'];
+                    $data['cash_receivings'] = $drawer['receivings'];
+                    $data['cash_expenses']   = $drawer['expenses'];
+                    $data['cash_accounts']   = $drawer['accounts'];
+                } elseif ($includeDrawer && $includeEmployeeProfit) {
+                    $costWithTax         = (float) ($summary['cost_with_vat'] ?? 0);
+                    $drawer              = $this->getDrawerFigures($start, $end, $employeeId);
+                    $data['item_profit'] = [
+                        'sales_before_tax'  => (float) ($summary['subtotal'] ?? 0),
+                        'sales_with_tax'    => $salesSummary['total'],
+                        'cost'              => (float) ($summary['cost'] ?? 0),
+                        'cost_with_tax'     => $costWithTax,
+                        'profit_before_tax' => (float) ($summary['profit'] ?? 0),
+                        'profit_with_tax'   => round($salesSummary['total'] - $costWithTax, 8),
+                    ];
+                    $data['drawer_cash']     = ['total' => $drawer['total']];
+                    $data['cash_in']         = $drawer['cash_in'];
+                    $data['cash_receivings'] = $drawer['receivings'];
+                    $data['cash_expenses']   = $drawer['expenses'];
+                    $data['cash_accounts']   = $drawer['accounts'];
+                } elseif ($includeDrawer) {
+                    $drawer                  = $this->getDrawerFigures($start, $end, $employeeId);
+                    $data['drawer_cash']     = ['total' => $drawer['total']];
+                    $data['cash_in']         = $drawer['cash_in'];
+                    $data['cash_receivings'] = $drawer['receivings'];
+                    $data['cash_expenses']   = $drawer['expenses'];
+                }
+
+                return $data;
+            } finally {
+                try {
+                    $this->dropTemporaryTables(['sales_items_taxes_temp', 'sales_payments_temp']);
+                } finally {
+                    $snapshot->drop();
+                }
             }
-
-            $snapshot->drop();
-
-            return $data;
         });
     }
 

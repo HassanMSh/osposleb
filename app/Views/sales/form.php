@@ -201,11 +201,6 @@ echo form_hidden('number_of_payments', (string) $i);
             table_support.do_delete("<?= esc($controller_name); ?>", <?= $sale_info['sale_id'] ?>);
         });
 
-        $('button#restore').click(function() {
-            dialog_support.hide();
-            table_support.do_restore("<?= esc($controller_name) ?>", <?= $sale_info['sale_id'] ?>);
-        });
-
         $('#sales_edit_form').validate($.extend({
             submitHandler: function(form) {
                 $(form).ajaxSubmit({

@@ -37,6 +37,7 @@ class Employees extends Persons
             $data_rows[] = get_person_data_row($person);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows]);
     }
 
@@ -48,6 +49,7 @@ class Employees extends Persons
         $search      = $this->request->getGet('term');
         $suggestions = $this->employee->get_search_suggestions($search, 25, true);
 
+        $this->response->setContentType('application/json');
         echo json_encode($suggestions);
     }
 
@@ -56,6 +58,7 @@ class Employees extends Persons
         $search      = $this->request->getPost('term');
         $suggestions = $this->employee->get_search_suggestions($search);
 
+        $this->response->setContentType('application/json');
         echo json_encode($suggestions);
     }
 

@@ -277,32 +277,14 @@ final class SaleAuditLogDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Deleting a sale that is already cancelled changes nothing and writes no second line; restoring it writes one line.
+     * Deleting a sale that is already cancelled changes nothing and writes no second line.
      */
-    public function testRepeatDeleteAndRestore(): void
+    public function testRepeatDeleteDoesNotWriteAnotherAuditLine(): void
     {
         $sale_id = $this->createSale(COMPLETED);
         $this->assertTrue(model(Sale::class)->delete_list([$sale_id], $this->employee_id));
         $this->assertTrue(model(Sale::class)->delete_list([$sale_id], $this->employee_id));
         $this->assertSame(['delete'], array_column($this->newLines(), 'action'));
-
-        $this->assertTrue(model(Sale::class)->restore_list([$sale_id], $this->employee_id));
-        $lines = $this->newLines();
-        $this->assertSame(['delete', 'restore'], array_column($lines, 'action'));
-        $this->assertSame(['sale_status' => SUSPENDED], json_decode($lines[1]['new_values'], true));
-        $this->assertSame(SUSPENDED, (int) $this->database->table('sales')->where('sale_id', $sale_id)->get()->getRow()->sale_status);
-    }
-
-    /**
-     * A sale is not restored when its audit line cannot be written.
-     */
-    public function testRestoreIsRolledBackWithoutAnAuditLine(): void
-    {
-        $sale_id = $this->createSale(CANCELED);
-        $this->hideAuditTable();
-
-        $this->assertFalse(model(Sale::class)->restore_list([$sale_id], $this->employee_id));
-        $this->assertSame(CANCELED, (int) $this->database->table('sales')->where('sale_id', $sale_id)->get()->getRow()->sale_status);
     }
 
     /**

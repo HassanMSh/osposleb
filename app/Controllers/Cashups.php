@@ -58,6 +58,7 @@ class Cashups extends Secure_Controller
             $data_rows[] = get_cash_up_data_row($cash_up);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows]);
     }
 
@@ -183,6 +184,7 @@ class Cashups extends Secure_Controller
         $cash_ups_info = $this->cashup->get_info($row_id);
         $data_row      = get_cash_up_data_row($cash_ups_info);
 
+        $this->response->setContentType('application/json');
         echo json_encode($data_row);
     }
 

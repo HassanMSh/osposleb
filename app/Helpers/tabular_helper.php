@@ -26,7 +26,8 @@ function transform_headers_readonly(array $headers): string
 }
 
 /**
- * Returns the table columns as JSON. A column with `forceHide` stays on screen but is left out of exports.
+ * Returns the table columns as JSON. Names and phone numbers are shown as typed; links, pictures and icons stay HTML.
+ * A column with `forceHide` stays on screen but is left out of exports.
  */
 function transform_headers(array $headers, bool $readonly = false, bool $editable = true): string    // TODO: $array needs to be refactored to a new name.  Perhaps $headers?
 {
@@ -46,7 +47,7 @@ function transform_headers(array $headers, bool $readonly = false, bool $editabl
             'field'      => key($element),
             'title'      => current($element),
             'switchable' => $element['switchable'] ?? ! preg_match('(^$|&nbsp)', current($element)),
-            'escape'     => ! preg_match('/(edit|phone_number|email|messages|item_pic|customer_name|note)/', key($element)) && ! (isset($element['escape']) && ! $element['escape']),
+            'escape'     => ! preg_match('/(edit|email|messages|item_pic|note)/', key($element)) && ! (isset($element['escape']) && ! $element['escape']),
             'sortable'   => $element['sortable'] ?? current($element) != '',
             'checkbox'   => $element['checkbox'] ?? false,
             'class'      => isset($element['checkbox']) || preg_match('(^$|&nbsp)', current($element)) ? 'print_hide' : '',
@@ -95,7 +96,7 @@ function can_edit_completed_sales(): bool
 }
 
 /**
- * Get the html data row for the sales
+ * Gets a sales row with the employee name shown as typed.
  */
 function get_sale_data_row(object $sale): array
 {
@@ -105,7 +106,7 @@ function get_sale_data_row(object $sale): array
     $row = [
         'sale_id'         => $sale->sale_id,
         'sale_time'       => to_datetime(strtotime($sale->sale_time)),
-        'employee_name'   => $sale->employee_name,
+        'employee_name'   => html_entity_decode((string) $sale->employee_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'amount_due'      => to_currency($sale->amount_due),
         'amount_tendered' => to_currency($sale->amount_tendered),
         'change_due'      => to_currency($sale->change_due),
@@ -213,7 +214,7 @@ function get_people_manage_table_headers(): string
 }
 
 /**
- * Get the html data row for the person
+ * Get the employee row with names and phone numbers shown as typed.
  */
 function get_person_data_row(object $person): array
 {
@@ -221,10 +222,10 @@ function get_person_data_row(object $person): array
 
     return [
         'people.person_id' => $person->person_id,
-        'last_name'        => $person->last_name,
-        'first_name'       => $person->first_name,
-        'email'            => empty($person->email) ? '' : mailto($person->email, $person->email),
-        'phone_number'     => $person->phone_number,
+        'last_name'        => html_entity_decode((string) $person->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'first_name'       => html_entity_decode((string) $person->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'email'            => empty($person->email) ? '' : mailto($person->email),
+        'phone_number'     => html_entity_decode((string) $person->phone_number, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'messages'         => empty($person->phone_number)
             ? ''
             : anchor(
@@ -278,7 +279,7 @@ function get_customer_manage_table_headers(): string
 }
 
 /**
- * Get the html data row for the customer
+ * Get the customer row with names and phone numbers shown as typed.
  */
 function get_customer_data_row(object $person, object $stats): array
 {
@@ -288,7 +289,7 @@ function get_customer_data_row(object $person, object $stats): array
         'people.person_id' => $person->person_id,
         'last_name'        => $person->last_name,
         'first_name'       => $person->first_name,
-        'email'            => empty($person->email) ? '' : mailto($person->email, $person->email),
+        'email'            => empty($person->email) ? '' : mailto($person->email),
         'phone_number'     => $person->phone_number,
         'total'            => to_currency($stats->total),
         'messages'         => empty($person->phone_number)
@@ -387,7 +388,7 @@ function supplier_receivings_link(int $supplier_id): string
 }
 
 /**
- * Get the html data row for the supplier
+ * Get the supplier row with names and phone numbers shown as typed.
  */
 function get_supplier_data_row(object $supplier): array
 {
@@ -396,12 +397,12 @@ function get_supplier_data_row(object $supplier): array
     return [
         'people.person_id' => $supplier->person_id,
         'company_name'     => html_entity_decode($supplier->company_name),
-        'agency_name'      => $supplier->agency_name,
-        'category'         => $supplier->category,
-        'last_name'        => $supplier->last_name,
-        'first_name'       => $supplier->first_name,
-        'email'            => empty($supplier->email) ? '' : mailto($supplier->email, $supplier->email),
-        'phone_number'     => $supplier->phone_number,
+        'agency_name'      => html_entity_decode((string) $supplier->agency_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'category'         => html_entity_decode((string) $supplier->category, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'last_name'        => html_entity_decode((string) $supplier->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'first_name'       => html_entity_decode((string) $supplier->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        'email'            => empty($supplier->email) ? '' : mailto($supplier->email),
+        'phone_number'     => html_entity_decode((string) $supplier->phone_number, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'messages'         => empty($supplier->phone_number)
             ? ''
             : anchor(
@@ -473,7 +474,7 @@ function get_items_manage_table_headers(): string
 }
 
 /**
- * Builds the item row with left-to-right prices and tax labels.
+ * Builds the item row with the company name shown as typed, left-to-right prices, and tax labels.
  */
 function get_item_data_row(object $item): array
 {
@@ -553,7 +554,7 @@ function get_item_data_row(object $item): array
         'item_number'   => $item->item_number,
         'name'          => $item->name,
         'category'      => $item->category,
-        'company_name'  => $item->company_name,    // TODO: This isn't in the items table. Should this be here?
+        'company_name'  => html_entity_decode((string) $item->company_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),    // TODO: This isn't in the items table. Should this be here?
         'cost_price'    => '<span dir="ltr" class="text-nowrap">' . esc($cost_price) . '</span>',
         'unit_price'    => '<span dir="ltr" class="text-nowrap">' . esc($unit_price) . '</span>',
         'quantity'      => to_quantity_decimals($item->quantity),
@@ -836,7 +837,7 @@ function get_expenses_manage_table_headers(): string
 }
 
 /**
- * Gets the html data row for the expenses
+ * Gets an expense row with the supplier and employee names shown as typed.
  */
 function get_expenses_data_row(object $expense): array
 {
@@ -845,14 +846,14 @@ function get_expenses_data_row(object $expense): array
     return [
         'expense_id'        => $expense->expense_id,
         'date'              => to_datetime(strtotime($expense->date)),
-        'supplier_name'     => $expense->supplier_name,
+        'supplier_name'     => html_entity_decode((string) $expense->supplier_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'supplier_tax_code' => $expense->supplier_tax_code,
         'amount'            => to_currency($expense->amount),
         'tax_amount'        => to_currency($expense->tax_amount),
         'payment_type'      => localize_payment_type((string) ($expense->payment_type ?: 'Cash'), FIXED_EXPENSE_PAYMENT_TYPES),
         'category_name'     => $expense->category_name,
         'description'       => $expense->description,
-        'created_by'        => $expense->first_name . ' ' . $expense->last_name,
+        'created_by'        => html_entity_decode((string) $expense->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $expense->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'edit'              => anchor(
             "{$controller}/view/{$expense->expense_id}",
             '<span class="glyphicon glyphicon-edit"></span>',
@@ -962,7 +963,7 @@ function get_cashups_manage_table_headers(): string
 }
 
 /**
- * Gets the html data row for the cashups
+ * Gets a cash-up row with the opening and closing employee names shown as typed.
  */
 function get_cash_up_data_row(object $cash_up): array
 {
@@ -971,11 +972,11 @@ function get_cash_up_data_row(object $cash_up): array
     return [
         'cashup_id'            => $cash_up->cashup_id,
         'open_date'            => to_datetime(strtotime($cash_up->open_date)),
-        'open_employee_id'     => $cash_up->open_first_name . ' ' . $cash_up->open_last_name,
+        'open_employee_id'     => html_entity_decode((string) $cash_up->open_first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $cash_up->open_last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'open_amount_cash'     => to_currency($cash_up->open_amount_cash),
         'transfer_amount_cash' => to_currency($cash_up->transfer_amount_cash),
         'close_date'           => to_datetime(strtotime($cash_up->close_date)),
-        'close_employee_id'    => $cash_up->close_first_name . ' ' . $cash_up->close_last_name,
+        'close_employee_id'    => html_entity_decode((string) $cash_up->close_first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $cash_up->close_last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
         'closed_amount_cash'   => to_currency($cash_up->closed_amount_cash),
         'note'                 => $cash_up->note ? '<span class="glyphicon glyphicon-ok"></span>' : '<span class="glyphicon glyphicon-remove"></span>',
         'closed_amount_due'    => to_currency($cash_up->closed_amount_due),

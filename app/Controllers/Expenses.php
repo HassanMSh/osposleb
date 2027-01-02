@@ -57,6 +57,7 @@ class Expenses extends Secure_Controller
             $data_rows[] = get_expenses_data_last_row($expenses);
         }
 
+        $this->response->setContentType('application/json');
         echo json_encode(['total' => $total_rows, 'rows' => $data_rows, 'payment_summary' => $payment_summary]);
     }
 
@@ -180,6 +181,7 @@ class Expenses extends Secure_Controller
         $expense_info = $this->expense->get_info($row_id);
         $data_row     = get_expenses_data_row($expense_info);
 
+        $this->response->setContentType('application/json');
         echo json_encode($data_row);
     }
 

@@ -450,6 +450,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                     return;
                 }
                 if (data && data.changed && rereadChangedReport()) {
+                    // The table keeps opened rows when the rows come back the same.
+                    $table.bootstrapTable('collapseRow', $detail.closest('tr').prev().data('index'));
                     return;
                 }
                 if (!data || data.changed || !Array.isArray(data.details) || !Array.isArray(data.rewards)) {

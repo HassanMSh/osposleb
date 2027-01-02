@@ -290,6 +290,15 @@ html[data-ospos-theme="earthy"] .btn-warning:not(.restaurant-menu-tab):not(.rest
     color: var(--ospos-btn-warning-text);
 }
 
+/* The red of a button is hard to read as text on these backgrounds. */
+html[data-ospos-theme="dark"] .report-loading-failure {
+    color: #f0919a;
+}
+
+html[data-ospos-theme="tech"] .report-loading-failure {
+    color: #963641;
+}
+
 html[data-ospos-theme="dark"] .btn-danger:not(.restaurant-menu-tab):not(.restaurant-menu-item),
 html[data-ospos-theme="tech"] .btn-danger:not(.restaurant-menu-tab):not(.restaurant-menu-item),
 html[data-ospos-theme="earthy"] .btn-danger:not(.restaurant-menu-tab):not(.restaurant-menu-item) {

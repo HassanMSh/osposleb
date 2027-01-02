@@ -199,6 +199,14 @@ class Detailed_receivings extends Paged_report
     }
 
     /**
+     * Returns the newest receiving id, or 0 when there is none.
+     */
+    public function getNewestId(): int
+    {
+        return (int) ($this->db->table('receivings')->selectMax('receiving_id')->get()->getRow()->receiving_id ?? 0);
+    }
+
+    /**
      * Returns an opaque receiving id for a row.
      */
     public function rowKey(array $row): int|string

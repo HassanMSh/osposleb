@@ -33,7 +33,7 @@ def page(p):
     h = S.get(p)
     if re.search(r"/reports/(detailed_sales|detailed_receivings|specific_customers|specific_employees|specific_discounts|specific_suppliers)/", p):
         for attempt in range(4):
-            ids = S.json_get(p + "?part=ids")["ids"]
+            listed = S.json_get(p + "?part=ids"); ids = listed["ids"]
             rows = []
             changed = False
             for offset in range(0, len(ids), 500):
@@ -45,9 +45,8 @@ def page(p):
                 rows.extend(result["rows"])
             if changed:
                 continue
-            last_id = max((int(str(key).split("_", 1)[0]) for key in ids), default=0)
-            totals = S.json_get(p + "?part=totals&last=" + str(last_id))
-            if totals.get("count") == len(ids) and totals.get("id_sum") == sum(int(str(key).split("_", 1)[0]) for key in ids):
+            totals = S.json_get(p + "?part=totals&last=" + str(listed["last"]))
+            if totals.get("count") == len(ids) and totals.get("id_sum") == sum(int(x) for key in ids for x in str(key).split("_")):
                 part = totals["html"]
                 break
         else:

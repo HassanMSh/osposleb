@@ -281,9 +281,10 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         $this->assertSame([], $this->reportPart(...[...$address, ['part' => 'search', 'search' => 'modal-dlg']])['body']['ids']);
         $this->database->table('sales')->where('sale_id', $saleIds['invoices'])->update(['customer_id' => $this->customerId]);
 
+        // An unknown payment choice leaves no sale out, and the type Sales holds receipts and invoices.
         $inputs['payment_type'] = 'unknown-option';
         $inputs['sale_type']    = 'sales';
-        $this->assertSame(array_slice(array_values($saleIds), 0, 5), $report->getKeys($inputs));
+        $this->assertSame(array_values($saleIds), $report->getKeys($inputs));
     }
 
     /**
@@ -478,6 +479,25 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         $this->dropReceivingTempTable();
         $report->create($limitedInputs);
         $this->assertSame([$merchantReceipt, $return], $report->getKeys($limitedInputs));
+
+        // A receiving with quantities 1 and 0 is not in the list of transfers, but its 0 line counts in their footer.
+        // Its number is the newest, so the footer may not stop at the newest number in the list.
+        $mixed = $this->saveReceiving(self::REPORT_DAY . ' 13:00:00', $this->supplierId, [
+            ['item_id' => $this->plainItemId, 'quantity' => '1', 'location' => $this->locationId],
+            ['item_id' => $this->merchantItemId, 'quantity' => '0', 'location' => $this->locationId],
+        ], 90000);
+        $transfers = [self::REPORT_DAY, self::REPORT_DAY, 'requisitions'];
+        $listed    = $this->reportPart('detailed_receivings', $transfers, ['part' => 'ids'])['body'];
+        $this->assertSame(['ids' => [$requisition], 'last' => $mixed], $listed);
+        // One of its two lines is left out, so the pound total is unknown and stays empty.
+        $footer = $this->reportPart('detailed_receivings', $transfers, ['part' => 'totals', 'last' => (string) $listed['last']])['body'];
+        $this->assertStringEndsWith('<span dir="ltr"></span></div>', $footer['html']);
+        $this->assertSame([1, $requisition], [$footer['count'], $footer['id_sum']]);
+
+        // Two reads after each other on one connection each give their own receivings.
+        $report->create(['receiving_ids' => [$merchantReceipt]] + $wholeInputs);
+        $report->create(['location_id' => 'all', 'supplier_id' => 'all'] + $wholeInputs);
+        $this->assertSame([$merchantReceipt, $return, $requisition, $noMerchant, $mixed], array_map(static fn (array $row): int => (int) $row['receiving_id'], $report->getSummaryRows(['location_id' => 'all'] + $wholeInputs)));
 
         $rowPart = $this->receivingPart(['part' => 'rows', 'ids' => (string) $merchantReceipt]);
         $this->assertArrayNotHasKey('profit', $rowPart['rows'][0]);
@@ -751,7 +771,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         $report->create($inputs);
         $rowKeys = array_map(static fn (array $row): int|string => $report->rowKey($row), $report->getSummaryRows($inputs));
         $this->assertSame($rowKeys, $report->getKeys($inputs), $report::class);
-        $numbers = array_map(static fn (int|string $key): int => (int) explode('_', (string) $key)[0], $rowKeys);
+        $numbers = array_map(static fn (int|string $key): int => (int) array_sum(explode('_', (string) $key)), $rowKeys);
         $this->assertSame(['count' => count($numbers), 'id_sum' => array_sum($numbers)], $report->getRowCheck($inputs), $report::class);
     }
 

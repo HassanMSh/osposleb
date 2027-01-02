@@ -15,7 +15,7 @@ def clean(h):
 def paged_parts(s, path):
     """Reads the paged report's ids, row batches, and totals through its JSON parts."""
     for _ in range(4):
-        ids = s.json_get(path + "?part=ids")["ids"]
+        listed = s.json_get(path + "?part=ids"); ids = listed["ids"]
         rows = []
         changed = False
         for offset in range(0, len(ids), 500):
@@ -27,9 +27,8 @@ def paged_parts(s, path):
             rows.extend(result["rows"])
         if changed:
             continue
-        last_id = max((int(str(key).split("_", 1)[0]) for key in ids), default=0)
-        totals = s.json_get(path + "?part=totals&last=" + str(last_id))
-        id_sum = sum(int(str(key).split("_", 1)[0]) for key in ids)
+        totals = s.json_get(path + "?part=totals&last=" + str(listed["last"]))
+        id_sum = sum(int(x) for key in ids for x in str(key).split("_"))
         if totals.get("count") == len(ids) and totals.get("id_sum") == id_sum:
             return [
                 "#REPORT IDS\n" + json.dumps(ids, ensure_ascii=False),

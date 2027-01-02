@@ -730,12 +730,14 @@ class Receiving extends Model
         $config    = config(OSPOS::class)->settings;
         $db_prefix = $this->db->getPrefix();
 
+        // A table from an earlier call could hold another selection.
+        $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable('receivings_items_temp'));
+
         if (array_key_exists('receiving_ids', $inputs)) {
             $receiving_ids = array_values(array_unique(array_map('intval', $inputs['receiving_ids'])));
             $where         = $receiving_ids === []
                 ? '1 = 0'
                 : 'receivings_items.receiving_id IN (' . implode(',', $receiving_ids) . ')';
-            $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable('receivings_items_temp'));
         } elseif (empty($inputs['receiving_id'])) {
             $where = empty($config['date_or_time_format'])
                 ? 'DATE(`receiving_time`) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date'])

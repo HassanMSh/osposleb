@@ -99,7 +99,7 @@ A receipt with the same VAT rate both included and added on top takes more work.
 
 - Reports, Daily Sales and receipts can be opened while registers sell. They no longer make a register wait to finish a sale. A long report still uses the server for as long as it runs, so open several long reports one after another.
 - A report over a period shows the sales as they were when it was opened. Open it again to see newer sales.
-- Detailed Sales reads each page when you turn to it. If another computer changes a listed sale in the meantime, its row can be newer than the totals. Open the report again to bring them together.
+- Detailed Sales, the reports for one customer, employee, discount or merchant, and Detailed Receivings read each page when you turn to it. If another computer changes a listed sale or receiving in the meantime, its row can be newer than the totals. Open the report again to bring them together.
 - A backup during sales is fine.
 - Keep deliveries short until issue #543 is fixed: up to about 20 lines on an old register and 50 on a newer one. Enter the rest of the invoice as a second delivery with the same reference.
 - Detailed Sales, Customer, Employee, Discount, Merchant and Receiving reports load one page at a time, so they open without loading every row into the page. Their totals, searches, sorts and exports read the full matching period, so choose a few days for these when you can.

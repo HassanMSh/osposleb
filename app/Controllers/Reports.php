@@ -1458,12 +1458,13 @@ class Reports extends Secure_Controller
             return $this->pagedReportJson(['error' => 'This report has no item details.'], 400);
         }
 
+        $lastName = $report instanceof Detailed_receivings ? 'last_receiving_id' : 'last_sale_id';
         if (in_array($part, ['ids', 'values', 'search', 'totals'], true) && $this->request->getGet('last') !== null) {
             $last = $this->parseWholeNumber($this->request->getGet('last'));
             if ($last === null) {
                 return $this->pagedReportJson(['error' => 'Invalid last row id.'], 400);
             }
-            $inputs[$report instanceof Detailed_receivings ? 'last_receiving_id' : 'last_sale_id'] = $last;
+            $inputs[$lastName] = $last;
         }
 
         try {
@@ -1539,7 +1540,10 @@ class Reports extends Secure_Controller
             }
 
             if ($part === 'ids') {
-                return $this->pagedReportJson(['ids' => $report->getKeys($inputs)]);
+                // The totals, searches and sorts that follow leave out what is saved after this moment.
+                $inputs[$lastName] ??= $report->getNewestId();
+
+                return $this->pagedReportJson(['ids' => $report->getKeys($inputs), 'last' => $inputs[$lastName]]);
             }
 
             $field = null;

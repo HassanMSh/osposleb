@@ -68,6 +68,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var $table = $('#table');
         var allIds = null;
         var lastRowId = 0;
+        // Keys with an item number are longer, and a web server refuses an address over 8,190 characters.
+        var batchSize = rowKeyField === 'id' ? 500 : 250;
         var allIdsSet = new Set();
         var idsOutdated = false;
         var shownIds = [];
@@ -115,6 +117,11 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             return Number(String(key).split('_', 1)[0]);
         }
 
+        /** Adds the numbers of a row key, to check that the totals and the list have the same rows. */
+        function keySum(key) {
+            return String(key).split('_').reduce(function(sum, part) { return sum + Number(part); }, 0);
+        }
+
         /** Places the table loading message over dimmed rows. */
         function showPageLoading(failed) {
             var $container = $table.closest('.fixed-table-container');
@@ -146,12 +153,12 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             }
             // After an edit, sales made since the report was opened stay out.
             return fetchPart($.extend({ part: 'ids' }, lastRowId ? { last: lastRowId } : {})).then(function(data) {
-                if (!data || !Array.isArray(data.ids) || data.ids.some(function(id) { return !validRowKey(id); })) {
+                if (!data || !Number.isInteger(data.last) || !Array.isArray(data.ids) || data.ids.some(function(id) { return !validRowKey(id); })) {
                     return $.Deferred().reject().promise();
                 }
                 allIds = data.ids;
                 allIdsSet = new Set(allIds);
-                lastRowId = lastRowId || allIds.reduce(function(maximum, id) { return Math.max(maximum, rowNumber(id)); }, 0);
+                lastRowId = data.last;
                 activeSearch = null;
                 idsOutdated = false;
                 return allIds;
@@ -191,7 +198,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 }
                 if (!data || typeof data.html !== 'string') {
                     showTotalsFailure();
-                } else if (data.count === allIds.length && data.id_sum === allIds.reduce(function(sum, id) { return sum + rowNumber(id); }, 0)) {
+                } else if (data.count === allIds.length && data.id_sum === allIds.reduce(function(sum, id) { return sum + keySum(id); }, 0)) {
                     $('#report_summary').html(data.html);
                     differentTotals = 0;
                 } else if (++differentTotals > 3) {
@@ -208,9 +215,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             });
         }
 
-        /** Fetches the rows of the given sales in their order, at most 500 in one request. */
+        /** Fetches the rows of the given sales in their order, at most one batch in one request. */
         function fetchRows(ids) {
-            var group = ids.slice(0, 500);
+            var group = ids.slice(0, batchSize);
             return fetchPart({ part: 'rows', ids: group.join('-') }).then(function(data) {
                 if (!data || !Array.isArray(data.rows)) {
                     return $.Deferred().reject().promise();
@@ -225,7 +232,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 if (group.length === ids.length) {
                     return { rows: data.rows, changed: false };
                 }
-                return fetchRows(ids.slice(500)).then(function(result) { return { rows: data.rows.concat(result.rows), changed: result.changed }; });
+                return fetchRows(ids.slice(batchSize)).then(function(result) { return { rows: data.rows.concat(result.rows), changed: result.changed }; });
             });
         }
 
@@ -506,7 +513,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             runExportBatch(state);
         }
 
-        /** Fetches the next 500 export rows and pauses before continuing. */
+        /** Fetches the next batch of export rows and pauses before continuing. */
         function runExportBatch(state) {
             if (!exportState || exportState.sequence !== state.sequence) {
                 return;
@@ -515,7 +522,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 buildExportTable(state);
                 return;
             }
-            var batch = state.ids.slice(state.offset, state.offset + 500);
+            var batch = state.ids.slice(state.offset, state.offset + batchSize);
             fetchRows(batch).done(function(result) {
                 if (!exportState || exportState.sequence !== state.sequence) {
                     return;
@@ -617,7 +624,10 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                     if (!response.success) {
                         allowExport(true);
                     }
-                }, 'json').fail(function() { allowExport(true); });
+                }, 'json').fail(function() {
+                    // The row can be deleted although no answer arrived.
+                    reloadReport();
+                });
             }
         }
 

@@ -24,12 +24,17 @@ abstract class Paged_report extends Report
     abstract public function eachSummaryRow(array $inputs): Generator;
 
     /**
+     * Returns the newest saved sale or receiving id, or 0 when there is none.
+     */
+    abstract public function getNewestId(): int;
+
+    /**
      * Returns the opaque key for one summary row.
      */
     abstract public function rowKey(array $row): int|string;
 
     /**
-     * Returns the row count and summed leading row ids covered by the totals.
+     * Returns how many rows the totals cover and the sum of the numbers in their keys.
      *
      * @return array{count: int, id_sum: int}
      */

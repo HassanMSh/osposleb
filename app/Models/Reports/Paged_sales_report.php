@@ -21,6 +21,14 @@ abstract class Paged_sales_report extends Paged_report
     }
 
     /**
+     * Returns the newest sale id, or 0 when there is none.
+     */
+    public function getNewestId(): int
+    {
+        return (int) ($this->db->table('sales')->selectMax('sale_id')->get()->getRow()->sale_id ?? 0);
+    }
+
+    /**
      * Builds this report's connection-local sales working tables.
      */
     public function create(array $inputs): void
@@ -174,9 +182,10 @@ abstract class Paged_sales_report extends Paged_report
     {
         $condition = $this->lineCondition($inputs);
 
-        return 'EXISTS (SELECT 1 FROM ' . $this->db->prefixTable('sales_items') . ' AS report_lines
+        // LIMIT makes the database look at the sales of the period one by one, instead of at every line ever sold.
+        return '1 = (SELECT 1 FROM ' . $this->db->prefixTable('sales_items') . ' AS report_lines
             INNER JOIN ' . $this->db->prefixTable('items') . ' AS report_items ON report_items.item_id = report_lines.item_id
-            WHERE report_lines.sale_id = ' . $sales . '.sale_id' . ($condition === '' ? '' : ' AND ' . $condition) . ')';
+            WHERE report_lines.sale_id = ' . $sales . '.sale_id' . ($condition === '' ? '' : ' AND ' . $condition) . ' LIMIT 1)';
     }
 
     /**
@@ -223,17 +232,17 @@ abstract class Paged_sales_report extends Paged_report
     }
 
     /**
-     * Returns how many rows the totals cover and the sum of their sale ids, to check that a list has the same rows.
+     * Returns how many rows the totals cover and the sum of the numbers in their keys, to check that a list has the same rows.
      *
      * @return array{count: int, id_sum: int}
      */
     public function getRowCheck(array $inputs): array
     {
         $builder = $this->db->table('sales_items_temp');
-        $builder->select('sale_id');
+        $builder->select(implode(' + ', (array) $this->summaryGroupBy()) . ' AS key_sum', false);
         $this->applyWorkingFilters($inputs, $builder);
         $builder->groupBy($this->summaryGroupBy());
-        $query = $this->db->query('SELECT COUNT(*) AS row_count, SUM(sale_id) AS id_sum FROM (' . $builder->getCompiledSelect() . ') AS report_rows');
+        $query = $this->db->query('SELECT COUNT(*) AS row_count, SUM(key_sum) AS id_sum FROM (' . $builder->getCompiledSelect() . ') AS report_rows');
         if (! $query) {
             throw new DatabaseException('Detailed sales rows could not be counted.');
         }

@@ -84,8 +84,6 @@ function get_sales_manage_table_headers(): string
         $headers[] = ['invoice' => '', 'sortable' => false, 'escape' => false];
     }
 
-    $headers[] = ['receipt' => '', 'sortable' => false, 'escape' => false];
-
     return transform_headers($headers, false, can_edit_completed_sales());
 }
 
@@ -128,11 +126,6 @@ function get_sale_data_row(object $sale): array
             );
     }
 
-    $row['receipt'] = anchor(
-        "{$controller}/receipt/{$sale->sale_id}",
-        '<span class="glyphicon glyphicon-usd"></span>',
-        ['title' => lang('Sales.show_receipt')],
-    );
     $row['edit'] = ! can_edit_completed_sales() ? '' : anchor(
         "{$controller}/edit/{$sale->sale_id}",
         '<span class="glyphicon glyphicon-edit"></span>',

@@ -27,6 +27,7 @@ use App\Models\Item_offer;
 use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
+use App\Models\Show_sales;
 use App\Models\Stock_location;
 use App\Models\Tokens\Token_customer;
 use App\Models\Tokens\Token_invoice_count;
@@ -181,10 +182,7 @@ class Sales extends Secure_Controller
             throw PageNotFoundException::forPageNotFound();
         }
 
-        // Printing this preview by its own address gives an empty page, because only getDailyPrint() records a copy.
-        $hideInPrint = '<style media="print">.daily-sales-preview { display: none !important; }</style>';
-
-        return $this->response->setBody($hideInPrint . '<div class="daily-sales-preview">' . $this->renderCustomerReceipt($sale_id, false) . '</div>');
+        return $this->response->setBody($this->renderReceiptPreview($sale_id));
     }
 
     /**
@@ -221,7 +219,7 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
+        $data['printed_by']                  = trim(html_entity_decode((string) ($employeeInfo->first_name . ' ' . $employeeInfo->last_name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
         $data['include_receiving_lines']     = false;
         $data['receiving_cost_includes_vat'] = false;
@@ -236,7 +234,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Loads the Daily Sales list. Used in app/Views/sales/register.php.
+     * Loads the Show sales list. Used in app/Views/sales/manage.php.
      * Needs Sales Reports (`reports_sales`); without it the employee is sent to the "no access" page.
      *
      * @noinspection PhpUnused
@@ -249,28 +247,12 @@ class Sales extends Secure_Controller
 
         $data['table_headers'] = get_sales_manage_table_headers();
 
-        $data['filters'] = [
-            'only_cash'         => lang('Sales.cash_filter'),
-            'only_due'          => lang('Sales.due_filter'),
-            'only_check'        => lang('Sales.check_filter'),
-            'only_creditcard'   => lang('Sales.credit_filter'),
-            'only_invoices'     => lang('Sales.invoice_filter'),
-            'selected_customer' => lang('Sales.selected_customer'),
-        ];
-
-        if ($this->sale_lib->get_customer() != -1) {
-            $selected_filters          = ['selected_customer'];
-            $data['customer_selected'] = true;
-        } else {
-            $data['customer_selected'] = false;
-            $selected_filters          = [];
-        }
-        $data['selected_filters']            = $selected_filters;
         [$periodStart, $periodEnd]           = $this->getPeriodDateBounds('today', '', '');
         $data['period_start']                = $this->formatPeriodBoundary($periodStart);
         $data['period_end']                  = $this->formatPeriodBoundary($periodEnd);
         $data['can_view_receivings']         = $this->hasSalesPermission('reports_receivings');
         $data['receiving_cost_includes_vat'] = ! empty($this->config['receiving_cost_includes_vat'] ?? false);
+        $data['period_title']                = lang('Reports.period_show_sales') . ' — ' . lang('Sales.show_sales_all_users') . ' — ' . lang('Reports.sales_period_today') . ' ' . $this->formatDisplayDate($periodStart);
 
         echo view('sales/manage', $data);
 
@@ -295,43 +277,114 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Lists completed sales for the Daily Sales table. Needs Sales Reports (`reports_sales`).
-     * The rows, their number and the payment summary come from the same sales, also while registers sell.
+     * Lists completed sales and selected-period figures from one held sales snapshot. Needs Sales Reports (`reports_sales`).
      */
-    public function getSearch(): void
+    public function getSearch(): ResponseInterface
     {
-        if ($this->refuseJsonUnlessGranted('reports_sales')) {
-            return;
+        if (! $this->hasSalesPermission('reports_sales')) {
+            return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => lang('Sales.not_authorized')]);
+        }
+
+        $employeeId = $this->getRequestedSalesEmployeeId();
+        if ($employeeId === false) {
+            return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_employee_id')]);
         }
 
         $this->readWithoutLocks();
-        $limit      = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+
+        $period    = $this->request->getGet('period') ?? 'range';
+        $startDate = $this->request->getGet('start_date');
+        $endDate   = $this->request->getGet('end_date');
+        $range     = $this->getPeriodDateBounds($period, is_string($startDate) ? $startDate : '', is_string($endDate) ? $endDate : '');
+        if ($range === null) {
+            return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_date_range')]);
+        }
+
+        [$start, $end] = $range;
+        $searchValue   = $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $search        = is_string($searchValue) ? trim($searchValue) : '';
+        $validReceipt  = $this->sale->is_valid_receipt($search);
+        $headers       = sales_headers();
+        if ($this->config['invoice_enable']) {
+            $headers[] = ['invoice_number' => lang('Sales.invoice_number')];
+        }
+        $sortValue  = $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+        $sort       = $this->sanitizeSortColumn($headers, is_string($sortValue) ? $sortValue : null, 'sale_id');
+        $order      = $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
         $offset     = $this->request->getGet('offset', FILTER_SANITIZE_NUMBER_INT);
-        $query      = $this->getSalesSearchParameters();
-        $start_date = (string) $query['filters']['start_date'];
-        $end_date   = (string) $query['filters']['end_date'];
+        $limitValue = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
+        $limit      = is_string($limitValue) ? (int) $limitValue : 0;
+        $showTotals = $this->request->getGet('totals') === '1';
+        $showSales  = model(Show_sales::class);
+        // Read before the sales are copied, so a later edit always gives the next answer another revision.
+        $lastSaleChange = $showSales->getLastSaleChange();
+        $users          = $showTotals ? $showSales->getUsers($start, $end) : null;
+        $figures        = null;
 
-        if ($start_date !== '' && $end_date !== '') {
-            model(Sales_snapshot::class)->take($start_date, $end_date);
+        try {
+            if ($showTotals) {
+                $showSales->holdSnapshot($start, $end, $employeeId);
+                $figures = $this->buildPeriodFigures($start, $end, $employeeId, $period, $users);
+            }
+            $result = $showSales->getPage(
+                $start,
+                $end,
+                $employeeId,
+                $search,
+                $validReceipt,
+                $sort,
+                is_string($order) ? $order : 'desc',
+                max(0, is_string($offset) ? (int) $offset : 0),
+                $limit > 0 ? $limit : max(1, (int) ($this->config['lines_per_page'] ?? 25)),
+                $showTotals,
+            );
+        } finally {
+            if ($showTotals) {
+                model(Sales_snapshot::class)->release();
+            }
         }
 
-        $sales           = $this->sale->search($query['search'], $query['filters'], $limit, $offset, $query['sort'], $query['order']);
-        $total_rows      = $this->sale->get_found_rows($query['search'], $query['filters']);
-        $payments        = $this->sale->get_payments_summary($query['search'], $query['filters']);
-        $payment_summary = get_sales_manage_payments_summary($payments);
+        $dataRows = [];
 
-        $data_rows = [];
-
-        foreach ($sales->getResult() as $sale) {
-            $data_rows[] = get_sale_data_row($sale);
+        foreach ($result['sales'] as $sale) {
+            $dataRows[] = get_sale_data_row((object) $sale);
         }
 
-        if ($total_rows > 0) {
-            $data_rows[] = get_sale_data_last_row($sales);
+        $paymentSummary = '';
+        if ($showTotals) {
+            if ($result['count'] > 0 && $result['totals'] !== null) {
+                $dataRows[] = [
+                    'sale_id'         => '-',
+                    'sale_time'       => lang('Sales.total'),
+                    'amount_due'      => to_currency($result['totals']['amount_due']),
+                    'amount_tendered' => to_currency($result['totals']['amount_tendered']),
+                    'change_due'      => to_currency($result['totals']['change_due']),
+                ];
+            }
+            $paymentSummary = get_sales_manage_payments_summary($result['payments']);
         }
 
-        $this->response->setContentType('application/json');
-        echo json_encode(['total' => $total_rows, 'rows' => $data_rows, 'payment_summary' => $payment_summary]);
+        $response = [
+            'total'           => $result['count'],
+            'rows'            => $dataRows,
+            'payment_summary' => $paymentSummary,
+            'totals_included' => $showTotals,
+            // The page keeps its totals only while the dates, the sales, their edits and the cost access stay the same.
+            'revision' => implode(':', [
+                $this->formatPeriodBoundary($start),
+                $this->formatPeriodBoundary($end),
+                $result['completed_sales'],
+                $lastSaleChange,
+                (int) $this->hasSalesPermission('reports_receivings'),
+            ]),
+            // A sale was edited or deleted while this answer was built, so its parts can differ.
+            'stale' => $showSales->getLastSaleChange() !== $lastSaleChange,
+        ];
+        if ($figures !== null) {
+            $response['figures'] = $figures;
+        }
+
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($response);
     }
 
     /**
@@ -343,8 +396,14 @@ class Sales extends Secure_Controller
             return $this->response->setStatusCode(403)->setJSON(['error' => lang('Sales.not_authorized')]);
         }
 
-        $range = $this->getPeriodDateBounds(
-            $this->request->getGet('period') ?? 'range',
+        $employeeId = $this->getRequestedSalesEmployeeId();
+        if ($employeeId === false) {
+            return $this->response->setStatusCode(400)->setJSON(['error' => lang('Sales.invalid_employee_id')]);
+        }
+
+        $period = $this->request->getGet('period') ?? 'range';
+        $range  = $this->getPeriodDateBounds(
+            $period,
             $this->request->getGet('start_date') ?? '',
             $this->request->getGet('end_date') ?? '',
         );
@@ -353,12 +412,47 @@ class Sales extends Secure_Controller
         }
 
         [$start, $end] = $range;
+
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($this->buildPeriodFigures($start, $end, $employeeId, $period));
+    }
+
+    /**
+     * Builds the selected period's sales figures and, when granted, item profit, costs, and drawer data.
+     *
+     * @return array<string, mixed> Formatted sales figures for the selected employee and period.
+     */
+    private function buildPeriodFigures(
+        DateTimeImmutable $start,
+        DateTimeImmutable $end,
+        ?int $employeeId,
+        mixed $period,
+        ?array $users = null,
+    ): array {
+        $periodReports = $this->getPeriodReportsModel();
         $includeCosts  = $this->hasSalesPermission('reports_receivings');
-        $figures       = $this->getPeriodReportsModel()->getReceiptData($start, $end, $includeCosts);
-        $result        = [
-            'start_date' => $this->formatPeriodBoundary($start),
-            'end_date'   => $this->formatPeriodBoundary($end),
-            'sold'       => [
+        $showSales     = model(Show_sales::class);
+        $users ??= $showSales->getUsers($start, $end);
+        if ($employeeId === null) {
+            $figures   = $periodReports->getReceiptData($start, $end, $includeCosts);
+            $userLabel = lang('Sales.show_sales_all_users');
+        } else {
+            $figures = $includeCosts
+                ? $periodReports->getShowSalesEmployeeReceiptData($start, $end, $employeeId)
+                : $periodReports->getEmployeeSalesReceiptData($start, $end, $employeeId);
+            $userLabel = $this->getPeriodUserLabel($users, $showSales, $employeeId);
+        }
+        $startDisplay = $this->formatDisplayDate($start);
+        $endDisplay   = $this->formatDisplayDate($end);
+        $dateLabel    = $this->getSalesTitleDate($period, $startDisplay, $endDisplay);
+        $result       = [
+            'start_date'      => $this->formatPeriodBoundary($start),
+            'end_date'        => $this->formatPeriodBoundary($end),
+            'users'           => $users,
+            'users_all_label' => lang('Sales.show_sales_all_users'),
+            'employee_id'     => $employeeId,
+            'user_label'      => $userLabel,
+            'title'           => lang('Reports.period_show_sales') . ' — ' . $userLabel . ' — ' . $dateLabel,
+            'sold'            => [
                 'store' => to_currency($figures['sales_total']['total']),
                 'lbp'   => $figures['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($figures['sales_total']['lbp_total']),
             ],
@@ -373,9 +467,6 @@ class Sales extends Secure_Controller
         if ($includeCosts) {
             $drawer = $figures['drawer_cash']['total'];
             $result += [
-                'bought'      => to_currency($figures['bought_total']),
-                'expenses'    => to_currency($figures['expenses_total']),
-                'net'         => to_currency($figures['net_total']),
                 'item_profit' => [
                     'sales_before_tax'  => to_currency($figures['item_profit']['sales_before_tax']),
                     'sales_with_tax'    => to_currency($figures['item_profit']['sales_with_tax']),
@@ -389,12 +480,19 @@ class Sales extends Secure_Controller
                     'receivings' => to_currency($figures['cash_receivings']['total']),
                     'expenses'   => to_currency($figures['cash_expenses']['total']),
                     'total'      => to_currency($drawer),
-                    'accounts'   => $this->getPeriodReportsModel()->formatDrawerAccounts($figures['cash_accounts'], (float) $drawer),
+                    'accounts'   => $periodReports->formatDrawerAccounts($figures['cash_accounts'], (float) $drawer),
                 ],
             ];
+            if ($employeeId === null) {
+                $result += [
+                    'bought'   => to_currency($figures['bought_total']),
+                    'expenses' => to_currency($figures['expenses_total']),
+                    'net'      => to_currency($figures['net_total']),
+                ];
+            }
         }
 
-        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON($result);
+        return $result;
     }
 
     /**
@@ -404,6 +502,11 @@ class Sales extends Secure_Controller
     {
         if (! $this->hasSalesPermission('reports_sales')) {
             return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
+
+        $employeeId = $this->getRequestedSalesEmployeeId();
+        if ($employeeId === false) {
+            return $this->response->setStatusCode(400)->setBody(esc(lang('Sales.invalid_employee_id')));
         }
 
         $range = $this->getPeriodDateBounds(
@@ -418,12 +521,18 @@ class Sales extends Secure_Controller
         [$start, $end] = $range;
         $now           = $this->getSalesLocalNow();
         $includeCosts  = $this->hasSalesPermission('reports_receivings');
-        $figures       = $this->getPeriodReportsModel()->getReceiptData($start, $end, $includeCosts);
+        $figures       = $employeeId === null
+            ? $this->getPeriodReportsModel()->getReceiptData($start, $end, $includeCosts)
+            : ($includeCosts
+                ? $this->getPeriodReportsModel()->getShowSalesEmployeeReceiptData($start, $end, $employeeId)
+                : $this->getPeriodReportsModel()->getEmployeeSalesReceiptData($start, $end, $employeeId));
         if ($includeCosts) {
-            $figures['cash_accounts'] = $this->getPeriodReportsModel()->formatDrawerAccounts(
-                $figures['cash_accounts'],
-                (float) $figures['drawer_cash']['total'],
-            );
+            if (isset($figures['cash_accounts'])) {
+                $figures['cash_accounts'] = $this->getPeriodReportsModel()->formatDrawerAccounts(
+                    $figures['cash_accounts'],
+                    (float) $figures['drawer_cash']['total'],
+                );
+            }
         }
 
         $employeeInfo        = $this->employee->get_info((int) $this->session->get('person_id'));
@@ -433,9 +542,17 @@ class Sales extends Secure_Controller
             'start' => $this->formatDisplayDate($start),
             'end'   => $this->formatDisplayDate($end),
         ];
-        $data['printed_by']                  = trim($employeeInfo->first_name . ' ' . $employeeInfo->last_name);
-        $data['printed_at']                  = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
-        $data['include_receiving_lines']     = $includeCosts;
+        $data['printed_by']              = trim(html_entity_decode((string) ($employeeInfo->first_name . ' ' . $employeeInfo->last_name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $data['printed_at']              = $now->format($this->config['dateformat'] . ' ' . $this->config['timeformat']);
+        $data['include_receiving_lines'] = $includeCosts;
+        $data['include_period_totals']   = $includeCosts && $employeeId === null;
+        if ($employeeId === null) {
+            $data['period_user_name'] = lang('Sales.show_sales_all_users');
+        } else {
+            $showSales                = model(Show_sales::class);
+            $users                    = $showSales->getUsers($start, $end);
+            $data['period_user_name'] = $this->getPeriodUserLabel($users, $showSales, $employeeId);
+        }
         $data['receiving_cost_includes_vat'] = ! empty($this->config['receiving_cost_includes_vat'] ?? false);
 
         return $this->response->setBody($this->renderPeriodSalesSlip($data));
@@ -473,36 +590,108 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Builds the shared search, filter, and order values used by Daily Sales table actions.
-     *
-     * @return array{search: string, filters: array, sort: string, order: string}
+     * Returns a completed sale receipt preview without recording a reprint.
      */
-    private function getSalesSearchParameters(): array
+    public function getReceiptPreview(int $sale_id): ResponseInterface
     {
-        $search  = (string) $this->request->getGet('search', FILTER_SANITIZE_FULL_SPECIAL_CHARS);
-        $filters = [
-            'sale_type'         => 'all',
-            'location_id'       => 'all',
-            'start_date'        => $this->request->getGet('start_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'end_date'          => $this->request->getGet('end_date', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-            'only_cash'         => false,
-            'only_due'          => false,
-            'only_check'        => false,
-            'selected_customer' => false,
-            'only_creditcard'   => false,
-            'only_invoices'     => $this->config['invoice_enable'] && $this->request->getGet('only_invoices', FILTER_SANITIZE_NUMBER_INT),
-            'is_valid_receipt'  => $this->sale->is_valid_receipt($search),
-        ];
+        if (! $this->hasSalesPermission('reports_sales')) {
+            return redirect()->to(site_url('no_access/sales/reports_sales'));
+        }
 
-        $requestFilters = array_fill_keys($this->request->getGet('filters', FILTER_SANITIZE_FULL_SPECIAL_CHARS) ?? [], true);
-        $filters        = array_merge($filters, $requestFilters);
+        $this->readWithoutLocks();
+        if (! $this->areCompletedSales([$sale_id])) {
+            throw PageNotFoundException::forPageNotFound();
+        }
 
-        return [
-            'search'  => $search,
-            'filters' => $filters,
-            'sort'    => $this->sanitizeSortColumn(sales_headers(), $this->request->getGet('sort', FILTER_SANITIZE_FULL_SPECIAL_CHARS), 'sale_id'),
-            'order'   => $this->request->getGet('order', FILTER_SANITIZE_FULL_SPECIAL_CHARS),
-        ];
+        return $this->response->setBody($this->renderReceiptPreview($sale_id));
+    }
+
+    /**
+     * Returns the requested employee id, null for All users, or false for malformed input.
+     */
+    private function getRequestedSalesEmployeeId(): false|int|null
+    {
+        $employeeId = $this->request->getGet('employee_id');
+        if ($employeeId === null || $employeeId === '' || $employeeId === 'all') {
+            return null;
+        }
+        if (! is_string($employeeId) || preg_match('/\A[0-9]+\z/', $employeeId) !== 1 || (int) $employeeId < 1) {
+            return false;
+        }
+
+        return (int) $employeeId;
+    }
+
+    /**
+     * Finds an employee in the period's user options.
+     *
+     * @param list<array{id: int, name: string, username: string|null, deleted: bool, label: string}> $users Period users.
+     *
+     * @return array{id: int, name: string, username: string|null, deleted: bool, label: string}|null Matching employee or null.
+     */
+    private function findPeriodUser(array $users, int $employeeId): ?array
+    {
+        foreach ($users as $user) {
+            if ($user['id'] === $employeeId) {
+                return $user;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns the selected employee label and disambiguates an out-of-period selection against users with sales.
+     *
+     * @param list<array{id: int, name: string, username: string|null, deleted: bool, label: string}> $users Period user options, updated when needed.
+     */
+    private function getPeriodUserLabel(array &$users, Show_sales $showSales, int $employeeId): string
+    {
+        $periodUser = $this->findPeriodUser($users, $employeeId);
+        if ($periodUser !== null) {
+            return $periodUser['label'];
+        }
+
+        $selectedUser = $showSales->getUser($employeeId);
+        $selectedName = mb_strtolower(trim($selectedUser['name']));
+        if ($selectedName === '') {
+            return $selectedUser['label'];
+        }
+
+        $hasSameName = false;
+
+        foreach ($users as $periodUser) {
+            if (mb_strtolower(trim($periodUser['name'])) === $selectedName) {
+                $hasSameName = true;
+                break;
+            }
+        }
+        if (! $hasSameName) {
+            return $selectedUser['label'];
+        }
+
+        foreach ($users as &$periodUser) {
+            if (mb_strtolower(trim($periodUser['name'])) === $selectedName) {
+                $periodUser['label'] = $periodUser['name'] . ($periodUser['username'] === null ? '' : ' (' . $periodUser['username'] . ')')
+                    . ($periodUser['deleted'] ? ' ' . lang('Sales.show_sales_deleted') : '');
+            }
+        }
+        unset($periodUser);
+
+        return $selectedUser['name'] . ($selectedUser['username'] === null ? '' : ' (' . $selectedUser['username'] . ')')
+            . ($selectedUser['deleted'] ? ' ' . lang('Sales.show_sales_deleted') : '');
+    }
+
+    /**
+     * Formats the title's date range using the server's selected period and configured date format.
+     */
+    private function getSalesTitleDate(mixed $period, string $start, string $end): string
+    {
+        if ($period === 'today') {
+            return lang('Reports.sales_period_today') . ' ' . $start;
+        }
+
+        return $start === $end ? $start : $start . ' – ' . $end;
     }
 
     /**
@@ -576,7 +765,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Returns the report model used by both the Daily Sales page and its period slip.
+     * Returns the report model used by Daily Sales and Show sales period summaries.
      */
     private function getPeriodReportsModel(): ReportsOverview
     {
@@ -683,6 +872,15 @@ class Sales extends Secure_Controller
         } finally {
             $this->dropSaleReceiptTemporaryTables();
         }
+    }
+
+    /**
+     * Renders one receipt inside the shared print-hidden preview wrapper used by Daily Sales and Show sales.
+     */
+    protected function renderReceiptPreview(int $saleId): string
+    {
+        return '<style media="print">.daily-sales-preview { display: none !important; }</style>'
+            . '<div class="daily-sales-preview">' . $this->renderCustomerReceipt($saleId, false) . '</div>';
     }
 
     /**

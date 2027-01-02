@@ -10,6 +10,7 @@ use App\Models\Sale;
 use CodeIgniter\Config\Factories;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\RedirectResponse;
+use CodeIgniter\HTTP\ResponseInterface;
 use CodeIgniter\HTTP\URI;
 use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -188,10 +189,10 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
         ];
         $request = new IncomingRequest(new App(), new URI('/sales/test'), null, new UserAgent());
         $request->setGlobal('post', $post);
-        $request->setGlobal('get', []);
+        $request->setGlobal('get', ['start_date' => '2026-12-16', 'end_date' => '2026-12-16']);
         $request->setGlobal('request', $post);
 
-        $employee = $this->injectEmployee($grants);
+        $employee = $this->injectEmployee($grants, $reached);
 
         $sale_library = $this->getMockBuilder(Sale_lib::class)->disableOriginalConstructor()->getMock();
         $sale_library->method('get_cart')->willReturn($cart ?? [1 => ['item_id' => self::ITEM_ID, 'item_type' => ITEM_TEMP, 'name' => 'Temporary']]);
@@ -235,11 +236,18 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
 
     /**
      * Makes model(Employee::class) and the controller answer grant checks from the given list.
+     * With $reached, asking for the cost grant throws it: the Show sales page asks that only after its own check.
      */
-    private function injectEmployee(array $grants): Employee
+    private function injectEmployee(array $grants, ?RuntimeException $reached = null): Employee
     {
         $employee = $this->createMock(Employee::class);
-        $employee->method('has_grant')->willReturnCallback(static fn (string $permission_id): bool => in_array($permission_id, $grants, true));
+        $employee->method('has_grant')->willReturnCallback(static function (string $permission_id) use ($grants, $reached): bool {
+            if ($reached !== null && $permission_id === 'reports_receivings') {
+                throw $reached;
+            }
+
+            return in_array($permission_id, $grants, true);
+        });
         $employee->method('get_logged_in_employee_info')->willReturn((object) ['person_id' => 1000, 'username' => 'c1']);
         Factories::injectMock('models', Employee::class, $employee);
 
@@ -257,7 +265,7 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
     }
 
     /**
-     * Calls an action and returns what it returned and what it echoed.
+     * Calls an action and returns what it returned and its answer, whether echoed or in the returned response.
      *
      * @return array{mixed, string}
      */
@@ -273,6 +281,10 @@ final class SaleEditAndItemChangeGrantTest extends CIUnitTestCase
             while (ob_get_level() > $level) {
                 ob_end_clean();
             }
+        }
+
+        if ($output === '' && $returned instanceof ResponseInterface) {
+            $output = (string) $returned->getBody();
         }
 
         return [$returned, $output];

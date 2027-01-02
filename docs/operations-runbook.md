@@ -84,7 +84,7 @@ Drawer cash today is cash sale payments minus Cash receivings (including VAT) mi
 
 The drawer tile lists the three parts so you can check the result, and the cash of each account is listed below the tiles.
 
-Daily Sales on the till shows the signed-in cashier's own completed sales and totals for today; Show sales under Reports opens the full sales list for employees with Sales Reports access.
+Daily Sales on the till shows the signed-in cashier's own completed sales and totals for today. Show sales under Reports defaults to all users; choose one cashier to see that person's sales and drawer figures, or change the date buttons and range to change the period. The table pages through the period, and its search and totals cover all matching sales. Tap a row to open its receipt; **Print a copy** records a reprint. The top Print button prints the checked receipts, or the period summary when no receipts are checked. Item profit and drawer figures still require Receiving Reports access. For one cashier, purchases, expenses, and net are hidden.
 
 Each sales tile compares its total with the same time yesterday, the same weekday and time last week, or the same day and time last month.
 

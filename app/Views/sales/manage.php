@@ -224,7 +224,8 @@
                                 totalsGeneration++;
                                 response.payment_summary = '';
                                 tableSuccess(response);
-                                table_support.refresh();
+                                // The figures above the list changed too, so both are loaded again.
+                                loadSalesPeriod(currentSalesPeriod, shownStart, shownEnd);
                                 return;
                             }
                             if (totalsSignature === signature) {

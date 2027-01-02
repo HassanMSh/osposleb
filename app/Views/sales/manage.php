@@ -164,6 +164,24 @@
         }
 
         function applyAnswer(response, tableSuccess, search) {
+            if (response.figures && <?= $can_view_receivings ? 'true' : 'false' ?> && !Object.prototype.hasOwnProperty.call(response.figures, 'item_profit')) {
+                window.location.reload();
+
+                return;
+            }
+
+            var rows = response.rows || [];
+            var hasSaleRow = rows.some(function(row) {
+                return row.sale_id !== '-';
+            });
+            if (Number(response.total) > 0 && !hasSaleRow) {
+                kept = null;
+                $('#sales-print-button').prop('disabled', true);
+                $('#table').bootstrapTable('refresh', {pageNumber: 1});
+
+                return;
+            }
+
             if (response.figures) {
                 var figures = response.figures;
                 wanted.start = figures.start_date;
@@ -196,7 +214,7 @@
                     signature: signatureFor(search),
                     totalRow: totalRow,
                     paymentSummary: response.payment_summary || '',
-                    completedSales: Number(response.completed_sales)
+                    revision: String(response.revision)
                 };
                 $('#sales-period-error').empty();
                 response.payment_summary = kept.paymentSummary;
@@ -206,7 +224,7 @@
                 return;
             }
 
-            if (!kept || Number(response.completed_sales) !== kept.completedSales) {
+            if (!kept || String(response.revision) !== kept.revision) {
                 kept = null;
                 $('#sales-print-button').prop('disabled', true);
                 table_support.refresh();
@@ -272,7 +290,7 @@
                         activeRequest.abort();
                     }
                     setLoading(true);
-                    params.timeout = 120000;
+                    params.timeout = 300000;
                     params.success = function(response) {
                         if (request !== activeRequest) {
                             return;
@@ -290,6 +308,7 @@
                         activeRequest = null;
                         kept = null;
                         hideLoading();
+                        $('#table').bootstrapTable('hideLoading');
                         showLoadError(xhr);
                     };
                     request = $.ajax(params);

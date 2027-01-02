@@ -4,6 +4,7 @@ namespace App\Models\Reports;
 
 use CodeIgniter\Model;
 use Config\OSPOS;
+use LogicException;
 
 /**
  * Creates a request-local sales snapshot for requests that only show figures and save nothing in `sales`.
@@ -12,10 +13,23 @@ use Config\OSPOS;
 class Sales_snapshot extends Model
 {
     /**
+     * @var array{start_date: string, end_date: string, employee_id: int|null}|null Active report snapshot hold.
+     */
+    private ?array $heldPeriod = null;
+
+    /**
      * Copies sales that match the report's configured date filter into a connection-local shadow table.
      */
     public function take(string $start_date, string $end_date, ?int $employee_id = null): void
     {
+        if ($this->heldPeriod !== null) {
+            if ($this->heldPeriod === ['start_date' => $start_date, 'end_date' => $end_date, 'employee_id' => $employee_id]) {
+                return;
+            }
+
+            throw new LogicException('A different sales snapshot is already held on this connection.');
+        }
+
         $config = config(OSPOS::class)->settings;
         $where  = empty($config['date_or_time_format'])
             ? 'DATE(sale_time) BETWEEN ' . $this->db->escape($start_date) . ' AND ' . $this->db->escape($end_date)
@@ -26,6 +40,34 @@ class Sales_snapshot extends Model
         }
 
         $this->create($where);
+    }
+
+    /**
+     * Copies and holds the requested sales period until release, so later report reads reuse the same rows.
+     */
+    public function hold(string $start_date, string $end_date, ?int $employee_id = null): void
+    {
+        $period = ['start_date' => $start_date, 'end_date' => $end_date, 'employee_id' => $employee_id];
+
+        if ($this->heldPeriod !== null) {
+            if ($this->heldPeriod === $period) {
+                return;
+            }
+
+            throw new LogicException('A different sales snapshot is already held on this connection.');
+        }
+
+        $this->take($start_date, $end_date, $employee_id);
+        $this->heldPeriod = $period;
+    }
+
+    /**
+     * Ends the active hold and removes its connection-local sales table.
+     */
+    public function release(): void
+    {
+        $this->heldPeriod = null;
+        $this->dropAlways();
     }
 
     /**
@@ -40,10 +82,14 @@ class Sales_snapshot extends Model
         $sales_table   = $this->db->prefixTable('sales');
         $working_table = $this->db->prefixTable('sales_daily_snapshot');
         $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $working_table);
-        $this->db->query('CREATE TEMPORARY TABLE ' . $working_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $sales_table . ' WHERE ' . $where);
-        $this->drop();
-        $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $working_table);
-        $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $working_table);
+
+        try {
+            $this->db->query('CREATE TEMPORARY TABLE ' . $working_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $sales_table . ' WHERE ' . $where);
+            $this->dropAlways();
+            $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $working_table);
+        } finally {
+            $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $working_table);
+        }
     }
 
     /**
@@ -51,15 +97,27 @@ class Sales_snapshot extends Model
      */
     private function create(string $where): void
     {
-        $this->drop();
+        $this->dropAlways();
         $sales_table = $this->db->prefixTable('sales');
         $this->db->query('CREATE TEMPORARY TABLE ' . $sales_table . ' (PRIMARY KEY (sale_id), INDEX (sale_time)) SELECT * FROM ' . $sales_table . ' WHERE ' . $where);
     }
 
     /**
-     * Drops only this connection's temporary sales table.
+     * Drops this connection's temporary sales table unless it is held.
      */
     public function drop(): void
+    {
+        if ($this->heldPeriod !== null) {
+            return;
+        }
+
+        $this->dropAlways();
+    }
+
+    /**
+     * Drops the connection-local sales table even while a hold is active.
+     */
+    private function dropAlways(): void
     {
         $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable('sales'));
     }

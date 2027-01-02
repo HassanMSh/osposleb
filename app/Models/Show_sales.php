@@ -15,6 +15,42 @@ use DateTimeImmutable;
 class Show_sales extends Model
 {
     /**
+     * Returns the latest saved sale edit or deletion audit id used to invalidate cached totals.
+     */
+    public function getLastSaleChange(): int
+    {
+        $row = $this->db->table('audit_log')
+            ->selectMax('audit_id')
+            ->where('record_type', 'sale')
+            ->whereIn('action', ['edit', 'delete'])
+            ->get()
+            ->getRowArray();
+
+        return (int) ($row['audit_id'] ?? 0);
+    }
+
+    /**
+     * Holds a timestamp-bounded sales snapshot for the period read that follows.
+     */
+    public function holdSnapshot(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): void
+    {
+        $settings                                             = config(OSPOS::class)->settings;
+        $hadMode                                              = array_key_exists('date_or_time_format', $settings);
+        $savedMode                                            = $settings['date_or_time_format'] ?? null;
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+
+        try {
+            model(Sales_snapshot::class)->hold($start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), $employeeId);
+        } finally {
+            if ($hadMode) {
+                config(OSPOS::class)->settings['date_or_time_format'] = $savedMode;
+            } else {
+                unset(config(OSPOS::class)->settings['date_or_time_format']);
+            }
+        }
+    }
+
+    /**
      * Lists employees with completed sales in the selected period, including deleted employees with matching sales.
      *
      * @return list<array{id: int, name: string, username: string|null, deleted: bool, label: string}> User options for the period.

@@ -24,6 +24,7 @@ use App\Models\Item_box;
 use App\Models\Item_kit;
 use App\Models\Item_kit_items;
 use App\Models\Item_offer;
+use App\Models\Reports\Sales_snapshot;
 use App\Models\ReportsOverview;
 use App\Models\Sale;
 use App\Models\Show_sales;
@@ -276,8 +277,7 @@ class Sales extends Secure_Controller
     }
 
     /**
-     * Lists completed sales and selected-period figures for Show sales. Needs Sales Reports (`reports_sales`).
-     * Its unfiltered completed-sale count detects a sale saved between the separate figures and page snapshots.
+     * Lists completed sales and selected-period figures from one held sales snapshot. Needs Sales Reports (`reports_sales`).
      */
     public function getSearch(): ResponseInterface
     {
@@ -315,21 +315,33 @@ class Sales extends Secure_Controller
         $limitValue = $this->request->getGet('limit', FILTER_SANITIZE_NUMBER_INT);
         $limit      = is_string($limitValue) ? (int) $limitValue : 0;
         $showTotals = $this->request->getGet('totals') === '1';
-        $figures    = $showTotals ? $this->buildPeriodFigures($start, $end, $employeeId, $period) : null;
-        $result     = model(Show_sales::class)->getPage(
-            $start,
-            $end,
-            $employeeId,
-            $search,
-            $validReceipt,
-            $sort,
-            is_string($order) ? $order : 'desc',
-            max(0, is_string($offset) ? (int) $offset : 0),
-            $limit > 0 ? $limit : max(1, (int) ($this->config['lines_per_page'] ?? 25)),
-            $showTotals,
-        );
-        if ($figures !== null && $result['completed_sales'] !== $figures['completed_sales']) {
-            $figures = $this->buildPeriodFigures($start, $end, $employeeId, $period);
+        $showSales  = model(Show_sales::class);
+        // Read before the sales are copied, so a later edit always gives the next answer another revision.
+        $lastSaleChange = $showSales->getLastSaleChange();
+        $users          = $showTotals ? $showSales->getUsers($start, $end) : null;
+        $figures        = null;
+
+        try {
+            if ($showTotals) {
+                $showSales->holdSnapshot($start, $end, $employeeId);
+                $figures = $this->buildPeriodFigures($start, $end, $employeeId, $period, $users);
+            }
+            $result = $showSales->getPage(
+                $start,
+                $end,
+                $employeeId,
+                $search,
+                $validReceipt,
+                $sort,
+                is_string($order) ? $order : 'desc',
+                max(0, is_string($offset) ? (int) $offset : 0),
+                $limit > 0 ? $limit : max(1, (int) ($this->config['lines_per_page'] ?? 25)),
+                $showTotals,
+            );
+        } finally {
+            if ($showTotals) {
+                model(Sales_snapshot::class)->release();
+            }
         }
 
         $dataRows = [];
@@ -357,7 +369,7 @@ class Sales extends Secure_Controller
             'rows'            => $dataRows,
             'payment_summary' => $paymentSummary,
             'totals_included' => $showTotals,
-            'completed_sales' => $result['completed_sales'],
+            'revision'        => $result['completed_sales'] . ':' . $lastSaleChange,
         ];
         if ($figures !== null) {
             $response['figures'] = $figures;
@@ -400,12 +412,17 @@ class Sales extends Secure_Controller
      *
      * @return array<string, mixed> Formatted sales figures for the selected employee and period.
      */
-    private function buildPeriodFigures(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId, mixed $period): array
-    {
+    private function buildPeriodFigures(
+        DateTimeImmutable $start,
+        DateTimeImmutable $end,
+        ?int $employeeId,
+        mixed $period,
+        ?array $users = null,
+    ): array {
         $periodReports = $this->getPeriodReportsModel();
         $includeCosts  = $this->hasSalesPermission('reports_receivings');
         $showSales     = model(Show_sales::class);
-        $users         = $showSales->getUsers($start, $end);
+        $users ??= $showSales->getUsers($start, $end);
         if ($employeeId === null) {
             $figures   = $periodReports->getReceiptData($start, $end, $includeCosts);
             $userLabel = lang('Sales.show_sales_all_users');
@@ -430,10 +447,9 @@ class Sales extends Secure_Controller
                 'store' => to_currency($figures['sales_total']['total']),
                 'lbp'   => $figures['sales_total']['lbp_total'] === null ? lang('Reports.overview_lbp_unavailable') : format_lbp($figures['sales_total']['lbp_total']),
             ],
-            'sales_count'     => $figures['sales_count'],
-            'returns_count'   => $figures['returns_count'],
-            'completed_sales' => $figures['sales_count'] + $figures['returns_count'],
-            'payments'        => array_map(static fn (string $type, array $payment): array => [
+            'sales_count'   => $figures['sales_count'],
+            'returns_count' => $figures['returns_count'],
+            'payments'      => array_map(static fn (string $type, array $payment): array => [
                 'type'   => $type,
                 'amount' => to_currency($payment['total']),
             ], array_keys($figures['payments']), array_values($figures['payments'])),

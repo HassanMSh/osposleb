@@ -261,9 +261,9 @@ final class PrintSlipsTest extends CIUnitTestCase
     }
 
     /**
-     * Returns figures and rows together for a named period without date parameters, and exposes the snapshot count.
+     * Returns figures and rows together for a named period without date parameters, including the cache revision.
      */
-    public function testShowSalesSearchReturnsFiguresAndCompletedCountForToday(): void
+    public function testShowSalesSearchReturnsFiguresAndRevisionForToday(): void
     {
         $this->requireTestDatabase();
         helper('tabular');
@@ -289,14 +289,15 @@ final class PrintSlipsTest extends CIUnitTestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertArrayHasKey('figures', $json);
         $this->assertNotSame('', $json['figures']['start_date']);
-        $this->assertSame(2, $json['completed_sales']);
-        $this->assertSame(2, $json['figures']['completed_sales']);
+        $this->assertSame('2:0', $json['revision']);
+        $this->assertArrayNotHasKey('completed_sales', $json);
+        $this->assertArrayNotHasKey('completed_sales', $json['figures']);
     }
 
     /**
-     * Omits figures when the table already has them and returns the completed count on every page answer.
+     * Omits figures when the table already has them and returns the cache revision on every page answer.
      */
-    public function testShowSalesSearchWithoutTotalsReturnsOnlyCompletedCount(): void
+    public function testShowSalesSearchWithoutTotalsReturnsRevision(): void
     {
         $this->requireTestDatabase();
         helper('tabular');
@@ -315,13 +316,14 @@ final class PrintSlipsTest extends CIUnitTestCase
         $json = json_decode($controller->getSearch()->getBody(), true);
 
         $this->assertArrayNotHasKey('figures', $json);
-        $this->assertSame(4, $json['completed_sales']);
+        $this->assertSame('4:0', $json['revision']);
+        $this->assertArrayNotHasKey('completed_sales', $json);
     }
 
     /**
-     * Rebuilds the figures exactly once when the unfiltered page snapshot count differs from the first figures snapshot.
+     * Builds figures once even when the old separate-snapshot counts would have differed.
      */
-    public function testShowSalesSearchRebuildsFiguresOnceWhenSnapshotCountsDiffer(): void
+    public function testShowSalesSearchBuildsFiguresOnceWhenSnapshotCountsDiffer(): void
     {
         $this->requireTestDatabase();
         helper('tabular');
@@ -335,19 +337,20 @@ final class PrintSlipsTest extends CIUnitTestCase
             'totals'          => null,
         ]);
         Factories::injectMock('models', Show_sales::class, $showSales);
-        $secondFigures = array_replace($this->periodReceiptData(), ['sales_count' => 2, 'returns_count' => 1]);
-        $overview      = $this->createMock(ReportsOverview::class);
-        $overview->expects($this->exactly(2))
+        $overview = $this->createMock(ReportsOverview::class);
+        $overview->expects($this->once())
             ->method('getReceiptData')
-            ->willReturnOnConsecutiveCalls($this->periodReceiptData(), $secondFigures);
+            ->willReturn($this->periodReceiptData());
         $controller = $this->makeSalesController(['reports_sales' => true], $this->createMock(Sale::class));
         $this->setProperty($controller, 'periodReports', $overview);
         $this->setSalesRequestValues($controller, ['period' => 'today', 'totals' => '1']);
 
         $json = json_decode($controller->getSearch()->getBody(), true);
 
-        $this->assertSame(3, $json['completed_sales']);
-        $this->assertSame(3, $json['figures']['completed_sales']);
+        $this->assertSame('3:0', $json['revision']);
+        $this->assertSame(1, $json['figures']['sales_count']);
+        $this->assertSame(1, $json['figures']['returns_count']);
+        $this->assertArrayNotHasKey('completed_sales', $json['figures']);
     }
 
     /**

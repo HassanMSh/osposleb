@@ -22,6 +22,7 @@ use Config\OSPOS;
 use Config\Services;
 use DateTimeImmutable;
 use DateTimeZone;
+use LogicException;
 use ReflectionClass;
 use RuntimeException;
 use Throwable;
@@ -457,6 +458,152 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
     }
 
     /**
+     * Keeps figures and the Show sales page on a held copy while another connection saves a sale.
+     */
+    public function testHeldSalesSnapshotKeepsFiguresAndPageTogetherUntilRelease(): void
+    {
+        // By hand: two untaxed $10.00 sales total $20.00; the held copy has one sale and $10.00 until release.
+        $item    = $this->createItem('Held Show sales snapshot fixture', '10.00');
+        $firstId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $employeeId                                           = $this->employees[0];
+        $start                                                = $this->bound(self::DAY, '00:00:00');
+        $end                                                  = $this->bound(self::DAY, '23:59:59');
+        $previousMode                                         = config(OSPOS::class)->settings['date_or_time_format'] ?? '';
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+        $snapshot                                             = new Sales_snapshot();
+        $writer                                               = Database::connect(config(Database::class)->tests, false);
+        $writer->initialize();
+        Factories::injectMock('models', Sales_snapshot::class, $snapshot);
+
+        try {
+            $snapshot->hold($start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), $employeeId);
+            $writer->table('sales')->insert([
+                'sale_time'         => self::DAY . ' 09:00:00',
+                'customer_id'       => null,
+                'employee_id'       => $employeeId,
+                'comment'           => 'Sale saved during held snapshot test',
+                'sale_status'       => COMPLETED,
+                'sale_type'         => SALE_TYPE_POS,
+                'lbp_total'         => 900_000,
+                'lbp_exchange_rate' => 90_000,
+            ]);
+            $laterId         = (int) $writer->insertID();
+            $this->saleIds[] = $laterId;
+            $writer->table('sales_items')->insert([
+                'sale_id'             => $laterId,
+                'item_id'             => $item,
+                'line'                => 1,
+                'description'         => 'Held snapshot fixture',
+                'serialnumber'        => '',
+                'quantity_purchased'  => '1.000',
+                'discount'            => '0.00',
+                'discount_type'       => PERCENT,
+                'sale_discount_share' => '0.00',
+                'item_cost_price'     => '1.00',
+                'item_unit_price'     => '10.00',
+                'item_location'       => $this->locationId,
+                'print_option'        => PRINT_YES,
+            ]);
+            $writer->table('sales_payments')->insert([
+                'sale_id'         => $laterId,
+                'payment_type'    => stored_payment_type('Cash'),
+                'payment_amount'  => '10.00',
+                'cash_refund'     => '0.00',
+                'cash_adjustment' => CASH_ADJUSTMENT_FALSE,
+                'employee_id'     => $employeeId,
+                'payment_time'    => self::DAY . ' 09:00:00',
+            ]);
+
+            $figures = (new ReportsOverview())->getEmployeeSalesReceiptData($start, $end, $employeeId);
+            $page    = (new Show_sales())->getPage($start, $end, $employeeId, '', false, 'sale_id', 'asc', 0, 25, true);
+
+            $this->assertSame(1, $figures['sales_count']);
+            $this->assertEqualsWithDelta(10.00, (float) $figures['sales_total']['total'], 0.000001);
+            $this->assertSame(1, $page['count']);
+            $this->assertSame([$firstId], array_map('intval', array_column($page['sales'], 'sale_id')));
+            $this->assertEqualsWithDelta(10.00, (float) $page['totals']['amount_due'], 0.000001);
+
+            $snapshot->release();
+
+            $afterRelease = (new Show_sales())->getPage($start, $end, $employeeId, '', false, 'sale_id', 'asc', 0, 25, true);
+            $this->assertSame(1, $this->database->table('sales')->where('sale_id', $laterId)->countAllResults());
+            $this->assertSame(2, $afterRelease['count']);
+            $this->assertContains($laterId, array_map('intval', array_column($afterRelease['sales'], 'sale_id')));
+            $this->assertEqualsWithDelta(20.00, (float) $afterRelease['totals']['amount_due'], 0.000001);
+        } finally {
+            $snapshot->release();
+            Factories::reset('models');
+            $writer->close();
+            config(OSPOS::class)->settings['date_or_time_format'] = $previousMode;
+        }
+    }
+
+    /**
+     * Refuses a different period while held, then restores the connection's real sales table on release.
+     */
+    public function testHeldSalesSnapshotRejectsDifferentTakeAndReleaseCleansUp(): void
+    {
+        $item   = $this->createItem('Held period mismatch fixture', '10.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $previousMode                                         = config(OSPOS::class)->settings['date_or_time_format'] ?? '';
+        config(OSPOS::class)->settings['date_or_time_format'] = 'H:i:s';
+        $snapshot                                             = new Sales_snapshot();
+        $start                                                = $this->bound(self::DAY, '00:00:00')->format('Y-m-d H:i:s');
+        $end                                                  = $this->bound(self::DAY, '23:59:59')->format('Y-m-d H:i:s');
+
+        try {
+            $snapshot->hold($start, $end, $this->employees[0]);
+            $this->assertSame(1, $this->database->table('sales')->where('sale_id', $saleId)->countAllResults());
+
+            try {
+                $snapshot->take($start, $this->bound('2031-03-04', '23:59:59')->format('Y-m-d H:i:s'), $this->employees[0]);
+                $this->fail('A different period should not replace a held sales snapshot.');
+            } catch (LogicException $exception) {
+                $this->assertStringContainsString('already held', $exception->getMessage());
+            }
+        } finally {
+            $snapshot->release();
+            config(OSPOS::class)->settings['date_or_time_format'] = $previousMode;
+        }
+
+        $this->assertSame(1, $this->database->table('sales')->where('sale_id', $saleId)->countAllResults());
+    }
+
+    /**
+     * Advances the cached report revision for sale edits and deletes, but ignores receipt reprints.
+     */
+    public function testLastSaleChangeTracksEditsAndDeletesOnly(): void
+    {
+        $item   = $this->createItem('Sale revision fixture', '10.00');
+        $saleId = $this->saveSale($this->employees[0], self::DAY . ' 08:00:00', [
+            $this->line($item, 1, '1.000', '10.00', '0.00', '0.00'),
+        ], 10.00, 900_000);
+        $showSales = new Show_sales();
+        $before    = $showSales->getLastSaleChange();
+        $audit     = [
+            'created_at'    => self::DAY . ' 10:00:00',
+            'employee_id'   => $this->employees[0],
+            'employee_name' => 'Daily Sales Test',
+            'record_type'   => 'sale',
+            'record_id'     => $saleId,
+            'old_values'    => null,
+            'new_values'    => null,
+        ];
+
+        $this->database->table('audit_log')->insert($audit + ['action' => 'reprint']);
+        $this->assertSame($before, $showSales->getLastSaleChange());
+        $this->database->table('audit_log')->insert($audit + ['action' => 'edit']);
+        $afterEdit = $showSales->getLastSaleChange();
+        $this->assertGreaterThan($before, $afterEdit);
+        $this->database->table('audit_log')->insert($audit + ['action' => 'delete']);
+        $this->assertGreaterThan($afterEdit, $showSales->getLastSaleChange());
+    }
+
+    /**
      * Normalizes a valid hash-prefixed receipt once for rows, amount totals, and payments.
      */
     public function testShowSalesHashPrefixedReceiptSearchMatchesRowsTotalsAndPayments(): void
@@ -518,8 +665,9 @@ final class DailySalesDatabaseTest extends CIUnitTestCase
             'only_invoices'     => false,
             'is_valid_receipt'  => false,
         ];
-        $search  = static fn (): array => (new Sale())->search('', $filters, 0, 0, 'sales.sale_id', 'asc')->getResultArray();
-        $amounts = static function (array $rows) use ($firstId, $secondId): array {
+        $saleModel = new Sale();
+        $search    = static fn (): array => $saleModel->search('', $filters, 0, 0, 'sales.sale_id', 'asc')->getResultArray();
+        $amounts   = static function (array $rows) use ($firstId, $secondId): array {
             $amounts = [];
 
             foreach ($rows as $row) {

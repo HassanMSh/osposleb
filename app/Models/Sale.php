@@ -1778,32 +1778,6 @@ class Sale extends Model
     }
 
     /**
-     * Restores list of sales
-     */
-    public function restore_list(array $sale_ids, int $employee_id, bool $update_inventory = true): bool    // TODO: $update_inventory is never used in the function.
-    {
-        // Each restore is logged in the same transaction; nothing is restored if a line cannot be written (#389).
-        $this->db->transStart();
-
-        foreach ($sale_ids as $sale_id) {
-            $snapshot = $this->audit_snapshot((int) $sale_id, false);
-            if ($snapshot === null || $snapshot['sale_status'] !== CANCELED) {
-                continue;
-            }
-            $this->update_sale_status($sale_id, SUSPENDED);
-            if (! $this->write_sale_audit('restore', (int) $sale_id, $employee_id, ['sale_status' => CANCELED], ['sale_status' => SUSPENDED])) {
-                $this->db->transRollback();
-
-                return false;
-            }
-        }
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
-    }
-
-    /**
      * Delete sale.  Hard deletes are not supported for sales transactions.
      * When a sale is "deleted" it is simply changed to a status of canceled.
      * However, if applicable the inventory still needs to be updated

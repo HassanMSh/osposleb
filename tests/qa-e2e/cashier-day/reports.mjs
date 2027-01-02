@@ -60,6 +60,15 @@ export async function openReport(ctx, page, slug, { type, supplier } = {}) {
         ]);
     }
     await settle(page, 1200);
+    // A paged report opens empty and then brings its rows and its totals.
+    if (await page.locator(".reports-paged-details").count())
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#table_holder").dataset.reportLoaded === "true" &&
+                document.querySelector("#report_summary .summary_row"),
+            undefined,
+            { timeout: 20000 },
+        );
     const summary = (await page.locator("#report_summary .summary_row").allInnerTexts()).map(digits);
     const table = digits(
         await page

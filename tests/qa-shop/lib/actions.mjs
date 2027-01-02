@@ -216,6 +216,8 @@ export const ACTIONS = {
         await go(c, `reports/${slug}`); if (type && (await c.page.locator("#input_type").count())) await pick(c.page, "#input_type", type);
         if (await c.page.locator("#generate_report").count()) { await Promise.all([c.page.waitForURL((u) => u.pathname.split("/").length > 4, { timeout: 15000 }).catch(() => {}), c.page.click("#generate_report")]); }
         await settle(c.page, 500);
+        // A paged report opens empty and then brings its rows and its totals.
+        if (await c.page.locator(".reports-paged-details").count()) await c.page.waitForFunction(() => document.querySelector("#table_holder").dataset.reportLoaded === "true" && document.querySelector("#report_summary .summary_row"), undefined, { timeout: 20000 });
     },
     async showSales(c) { await go(c, "sales/manage"); await settle(c.page, 600); },
     async employeeOpen(c, id) { await go(c, "employees"); await c.page.locator(`a[href*='employees/view/${id}']`).first().click(); await dialog(c.page).locator("form").waitFor(); await settle(c.page, 400); },

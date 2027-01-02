@@ -394,7 +394,7 @@ try {
                 await owner.goto(`${base}/reports/${slug}/${ymd(startDate)}/${lastSale}/complete/all`, { waitUntil: "domcontentloaded", timeout: 180000 });
                 await waitForCondition(owner, () => owner.waitForFunction(({ selector, graphical }) => {
                     if (graphical) return Boolean(document.querySelector(selector)?.querySelector("svg path, svg rect, canvas, .highcharts-series"));
-                    if (selector === "#table tbody" && document.querySelector(".reports-detailed-sales")) return Boolean([...document.querySelectorAll("#table tbody tr[data-index]")].some((row) => row.innerText.trim()));
+                    if (selector === "#table tbody" && document.querySelector(".reports-paged-details")) return Boolean([...document.querySelectorAll("#table tbody tr[data-index]")].some((row) => row.innerText.trim()));
                     return Boolean(document.querySelector(selector)?.children.length && [...document.querySelectorAll(selector + " tr")].some((row) => row.innerText.trim()));
                 }, { selector, graphical: id === "graphical" }, { timeout: 1100 }));
                 const timing = await owner.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { const nav = performance.getEntriesByType("navigation")[0]; resolve({ navStart: nav?.startTime || 0, paintedAt: performance.now() }); }))));

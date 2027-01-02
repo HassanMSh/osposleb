@@ -12,9 +12,14 @@ use App\Models\Reports\Summary_suppliers;
 use App\Models\Stock_location;
 use App\Models\Supplier;
 use CodeIgniter\Config\Factories;
+use CodeIgniter\HTTP\IncomingRequest;
+use CodeIgniter\HTTP\SiteURI;
+use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\App;
 use Config\OSPOS;
 use Config\Services;
+use Generator;
 use ReflectionClass;
 
 /**
@@ -69,12 +74,11 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $receivings = [$this->receivingSummary(101), $this->receivingSummary(102)];
         $controller = $this->makeReportsController(true, $receivings);
 
-        $html = $this->captureOutput(static function () use ($controller): void {
-            $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all');
-        });
+        $html = (string) $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all')->getBody();
+        $rows = $this->receivingRowsPart($controller, [101, 102]);
 
         foreach ([101, 102] as $index => $receiving_id) {
-            $row = $this->reportRows($html)[$index];
+            $row = $rows[$index];
             $this->assertSame((string) $receiving_id, $row['id']);
             $this->assertStringContainsString("/receivings/receipt/{$receiving_id}\"", $row['receipt']);
             $this->assertStringContainsString(esc(lang('Reports.receipt')), $row['receipt']);
@@ -98,12 +102,10 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
     {
         $controller = $this->makeReportsController(false, [$this->receivingSummary(101)]);
 
-        $html = $this->captureOutput(static function () use ($controller): void {
-            $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all');
-        });
+        $html = (string) $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all')->getBody();
 
         $this->assertNotContains('receipt', array_column($this->reportHeaders($html), 'field'));
-        $this->assertArrayNotHasKey('receipt', $this->reportRows($html)[0]);
+        $this->assertArrayNotHasKey('receipt', $this->receivingRowsPart($controller, [101])[0]);
     }
 
     /**
@@ -176,9 +178,7 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $supplier->method('get_info')->willReturn((object) ['company_name' => 'A &amp; <img src=x>', 'first_name' => 'O&#039;Neil', 'last_name' => 'Li']);
         $this->setControllerProperty($controller, 'supplier', $supplier);
 
-        $page = $this->captureOutput(static function () use ($controller): void {
-            $controller->specific_suppliers('2026-01-01', '2026-12-31', '42', 'complete');
-        });
+        $page = (string) $controller->specific_suppliers('2026-01-01', '2026-12-31', '42', 'complete')->getBody();
         $this->assertStringContainsString('<div id="page_title">A &amp; &lt;img src=x&gt; (O&#039;Neil Li) ' . lang('Reports.report') . '</div>', $page);
     }
 
@@ -206,7 +206,9 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $stock_location = $this->createMock(Stock_location::class);
         $stock_location->method('multiple_locations')->willReturn(false);
 
-        $report = $this->createMock(Detailed_receivings::class);
+        $report = $this->getMockBuilder(Detailed_receivings::class)
+            ->onlyMethods(['create', 'eachSummaryRow', 'getDataColumns'])
+            ->getMock();
         $report->method('getDataColumns')->willReturn([
             'summary' => [
                 ['id' => lang('Reports.receiving_id')],
@@ -214,16 +216,19 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
             ],
             'details' => [],
         ]);
-        $report->method('getData')->willReturn([
-            'summary' => $receivings,
-            'details' => array_fill_keys(array_keys($receivings), []),
-        ]);
-        $report->method('getSummaryData')->willReturn(['total' => '0', 'vat' => '0']);
+        $report->method('eachSummaryRow')->willReturnCallback(static function () use ($receivings): Generator {
+            foreach ($receivings as $row) {
+                yield $row;
+            }
+        });
         $this->setControllerProperty($controller, 'employee', $employee);
         $this->setControllerProperty($controller, 'attribute', $attribute);
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
         $this->setControllerProperty($controller, 'supplier', $this->createMock(Supplier::class));
         $this->setControllerProperty($controller, 'detailed_receivings', $report);
+        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/detailed_receivings/2026-01-01/2026-12-31/all'), null, new UserAgent());
+        $request->setGlobal('get', []);
+        $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'response', Services::response());
         $this->setControllerProperty($controller, 'config', config(OSPOS::class)->settings);
 
@@ -268,13 +273,28 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
      */
     private function reportHeaders(string $html): array
     {
-        $this->assertSame(1, preg_match('/columns:\s*(\[.*?\]),\s*stickyHeader:/s', $html, $matches));
+        $this->assertSame(1, preg_match('/var columns = (\[.*?\]);/s', $html, $matches));
 
         return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
     }
 
     /**
-     * Extracts the report rows from the rendered tabular report.
+     * Requests the rows of chosen receivings from the report's own address.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function receivingRowsPart(ReportsController $controller, array $receiving_ids): array
+    {
+        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/detailed_receivings/2026-01-01/2026-12-31/all'), null, new UserAgent());
+        $request->setGlobal('get', ['part' => 'rows', 'ids' => implode('-', $receiving_ids)]);
+        $this->setControllerProperty($controller, 'request', $request);
+        $result = $controller->detailed_receivings('2026-01-01', '2026-12-31', 'all');
+
+        return json_decode((string) $result->getBody(), true, flags: JSON_THROW_ON_ERROR)['rows'];
+    }
+
+    /**
+     * Extracts rows embedded by the non-paged tabular report view.
      *
      * @return list<array<string, mixed>>
      */

@@ -31,13 +31,26 @@ def num(t):
 def page(p):
     """Reads a report page: its rows, and the totals printed below them."""
     h = S.get(p)
-    if "/reports/detailed_sales/" in p:
-        ids = S.json_get(p + "?part=ids")["ids"]
-        rows = []
-        for offset in range(0, len(ids), 500):
-            group = ids[offset:offset + 500]
-            rows.extend(S.json_get(p + "?part=rows&ids=" + "-".join(map(str, group)))["rows"])
-        part = S.json_get(p + "?part=totals")["html"]
+    if "report-loading-export" in h:  # a page that reads its rows afterwards; older versions have them in the page
+        for attempt in range(4):
+            listed = S.json_get(p + "?part=ids"); ids = listed["ids"]
+            rows = []
+            changed = False
+            for offset in range(0, len(ids), 500):
+                group = ids[offset:offset + 500]
+                result = S.json_get(p + "?part=rows&ids=" + "-".join(map(str, group)))
+                if result.get("changed"):
+                    changed = True
+                    break
+                rows.extend(result["rows"])
+            if changed:
+                continue
+            totals = S.json_get(p + "?part=totals&last=" + str(listed.get("last", max((int(str(k).split("_")[0]) for k in ids), default=0))))
+            if totals.get("count") == len(ids) and totals.get("id_sum") == sum(int(x) for key in ids for x in str(key).split("_")):
+                part = totals["html"]
+                break
+        else:
+            raise RuntimeError(f"Paged report changed repeatedly while reading {p}")
     else:
         m = re.search(r"\bdata: (\[.*?\])(?:,\s*\n|\n)", h, re.S); rows = json.loads(m[1]) if m else []
         i = h.find('id="report_summary"'); part = h[i:h.find("<script", i)] if i > 0 else ""

@@ -19,11 +19,13 @@ class Sales_snapshot extends Model
 
     /**
      * Copies sales that match the report's configured date filter into a connection-local shadow table.
+     *
+     * @param string|null $extra_condition SQL that leaves out more sales, with the columns of the prefixed sales table.
      */
-    public function take(string $start_date, string $end_date, ?int $employee_id = null): void
+    public function take(string $start_date, string $end_date, ?int $employee_id = null, ?string $extra_condition = null): void
     {
         if ($this->heldPeriod !== null) {
-            if ($this->heldPeriod === ['start_date' => $start_date, 'end_date' => $end_date, 'employee_id' => $employee_id]) {
+            if ($extra_condition === null && $this->heldPeriod === ['start_date' => $start_date, 'end_date' => $end_date, 'employee_id' => $employee_id]) {
                 return;
             }
 
@@ -37,6 +39,10 @@ class Sales_snapshot extends Model
 
         if ($employee_id !== null) {
             $where .= ' AND employee_id = ' . (int) $employee_id;
+        }
+
+        if ($extra_condition !== null) {
+            $where .= ' AND (' . $extra_condition . ')';
         }
 
         $this->create($where);

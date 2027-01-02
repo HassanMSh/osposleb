@@ -451,6 +451,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->setControllerProperty($report_controller, 'detailed_receivings', $report);
         $this->setControllerProperty($report_controller, 'config', config(OSPOS::class)->settings);
         $this->setControllerProperty($report_controller, 'response', \Config\Services::response());
+        $this->setControllerProperty($report_controller, 'request', $this->makeReceivingRequest([]));
         helper('report');
         $employee_info = (new Employee())->get_info($admin_id);
         view('viewData', [
@@ -461,13 +462,10 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         ]);
         // The report reuses an existing temporary table, so drop it to prove the controller passes the filter on.
         $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
-        $report_html = $this->captureReceivingAction(static fn () => $report_controller->detailed_receivings(
-            '2035-01-01',
-            '2036-01-01',
-            'all',
-            'all',
-            (string) $merchant_id,
-        ));
+        $report_args        = ['2035-01-01', '2036-01-01', 'all', 'all', (string) $merchant_id];
+        $report_ids_result  = $this->detailedReceivingPart($report_controller, $report_args, ['part' => 'ids']);
+        $report_rows_result = $this->detailedReceivingPart($report_controller, $report_args, ['part' => 'rows', 'ids' => implode('-', $report_ids_result['ids'])]);
+        $report_rows        = $report_rows_result['rows'];
         $filtered_lbp_total = (int) $this->database->table('receivings')
             ->selectSum('lbp_total', 'total')
             ->whereIn('receiving_id', array_slice($saved_ids, 0, 3))
@@ -475,11 +473,19 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
             ->getRow('total');
         $this->assertCount(3, $merchant_rows['summary']);
         $this->assertCount(3, $merchant_rows['details']);
-        $this->assertStringContainsString('merchant-report-usd', $report_html);
-        $this->assertStringNotContainsString('merchant-report-other', $report_html);
-        $this->assertStringNotContainsString('merchant-report-unassigned', $report_html);
-        $this->assertStringContainsString('Report &amp; &lt;script&gt;alert(1)&lt;/script&gt;', $report_html);
-        $this->assertStringContainsString('Report \\u0026 \\u003Cscript\\u003Ealert(1)\\u003C\\/script\\u003E', $report_html);
+        $this->assertCount(3, $report_rows);
+        $this->assertSame(['merchant-report-usd', 'merchant-report-lbp', 'merchant-report-return'], array_column($report_rows, 'reference'));
+        $this->assertSame(array_fill(0, 3, 'Report & <script>alert(1)</script>'), array_column($report_rows, 'supplier_name'));
+        $this->assertStringContainsString('merchant-report-usd', $report_rows_result['body']);
+        $this->assertStringNotContainsString('merchant-report-other', $report_rows_result['body']);
+        $this->assertStringNotContainsString('merchant-report-unassigned', $report_rows_result['body']);
+        // The rows arrive as JSON text, and the table turns every cell into plain text.
+        $this->assertStringContainsString('application/json', $report_rows_result['type']);
+        $page_request = $this->makeReceivingRequest([]);
+        $page_request->setGlobal('get', []);
+        $this->setControllerProperty($report_controller, 'request', $page_request);
+        $page = (string) $report_controller->detailed_receivings(...$report_args)->getBody();
+        $this->assertStringContainsString('escape: true', $page);
         $this->assertSame(15.0, (float) $merchant_summary['total']);
         $this->assertSame($filtered_lbp_total, $merchant_summary['lbp_total']);
 
@@ -1715,6 +1721,25 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
                 ob_end_clean();
             }
         }
+    }
+
+    /**
+     * Requests one receiving report part using the same address as its page.
+     *
+     * @param list<string>          $arguments
+     * @param array<string, string> $query
+     *
+     * @return array<string, mixed>
+     */
+    private function detailedReceivingPart(ReportsController $controller, array $arguments, array $query): array
+    {
+        $request = $this->makeReceivingRequest([]);
+        $request->setGlobal('get', $query);
+        $this->setControllerProperty($controller, 'request', $request);
+        $response = $controller->detailed_receivings(...$arguments);
+        $body     = (string) $response->getBody();
+
+        return ['body' => $body, 'type' => $response->getHeaderLine('Content-Type')] + json_decode($body, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**

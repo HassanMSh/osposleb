@@ -123,44 +123,20 @@ abstract class Paged_report extends Report
         }
 
         $keys = [];
+
         foreach ($parts as $part) {
             if ($this->usesCompositeKeys()) {
                 [$saleId, $itemId] = explode('_', $part, 2);
-                $saleId = self::checkedIntegerKey($saleId);
-                $itemId = self::checkedIntegerKey($itemId);
+                $saleId            = self::checkedIntegerKey($saleId);
+                $itemId            = self::checkedIntegerKey($itemId);
                 if ($saleId === null || $itemId === null) {
                     return null;
                 }
                 $keys[] = $saleId . '_' . $itemId;
+
                 continue;
             }
 
-            $id = self::checkedIntegerKey($part);
-            if ($id === null) {
-                return null;
-            }
-            $keys[] = $id;
-        }
-
-        return $keys;
-    }
-
-    /**
-     * Validates a legacy list of at most 500 integer sale ids.
-     *
-     * @return list<int>|null A valid list, or null for invalid input.
-     */
-    public static function validateIntegerKeys(string $value): ?array
-    {
-        if (preg_match('/^\d+(?:-\d+)*$/D', $value) !== 1) {
-            return null;
-        }
-        $parts = explode('-', $value);
-        if (count($parts) > 500) {
-            return null;
-        }
-        $keys = [];
-        foreach ($parts as $part) {
             $id = self::checkedIntegerKey($part);
             if ($id === null) {
                 return null;

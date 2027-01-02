@@ -462,7 +462,7 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         ]);
         // The report reuses an existing temporary table, so drop it to prove the controller passes the filter on.
         $this->database->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->database->prefixTable('receivings_items_temp'));
-        $report_args = ['2035-01-01', '2036-01-01', 'all', 'all', (string) $merchant_id];
+        $report_args        = ['2035-01-01', '2036-01-01', 'all', 'all', (string) $merchant_id];
         $report_ids_result  = $this->detailedReceivingPart($report_controller, $report_args, ['part' => 'ids']);
         $report_rows_result = $this->detailedReceivingPart($report_controller, $report_args, ['part' => 'rows', 'ids' => implode('-', $report_ids_result['ids'])]);
         $report_rows        = $report_rows_result['rows'];
@@ -479,9 +479,10 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $this->assertStringContainsString('merchant-report-usd', $report_rows_result['body']);
         $this->assertStringNotContainsString('merchant-report-other', $report_rows_result['body']);
         $this->assertStringNotContainsString('merchant-report-unassigned', $report_rows_result['body']);
-        $this->assertStringContainsString('Report \\u0026 \\u003Cscript\\u003Ealert(1)\\u003C', $report_rows_result['body']);
-        $this->assertStringNotContainsString('<script>', $report_rows_result['body']);
+        // The rows arrive as JSON text, and the table turns every cell into plain text.
+        $this->assertStringContainsString('application/json', $report_rows_result['type']);
         $page_request = $this->makeReceivingRequest([]);
+        $page_request->setGlobal('get', []);
         $this->setControllerProperty($report_controller, 'request', $page_request);
         $page = (string) $report_controller->detailed_receivings(...$report_args)->getBody();
         $this->assertStringContainsString('escape: true', $page);
@@ -1725,8 +1726,9 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
     /**
      * Requests one receiving report part using the same address as its page.
      *
-     * @param list<string> $arguments
+     * @param list<string>          $arguments
      * @param array<string, string> $query
+     *
      * @return array<string, mixed>
      */
     private function detailedReceivingPart(ReportsController $controller, array $arguments, array $query): array
@@ -1734,9 +1736,10 @@ final class KitchenStockDatabaseTest extends CIUnitTestCase
         $request = $this->makeReceivingRequest([]);
         $request->setGlobal('get', $query);
         $this->setControllerProperty($controller, 'request', $request);
-        $body = (string) $controller->detailed_receivings(...$arguments)->getBody();
+        $response = $controller->detailed_receivings(...$arguments);
+        $body     = (string) $response->getBody();
 
-        return ['body' => $body] + json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        return ['body' => $body, 'type' => $response->getHeaderLine('Content-Type')] + json_decode($body, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**

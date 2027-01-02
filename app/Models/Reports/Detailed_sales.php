@@ -33,11 +33,22 @@ class Detailed_sales extends Paged_sales_report
                 ['comment'       => lang('Reports.comments')],
             ],
             'details' => [
-                lang('Reports.name'), lang('Reports.category'), lang('Reports.item_number'), lang('Reports.description'),
-                lang('Reports.quantity'), lang('Reports.subtotal'), lang('Reports.tax'), lang('Reports.total'),
-                lang('Reports.cost'), lang('Reports.profit'), lang('Reports.discount'),
+                lang('Reports.name'),
+                lang('Reports.category'),
+                lang('Reports.item_number'),
+                lang('Reports.description'),
+                lang('Reports.quantity'),
+                lang('Reports.subtotal'),
+                lang('Reports.tax'),
+                lang('Reports.total'),
+                lang('Reports.cost'),
+                lang('Reports.profit'),
+                lang('Reports.discount'),
             ],
-            'details_rewards' => [lang('Reports.used'), lang('Reports.earned')],
+            'details_rewards' => [
+                lang('Reports.used'),
+                lang('Reports.earned'),
+            ],
         ];
     }
 
@@ -78,12 +89,12 @@ class Detailed_sales extends Paged_sales_report
     }
 
     /**
-     * Returns Detailed Sales' optional location predicate for its light key query.
+     * Returns the location condition on a sale line, or an empty text for all locations.
      */
-    protected function lightLineCondition(array $inputs, string $lineAlias, string $itemAlias): string
+    protected function lineCondition(array $inputs): string
     {
         return ($inputs['location_id'] ?? 'all') != 'all'
-            ? ' AND ' . $lineAlias . '.item_location = ' . $this->db->escape($inputs['location_id'])
+            ? 'report_lines.item_location = ' . $this->db->escape($inputs['location_id'])
             : '';
     }
 
@@ -112,11 +123,50 @@ class Detailed_sales extends Paged_sales_report
     }
 
     /**
-     * Returns grouped attribute-aware lines for the legacy getData model shape.
+     * Returns one sale's grouped item lines with requested attribute values and display quantities.
+     *
+     * @param list<int> $definition_ids Attribute definitions shown in the report.
+     *
+     * @return list<array<string, mixed>>
      */
-    protected function getDataLines(int $sale_id, array $inputs): array
+    public function getSaleLines(int $sale_id, array $definition_ids): array
     {
-        return $this->getSaleLines($sale_id, $inputs['definition_ids'] ?? []);
+        $builder = $this->db->table('sales_items_temp');
+        $builder->select('MAX(name) AS name,
+            MAX(category) AS category,
+            MAX(quantity_purchased) AS quantity_purchased,
+            MAX(offer_id) AS offer_id,
+            MAX(offer_quantity) AS offer_quantity,
+            MAX(box_kind) AS box_kind,
+            MAX(item_location) AS item_location,
+            MAX(item_number) AS item_number,
+            MAX(description) AS description,
+            MAX(subtotal) AS subtotal,
+            MAX(tax) AS tax,
+            MAX(total) AS total,
+            MAX(cost) AS cost,
+            MAX(profit) AS profit,
+            MAX(discount) AS discount,
+            MAX(discount_type) AS discount_type,
+            MAX(sale_status) AS sale_status');
+        if ($definition_ids !== []) {
+            $format = $this->db->escape(dateformat_mysql());
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
+            $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
+            $builder->join('attribute_links', 'attribute_links.item_id = sales_items_temp.item_id AND attribute_links.sale_id = sales_items_temp.sale_id AND definition_id IN (' . implode(',', array_map('intval', $definition_ids)) . ')', 'left');
+            $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
+        }
+        $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
+        $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
+        $builder->where('sales_items_temp.sale_id', $sale_id);
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed sale lines could not be read.');
+        }
+        helper('sale');
+
+        return add_report_display_quantities($query->getResultArray());
     }
 
     /**
@@ -149,35 +199,5 @@ class Detailed_sales extends Paged_sales_report
         }
 
         return $query->getRowArray();
-    }
-
-    /**
-     * Returns Detailed Sales' light list of matching sale ids.
-     *
-     * @return list<int>
-     */
-    public function getSaleIds(array $inputs): array
-    {
-        return array_map('intval', $this->getKeys($inputs));
-    }
-
-    /**
-     * Returns the count and id sum for matching Detailed Sales totals.
-     *
-     * @return array{count: int, id_sum: int}
-     */
-    public function getSaleCheck(array $inputs): array
-    {
-        return $this->getRowCheck($inputs);
-    }
-
-    /**
-     * Validates the legacy hyphen-separated Detailed Sales id parameter.
-     *
-     * @return list<int>|null
-     */
-    public static function validateSaleIds(string $value): ?array
-    {
-        return Paged_report::validateIntegerKeys($value);
     }
 }

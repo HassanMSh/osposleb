@@ -16,19 +16,36 @@ class Specific_customer extends Paged_sales_report
     {
         return [
             'summary' => [
-                ['id' => lang('Reports.sale_id')], ['type_code' => lang('Reports.code_type')],
-                ['sale_time' => lang('Reports.date'), 'sortable' => false], ['quantity' => lang('Reports.quantity')],
-                ['employee_name' => lang('Reports.sold_by')], ['subtotal' => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
-                ['tax' => lang('Reports.tax'), 'sorter' => 'number_sorter'], ['total' => lang('Reports.total'), 'sorter' => 'number_sorter'],
-                ['cost' => lang('Reports.cost'), 'sorter' => 'number_sorter'], ['profit' => lang('Reports.profit'), 'sorter' => 'number_sorter'],
-                ['payment_type' => lang('Reports.payment_type'), 'sortable' => false], ['comment' => lang('Reports.comments')],
+                ['id' => lang('Reports.sale_id')],
+                ['type_code'     => lang('Reports.code_type')],
+                ['sale_time'     => lang('Reports.date'), 'sortable' => false],
+                ['quantity'      => lang('Reports.quantity')],
+                ['employee_name' => lang('Reports.sold_by')],
+                ['subtotal'      => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
+                ['tax'           => lang('Reports.tax'), 'sorter' => 'number_sorter'],
+                ['total'         => lang('Reports.total'), 'sorter' => 'number_sorter'],
+                ['cost'          => lang('Reports.cost'), 'sorter' => 'number_sorter'],
+                ['profit'        => lang('Reports.profit'), 'sorter' => 'number_sorter'],
+                ['payment_type'  => lang('Reports.payment_type'), 'sortable' => false],
+                ['comment'       => lang('Reports.comments')],
             ],
             'details' => [
-                lang('Reports.name'), lang('Reports.category'), lang('Reports.item_number'), lang('Reports.description'),
-                lang('Reports.quantity'), lang('Reports.subtotal'), lang('Reports.tax'), lang('Reports.total'),
-                lang('Reports.cost'), lang('Reports.profit'), lang('Reports.discount'),
+                lang('Reports.name'),
+                lang('Reports.category'),
+                lang('Reports.item_number'),
+                lang('Reports.description'),
+                lang('Reports.quantity'),
+                lang('Reports.subtotal'),
+                lang('Reports.tax'),
+                lang('Reports.total'),
+                lang('Reports.cost'),
+                lang('Reports.profit'),
+                lang('Reports.discount'),
             ],
-            'details_rewards' => [lang('Reports.used'), lang('Reports.earned')],
+            'details_rewards' => [
+                lang('Reports.used'),
+                lang('Reports.earned'),
+            ],
         ];
     }
 

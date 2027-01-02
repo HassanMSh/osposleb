@@ -17,13 +17,19 @@ class Specific_supplier extends Paged_sales_report
     public function getDataColumns(): array
     {
         return [
-            ['id' => lang('Reports.sale_id')], ['type_code' => lang('Reports.code_type')],
-            ['sale_time' => lang('Reports.date'), 'sortable' => false], ['name' => lang('Reports.name')],
-            ['category' => lang('Reports.category')], ['item_number' => lang('Reports.item_number')],
-            ['quantity' => lang('Reports.quantity')], ['subtotal' => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
-            ['tax' => lang('Reports.tax'), 'sorter' => 'number_sorter'], ['total' => lang('Reports.total'), 'sorter' => 'number_sorter'],
-            ['cost' => lang('Reports.cost'), 'sorter' => 'number_sorter'], ['profit' => lang('Reports.profit'), 'sorter' => 'number_sorter'],
-            ['discount' => lang('Reports.discount')],
+            ['id' => lang('Reports.sale_id')],
+            ['type_code'   => lang('Reports.code_type')],
+            ['sale_time'   => lang('Reports.date'), 'sortable' => false],
+            ['name'        => lang('Reports.name')],
+            ['category'    => lang('Reports.category')],
+            ['item_number' => lang('Reports.item_number')],
+            ['quantity'    => lang('Reports.quantity')],
+            ['subtotal'    => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
+            ['tax'         => lang('Reports.tax'), 'sorter' => 'number_sorter'],
+            ['total'       => lang('Reports.total'), 'sorter' => 'number_sorter'],
+            ['cost'        => lang('Reports.cost'), 'sorter' => 'number_sorter'],
+            ['profit'      => lang('Reports.profit'), 'sorter' => 'number_sorter'],
+            ['discount'    => lang('Reports.discount')],
         ];
     }
 
@@ -54,7 +60,7 @@ class Specific_supplier extends Paged_sales_report
      */
     protected function applyWorkingFilters(array $inputs, BaseBuilder $builder): void
     {
-        $this->whereSupplierId($builder, $inputs['supplier_id']);
+        $builder->where('supplier_id', $inputs['supplier_id'] === 'none' ? null : $inputs['supplier_id']);
         $this->applyTypeFilter($inputs, $builder);
     }
 
@@ -82,6 +88,7 @@ class Specific_supplier extends Paged_sales_report
     public function getData(array $inputs): array
     {
         $rows = $this->getSummaryRows($inputs);
+
         foreach ($rows as &$row) {
             unset($row['item_id']);
         }
@@ -91,56 +98,12 @@ class Specific_supplier extends Paged_sales_report
     }
 
     /**
-     * Adds the merchant filter to the light line query, including items without a supplier.
+     * Returns the merchant condition on the item of a sale line, including the explicit no-merchant choice.
      */
-    protected function lightLineCondition(array $inputs, string $lineAlias, string $itemAlias): string
+    protected function lineCondition(array $inputs): string
     {
-        return $this->supplierCondition($inputs['supplier_id'], $itemAlias . '.supplier_id');
-    }
-
-    /**
-     * Applies the merchant filter to joined sale-item rows in the key query.
-     */
-    protected function merchantLightLineCondition(array $inputs): string
-    {
-        return $this->supplierCondition($inputs['supplier_id'], 'report_catalog_items.supplier_id');
-    }
-
-    /**
-     * Narrows the sales snapshot to sales having one item for this merchant.
-     */
-    public function getSnapshotCondition(array $inputs): ?string
-    {
-        $salesTable = $this->db->prefixTable('sales');
-        $itemsTable = $this->db->prefixTable('sales_items');
-        $catalog    = $this->db->prefixTable('items');
-
-        return 'EXISTS (SELECT 1 FROM ' . $itemsTable . ' AS snapshot_items'
-            . ' INNER JOIN ' . $catalog . ' AS snapshot_catalog ON snapshot_catalog.item_id = snapshot_items.item_id'
-            . ' WHERE snapshot_items.sale_id = ' . $salesTable . '.sale_id'
-            . $this->supplierCondition($inputs['supplier_id'], 'snapshot_catalog.supplier_id') . ')';
-    }
-
-    /**
-     * Applies the selected merchant id, including the explicit no-merchant choice.
-     */
-    private function whereSupplierId(BaseBuilder $builder, int|string $supplier_id): void
-    {
-        if ($supplier_id === 'none') {
-            $builder->where('supplier_id', null);
-
-            return;
-        }
-        $builder->where('supplier_id', $supplier_id);
-    }
-
-    /**
-     * Builds the supplier SQL condition for a real or missing supplier id.
-     */
-    private function supplierCondition(int|string $supplier_id, string $column): string
-    {
-        return $supplier_id === 'none'
-            ? ' AND ' . $column . ' IS NULL'
-            : ' AND ' . $column . ' = ' . $this->db->escape($supplier_id);
+        return $inputs['supplier_id'] === 'none'
+            ? 'report_items.supplier_id IS NULL'
+            : 'report_items.supplier_id = ' . $this->db->escape($inputs['supplier_id']);
     }
 }

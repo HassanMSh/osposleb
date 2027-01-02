@@ -735,9 +735,6 @@ class Receiving extends Model
             $where         = $receiving_ids === []
                 ? '1 = 0'
                 : 'receivings_items.receiving_id IN (' . implode(',', $receiving_ids) . ')';
-            if (isset($inputs['last_receiving_id'])) {
-                $where .= ' AND receivings_items.receiving_id <= ' . (int) $inputs['last_receiving_id'];
-            }
             $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable('receivings_items_temp'));
         } elseif (empty($inputs['receiving_id'])) {
             $where = empty($config['date_or_time_format'])

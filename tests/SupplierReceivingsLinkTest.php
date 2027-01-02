@@ -19,6 +19,7 @@ use CodeIgniter\Test\CIUnitTestCase;
 use Config\App;
 use Config\OSPOS;
 use Config\Services;
+use Generator;
 use ReflectionClass;
 
 /**
@@ -215,7 +216,7 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
             ],
             'details' => [],
         ]);
-        $report->method('eachSummaryRow')->willReturnCallback(static function () use ($receivings): \Generator {
+        $report->method('eachSummaryRow')->willReturnCallback(static function () use ($receivings): Generator {
             foreach ($receivings as $row) {
                 yield $row;
             }
@@ -225,7 +226,9 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
         $this->setControllerProperty($controller, 'stock_location', $stock_location);
         $this->setControllerProperty($controller, 'supplier', $this->createMock(Supplier::class));
         $this->setControllerProperty($controller, 'detailed_receivings', $report);
-        $this->setControllerProperty($controller, 'request', new IncomingRequest(new App(), new SiteURI(new App(), 'reports/detailed_receivings/2026-01-01/2026-12-31/all'), null, new UserAgent()));
+        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/detailed_receivings/2026-01-01/2026-12-31/all'), null, new UserAgent());
+        $request->setGlobal('get', []);
+        $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'response', Services::response());
         $this->setControllerProperty($controller, 'config', config(OSPOS::class)->settings);
 
@@ -270,13 +273,13 @@ final class SupplierReceivingsLinkTest extends CIUnitTestCase
      */
     private function reportHeaders(string $html): array
     {
-        $this->assertSame(1, preg_match('/columns:\s*(\[.*?\]),\s*stickyHeader:/s', $html, $matches));
+        $this->assertSame(1, preg_match('/var columns = (\[.*?\]);/s', $html, $matches));
 
         return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
     }
 
     /**
-     * Extracts the report rows from the rendered tabular report.
+     * Requests the rows of chosen receivings from the report's own address.
      *
      * @return list<array<string, mixed>>
      */

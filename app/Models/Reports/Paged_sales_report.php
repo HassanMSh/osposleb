@@ -60,6 +60,7 @@ abstract class Paged_sales_report extends Paged_report
 
         $result_mode          = $this->db->resultMode;
         $this->db->resultMode = MYSQLI_USE_RESULT;
+
         try {
             $query = $builder->get();
         } finally {
@@ -73,6 +74,7 @@ abstract class Paged_sales_report extends Paged_report
             if (isset($row['payment_type'])) {
                 $row['payment_type'] = localize_payment_type_summary((string) $row['payment_type']);
             }
+
             yield $row;
         }
     }
@@ -85,9 +87,9 @@ abstract class Paged_sales_report extends Paged_report
     /**
      * Returns the grouping columns used for one report row.
      *
-     * @return string|list<string>
+     * @return list<string>|string
      */
-    protected function summaryGroupBy(): string|array
+    protected function summaryGroupBy(): array|string
     {
         return 'sale_id';
     }
@@ -142,26 +144,39 @@ abstract class Paged_sales_report extends Paged_report
     }
 
     /**
-     * Returns the light line predicate used by the id query and the narrowed sales snapshot.
+     * Returns the SQL condition a sale line (`report_lines`) and its item (`report_items`) must meet, or an empty text.
      */
-    protected function lightLineCondition(array $inputs, string $lineAlias, string $itemAlias): string
+    protected function lineCondition(array $inputs): string
     {
         return '';
     }
 
     /**
-     * Applies sale-level filters to the light list query.
+     * Applies filters on the sale itself to the light list query.
      */
     protected function applyLightSaleFilters(array $inputs, BaseBuilder $builder): void
     {
     }
 
     /**
-     * Returns any additional condition used to narrow the sales snapshot before report work begins.
+     * Returns the SQL condition of the sales this report needs, so a period copies no other sales. Null means all sales.
+     * A chosen sale always keeps all of its lines, because rounding is spread over the whole sale.
      */
     public function getSnapshotCondition(array $inputs): ?string
     {
-        return null;
+        return $this->lineCondition($inputs) === '' ? null : $this->lineExistsCondition($inputs, $this->db->prefixTable('sales'));
+    }
+
+    /**
+     * Returns the SQL condition that a sale has at least one line of this report.
+     */
+    private function lineExistsCondition(array $inputs, string $sales): string
+    {
+        $condition = $this->lineCondition($inputs);
+
+        return 'EXISTS (SELECT 1 FROM ' . $this->db->prefixTable('sales_items') . ' AS report_lines
+            INNER JOIN ' . $this->db->prefixTable('items') . ' AS report_items ON report_items.item_id = report_lines.item_id
+            WHERE report_lines.sale_id = ' . $sales . '.sale_id' . ($condition === '' ? '' : ' AND ' . $condition) . ')';
     }
 
     /**
@@ -171,36 +186,27 @@ abstract class Paged_sales_report extends Paged_report
      */
     public function getKeys(array $inputs): array
     {
-        $salesItems = $this->db->prefixTable('sales_items');
-        $items      = $this->db->prefixTable('items');
-        $lineAlias  = 'report_items';
-        $itemAlias  = 'report_catalog_items';
-        $lineSql    = 'SELECT 1 FROM ' . $salesItems . ' AS ' . $lineAlias
-            . ' INNER JOIN ' . $items . ' AS ' . $itemAlias . ' ON ' . $itemAlias . '.item_id = ' . $lineAlias . '.item_id'
-            . ' WHERE ' . $lineAlias . '.sale_id = sales.sale_id'
-            . $this->lightLineCondition($inputs, $lineAlias, $itemAlias);
-
-        $builder = $this->db->table('sales AS sales');
-        $builder->select($this->usesCompositeKeys() ? 'sales.sale_id, report_items.item_id' : 'sales.sale_id');
+        $composite = $this->usesCompositeKeys();
+        $builder   = $this->db->table('sales AS sales');
         $builder->where(model(Sale::class)->getSalesPeriodCondition($inputs), null, false);
-        $builder->where('EXISTS (' . $lineSql . ')', null, false);
         $this->applyTypeFilter($inputs, $builder);
         $this->applyLightSaleFilters($inputs, $builder);
 
-        if ($this->usesCompositeKeys()) {
-            $builder->join('sales_items AS report_items', 'report_items.sale_id = sales.sale_id', 'inner');
-            $builder->join('items AS report_catalog_items', 'report_catalog_items.item_id = report_items.item_id', 'inner');
-            $merchantCondition = (string) preg_replace('/^\s*AND\s+/i', '', $this->merchantLightLineCondition($inputs));
-            if ($merchantCondition !== '1 = 1') {
-                $builder->where($merchantCondition, null, false);
-            }
-            $builder->groupBy(['sales.sale_id', 'report_items.item_id']);
+        if ($composite) {
+            $builder->select('sales.sale_id, report_lines.item_id');
+            $builder->join('sales_items AS report_lines', 'report_lines.sale_id = sales.sale_id', 'inner');
+            $builder->join('items AS report_items', 'report_items.item_id = report_lines.item_id', 'inner');
+            $builder->where($this->lineCondition($inputs), null, false);
+            $builder->groupBy(['sales.sale_id', 'report_lines.item_id']);
+        } else {
+            $builder->select('sales.sale_id');
+            $builder->where($this->lineExistsCondition($inputs, 'sales'), null, false);
         }
 
         $builder->orderBy('sales.sale_time', 'ASC');
         $builder->orderBy('sales.sale_id', 'ASC');
-        if ($this->usesCompositeKeys()) {
-            $builder->orderBy('report_items.item_id', 'ASC');
+        if ($composite) {
+            $builder->orderBy('report_lines.item_id', 'ASC');
         }
         $query = $builder->get();
         if (! $query) {
@@ -208,37 +214,32 @@ abstract class Paged_sales_report extends Paged_report
         }
 
         $keys = [];
+
         while (($row = $query->getUnbufferedRow('array')) !== null) {
-            $keys[] = $this->usesCompositeKeys()
-                ? (int) $row['sale_id'] . '_' . (int) $row['item_id']
-                : (int) $row['sale_id'];
+            $keys[] = $this->rowKey($row);
         }
 
         return $keys;
     }
 
     /**
-     * Returns the supplier condition used by the merchant pair query.
-     */
-    protected function merchantLightLineCondition(array $inputs): string
-    {
-        return '1 = 1';
-    }
-
-    /**
-     * Returns how many sale or sale-item rows the totals cover and the sum of their leading sale ids.
+     * Returns how many rows the totals cover and the sum of their sale ids, to check that a list has the same rows.
      *
      * @return array{count: int, id_sum: int}
      */
     public function getRowCheck(array $inputs): array
     {
-        $keys = $this->getKeys($inputs);
-        $sum  = 0;
-        foreach ($keys as $key) {
-            $sum += (int) explode('_', (string) $key, 2)[0];
+        $builder = $this->db->table('sales_items_temp');
+        $builder->select('sale_id');
+        $this->applyWorkingFilters($inputs, $builder);
+        $builder->groupBy($this->summaryGroupBy());
+        $query = $this->db->query('SELECT COUNT(*) AS row_count, SUM(sale_id) AS id_sum FROM (' . $builder->getCompiledSelect() . ') AS report_rows');
+        if (! $query) {
+            throw new DatabaseException('Detailed sales rows could not be counted.');
         }
+        $row = $query->getRowArray();
 
-        return ['count' => count($keys), 'id_sum' => $sum];
+        return ['count' => (int) $row['row_count'], 'id_sum' => (int) $row['id_sum']];
     }
 
     /**
@@ -258,13 +259,14 @@ abstract class Paged_sales_report extends Paged_report
     }
 
     /**
-     * Returns the legacy getData summary/details/rewards structure for a report with opened sale lines.
+     * Returns the rows of the whole period with the opened lines and reward points of every sale.
      */
     public function getData(array $inputs): array
     {
-        $data            = ['summary' => $this->getSummaryRows($inputs), 'details' => [], 'rewards' => []];
+        $data = ['summary' => $this->getSummaryRows($inputs), 'details' => [], 'rewards' => []];
+
         foreach ($data['summary'] as $key => $row) {
-            $data['details'][$key] = $this->getDataLines((int) $row['sale_id'], $inputs);
+            $data['details'][$key] = $this->getSaleLines((int) $row['sale_id'], $inputs['definition_ids'] ?? []);
             $data['rewards'][$key] = $this->getSaleRewards((int) $row['sale_id']);
         }
 
@@ -272,76 +274,13 @@ abstract class Paged_sales_report extends Paged_report
     }
 
     /**
-     * Returns the legacy detail rows included in getData for one sale.
+     * Returns every saved line of one sale, also when two lines hold the same item.
      *
-     * @return list<array<string, mixed>>
-     */
-    protected function getDataLines(int $sale_id, array $inputs): array
-    {
-        $builder = $this->db->table('sales_items_temp');
-        $builder->select('name, category, item_number, description, quantity_purchased, offer_id, offer_quantity, box_kind, subtotal, tax, total, cost, profit, discount, discount_type');
-        $builder->where('sale_id', $sale_id);
-        $query = $builder->get();
-        if (! $query) {
-            throw new DatabaseException('Detailed sale lines could not be read.');
-        }
-        helper('sale');
-
-        return add_report_display_quantities($query->getResultArray());
-    }
-
-    /**
-     * Returns one sale's grouped item lines with requested attribute values and display quantities.
+     * @param list<int> $definition_ids Attribute definitions shown in the report; only Detailed Sales shows them.
      *
-     * @param list<int> $definition_ids Attribute definitions shown in the report.
      * @return list<array<string, mixed>>
      */
     public function getSaleLines(int $sale_id, array $definition_ids): array
-    {
-        $builder = $this->db->table('sales_items_temp');
-        $builder->select('MAX(name) AS name,
-            MAX(category) AS category,
-            MAX(quantity_purchased) AS quantity_purchased,
-            MAX(offer_id) AS offer_id,
-            MAX(offer_quantity) AS offer_quantity,
-            MAX(box_kind) AS box_kind,
-            MAX(item_location) AS item_location,
-            MAX(item_number) AS item_number,
-            MAX(description) AS description,
-            MAX(subtotal) AS subtotal,
-            MAX(tax) AS tax,
-            MAX(total) AS total,
-            MAX(cost) AS cost,
-            MAX(profit) AS profit,
-            MAX(discount) AS discount,
-            MAX(discount_type) AS discount_type,
-            MAX(sale_status) AS sale_status');
-        if ($definition_ids !== []) {
-            $format = $this->db->escape(dateformat_mysql());
-            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
-            $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
-            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
-            $builder->join('attribute_links', 'attribute_links.item_id = sales_items_temp.item_id AND attribute_links.sale_id = sales_items_temp.sale_id AND definition_id IN (' . implode(',', array_map('intval', $definition_ids)) . ')', 'left');
-            $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
-        }
-        $builder->groupBy('sales_items_temp.sale_id, sales_items_temp.item_id, sales_items_temp.sale_id');
-        $builder->groupBy('CASE WHEN box_kind IS NULL THEN 0 ELSE line END', false);
-        $builder->where('sales_items_temp.sale_id', $sale_id);
-        $query = $builder->get();
-        if (! $query) {
-            throw new DatabaseException('Detailed sale lines could not be read.');
-        }
-        helper('sale');
-
-        return add_report_display_quantities($query->getResultArray());
-    }
-
-    /**
-     * Returns every saved item line separately for customer, employee, and discount report details.
-     *
-     * @return list<array<string, mixed>>
-     */
-    public function getUngroupedSaleLines(int $sale_id): array
     {
         $builder = $this->db->table('sales_items_temp');
         $builder->select('name, category, item_number, description, quantity_purchased, offer_id, offer_quantity, box_kind, subtotal, tax, total, cost, profit, discount, discount_type');
@@ -380,6 +319,7 @@ abstract class Paged_sales_report extends Paged_report
             return;
         }
         $builder->groupStart();
+
         foreach (get_translated_payment_labels($line) as $label) {
             $builder->orLike('payment_type', $label);
         }
@@ -395,8 +335,9 @@ abstract class Paged_sales_report extends Paged_report
             return '';
         }
         $matches = [];
+
         foreach (get_translated_payment_labels($line) as $label) {
-            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $label);
+            $escaped   = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $label);
             $matches[] = 'report_payment.payment_type LIKE ' . $this->db->escape('%' . $escaped . '%') . " ESCAPE '!'";
         }
 

@@ -159,7 +159,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
                 'canceled' => [$canceled],
                 default    => $baseIds,
             };
-            $ids = $this->detailedSales()->getSaleIds($inputs);
+            $ids = $this->detailedSales()->getKeys($inputs);
             $this->assertSame($expected, $ids, 'Unexpected exact ids for type ' . $type . '.');
 
             $this->detailedSales()->create($inputs);
@@ -170,7 +170,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
         if ($this->otherLocationId > 0) {
             $inputs['sale_type']   = 'all';
             $inputs['location_id'] = (string) $this->otherLocationId;
-            $locationIds           = $this->detailedSales()->getSaleIds($inputs);
+            $locationIds           = $this->detailedSales()->getKeys($inputs);
             $this->assertSame([$twoLocations], $locationIds);
             $this->detailedSales()->create($inputs);
             $locationSummaryIds = array_map(static fn (array $row): int => (int) $row['sale_id'], $this->detailedSales()->getSummaryRows($inputs));
@@ -179,7 +179,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
 
         $inputs['sale_type']   = 'all';
         $inputs['location_id'] = 'all';
-        $ids                   = $this->detailedSales()->getSaleIds($inputs);
+        $ids                   = $this->detailedSales()->getKeys($inputs);
         $this->assertNotContains($before, $ids);
         $this->assertNotContains($after, $ids);
     }
@@ -222,7 +222,7 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
         $limitedRows = $this->detailedSales()->getSummaryRows($limited);
         $this->assertSame([$first], array_map(static fn (array $row): int => (int) $row['sale_id'], $limitedRows));
         $this->assertSame('10.00', bcadd((string) $this->detailedSales()->getSummaryData($limited)['total'], '0', 2));
-        $this->assertSame(['count' => 1, 'id_sum' => $first], $this->detailedSales()->getSaleCheck($limited));
+        $this->assertSame(['count' => 1, 'id_sum' => $first], $this->detailedSales()->getRowCheck($limited));
         $limitedValues = array_column($limitedRows, 'total', 'sale_id');
         $this->assertArrayNotHasKey($later, $limitedValues);
         $formattedRows = array_map(static fn (array $row): array => ['id' => (int) $row['sale_id'], 'total' => '$' . number_format((float) $row['total'], 2, '.', '')], $limitedRows);
@@ -266,10 +266,10 @@ final class DetailedSalesPagesDatabaseTest extends CIUnitTestCase
     public function testPageInputValidationAndFailedFill(): void
     {
         $report = $this->detailedSales();
-        $this->assertNull(Detailed_sales::validateSaleIds('12-nope'));
-        $this->assertNull(Detailed_sales::validateSaleIds(implode('-', range(1, 501))));
-        $this->assertNull(Detailed_sales::validateSaleIds(str_repeat('9', 40)));
-        $this->assertSame([12, 13], Detailed_sales::validateSaleIds('12-13'));
+        $this->assertNull($this->detailedSales()->validateKeys('12-nope'));
+        $this->assertNull($this->detailedSales()->validateKeys(implode('-', range(1, 501))));
+        $this->assertNull($this->detailedSales()->validateKeys(str_repeat('9', 40)));
+        $this->assertSame([12, 13], $this->detailedSales()->validateKeys('12-13'));
         $this->assertFalse($report->isSortableSummaryField('unknown_column'));
 
         $day = '2037-05-14';

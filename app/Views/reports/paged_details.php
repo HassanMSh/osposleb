@@ -28,19 +28,19 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 
 <div id="report-loading-export" class="report-loading-export print_hide" role="status" dir="<?= esc($message_direction) ?>" hidden>
     <span class="report-loading-spinner" aria-hidden="true"></span>
-    <span class="report-loading-text"><?= esc($exportingText) ?></span>
+    <span class="report-loading-text"><?= esc(lang('Reports.detailed_sales_exporting')) ?></span>
     <bdi class="report-loading-count"></bdi>
     <button type="button" class="btn btn-default btn-sm report-loading-cancel"><?= esc(lang('Login.cancel')) ?></button>
     <div class="report-loading-bar" aria-hidden="true"><span></span></div>
     <p class="report-loading-note"><?= esc($exportNote) ?></p>
     <span class="report-loading-failure"><?= esc($failedText) ?></span>
-    <button type="button" class="btn btn-primary btn-sm report-loading-retry"><?= esc($retryText) ?></button>
+    <button type="button" class="btn btn-primary btn-sm report-loading-retry"><?= esc(lang('Receivings.try_again')) ?></button>
 </div>
 
 <div id="report_summary" class="reports-paged-details-summary">
     <div class="report-loading-total print_hide" role="status" dir="<?= esc($message_direction) ?>">
         <span class="report-loading-spinner" aria-hidden="true"></span>
-        <span><?= esc($totalsLoadingText) ?></span>
+        <span><?= esc(lang('Reports.detailed_sales_totals_loading')) ?></span>
     </div>
 </div>
 
@@ -60,10 +60,10 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var language = {
             loading: <?= json_encode($loadingText) ?>,
             failed: <?= json_encode($failedText) ?>,
-            retry: <?= json_encode($retryText) ?>,
-            totalsLoading: <?= json_encode($totalsLoadingText) ?>,
+            retry: <?= json_encode(lang('Receivings.try_again')) ?>,
+            totalsLoading: <?= json_encode(lang('Reports.detailed_sales_totals_loading')) ?>,
             linesLoading: <?= json_encode($linesLoadingText) ?>,
-            exportCount: <?= json_encode($exportCountText) ?>
+            exportCount: <?= json_encode(lang('Reports.detailed_sales_export_count')) ?>
         };
         var $table = $('#table');
         var allIds = null;
@@ -216,7 +216,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                     return $.Deferred().reject().promise();
                 }
                 if (data.changed) {
-                    return { rows: data.rows, changed: true };
+                    // One of these rows is gone, so the list is out of date.
+                    return { rows: [], changed: true };
                 }
                 if (data.rows.length !== group.length) {
                     return $.Deferred().reject().promise();
@@ -290,7 +291,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                         return;
                     }
                     if (result.changed) {
-                        rereadChangedReport(wish);
+                        if (!rereadChangedReport()) {
+                            failPageWish(wish);
+                        }
                         return;
                     }
                     wish.request.success({ total: ids.length, rows: result.rows });
@@ -401,9 +404,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         /** Hides the rows of the page before after a failed page request, and keeps a retry for that exact wish. */
         function failPageWish(wish) {
             pageRetry = function() {
-                differentRows = 0;
-                lastRowId = 0;
-                reloadReport();
+                var retry = $.extend({}, wish, { token: ++newestRequest });
+                showPageLoading(false);
+                queuePageWish(retry);
             };
             showPageLoading(true);
             if (!totalsStarted) {
@@ -411,15 +414,15 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             }
         }
 
-        /** Reopens the period after a requested row disappeared while its page was loading. */
-        function rereadChangedReport(wish) {
+        /** Reads the report again from the start because a listed row is gone. After three times in a row it returns false and leaves the report as it is. */
+        function rereadChangedReport() {
             if (++differentRows > 3) {
                 differentRows = 0;
-                failPageWish(wish);
-                return;
+                return false;
             }
             lastRowId = 0;
             reloadReport();
+            return true;
         }
 
         /** Requests one table page and marks every older response stale. */
@@ -446,11 +449,10 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 if (!$detail.closest('html').length) {
                     return;
                 }
-                if (data && data.changed) {
-                    rereadChangedReport(null);
+                if (data && data.changed && rereadChangedReport()) {
                     return;
                 }
-                if (!data || !Array.isArray(data.details) || !Array.isArray(data.rewards)) {
+                if (!data || data.changed || !Array.isArray(data.details) || !Array.isArray(data.rewards)) {
                     showLineFailure(saleId, $detail);
                     return;
                 }
@@ -561,7 +563,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 showExport: false,
                 exportDataType: 'basic',
                 exportTypes: ['json', 'xml', 'csv', 'txt', 'sql', 'excel', 'pdf'],
-                detailView: true,
+                detailView: detailView,
                 escape: true,
                 search: false,
                 exportOptions: {
@@ -617,7 +619,6 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             }
         }
 
-        table_support.query_params = function() { return {}; };
         table_support.handle_submit = function(resource, response) { return afterSaleChange(response); };
         table_support.do_delete = deleteSale;
 

@@ -20,42 +20,6 @@ function tableLines(text) {
         .filter(Boolean);
 }
 
-/** Reads ids, one-page row batches, and totals from the shared paged report parts. */
-async function readPagedReportParts(page) {
-    return page.evaluate(async () => {
-        async function part(values) {
-            const url = new URL(window.location.href);
-            for (const [key, value] of Object.entries(values)) url.searchParams.set(key, String(value));
-            const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
-            if (!response.ok) throw new Error(`Report part returned ${response.status}`);
-            return response.json();
-        }
-        for (let attempt = 0; attempt < 4; attempt++) {
-            const ids = (await part({ part: "ids" })).ids;
-            const rows = [];
-            let changed = false;
-            for (let offset = 0; offset < ids.length; offset += 500) {
-                const result = await part({ part: "rows", ids: ids.slice(offset, offset + 500).join("-") });
-                if (result.changed) { changed = true; break; }
-                rows.push(...result.rows);
-            }
-            if (changed) continue;
-            const number = (key) => Number(String(key).split("_", 1)[0]);
-            const last = ids.reduce((maximum, id) => Math.max(maximum, number(id)), 0);
-            const totals = await part({ part: "totals", last });
-            if (totals.count !== ids.length || totals.id_sum !== ids.reduce((sum, id) => sum + number(id), 0)) continue;
-            const summaryRoot = document.createElement("div");
-            summaryRoot.innerHTML = totals.html;
-            return {
-                summary: [...summaryRoot.querySelectorAll(".summary_row")].map((row) => row.innerText),
-                table: rows.map((row) => Object.entries(row).filter(([key]) => !["edit", "key"].includes(key)).map(([, value]) => value).join(" ")).join("\n"),
-                rows,
-            };
-        }
-        throw new Error("Paged report changed repeatedly while reading its parts");
-    });
-}
-
 /**
  * Checks that cash shows as one line in the viewer's language, whatever language each cashier used (#371).
  * With a total, the cash line must hold the whole day's cash.
@@ -96,17 +60,22 @@ export async function openReport(ctx, page, slug, { type, supplier } = {}) {
         ]);
     }
     await settle(page, 1200);
-    let summary;
-    let table;
-    if (await page.locator(".reports-paged-details").count()) {
-        await page.waitForFunction(() => document.querySelector("#table_holder")?.dataset.reportLoaded === "true", undefined, { timeout: 20000 });
-        const parts = await readPagedReportParts(page);
-        summary = parts.summary.map(digits);
-        table = digits(parts.table);
-    } else {
-        summary = (await page.locator("#report_summary .summary_row").allInnerTexts()).map(digits);
-        table = digits(await page.locator("#table_holder").innerText().catch(() => ""));
-    }
+    // A paged report opens empty and then brings its rows and its totals.
+    if (await page.locator(".reports-paged-details").count())
+        await page.waitForFunction(
+            () =>
+                document.querySelector("#table_holder").dataset.reportLoaded === "true" &&
+                document.querySelector("#report_summary .summary_row"),
+            undefined,
+            { timeout: 20000 },
+        );
+    const summary = (await page.locator("#report_summary .summary_row").allInnerTexts()).map(digits);
+    const table = digits(
+        await page
+            .locator("#table_holder")
+            .innerText()
+            .catch(() => ""),
+    );
     const shot = await ctx.run.screenshot(
         page,
         `report-${slug}${supplier ? "-" + supplier.replace(/[^A-Za-z]+/g, "") : ""}`,

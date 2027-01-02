@@ -28,16 +28,28 @@ class Detailed_receivings extends Paged_report
     {
         return [
             'summary' => [
-                ['id' => lang('Reports.receiving_id')], ['receiving_time' => lang('Reports.date'), 'sortable' => false],
-                ['quantity' => lang('Reports.quantity')], ['employee_name' => lang('Reports.received_by')],
-                ['supplier_name' => lang('Reports.supplied_by')], ['currency' => lang('Reports.currency')],
-                ['total' => lang('Reports.total'), 'sorter' => 'number_sorter'], ['vat' => lang('Reports.vat'), 'sorter' => 'number_sorter'],
-                ['lbp_total' => lang('Reports.lbp_total'), 'sorter' => 'number_sorter'], ['payment_type' => lang('Reports.payment_type')],
-                ['comment' => lang('Reports.comments')], ['reference' => lang('Receivings.reference')],
+                ['id' => lang('Reports.receiving_id')],
+                ['receiving_time' => lang('Reports.date'), 'sortable' => false],
+                ['quantity'       => lang('Reports.quantity')],
+                ['employee_name'  => lang('Reports.received_by')],
+                ['supplier_name'  => lang('Reports.supplied_by')],
+                ['currency'       => lang('Reports.currency')],
+                ['total'          => lang('Reports.total'), 'sorter' => 'number_sorter'],
+                ['vat'            => lang('Reports.vat'), 'sorter' => 'number_sorter'],
+                ['lbp_total'      => lang('Reports.lbp_total'), 'sorter' => 'number_sorter'],
+                ['payment_type'   => lang('Reports.payment_type')],
+                ['comment'        => lang('Reports.comments')],
+                ['reference'      => lang('Receivings.reference')],
             ],
             'details' => [
-                lang('Reports.item_number'), lang('Reports.name'), lang('Reports.category'), lang('Reports.quantity'),
-                lang('Reports.free'), lang('Reports.total'), lang('Reports.vat'), lang('Reports.discount'),
+                lang('Reports.item_number'),
+                lang('Reports.name'),
+                lang('Reports.category'),
+                lang('Reports.quantity'),
+                lang('Reports.free'),
+                lang('Reports.total'),
+                lang('Reports.vat'),
+                lang('Reports.discount'),
             ],
         ];
     }
@@ -106,14 +118,17 @@ class Detailed_receivings extends Paged_report
 
     /**
      * Streams the receiving summary rows that match the current working-table filters.
+     * A saved pound total is given only when every line of that receiving is included in the report.
      *
      * @return Generator<int, array<string, mixed>>
      */
     public function eachSummaryRow(array $inputs): Generator
     {
-        $builder = $this->summaryBuilder($inputs);
+        $line_counts          = $this->getLineCounts();
+        $builder              = $this->summaryBuilder($inputs);
         $result_mode          = $this->db->resultMode;
         $this->db->resultMode = MYSQLI_USE_RESULT;
+
         try {
             $query = $builder->get();
         } finally {
@@ -122,11 +137,13 @@ class Detailed_receivings extends Paged_report
         if (! $query) {
             throw new DatabaseException('Detailed receiving summaries could not be read.');
         }
+
         while (($row = $query->getUnbufferedRow('array')) !== null) {
             if (isset($row['payment_type'])) {
                 $row['payment_type'] = localize_payment_type((string) $row['payment_type']);
             }
-            yield $row;
+
+            yield $this->clearIncompleteLbpTotal($row, $line_counts);
         }
     }
 
@@ -141,9 +158,7 @@ class Detailed_receivings extends Paged_report
             MAX(CONCAT(employee.first_name, " ", employee.last_name)) AS employee_name,
             MAX(supplier.company_name) AS supplier_name, SUM(total) AS total, SUM(vat_amount) AS vat,
             SUM(profit) AS profit, MAX(currency) AS currency,
-            CASE WHEN COUNT(*) < (SELECT COUNT(*) FROM receivings_items_temp AS all_lines
-                WHERE all_lines.receiving_id = receivings_items_temp.receiving_id)
-                THEN NULL ELSE MAX(lbp_total) END AS lbp_total,
+            MAX(lbp_total) AS lbp_total, COUNT(*) AS report_line_count,
             MAX(payment_type) AS payment_type,
             MAX(comment) AS comment, MAX(reference) AS reference');
         $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
@@ -171,10 +186,12 @@ class Detailed_receivings extends Paged_report
         if (($inputs['location_id'] ?? 'all') != 'all') {
             $builder->where('item_location', $inputs['location_id']);
         }
+
         switch ($inputs['receiving_type'] ?? 'all') {
             case 'receiving':
                 $builder->where('quantity_purchased >', 0);
                 break;
+
             case 'returns':
                 $builder->where('quantity_purchased <', 0);
                 break;
@@ -190,13 +207,17 @@ class Detailed_receivings extends Paged_report
     }
 
     /**
-     * Returns the count and id sum for the receiving rows included in the totals.
+     * Returns how many rows the list has for the receivings of the totals, and the sum of their ids.
      *
      * @return array{count: int, id_sum: int}
      */
     public function getRowCheck(array $inputs): array
     {
-        $ids = $this->getKeys($inputs);
+        $ids = [];
+
+        foreach ($this->eachSummaryRow($inputs) as $row) {
+            $ids[] = (int) $row['receiving_id'];
+        }
 
         return ['count' => count($ids), 'id_sum' => array_sum($ids)];
     }
@@ -214,10 +235,13 @@ class Detailed_receivings extends Paged_report
         $lbpBuilder = $this->db->table('receivings_items_temp');
         $lbpBuilder->select('receiving_id, MAX(lbp_total) AS lbp_total, SUM(quantity_purchased) AS items_purchased, COUNT(*) AS report_line_count');
         $this->applyFooterLineFilters($inputs, $lbpBuilder);
-        $receivingRows = $this->clearIncompleteLbpTotals($lbpBuilder->groupBy('receiving_id')->get()->getResultArray());
+        $receivingRows = $lbpBuilder->groupBy('receiving_id')->get()->getResultArray();
+        $lineCounts    = $this->getLineCounts();
         $lbpTotal      = 0;
         $missingCount  = 0;
+
         foreach ($receivingRows as $row) {
+            $row = $this->clearIncompleteLbpTotal($row, $lineCounts);
             if ($row['lbp_total'] === null) {
                 $missingCount++;
             } else {
@@ -246,6 +270,7 @@ class Detailed_receivings extends Paged_report
     public function getData(array $inputs): array
     {
         $data = ['summary' => $this->getSummaryRows($inputs), 'details' => []];
+
         foreach ($data['summary'] as $key => $row) {
             $data['details'][$key] = $this->getReceivingLines((int) $row['receiving_id'], $inputs['definition_ids'] ?? []);
         }
@@ -257,6 +282,7 @@ class Detailed_receivings extends Paged_report
      * Returns all grouped and attribute-aware item lines for one receiving.
      *
      * @param list<int> $definition_ids Attribute definitions shown in the report.
+     *
      * @return list<array<string, mixed>>
      */
     public function getReceivingLines(int $receiving_id, array $definition_ids = []): array
@@ -284,6 +310,7 @@ class Detailed_receivings extends Paged_report
             throw new DatabaseException('Detailed receiving lines could not be read.');
         }
         $details = $query->getResultArray();
+
         foreach ($details as &$detail) {
             if (! empty($detail['pack_unit'])) {
                 $detail['name'] .= ' (' . lang('Receivings.unit_' . $detail['pack_unit']) . ')';
@@ -295,32 +322,30 @@ class Detailed_receivings extends Paged_report
     }
 
     /**
-     * Hides saved pound totals when report line filters leave out any line of a receiving.
+     * Returns how many lines each receiving of the working table has, without the report's line filters.
+     *
+     * @return array<int, int>
      */
-    private function clearIncompleteLbpTotals(array $rows): array
+    private function getLineCounts(): array
     {
-        if ($rows === []) {
-            return $rows;
-        }
-        $receivingIds = array_column($rows, 'receiving_id');
-        $lineCounts   = $this->db->table('receivings_items_temp')
-            ->select('receiving_id, COUNT(*) AS total_line_count')
-            ->whereIn('receiving_id', $receivingIds)
-            ->groupBy('receiving_id')
-            ->get()
-            ->getResultArray();
-        $totalsByReceiving = [];
-        foreach ($lineCounts as $lineCount) {
-            $totalsByReceiving[$lineCount['receiving_id']] = (int) $lineCount['total_line_count'];
-        }
-        foreach ($rows as $key => $row) {
-            if ((int) $row['report_line_count'] < ($totalsByReceiving[$row['receiving_id']] ?? 0)) {
-                $rows[$key]['lbp_total'] = null;
-            }
-            unset($rows[$key]['report_line_count']);
-        }
+        $rows = $this->db->table('receivings_items_temp')->select('receiving_id, COUNT(*) AS line_count')->groupBy('receiving_id')->get()->getResultArray();
 
-        return $rows;
+        return array_map('intval', array_column($rows, 'line_count', 'receiving_id'));
+    }
+
+    /**
+     * Hides the saved pound total when report filters leave out any line of the receiving.
+     *
+     * @param array<int, int> $line_counts Lines of each receiving without filters.
+     */
+    private function clearIncompleteLbpTotal(array $row, array $line_counts): array
+    {
+        if ((int) $row['report_line_count'] < ($line_counts[(int) $row['receiving_id']] ?? 0)) {
+            $row['lbp_total'] = null;
+        }
+        unset($row['report_line_count']);
+
+        return $row;
     }
 
     /**

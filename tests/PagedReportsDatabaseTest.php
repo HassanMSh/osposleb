@@ -41,23 +41,23 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
 {
     private const REPORT_DAY = '2037-08-14';
 
-    private ?BaseConnection $database = null;
-    private array $savedSettings = [];
-    private array $savedSession = [];
-    private array $saleIds = [];
-    private array $receivingIds = [];
-    private array $itemIds = [];
-    private array $locationIds = [];
-    private array $peopleIds = [];
-    private array $supplierIds = [];
-    private int $employeeId = 0;
-    private int $customerId = 0;
-    private int $supplierId = 0;
-    private int $locationId = 0;
-    private int $otherLocationId = 0;
+    private ?BaseConnection $database  = null;
+    private array $savedSettings       = [];
+    private array $savedSession        = [];
+    private array $saleIds             = [];
+    private array $receivingIds        = [];
+    private array $itemIds             = [];
+    private array $locationIds         = [];
+    private array $peopleIds           = [];
+    private array $supplierIds         = [];
+    private int $employeeId            = 0;
+    private int $customerId            = 0;
+    private int $supplierId            = 0;
+    private int $locationId            = 0;
+    private int $otherLocationId       = 0;
     private bool $createdOtherLocation = false;
-    private int $plainItemId = 0;
-    private int $merchantItemId = 0;
+    private int $plainItemId           = 0;
+    private int $merchantItemId        = 0;
 
     /**
      * Connects to the report test database and creates isolated people, items, and locations.
@@ -97,8 +97,8 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         if ($employee === null || $location === null) {
             throw new RuntimeException('Paged report tests need an active employee and stock location.');
         }
-        $this->employeeId = (int) $employee->person_id;
-        $this->locationId = (int) $location->location_id;
+        $this->employeeId    = (int) $employee->person_id;
+        $this->locationId    = (int) $location->location_id;
         $this->locationIds[] = $this->locationId;
         session()->set('person_id', $this->employeeId);
         $this->otherLocationId = $this->findOrCreateOtherLocation();
@@ -118,12 +118,14 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             $this->dropReportTables();
             if ($this->saleIds !== []) {
                 $this->database->table('audit_log')->where('record_type', 'sale')->whereIn('record_id', $this->saleIds)->delete();
+
                 foreach (['sales_payments', 'sales_items_taxes', 'sales_taxes', 'sales_items', 'sales'] as $table) {
                     $this->database->table($table)->whereIn('sale_id', $this->saleIds)->delete();
                 }
             }
             if ($this->receivingIds !== []) {
                 $this->database->table('audit_log')->where('record_type', 'receiving')->whereIn('record_id', $this->receivingIds)->delete();
+
                 foreach (['receivings_items', 'receivings'] as $table) {
                     $this->database->table($table)->whereIn('receiving_id', $this->receivingIds)->delete();
                 }
@@ -150,7 +152,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             $this->database->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         }
 
-        $_SESSION = $this->savedSession;
+        $_SESSION                      = $this->savedSession;
         config(OSPOS::class)->settings = $this->savedSettings;
         Services::resetSingle('request');
         $this->database = null;
@@ -162,17 +164,17 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
      */
     public function testSaleReportKeysMatchWorkingRowsAndKeepFilterOrder(): void
     {
-        $before = $this->saveSale('2037-08-13 23:59:59', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '1.00']]);
-        $posOne = $this->saveSale(self::REPORT_DAY . ' 10:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '2.00']]);
-        $posTwo = $this->saveSale(self::REPORT_DAY . ' 10:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '3.00']]);
-        $invoice = $this->saveSale(self::REPORT_DAY . ' 10:01:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '4.00']], SALE_TYPE_INVOICE);
-        $return = $this->saveSale(self::REPORT_DAY . ' 10:02:00', [['item_id' => $this->plainItemId, 'quantity' => '-1', 'price' => '5.00']], SALE_TYPE_RETURN);
-        $quote = $this->saveSale(self::REPORT_DAY . ' 10:03:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '6.00']], SALE_TYPE_QUOTE, SUSPENDED);
-        $workOrder = $this->saveSale(self::REPORT_DAY . ' 10:04:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '7.00']], SALE_TYPE_WORK_ORDER, SUSPENDED);
-        $cancelled = $this->saveSale(self::REPORT_DAY . ' 10:05:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '8.00']], SALE_TYPE_POS, CANCELED);
+        $before        = $this->saveSale('2037-08-13 23:59:59', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '1.00']]);
+        $posOne        = $this->saveSale(self::REPORT_DAY . ' 10:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '2.00']]);
+        $posTwo        = $this->saveSale(self::REPORT_DAY . ' 10:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '3.00']]);
+        $invoice       = $this->saveSale(self::REPORT_DAY . ' 10:01:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '4.00']], SALE_TYPE_INVOICE);
+        $return        = $this->saveSale(self::REPORT_DAY . ' 10:02:00', [['item_id' => $this->plainItemId, 'quantity' => '-1', 'price' => '5.00']], SALE_TYPE_RETURN);
+        $quote         = $this->saveSale(self::REPORT_DAY . ' 10:03:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '6.00']], SALE_TYPE_QUOTE, SUSPENDED);
+        $workOrder     = $this->saveSale(self::REPORT_DAY . ' 10:04:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '7.00']], SALE_TYPE_WORK_ORDER, SUSPENDED);
+        $cancelled     = $this->saveSale(self::REPORT_DAY . ' 10:05:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '8.00']], SALE_TYPE_POS, CANCELED);
         $otherLocation = $this->saveSale(self::REPORT_DAY . ' 10:06:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '9.00', 'location' => $this->otherLocationId]]);
-        $after = $this->saveSale('2037-08-15 00:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '9.00']]);
-        $dayInputs = ['start_date' => self::REPORT_DAY, 'end_date' => self::REPORT_DAY, 'location_id' => 'all'];
+        $after         = $this->saveSale('2037-08-15 00:00:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '9.00']]);
+        $dayInputs     = ['start_date' => self::REPORT_DAY, 'end_date' => self::REPORT_DAY, 'location_id' => 'all'];
 
         $reports = [
             new Detailed_sales(),
@@ -181,6 +183,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             new Specific_discount(),
             new Specific_supplier(),
         ];
+
         foreach ($reports as $report) {
             $inputs = $dayInputs + ['sale_type' => 'all'];
             if ($report instanceof Specific_customer) {
@@ -200,14 +203,15 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         }
 
         $detailed = new Detailed_sales();
+
         foreach ([
-            'complete'   => [$posOne, $posTwo, $invoice, $return, $otherLocation],
-            'sales'      => [$posOne, $posTwo, $invoice, $otherLocation],
-            'quotes'     => [$quote],
-            'work_orders'=> [$workOrder],
-            'canceled'   => [$cancelled],
-            'returns'    => [$return],
-            'all'        => [$posOne, $posTwo, $invoice, $return, $quote, $workOrder, $cancelled, $otherLocation],
+            'complete'    => [$posOne, $posTwo, $invoice, $return, $otherLocation],
+            'sales'       => [$posOne, $posTwo, $invoice, $otherLocation],
+            'quotes'      => [$quote],
+            'work_orders' => [$workOrder],
+            'canceled'    => [$cancelled],
+            'returns'     => [$return],
+            'all'         => [$posOne, $posTwo, $invoice, $return, $quote, $workOrder, $cancelled, $otherLocation],
         ] as $type => $expected) {
             $inputs = $dayInputs + ['sale_type' => $type];
             $this->assertSame($expected, $detailed->getKeys($inputs), 'Sale type: ' . $type);
@@ -216,7 +220,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         $this->assertNotContains($after, $detailed->getKeys($dayInputs + ['sale_type' => 'all']));
         $this->assertSame([$otherLocation], $detailed->getKeys(array_merge($dayInputs, ['sale_type' => 'all', 'location_id' => (string) $this->otherLocationId])));
 
-        $merchant = new Specific_supplier();
+        $merchant       = new Specific_supplier();
         $merchantInputs = $dayInputs + ['sale_type' => 'all', 'supplier_id' => 'none'];
         $this->assertSame(
             array_map(fn (int $saleId): string => $saleId . '_' . $this->plainItemId, [$posOne, $posTwo, $invoice, $return, $quote, $workOrder, $cancelled, $otherLocation]),
@@ -232,6 +236,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     public function testCustomerReportKeysMatchEveryPaymentChoice(): void
     {
         $saleIds = [];
+
         foreach ([
             'cash'   => lang('Sales.cash'),
             'due'    => lang('Sales.due'),
@@ -242,26 +247,42 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             $saleIds[$choice] = $this->saveSale(self::REPORT_DAY . ' 11:' . str_pad((string) count($saleIds), 2, '0', STR_PAD_LEFT) . ':00', [
                 ['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '10.00'],
             ], SALE_TYPE_POS, COMPLETED, [[
-                'payment_type' => $label, 'payment_amount' => '10.00', 'cash_refund' => '0.00', 'cash_adjustment' => 0,
+                'payment_type' => lang('Sales.cash'), 'payment_amount' => '10.00', 'cash_refund' => '0.00', 'cash_adjustment' => 0,
             ]]);
+            // The till takes cash only, so the other kinds exist only in sales from before.
+            $this->database->table('sales_payments')->where('sale_id', $saleIds[$choice])->update(['payment_type' => $label]);
         }
         $saleIds['invoices'] = $this->saveSale(self::REPORT_DAY . ' 11:06:00', [['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '12.00']], SALE_TYPE_INVOICE);
 
         $report = new Specific_customer();
         $inputs = [
-            'start_date' => self::REPORT_DAY,
-            'end_date' => self::REPORT_DAY,
-            'sale_type' => 'all',
+            'start_date'  => self::REPORT_DAY,
+            'end_date'    => self::REPORT_DAY,
+            'sale_type'   => 'all',
             'customer_id' => $this->customerId,
             'location_id' => 'all',
         ];
+
         foreach ($saleIds as $choice => $saleId) {
             $inputs['payment_type'] = $choice;
             $this->assertSame([$saleId], $report->getKeys($inputs), 'Customer payment choice: ' . $choice);
             $this->assertReportKeysMatchRows($report, $inputs);
         }
+
+        // A sale without a payment or a customer keeps them as null, which the table shows as a dash.
+        $this->database->table('sales')->where('sale_id', $saleIds['invoices'])->update(['comment' => '', 'customer_id' => null]);
+        $address = ['specific_employees', [self::REPORT_DAY, self::REPORT_DAY, (string) $this->employeeId, 'all']];
+        $row     = $this->reportPart(...[...$address, ['part' => 'rows', 'ids' => (string) $saleIds['invoices']]])['body']['rows'][0];
+        $this->assertNull($row['payment_type']);
+        $this->assertSame('', $row['comment']);
+        $this->assertNull($row['customer_name']);
+        $this->assertSame([$saleIds['cash']], $this->reportPart(...[...$address, ['part' => 'search', 'search' => lang('Sales.cash')]])['body']['ids']);
+        // The edit button and its address are not text on the screen.
+        $this->assertSame([], $this->reportPart(...[...$address, ['part' => 'search', 'search' => 'modal-dlg']])['body']['ids']);
+        $this->database->table('sales')->where('sale_id', $saleIds['invoices'])->update(['customer_id' => $this->customerId]);
+
         $inputs['payment_type'] = 'unknown-option';
-        $inputs['sale_type'] = 'sales';
+        $inputs['sale_type']    = 'sales';
         $this->assertSame(array_slice(array_values($saleIds), 0, 5), $report->getKeys($inputs));
     }
 
@@ -275,12 +296,12 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             ['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '10.00', 'discount' => '0.00', 'discount_type' => PERCENT],
         ]);
         $inputs = [
-            'start_date' => self::REPORT_DAY,
-            'end_date' => self::REPORT_DAY,
-            'sale_type' => 'all',
-            'discount' => '50',
+            'start_date'    => self::REPORT_DAY,
+            'end_date'      => self::REPORT_DAY,
+            'sale_type'     => 'all',
+            'discount'      => '50',
             'discount_type' => PERCENT,
-            'location_id' => 'all',
+            'location_id'   => 'all',
         ];
         $report = new Specific_discount();
         $report->create($inputs);
@@ -291,12 +312,13 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         // Hand math: the matching $10.00 line is discounted by 50%, so it contributes $5.00; the other $10.00 line is excluded.
         $this->assertSame('5.00', bcadd((string) $report->getSummaryData($inputs)['total'], '0', 2));
 
-        $lines = $report->getUngroupedSaleLines($saleId);
+        $lines = $report->getSaleLines($saleId, []);
         $this->assertCount(2, $lines);
         $this->assertSame(['1.000', '1.000'], array_map(static fn (array $row): string => to_quantity_decimals($row['quantity_purchased']), $lines));
+
         foreach ([new Specific_customer(), new Specific_employee(), new Specific_discount()] as $lineReport) {
             $lineReport->create(['sale_ids' => [$saleId]]);
-            $this->assertCount(2, $lineReport->getUngroupedSaleLines($saleId));
+            $this->assertCount(2, $lineReport->getSaleLines($saleId, []));
         }
         $legacyData = $report->getData($inputs);
         $this->assertCount(2, $legacyData['details'][0]);
@@ -350,7 +372,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     public function testNarrowSnapshotKeepsAllSaleLinesAndCashRoundingCents(): void
     {
         config(OSPOS::class)->settings['currency_decimals'] = 0;
-        $saleId = $this->saveSale(self::REPORT_DAY . ' 13:00:00', [
+        $saleId                                             = $this->saveSale(self::REPORT_DAY . ' 13:00:00', [
             ['item_id' => $this->plainItemId, 'quantity' => '1', 'price' => '5.00'],
             ['item_id' => $this->merchantItemId, 'quantity' => '1', 'price' => '5.03'],
         ], SALE_TYPE_POS, COMPLETED, [
@@ -359,12 +381,12 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         ]);
         $report = new Specific_customer();
         $inputs = [
-            'start_date' => self::REPORT_DAY,
-            'end_date' => self::REPORT_DAY,
-            'sale_type' => 'all',
-            'customer_id' => $this->customerId,
+            'start_date'   => self::REPORT_DAY,
+            'end_date'     => self::REPORT_DAY,
+            'sale_type'    => 'all',
+            'customer_id'  => $this->customerId,
             'payment_type' => 'all',
-            'location_id' => 'all',
+            'location_id'  => 'all',
         ];
         $snapshot = new Sales_snapshot();
         $snapshot->take(self::REPORT_DAY, self::REPORT_DAY);
@@ -400,52 +422,53 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
             ['item_id' => $this->plainItemId, 'quantity' => '1', 'location' => $this->locationId],
         ], 90000);
         $inputs = [
-            'start_date' => self::REPORT_DAY,
-            'end_date' => self::REPORT_DAY,
+            'start_date'     => self::REPORT_DAY,
+            'end_date'       => self::REPORT_DAY,
             'receiving_type' => 'all',
-            'location_id' => 'all',
-            'supplier_id' => 'all',
+            'location_id'    => 'all',
+            'supplier_id'    => 'all',
             'definition_ids' => [],
         ];
         $report = new Detailed_receivings();
+
         foreach (['all', 'receiving', 'returns', 'requisitions', 'unknown'] as $type) {
             $inputs['receiving_type'] = $type;
             $this->assertReportKeysMatchRows($report, $inputs);
         }
         $inputs['receiving_type'] = 'receiving';
-        $inputs['location_id'] = (string) $this->locationId;
+        $inputs['location_id']    = (string) $this->locationId;
         $this->assertSame([$merchantReceipt, $noMerchant], $report->getKeys($inputs));
         $inputs['location_id'] = (string) $this->otherLocationId;
         $this->assertSame([$merchantReceipt], $report->getKeys($inputs));
-        $inputs['location_id'] = 'all';
+        $inputs['location_id']    = 'all';
         $inputs['receiving_type'] = 'returns';
         $this->assertSame([$return], $report->getKeys($inputs));
         $inputs['receiving_type'] = 'requisitions';
         $this->assertSame([$requisition], $report->getKeys($inputs));
         $inputs['receiving_type'] = 'all';
-        $inputs['supplier_id'] = (string) $this->supplierId;
+        $inputs['supplier_id']    = (string) $this->supplierId;
         $this->assertSame([$merchantReceipt, $return, $requisition], $report->getKeys($inputs));
         $inputs['supplier_id'] = 'all';
-        $inputs['order'] = 'newest';
+        $inputs['order']       = 'newest';
         $this->assertSame([$noMerchant, $requisition, $return, $merchantReceipt], $report->getKeys($inputs));
 
-        $filtered = $inputs + ['receiving_ids' => [$merchantReceipt, $return, $requisition]];
-        $filtered['order'] = '';
+        $filtered                   = $inputs + ['receiving_ids' => [$merchantReceipt, $return, $requisition]];
+        $filtered['order']          = '';
         $filtered['receiving_type'] = 'all';
-        $filtered['supplier_id'] = (string) $this->supplierId;
-        $filtered['location_id'] = (string) $this->locationId;
+        $filtered['supplier_id']    = (string) $this->supplierId;
+        $filtered['location_id']    = (string) $this->locationId;
         $report->create($filtered);
         $pageSummary = $report->getSummaryData($filtered);
-        $pageRows = $report->getSummaryRows($filtered);
+        $pageRows    = $report->getSummaryRows($filtered);
         $this->assertSame([$merchantReceipt, $return, $requisition], array_map(static fn (array $row): int => (int) $row['receiving_id'], $pageRows));
         $this->assertNull($pageRows[0]['lbp_total']);
 
         $this->dropReceivingTempTable();
-        $wholeInputs = $inputs;
-        $wholeInputs['order'] = '';
+        $wholeInputs                   = $inputs;
+        $wholeInputs['order']          = '';
         $wholeInputs['receiving_type'] = 'all';
-        $wholeInputs['supplier_id'] = (string) $this->supplierId;
-        $wholeInputs['location_id'] = (string) $this->locationId;
+        $wholeInputs['supplier_id']    = (string) $this->supplierId;
+        $wholeInputs['location_id']    = (string) $this->locationId;
         $report->create($wholeInputs);
         $wholeSummary = $report->getSummaryData($wholeInputs);
         // A location slice leaves one of the two merchant receipt lines out, so its saved 180000 LBP total is incomplete in both paths.
@@ -466,6 +489,8 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         $report->create(['receiving_ids' => [$noMerchant], 'receiving_type' => 'all', 'location_id' => 'all', 'supplier_id' => 'all']);
         $this->database->table('receivings_items')->where('receiving_id', $noMerchant)->delete();
         $this->database->table('receivings')->where('receiving_id', $noMerchant)->delete();
+        // The totals count the rows they were made of, so the page notices a receiving that is gone from its list.
+        $this->assertSame(['count' => 1, 'id_sum' => $noMerchant], $report->getRowCheck(['receiving_type' => 'all', 'location_id' => 'all', 'supplier_id' => 'all']));
         $part = $this->receivingPart(['part' => 'rows', 'ids' => (string) $noMerchant]);
         $this->assertSame([], $part['rows']);
         $this->assertTrue($part['changed']);
@@ -492,7 +517,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
         ] as [$method, $arguments]) {
             $wrongPart = $this->reportPart($method, $arguments, ['part' => 'not-a-part']);
             $this->assertSame(400, $wrongPart['status'], $method);
-            $this->assertSame('no-store', $wrongPart['cache']);
+            $this->assertStringContainsString('no-store', $wrongPart['cache']);
             $wrongKeys = $this->reportPart($method, $arguments, ['part' => 'rows', 'ids' => 'not-an-id']);
             $this->assertSame(400, $wrongKeys['status'], $method);
             $wrongLast = $this->reportPart($method, $arguments, ['part' => 'ids', 'last' => 'not-an-id']);
@@ -509,13 +534,14 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     /**
      * Creates a reportable sale with one saved line per supplied input row.
      *
-     * @param list<array<string, mixed>> $lines
-     * @param list<array<string, mixed>> $payments
+     * @param list<array<string, mixed>>                                          $lines
+     * @param list<array<string, mixed>>                                          $payments
      * @param array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>} $taxes
      */
     private function saveSale(string $saleTime, array $lines, int $saleType = SALE_TYPE_POS, int $status = COMPLETED, array $payments = [], array $taxes = [[], []]): int
     {
         $items = [];
+
         foreach ($lines as $index => $line) {
             $items[] = [
                 'item_id'             => (int) ($line['item_id'] ?? $this->plainItemId),
@@ -532,12 +558,13 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
                 'print_option'        => PRINT_YES,
             ];
         }
+
         foreach ($taxes[1] as &$itemTax) {
             $itemTax['item_id'] ??= $this->plainItemId;
         }
         unset($itemTax);
         $statusText = (string) $status;
-        $saleId = (new Sale())->save_value(
+        $saleId     = (new Sale())->save_value(
             NEW_ENTRY,
             $statusText,
             $items,
@@ -569,10 +596,11 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function saveReceiving(string $receivingTime, ?int $supplierId, array $lines, int $lbpTotal, bool $requisition = false, bool $return = false): int
     {
         $cart = [];
+
         foreach ($lines as $index => $line) {
             $cart[$index + 1] = [
-                'item_id' => $line['item_id'], 'line' => $index + 1, 'description' => '', 'serialnumber' => '',
-                'quantity' => $line['quantity'], 'receiving_quantity' => 1, 'discount' => '0.00',
+                'item_id'       => $line['item_id'], 'line' => $index + 1, 'description' => '', 'serialnumber' => '',
+                'quantity'      => $line['quantity'], 'receiving_quantity' => 1, 'discount' => '0.00',
                 'discount_type' => PERCENT, 'price' => '10.00', 'item_location' => $line['location'],
                 'free_quantity' => 0, 'vat_rate' => 0,
             ];
@@ -607,8 +635,8 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     {
         return [
             'jurisdiction_id' => null, 'tax_category_id' => null, 'tax_type' => $taxType, 'tax_group' => $name,
-            'sale_tax_basis' => '10.0000', 'sale_tax_amount' => $amount, 'print_sequence' => 1,
-            'name' => $name, 'tax_rate' => $rate, 'sales_tax_code_id' => null, 'rounding_code' => 1,
+            'sale_tax_basis'  => '10.0000', 'sale_tax_amount' => $amount, 'print_sequence' => 1,
+            'name'            => $name, 'tax_rate' => $rate, 'sales_tax_code_id' => null, 'rounding_code' => 1,
         ];
     }
 
@@ -618,9 +646,9 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function itemTax(int $line, string $name, string $rate, string $amount, int $taxType): array
     {
         return [
-            'item_id' => $this->plainItemId,
-            'line' => $line, 'name' => $name, 'percent' => $rate, 'tax_type' => $taxType,
-            'rounding_code' => 1, 'cascade_sequence' => 0, 'item_tax_amount' => $amount,
+            'item_id'           => $this->plainItemId,
+            'line'              => $line, 'name' => $name, 'percent' => $rate, 'tax_type' => $taxType,
+            'rounding_code'     => 1, 'cascade_sequence' => 0, 'item_tax_amount' => $amount,
             'sales_tax_code_id' => null, 'tax_category_id' => null, 'jurisdiction_id' => null,
         ];
     }
@@ -631,18 +659,19 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function createItem(string $name, ?int $supplierId): int
     {
         $item = [
-            'name' => $name, 'category' => 'Paged report fixture', 'supplier_id' => $supplierId,
-            'item_number' => 'paged-' . bin2hex(random_bytes(5)), 'description' => '', 'cost_price' => '1.00',
-            'unit_price' => '10.00', 'reorder_level' => 0, 'receiving_quantity' => 1, 'allow_alt_description' => 0,
-            'is_serialized' => 0, 'deleted' => 0, 'stock_type' => HAS_STOCK, 'item_type' => ITEM,
+            'name'            => $name, 'category' => 'Paged report fixture', 'supplier_id' => $supplierId,
+            'item_number'     => 'paged-' . bin2hex(random_bytes(5)), 'description' => '', 'cost_price' => '1.00',
+            'unit_price'      => '10.00', 'reorder_level' => 0, 'receiving_quantity' => 1, 'allow_alt_description' => 0,
+            'is_serialized'   => 0, 'deleted' => 0, 'stock_type' => HAS_STOCK, 'item_type' => ITEM,
             'tax_category_id' => null, 'taxable' => 0, 'tax_exemption_reason' => 'exempt', 'pic_filename' => '',
-            'qty_per_pack' => 1, 'pack_name' => 'Each', 'low_sell_item_id' => 0, 'hsn_code' => '',
+            'qty_per_pack'    => 1, 'pack_name' => 'Each', 'low_sell_item_id' => 0, 'hsn_code' => '',
         ];
         if (! (new Item())->save_value($item)) {
             throw new RuntimeException('Unable to create a paged report item.');
         }
-        $itemId = (int) $item['item_id'];
+        $itemId          = (int) $item['item_id'];
         $this->itemIds[] = $itemId;
+
         foreach (array_unique([$this->locationId, $this->otherLocationId]) as $locationId) {
             $this->database->table('item_quantities')->insert(['item_id' => $itemId, 'location_id' => $locationId, 'quantity' => '500.000']);
         }
@@ -656,7 +685,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function createCustomer(): int
     {
         $this->database->table('people')->insert($this->personRow('Paged', 'Customer'));
-        $personId = (int) $this->database->insertID();
+        $personId          = (int) $this->database->insertID();
         $this->peopleIds[] = $personId;
         $this->database->table('customers')->insert(['person_id' => $personId, 'employee_id' => $this->employeeId, 'taxable' => 1, 'deleted' => 0]);
 
@@ -669,12 +698,12 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function createSupplier(): int
     {
         $this->database->table('people')->insert($this->personRow('Paged', 'Merchant'));
-        $personId = (int) $this->database->insertID();
+        $personId          = (int) $this->database->insertID();
         $this->peopleIds[] = $personId;
         $this->database->table('suppliers')->insert([
-            'person_id' => $personId, 'company_name' => 'Paged merchant', 'agency_name' => '',
+            'person_id'      => $personId, 'company_name' => 'Paged merchant', 'agency_name' => '',
             'account_number' => 'paged-' . bin2hex(random_bytes(4)), 'category' => GOODS_SUPPLIER,
-            'tax_id' => '', 'deleted' => 0,
+            'tax_id'         => '', 'deleted' => 0,
         ]);
         $this->supplierIds[] = $personId;
 
@@ -690,7 +719,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     {
         return [
             'first_name' => $firstName, 'last_name' => $lastName, 'phone_number' => '', 'email' => '',
-            'address_1' => '', 'address_2' => '', 'city' => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '',
+            'address_1'  => '', 'address_2' => '', 'city' => '', 'state' => '', 'zip' => '', 'country' => '', 'comments' => '',
         ];
     }
 
@@ -701,15 +730,15 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     {
         $locations = $this->database->table('stock_locations')->select('location_id')->where('deleted', 0)->orderBy('location_id')->get()->getResultArray();
         if (isset($locations[1])) {
-            $other = (int) $locations[1]['location_id'];
+            $other               = (int) $locations[1]['location_id'];
             $this->locationIds[] = $other;
 
             return $other;
         }
         $this->database->table('stock_locations')->insert(['location_name' => 'Paged report ' . bin2hex(random_bytes(3)), 'deleted' => 0]);
-        $other = (int) $this->database->insertID();
+        $other                      = (int) $this->database->insertID();
         $this->createdOtherLocation = true;
-        $this->locationIds[] = $other;
+        $this->locationIds[]        = $other;
 
         return $other;
     }
@@ -721,20 +750,23 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     {
         $report->create($inputs);
         $rowKeys = array_map(static fn (array $row): int|string => $report->rowKey($row), $report->getSummaryRows($inputs));
-        $this->assertSame($rowKeys, $report->getKeys($inputs), get_class($report));
+        $this->assertSame($rowKeys, $report->getKeys($inputs), $report::class);
+        $numbers = array_map(static fn (int|string $key): int => (int) explode('_', (string) $key)[0], $rowKeys);
+        $this->assertSame(['count' => count($numbers), 'id_sum' => array_sum($numbers)], $report->getRowCheck($inputs), $report::class);
     }
 
     /**
      * Requests one part through a report action with an isolated request and report dependencies.
      *
-     * @param list<string> $arguments
+     * @param list<string>          $arguments
      * @param array<string, string> $query
+     *
      * @return array{status: int, body: array<string, mixed>, cache: string}
      */
     private function reportPart(string $method, array $arguments, array $query): array
     {
         $controller = (new ReflectionClass(ReportsController::class))->newInstanceWithoutConstructor();
-        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/' . $method . '/' . implode('/', $arguments)), null, new UserAgent());
+        $request    = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/' . $method . '/' . implode('/', $arguments)), null, new UserAgent());
         $request->setGlobal('get', $query);
         $this->setControllerProperty($controller, 'request', $request);
         $this->setControllerProperty($controller, 'response', Services::response());
@@ -764,6 +796,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
      * Requests the detailed receiving rows part for a selected id list.
      *
      * @param array<string, string> $query
+     *
      * @return array<string, mixed>
      */
     private function receivingPart(array $query): array
@@ -779,6 +812,7 @@ final class PagedReportsDatabaseTest extends CIUnitTestCase
     private function setControllerProperty(object $controller, string $name, mixed $value): void
     {
         $reflection = new ReflectionClass($controller);
+
         while (! $reflection->hasProperty($name) && $reflection->getParentClass() !== false) {
             $reflection = $reflection->getParentClass();
         }

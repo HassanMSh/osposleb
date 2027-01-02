@@ -27,7 +27,7 @@ def paged_parts(s, path):
             rows.extend(result["rows"])
         if changed:
             continue
-        totals = s.json_get(path + "?part=totals&last=" + str(listed["last"]))
+        totals = s.json_get(path + "?part=totals&last=" + str(listed.get("last", max((int(str(k).split("_")[0]) for k in ids), default=0))))
         id_sum = sum(int(x) for key in ids for x in str(key).split("_"))
         if totals.get("count") == len(ids) and totals.get("id_sum") == id_sum:
             return [
@@ -54,7 +54,7 @@ def take(name, day):
         for p in paths:
             if user == "owner" and p == "/config": continue
             ajax = p.startswith(("/items/", "/sales/period", "/receivings/edit", "/reports/get_")); st, w, h = S.raw("GET", p, ajax=ajax); out[f"{user} {p}"] = [f"HTTP {st} {w}"] + clean(h).split("\n")
-            if st == 200 and p.startswith(("/reports/detailed_sales/", "/reports/detailed_receivings/")):
+            if st == 200 and "report-loading-export" in h:  # a page that reads its rows afterwards; older versions have them in the page
                 out[f"{user} {p}"].extend(paged_parts(S, p))
     json.dump(out, open(f"{HERE}/results/snap-{name}.json", "w", encoding="utf8"), ensure_ascii=False)
     print(name, "tables", sum(k.startswith("table") for k in out), "rows", sum(len(v) for k, v in out.items() if k.startswith("table")), "pages", sum(not k.startswith("table") for k in out), "not answered with 200:", [k for k, v in out.items() if v and v[0].startswith("HTTP") and not v[0].startswith("HTTP 200")][:10], "deliveries", len(n))

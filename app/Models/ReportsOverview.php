@@ -561,7 +561,6 @@ class ReportsOverview extends Model
      */
     private function getCashReceivingsByEmployee(DateTimeImmutable $start, DateTimeImmutable $end, ?int $employeeId = null): array
     {
-        $this->dropTemporaryTables(['receivings_items_temp']);
         $this->detailedReceivings->create([
             'start_date'     => $this->formatReportBoundary($start),
             'end_date'       => $this->formatReportBoundary($end),
@@ -732,7 +731,6 @@ class ReportsOverview extends Model
      */
     private function getReceivingTotal(DateTimeImmutable $start, DateTimeImmutable $end): float
     {
-        $this->dropTemporaryTables(['receivings_items_temp']);
         $this->detailedReceivings->create([
             'start_date'     => $this->formatReportBoundary($start),
             'end_date'       => $this->formatReportBoundary($end),

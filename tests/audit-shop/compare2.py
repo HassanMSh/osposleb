@@ -31,7 +31,7 @@ def num(t):
 def page(p):
     """Reads a report page: its rows, and the totals printed below them."""
     h = S.get(p)
-    if re.search(r"/reports/(detailed_sales|detailed_receivings|specific_customers|specific_employees|specific_discounts|specific_suppliers)/", p):
+    if "report-loading-export" in h:  # a page that reads its rows afterwards; older versions have them in the page
         for attempt in range(4):
             listed = S.json_get(p + "?part=ids"); ids = listed["ids"]
             rows = []
@@ -45,7 +45,7 @@ def page(p):
                 rows.extend(result["rows"])
             if changed:
                 continue
-            totals = S.json_get(p + "?part=totals&last=" + str(listed["last"]))
+            totals = S.json_get(p + "?part=totals&last=" + str(listed.get("last", max((int(str(k).split("_")[0]) for k in ids), default=0))))
             if totals.get("count") == len(ids) and totals.get("id_sum") == sum(int(x) for key in ids for x in str(key).split("_")):
                 part = totals["html"]
                 break

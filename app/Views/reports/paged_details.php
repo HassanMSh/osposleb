@@ -3,7 +3,14 @@
  * @var string $title
  * @var string $subtitle
  * @var array  $headers
- * @var bool   $customer_reward_enable
+ * @var bool   $detailView
+ * @var bool   $hasEdit
+ * @var bool   $showRewards
+ * @var string $loadingText
+ * @var string $failedText
+ * @var string $linesLoadingText
+ * @var string $exportNote
+ * @var string $rowKeyField
  * @var array  $config
  */
 $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'ltr';
@@ -15,25 +22,25 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 
 <div id="page_subtitle"><?= esc($subtitle) ?></div>
 
-<div id="table_holder" class="reports-detailed-sales" data-sales-loaded="false">
+<div id="table_holder" class="reports-paged-details" data-report-loaded="false">
     <table id="table"></table>
 </div>
 
 <div id="report-loading-export" class="report-loading-export print_hide" role="status" dir="<?= esc($message_direction) ?>" hidden>
     <span class="report-loading-spinner" aria-hidden="true"></span>
-    <span class="report-loading-text"><?= esc(lang('Reports.detailed_sales_exporting')) ?></span>
+    <span class="report-loading-text"><?= esc($exportingText) ?></span>
     <bdi class="report-loading-count"></bdi>
     <button type="button" class="btn btn-default btn-sm report-loading-cancel"><?= esc(lang('Login.cancel')) ?></button>
     <div class="report-loading-bar" aria-hidden="true"><span></span></div>
-    <p class="report-loading-note"><?= esc(lang('Reports.detailed_sales_export_note')) ?></p>
-    <span class="report-loading-failure"><?= esc(lang('Reports.detailed_sales_load_failed')) ?></span>
-    <button type="button" class="btn btn-primary btn-sm report-loading-retry"><?= esc(lang('Receivings.try_again')) ?></button>
+    <p class="report-loading-note"><?= esc($exportNote) ?></p>
+    <span class="report-loading-failure"><?= esc($failedText) ?></span>
+    <button type="button" class="btn btn-primary btn-sm report-loading-retry"><?= esc($retryText) ?></button>
 </div>
 
-<div id="report_summary" class="reports-detailed-sales-summary">
+<div id="report_summary" class="reports-paged-details-summary">
     <div class="report-loading-total print_hide" role="status" dir="<?= esc($message_direction) ?>">
         <span class="report-loading-spinner" aria-hidden="true"></span>
-        <span><?= esc(lang('Reports.detailed_sales_totals_loading')) ?></span>
+        <span><?= esc($totalsLoadingText) ?></span>
     </div>
 </div>
 
@@ -41,24 +48,26 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
     $(document).ready(function() {
         <?= view('partial/bootstrap_tables_locale') ?>
 
-        var reportUrl = window.location.pathname;
+        var reportUrl = window.location.pathname + window.location.search;
         var messageDirection = <?= json_encode($message_direction) ?>;
-        var columns = <?= transform_headers(esc($headers['summary']), true) ?>;
-        var detailColumns = <?= transform_headers_readonly(esc($headers['details'])) ?>;
-        var rewardColumns = <?= transform_headers_readonly(esc($headers['details_rewards'])) ?>;
-        var customerRewardEnable = <?= $customer_reward_enable ? 'true' : 'false' ?>;
+        var columns = <?= transform_headers(esc($headers['summary']), true, $hasEdit) ?>;
+        var detailColumns = <?= transform_headers_readonly(esc($headers['details'] ?? [])) ?>;
+        var rewardColumns = <?= transform_headers_readonly(esc($headers['details_rewards'] ?? [])) ?>;
+        var customerRewardEnable = <?= $showRewards ? 'true' : 'false' ?>;
+        var detailView = <?= $detailView ? 'true' : 'false' ?>;
+        var rowKeyField = <?= json_encode($rowKeyField) ?>;
         var pageSize = <?= (int) $config['lines_per_page'] ?>;
         var language = {
-            loading: <?= json_encode(lang('Reports.detailed_sales_loading')) ?>,
-            failed: <?= json_encode(lang('Reports.detailed_sales_load_failed')) ?>,
-            retry: <?= json_encode(lang('Receivings.try_again')) ?>,
-            totalsLoading: <?= json_encode(lang('Reports.detailed_sales_totals_loading')) ?>,
-            linesLoading: <?= json_encode(lang('Reports.detailed_sales_lines_loading')) ?>,
-            exportCount: <?= json_encode(lang('Reports.detailed_sales_export_count')) ?>
+            loading: <?= json_encode($loadingText) ?>,
+            failed: <?= json_encode($failedText) ?>,
+            retry: <?= json_encode($retryText) ?>,
+            totalsLoading: <?= json_encode($totalsLoadingText) ?>,
+            linesLoading: <?= json_encode($linesLoadingText) ?>,
+            exportCount: <?= json_encode($exportCountText) ?>
         };
         var $table = $('#table');
         var allIds = null;
-        var lastSaleId = 0;
+        var lastRowId = 0;
         var allIdsSet = new Set();
         var idsOutdated = false;
         var shownIds = [];
@@ -72,6 +81,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         var totalsStarted = false;
         var totalsSequence = 0;
         var differentTotals = 0;
+        var differentRows = 0;
         var totalsRetry = null;
         var pageRetry = null;
         var exportAllowed = false;
@@ -93,6 +103,16 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 dataType: 'json',
                 cache: false
             });
+        }
+
+        /** Accepts the opaque integer and sale-item keys returned by report ids. */
+        function validRowKey(key) {
+            return Number.isInteger(key) || (typeof key === 'string' && /^\d+(?:_\d+)?$/.test(key));
+        }
+
+        /** Uses the sale or receiving number that appears before any item suffix. */
+        function rowNumber(key) {
+            return Number(String(key).split('_', 1)[0]);
         }
 
         /** Places the table loading message over dimmed rows. */
@@ -125,13 +145,13 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 return $.Deferred().resolve(allIds).promise();
             }
             // After an edit, sales made since the report was opened stay out.
-            return fetchPart($.extend({ part: 'ids' }, lastSaleId ? { last: lastSaleId } : {})).then(function(data) {
-                if (!data || !Array.isArray(data.ids) || data.ids.some(function(id) { return !Number.isInteger(id); })) {
+            return fetchPart($.extend({ part: 'ids' }, lastRowId ? { last: lastRowId } : {})).then(function(data) {
+                if (!data || !Array.isArray(data.ids) || data.ids.some(function(id) { return !validRowKey(id); })) {
                     return $.Deferred().reject().promise();
                 }
                 allIds = data.ids;
                 allIdsSet = new Set(allIds);
-                lastSaleId = lastSaleId || allIds.reduce(function(maximum, id) { return Math.max(maximum, id); }, 0);
+                lastRowId = lastRowId || allIds.reduce(function(maximum, id) { return Math.max(maximum, rowNumber(id)); }, 0);
                 activeSearch = null;
                 idsOutdated = false;
                 return allIds;
@@ -165,20 +185,20 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             totalsStarted = true;
             showTotalsLoading();
             var sequence = ++totalsSequence;
-            fetchPart({ part: 'totals', last: lastSaleId }).done(function(data) {
+            fetchPart({ part: 'totals', last: lastRowId }).done(function(data) {
                 if (sequence !== totalsSequence) {
                     return;
                 }
                 if (!data || typeof data.html !== 'string') {
                     showTotalsFailure();
-                } else if (data.count === allIds.length && data.id_sum === allIds.reduce(function(sum, id) { return sum + id; }, 0)) {
+                } else if (data.count === allIds.length && data.id_sum === allIds.reduce(function(sum, id) { return sum + rowNumber(id); }, 0)) {
                     $('#report_summary').html(data.html);
                     differentTotals = 0;
                 } else if (++differentTotals > 3) {
                     differentTotals = 0;
                     showTotalsFailure();
                 } else {
-                    lastSaleId = 0;
+                    lastRowId = 0;
                     reloadReport();
                 }
             }).fail(function() {
@@ -192,13 +212,19 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         function fetchRows(ids) {
             var group = ids.slice(0, 500);
             return fetchPart({ part: 'rows', ids: group.join('-') }).then(function(data) {
-                if (!data || !Array.isArray(data.rows) || data.rows.length !== group.length) {
+                if (!data || !Array.isArray(data.rows)) {
+                    return $.Deferred().reject().promise();
+                }
+                if (data.changed) {
+                    return { rows: data.rows, changed: true };
+                }
+                if (data.rows.length !== group.length) {
                     return $.Deferred().reject().promise();
                 }
                 if (group.length === ids.length) {
-                    return data.rows;
+                    return { rows: data.rows, changed: false };
                 }
-                return fetchRows(ids.slice(500)).then(function(rows) { return data.rows.concat(rows); });
+                return fetchRows(ids.slice(500)).then(function(result) { return { rows: data.rows.concat(result.rows), changed: result.changed }; });
             });
         }
 
@@ -256,17 +282,22 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 if (pageIds.length === 0) {
                     wish.request.success({ total: ids.length, rows: [] });
                     hidePageLoading();
-                    $('#table_holder').attr('data-sales-loaded', 'true');
+                    $('#table_holder').attr('data-report-loaded', 'true');
                     return;
                 }
-                fetchRows(pageIds).done(function(rows) {
+                fetchRows(pageIds).done(function(result) {
                     if (wish.token !== newestRequest) {
                         return;
                     }
-                    wish.request.success({ total: ids.length, rows: rows });
+                    if (result.changed) {
+                        rereadChangedReport(wish);
+                        return;
+                    }
+                    wish.request.success({ total: ids.length, rows: result.rows });
                     hidePageLoading();
                     pageRetry = null;
-                    $('#table_holder').attr('data-sales-loaded', 'true');
+                    differentRows = 0;
+                    $('#table_holder').attr('data-report-loaded', 'true');
                 }).fail(function() {
                     if (wish.token === newestRequest) {
                         failPageWish(wish);
@@ -291,8 +322,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             var baseIds = searchChanged ? allIds.slice() : shownIds.slice();
             var searchPromise = $.Deferred().resolve(baseIds).promise();
             if (searchChanged && wish.search !== '') {
-                searchPromise = fetchPart({ part: 'search', search: wish.search, last: lastSaleId }).then(function(data) {
-                    if (!data || !Array.isArray(data.ids) || data.ids.some(function(id) { return !Number.isInteger(id); })) {
+                searchPromise = fetchPart({ part: 'search', search: wish.search, last: lastRowId }).then(function(data) {
+                    if (!data || !Array.isArray(data.ids) || data.ids.some(function(id) { return !validRowKey(id); })) {
                         return $.Deferred().reject().promise();
                     }
                     return data.ids.filter(function(id) { return allIdsSet.has(id); });
@@ -333,7 +364,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 return $.Deferred().resolve(valuesByField[field]).promise();
             }
             var cache = valuesByField;
-            return fetchPart({ part: 'values', field: field, last: lastSaleId }).then(function(data) {
+            return fetchPart({ part: 'values', field: field, last: lastRowId }).then(function(data) {
                 if (!data || !data.values || typeof data.values !== 'object' || Array.isArray(data.values)) {
                     return $.Deferred().reject().promise();
                 }
@@ -351,8 +382,8 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             var utils = $.fn.bootstrapTable.utils;
             ids.sort(function(leftId, rightId) {
                 // A sale that was deleted after the report was opened has no value any more, and stays in the list.
-                var left = field === 'id' ? leftId : (values[leftId] === undefined ? '' : values[leftId]);
-                var right = field === 'id' ? rightId : (values[rightId] === undefined ? '' : values[rightId]);
+                var left = field === 'id' ? rowNumber(leftId) : (values[String(leftId)] === undefined ? '' : values[String(leftId)]);
+                var right = field === 'id' ? rowNumber(rightId) : (values[String(rightId)] === undefined ? '' : values[String(rightId)]);
                 if (tableOptions.escape) {
                     left = utils.escapeHTML(left);
                     right = utils.escapeHTML(right);
@@ -370,14 +401,25 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         /** Hides the rows of the page before after a failed page request, and keeps a retry for that exact wish. */
         function failPageWish(wish) {
             pageRetry = function() {
-                var retry = $.extend({}, wish, { token: ++newestRequest });
-                showPageLoading(false);
-                queuePageWish(retry);
+                differentRows = 0;
+                lastRowId = 0;
+                reloadReport();
             };
             showPageLoading(true);
             if (!totalsStarted) {
                 $('#report_summary').empty();
             }
+        }
+
+        /** Reopens the period after a requested row disappeared while its page was loading. */
+        function rereadChangedReport(wish) {
+            if (++differentRows > 3) {
+                differentRows = 0;
+                failPageWish(wish);
+                return;
+            }
+            lastRowId = 0;
+            reloadReport();
         }
 
         /** Requests one table page and marks every older response stale. */
@@ -398,10 +440,14 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
 
         /** Fetches the selected sale's nested line rows, with a retry inside its own detail area. */
         function loadSaleLines(index, row, $detail) {
-            var saleId = Number(row.id);
+            var saleId = row[rowKeyField];
             $detail.attr('dir', messageDirection).html('<div class="report-loading-line print_hide" role="status" dir="' + messageDirection + '">' + spinnerMarkup(true) + '<span>' + language.linesLoading + '</span></div>');
-            fetchPart({ part: 'lines', sale_id: saleId }).done(function(data) {
+            fetchPart({ part: 'lines', row_id: saleId }).done(function(data) {
                 if (!$detail.closest('html').length) {
+                    return;
+                }
+                if (data && data.changed) {
+                    rereadChangedReport(null);
                     return;
                 }
                 if (!data || !Array.isArray(data.details) || !Array.isArray(data.rewards)) {
@@ -426,7 +472,9 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             }
             $detail.html('<div class="report-loading-line report-loading-error print_hide" role="status" dir="' + messageDirection + '"><span class="report-loading-failure">' + language.failed + '</span> <button type="button" class="btn btn-primary btn-sm report-loading-line-retry">' + language.retry + '</button></div>');
             $detail.find('.report-loading-line-retry').one('click', function() {
-                loadSaleLines(0, { id: saleId }, $detail);
+                var row = {};
+                row[rowKeyField] = saleId;
+                loadSaleLines(0, row, $detail);
             });
         }
 
@@ -464,11 +512,15 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 return;
             }
             var batch = state.ids.slice(state.offset, state.offset + 500);
-            fetchRows(batch).done(function(rows) {
+            fetchRows(batch).done(function(result) {
                 if (!exportState || exportState.sequence !== state.sequence) {
                     return;
                 }
-                state.rows = state.rows.concat(rows);
+                if (result.changed) {
+                    showExportFailure(state, true);
+                    return;
+                }
+                state.rows = state.rows.concat(result.rows);
                 state.offset += batch.length;
                 updateExportProgress();
                 window.setTimeout(function() { runExportBatch(state); }, state.offset < state.ids.length ? 250 : 0);
@@ -480,11 +532,17 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
         }
 
         /** Shows export failure controls that resume at the failed batch. */
-        function showExportFailure(state) {
+        function showExportFailure(state, reread) {
             $('#report-loading-export').addClass('report-loading-error');
             $('.report-loading-retry').off('click').one('click', function() {
-                $('#report-loading-export').removeClass('report-loading-error');
-                runExportBatch(state);
+                if (reread) {
+                    cancelExport();
+                    lastRowId = 0;
+                    reloadReport();
+                } else {
+                    $('#report-loading-export').removeClass('report-loading-error');
+                    runExportBatch(state);
+                }
             });
         }
 
@@ -535,7 +593,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             $('#report-loading-export').prop('hidden', true).removeClass('report-loading-error');
         }
 
-        /** Says what happened to a sale that was changed in the edit window, and reads the report again. */
+        /** Says what happened to an edited or deleted row, then reads the report and totals again. */
         function afterSaleChange(response) {
             $.notify($('<div>').text(response.message).html(), { type: response.success ? 'success' : 'danger' });
             if (response.success) {
@@ -544,7 +602,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             return false;
         }
 
-        /** Deletes the sale of the edit window after asking first. */
+        /** Deletes the edited report row after asking first. */
         function deleteSale(resource, saleId) {
             if (confirm($.fn.bootstrapTable.defaults.formatConfirmAction('delete'))) {
                 // An export could still read the sale before the answer arrives.
@@ -559,6 +617,7 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
             }
         }
 
+        table_support.query_params = function() { return {}; };
         table_support.handle_submit = function(resource, response) { return afterSaleChange(response); };
         table_support.do_delete = deleteSale;
 
@@ -572,21 +631,21 @@ $message_direction = str_starts_with(current_language_code(), 'ar') ? 'rtl' : 'l
                 pagination: true,
                 sortable: true,
                 showColumns: true,
-                uniqueId: 'id',
+                uniqueId: rowKeyField,
                 showExport: true,
                 exportDataType: 'all',
                 exportTypes: ['json', 'xml', 'csv', 'txt', 'sql', 'excel', 'pdf'],
                 sidePagination: 'server',
                 iconSize: 'sm',
                 paginationVAlign: 'bottom',
-                detailView: true,
+                detailView: detailView,
                 escape: true,
                 search: true,
                 ajax: tableAjax,
                 customSort: function() {},
                 onPostBody: function() {
                     dialog_support.init('a.modal-dlg');
-                    if ($table.closest('.fixed-table-container').children('.report-loading-page').length === 0 && $('#table_holder').attr('data-sales-loaded') !== 'true') {
+                    if ($table.closest('.fixed-table-container').children('.report-loading-page').length === 0 && $('#table_holder').attr('data-report-loaded') !== 'true') {
                         showPageLoading(false);
                     }
                 },

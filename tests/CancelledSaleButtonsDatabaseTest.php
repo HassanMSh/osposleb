@@ -122,13 +122,12 @@ final class CancelledSaleButtonsDatabaseTest extends CIUnitTestCase
         $this->assertTrue(model(Sale::class)->delete_list([$cancelled], $this->employeeId, false));
 
         foreach ([
-            ['specific_customers', self::REPORT_DATE, self::REPORT_DATE, (string) $this->customerId, 'all', 'all'],
-            ['specific_employees', self::REPORT_DATE, self::REPORT_DATE, (string) $this->employeeId, 'all'],
-            ['specific_discounts', self::REPORT_DATE, self::REPORT_DATE, '0', 'all', (string) PERCENT],
-        ] as $report) {
-            $output = $this->openReport(...$report);
-            $this->assertSame(1, preg_match('/data: (\\[.*?\\]),\s*iconSize:/s', $output, $matches));
-            $this->assertReportRows(json_decode($matches[1], true, 512, JSON_THROW_ON_ERROR), $cancelled, $completed);
+            ['specific_customers', [self::REPORT_DATE, self::REPORT_DATE, (string) $this->customerId, 'all', 'all']],
+            ['specific_employees', [self::REPORT_DATE, self::REPORT_DATE, (string) $this->employeeId, 'all']],
+            ['specific_discounts', [self::REPORT_DATE, self::REPORT_DATE, '0', 'all', (string) PERCENT]],
+        ] as [$report, $arguments]) {
+            $ids = $this->pagedReportPart($report, $arguments, ['part' => 'ids'])['ids'];
+            $this->assertReportRows($this->pagedReportPart($report, $arguments, ['part' => 'rows', 'ids' => implode('-', $ids)])['rows'], $cancelled, $completed);
         }
         $this->assertReportRows($this->detailedSalesPart(['part' => 'rows', 'ids' => $cancelled . '-' . $completed])['rows'], $cancelled, $completed);
 
@@ -257,6 +256,25 @@ final class CancelledSaleButtonsDatabaseTest extends CIUnitTestCase
 
         try {
             return json_decode((string) $controller->detailed_sales(...array_slice($address, 1))->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        } finally {
+            (new Sales_snapshot())->drop();
+        }
+    }
+
+    /**
+     * Requests one part from a paged report at its existing address.
+     */
+    private function pagedReportPart(string $report, array $arguments, array $query): array
+    {
+        $address = [$report, ...$arguments];
+        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/' . implode('/', $address)), null, new UserAgent());
+        $request->setGlobal('get', $query);
+        Services::injectMock('request', $request);
+        $controller = new ReportsController();
+        $controller->initController($request, service('response'), service('logger'));
+
+        try {
+            return json_decode((string) $controller->{$report}(...$arguments)->getBody(), true, 512, JSON_THROW_ON_ERROR);
         } finally {
             (new Sales_snapshot())->drop();
         }

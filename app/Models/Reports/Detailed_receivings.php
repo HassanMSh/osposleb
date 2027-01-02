@@ -3,82 +3,66 @@
 namespace App\Models\Reports;
 
 use App\Models\Receiving;
+use CodeIgniter\Database\BaseBuilder;
+use CodeIgniter\Database\Exceptions\DatabaseException;
+use Config\OSPOS;
+use Generator;
 
 /**
- * @property Receiving receiving
+ * Provides paged receiving summaries, filtered totals, and expandable item lines.
  */
-class Detailed_receivings extends Report
+class Detailed_receivings extends Paged_report
 {
     /**
-     * Builds the report rows, including each receiving's saved pound total.
+     * Builds report receiving rows, optionally limited to requested receiving ids.
      */
     public function create(array $inputs): void
     {
-        // Create our temp tables to work with the data in our report
-        $receiving = model(Receiving::class);
-        $receiving->create_temp_table($inputs);
+        model(Receiving::class)->create_temp_table($inputs);
     }
 
     /**
-     * Returns the report labels for dollar and pound totals.
+     * Returns the receiving report summary and item labels.
      */
     public function getDataColumns(): array
     {
         return [
             'summary' => [
-                ['id' => lang('Reports.receiving_id')],
-                ['receiving_time' => lang('Reports.date'), 'sortable' => false],
-                ['quantity'       => lang('Reports.quantity')],
-                ['employee_name'  => lang('Reports.received_by')],
-                ['supplier_name'  => lang('Reports.supplied_by')],
-                ['currency'       => lang('Reports.currency')],
-                ['total'          => lang('Reports.total'), 'sorter' => 'number_sorter'],
-                ['vat'            => lang('Reports.vat'), 'sorter' => 'number_sorter'],
-                ['lbp_total'      => lang('Reports.lbp_total'), 'sorter' => 'number_sorter'],
-                ['payment_type'   => lang('Reports.payment_type')],
-                ['comment'        => lang('Reports.comments')],
-                ['reference'      => lang('Receivings.reference')],
+                ['id' => lang('Reports.receiving_id')], ['receiving_time' => lang('Reports.date'), 'sortable' => false],
+                ['quantity' => lang('Reports.quantity')], ['employee_name' => lang('Reports.received_by')],
+                ['supplier_name' => lang('Reports.supplied_by')], ['currency' => lang('Reports.currency')],
+                ['total' => lang('Reports.total'), 'sorter' => 'number_sorter'], ['vat' => lang('Reports.vat'), 'sorter' => 'number_sorter'],
+                ['lbp_total' => lang('Reports.lbp_total'), 'sorter' => 'number_sorter'], ['payment_type' => lang('Reports.payment_type')],
+                ['comment' => lang('Reports.comments')], ['reference' => lang('Receivings.reference')],
             ],
             'details' => [
-                lang('Reports.item_number'),
-                lang('Reports.name'),
-                lang('Reports.category'),
-                lang('Reports.quantity'),
-                lang('Reports.free'),
-                lang('Reports.total'),
-                lang('Reports.vat'),
-                lang('Reports.discount'),
+                lang('Reports.item_number'), lang('Reports.name'), lang('Reports.category'), lang('Reports.quantity'),
+                lang('Reports.free'), lang('Reports.total'), lang('Reports.vat'), lang('Reports.discount'),
             ],
         ];
     }
 
     /**
-     * Returns one receiving summary with its saved pound total.
+     * Returns one receiving's full summary and its localized payment type.
      */
     public function getDataByReceivingId(string $receiving_id): array
     {
         $builder = $this->db->table('receivings_items_temp');
-        $builder->select('receiving_id,
-            MAX(receiving_time) as receiving_time,
+        $builder->select('receiving_id, MAX(receiving_time) AS receiving_time,
             SUM(quantity_purchased) AS items_purchased,
             MAX(CONCAT(employee.first_name, " ", employee.last_name)) AS employee_name,
-            MAX(supplier.company_name) AS supplier_name,
-            SUM(subtotal) AS subtotal,
-            SUM(total) AS total,
-            SUM(vat_amount) AS vat,
-            SUM(profit) AS profit,
-            MAX(currency) AS currency,
-            MAX(lbp_total) AS lbp_total,
-            MAX(payment_type) as payment_type,
-            MAX(comment) as comment,
-            MAX(reference) as reference');
+            MAX(supplier.company_name) AS supplier_name, SUM(subtotal) AS subtotal, SUM(total) AS total,
+            SUM(vat_amount) AS vat, SUM(profit) AS profit, MAX(currency) AS currency,
+            MAX(lbp_total) AS lbp_total, MAX(payment_type) AS payment_type, MAX(comment) AS comment, MAX(reference) AS reference');
         $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
         $builder->join('suppliers AS supplier', 'receivings_items_temp.supplier_id = supplier.person_id', 'left');
         $builder->where('receiving_id', $receiving_id);
         $builder->groupBy('receiving_id');
-
-        $row = $builder->get()->getRowArray();
-
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed receiving row could not be read.');
+        }
+        $row = $query->getRowArray();
         if ($row !== null && isset($row['payment_type'])) {
             $row['payment_type'] = localize_payment_type((string) $row['payment_type']);
         }
@@ -87,202 +71,271 @@ class Detailed_receivings extends Report
     }
 
     /**
-     * Returns filtered receiving summaries and their item details.
-     * A saved pound total is shown only when every line in that receiving is included in the report.
+     * Returns matching receiving ids in normal or newest-first order without making the working table.
+     *
+     * @return list<int>
+     */
+    public function getKeys(array $inputs): array
+    {
+        $builder = $this->db->table('receivings AS receivings');
+        $builder->select('receivings.receiving_id');
+        $builder->join('receivings_items AS report_lines', 'report_lines.receiving_id = receivings.receiving_id', 'inner');
+        $builder->join('items AS report_items', 'report_items.item_id = report_lines.item_id', 'inner');
+        $builder->join('people AS report_employee', 'report_employee.person_id = receivings.employee_id', 'inner');
+        $builder->where($this->periodCondition($inputs), null, false);
+        if (($inputs['supplier_id'] ?? 'all') !== 'all') {
+            $builder->where('receivings.supplier_id', $inputs['supplier_id']);
+        }
+        $this->applyLineFilters($inputs, $builder);
+        $builder->groupBy('receivings.receiving_id');
+        if (($inputs['receiving_type'] ?? 'all') === 'requisitions') {
+            $builder->having('SUM(report_lines.quantity_purchased) = 0', null, false);
+        }
+        $order = ($inputs['order'] ?? '') === 'newest' ? 'DESC' : 'ASC';
+        if ($order === 'DESC') {
+            $builder->orderBy('receivings.receiving_time', 'DESC');
+        }
+        $builder->orderBy('receivings.receiving_id', $order);
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed receiving ids could not be read.');
+        }
+
+        return array_map(static fn (array $row): int => (int) $row['receiving_id'], $query->getResultArray());
+    }
+
+    /**
+     * Streams the receiving summary rows that match the current working-table filters.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function eachSummaryRow(array $inputs): Generator
+    {
+        $builder = $this->summaryBuilder($inputs);
+        $result_mode          = $this->db->resultMode;
+        $this->db->resultMode = MYSQLI_USE_RESULT;
+        try {
+            $query = $builder->get();
+        } finally {
+            $this->db->resultMode = $result_mode;
+        }
+        if (! $query) {
+            throw new DatabaseException('Detailed receiving summaries could not be read.');
+        }
+        while (($row = $query->getUnbufferedRow('array')) !== null) {
+            if (isset($row['payment_type'])) {
+                $row['payment_type'] = localize_payment_type((string) $row['payment_type']);
+            }
+            yield $row;
+        }
+    }
+
+    /**
+     * Returns the working-table receiving summary query with its line filters.
+     */
+    private function summaryBuilder(array $inputs): BaseBuilder
+    {
+        $builder = $this->db->table('receivings_items_temp AS receivings_items_temp');
+        $builder->select('receiving_id, MAX(receiving_time) AS receiving_time,
+            SUM(quantity_purchased) AS items_purchased,
+            MAX(CONCAT(employee.first_name, " ", employee.last_name)) AS employee_name,
+            MAX(supplier.company_name) AS supplier_name, SUM(total) AS total, SUM(vat_amount) AS vat,
+            SUM(profit) AS profit, MAX(currency) AS currency,
+            CASE WHEN COUNT(*) < (SELECT COUNT(*) FROM receivings_items_temp AS all_lines
+                WHERE all_lines.receiving_id = receivings_items_temp.receiving_id)
+                THEN NULL ELSE MAX(lbp_total) END AS lbp_total,
+            MAX(payment_type) AS payment_type,
+            MAX(comment) AS comment, MAX(reference) AS reference');
+        $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
+        $builder->join('suppliers AS supplier', 'receivings_items_temp.supplier_id = supplier.person_id', 'left');
+        $this->applyLineFilters($inputs, $builder);
+        $builder->groupBy('receiving_id', 'receiving_time');
+        if (($inputs['receiving_type'] ?? 'all') === 'requisitions') {
+            $builder->having('items_purchased = 0');
+        }
+        if (($inputs['order'] ?? '') === 'newest') {
+            $builder->orderBy('MAX(receiving_time)', 'DESC', false);
+            $builder->orderBy('receiving_id', 'DESC');
+        } else {
+            $builder->orderBy('MAX(receiving_id)', 'ASC', false);
+        }
+
+        return $builder;
+    }
+
+    /**
+     * Applies the selected location and receiving type conditions to line rows.
+     */
+    private function applyLineFilters(array $inputs, BaseBuilder $builder): void
+    {
+        if (($inputs['location_id'] ?? 'all') != 'all') {
+            $builder->where('item_location', $inputs['location_id']);
+        }
+        switch ($inputs['receiving_type'] ?? 'all') {
+            case 'receiving':
+                $builder->where('quantity_purchased >', 0);
+                break;
+            case 'returns':
+                $builder->where('quantity_purchased <', 0);
+                break;
+        }
+    }
+
+    /**
+     * Returns an opaque receiving id for a row.
+     */
+    public function rowKey(array $row): int|string
+    {
+        return (int) $row['receiving_id'];
+    }
+
+    /**
+     * Returns the count and id sum for the receiving rows included in the totals.
+     *
+     * @return array{count: int, id_sum: int}
+     */
+    public function getRowCheck(array $inputs): array
+    {
+        $ids = $this->getKeys($inputs);
+
+        return ['count' => count($ids), 'id_sum' => array_sum($ids)];
+    }
+
+    /**
+     * Returns receiving totals for the selected line filters and a complete saved pound total where possible.
+     */
+    public function getSummaryData(array $inputs): array
+    {
+        $builder = $this->db->table('receivings_items_temp');
+        $builder->select('SUM(total) AS total, SUM(vat_amount) AS vat');
+        $this->applyFooterLineFilters($inputs, $builder);
+        $summary = $builder->get()->getRowArray();
+
+        $lbpBuilder = $this->db->table('receivings_items_temp');
+        $lbpBuilder->select('receiving_id, MAX(lbp_total) AS lbp_total, SUM(quantity_purchased) AS items_purchased, COUNT(*) AS report_line_count');
+        $this->applyFooterLineFilters($inputs, $lbpBuilder);
+        $receivingRows = $this->clearIncompleteLbpTotals($lbpBuilder->groupBy('receiving_id')->get()->getResultArray());
+        $lbpTotal      = 0;
+        $missingCount  = 0;
+        foreach ($receivingRows as $row) {
+            if ($row['lbp_total'] === null) {
+                $missingCount++;
+            } else {
+                $lbpTotal += (int) $row['lbp_total'];
+            }
+        }
+        $summary['lbp_total'] = complete_lbp_total(['lbp_total' => $lbpTotal, 'missing_count' => $missingCount]);
+
+        return $summary;
+    }
+
+    /**
+     * Applies location and type filters used by the existing receiving footer, including zero quantity lines for requisitions.
+     */
+    private function applyFooterLineFilters(array $inputs, BaseBuilder $builder): void
+    {
+        $this->applyLineFilters($inputs, $builder);
+        if (($inputs['receiving_type'] ?? 'all') === 'requisitions') {
+            $builder->where('quantity_purchased', 0);
+        }
+    }
+
+    /**
+     * Returns the legacy receiving summary/details structure, preserving its line grouping and display quantities.
      */
     public function getData(array $inputs): array
     {
-        $builder = $this->db->table('receivings_items_temp AS receivings_items_temp');
-        $builder->select('receiving_id,
-            MAX(receiving_time) as receiving_time,
-            SUM(quantity_purchased) AS items_purchased,
-            MAX(CONCAT(employee.first_name," ",employee.last_name)) AS employee_name,
-            MAX(supplier.company_name) AS supplier_name,
-            SUM(total) AS total,
-            SUM(vat_amount) AS vat,
-            SUM(profit) AS profit,
-            MAX(currency) AS currency,
-            MAX(lbp_total) AS lbp_total,
-            COUNT(*) AS report_line_count,
-            MAX(payment_type) AS payment_type,
-            MAX(comment) AS comment,
-            MAX(reference) AS reference');
-        $builder->join('people AS employee', 'receivings_items_temp.employee_id = employee.person_id');
-        $builder->join('suppliers AS supplier', 'receivings_items_temp.supplier_id = supplier.person_id', 'left');
-
-        if ($inputs['location_id'] != 'all') {
-            $builder->where('item_location', $inputs['location_id']);
-        }
-
-        if ($inputs['receiving_type'] == 'receiving') {    // TODO: These if statements should be replaced with a switch statement
-            $builder->where('quantity_purchased >', 0);
-        } elseif ($inputs['receiving_type'] == 'returns') {
-            $builder->where('quantity_purchased <', 0);
-        } elseif ($inputs['receiving_type'] == 'requisitions') {
-            $builder->having('items_purchased = 0');
-        }
-
-        $builder->groupBy('receiving_id', 'receiving_time');
-        $builder->orderBy('MAX(receiving_id)');
-
-        $data            = [];
-        $data['summary'] = $this->clearIncompleteLbpTotals($builder->get()->getResultArray());
-
-        foreach ($data['summary'] as &$summary_row) {
-            if (isset($summary_row['payment_type'])) {
-                $summary_row['payment_type'] = localize_payment_type((string) $summary_row['payment_type']);
-            }
-        }
-        unset($summary_row);
-
-        $data['details'] = [];
-
-        $builder = $this->db->table('receivings_items_temp');
-
-        foreach ($data['summary'] as $key => $value) {
-            $builder->select('
-                MAX(name) AS name,
-                MAX(item_number) AS item_number,
-                MAX(category) AS category,
-                MAX(quantity_purchased) AS quantity_purchased,
-                MAX(serialnumber) AS serialnumber,
-                MAX(total) AS total,
-                MAX(vat_amount) AS vat_amount,
-                MAX(free_quantity) AS free_quantity,
-                MAX(discount) AS discount,
-                MAX(discount_type) AS discount_type,
-                MAX(item_location) AS item_location,
-                MAX(item_receiving_quantity) AS receiving_quantity,
-                MAX(pack_unit) AS pack_unit');
-            $builder->join('items', 'receivings_items_temp.item_id = items.item_id');
-
-            if (count($inputs['definition_ids']) > 0) {
-                $format = $this->db->escape(dateformat_mysql());
-                $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
-                $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
-                $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
-                $builder->join('attribute_links', 'attribute_links.item_id = items.item_id AND attribute_links.receiving_id = receivings_items_temp.receiving_id AND definition_id IN (' . implode(',', $inputs['definition_ids']) . ')', 'left');
-                $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
-            }
-
-            $builder->where('receivings_items_temp.receiving_id', $value['receiving_id']);
-            // Keep the old per-item rollup for legacy and piece lines, but retain every saved pack line and every line priced with VAT.
-            $builder->groupBy(['receivings_items_temp.receiving_id', 'receivings_items_temp.item_id']);
-            $builder->groupBy('CASE WHEN pack_unit IS NOT NULL OR price_includes_vat = 1 THEN line ELSE 0 END', false);
-            $details = $builder->get()->getResultArray();
-
-            foreach ($details as &$detail) {
-                if (! empty($detail['pack_unit'])) {
-                    $detail['name'] .= ' (' . lang('Receivings.unit_' . $detail['pack_unit']) . ')';
-                }
-            }
-            unset($detail);
-            $data['details'][$key] = $details;
+        $data = ['summary' => $this->getSummaryRows($inputs), 'details' => []];
+        foreach ($data['summary'] as $key => $row) {
+            $data['details'][$key] = $this->getReceivingLines((int) $row['receiving_id'], $inputs['definition_ids'] ?? []);
         }
 
         return $data;
     }
 
     /**
-     * Returns dollar and saved pound totals for lines included in the report.
-     * The pound footer stays blank when a receiving is partial or its saved total is missing.
+     * Returns all grouped and attribute-aware item lines for one receiving.
+     *
+     * @param list<int> $definition_ids Attribute definitions shown in the report.
+     * @return list<array<string, mixed>>
      */
-    public function getSummaryData(array $inputs): array
+    public function getReceivingLines(int $receiving_id, array $definition_ids = []): array
     {
         $builder = $this->db->table('receivings_items_temp');
-        $builder->select('SUM(total) AS total, SUM(vat_amount) AS vat');
-
-        if ($inputs['location_id'] != 'all') {
-            $builder->where('item_location', $inputs['location_id']);
+        $builder->select('MAX(name) AS name, MAX(item_number) AS item_number, MAX(category) AS category,
+            MAX(quantity_purchased) AS quantity_purchased, MAX(serialnumber) AS serialnumber,
+            MAX(total) AS total, MAX(vat_amount) AS vat_amount, MAX(free_quantity) AS free_quantity,
+            MAX(discount) AS discount, MAX(discount_type) AS discount_type, MAX(item_location) AS item_location,
+            MAX(item_receiving_quantity) AS receiving_quantity, MAX(pack_unit) AS pack_unit');
+        $builder->join('items', 'receivings_items_temp.item_id = items.item_id');
+        if ($definition_ids !== []) {
+            $format = $this->db->escape(dateformat_mysql());
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_value) ORDER BY definition_id SEPARATOR \'|\') AS attribute_values');
+            $builder->select("GROUP_CONCAT(DISTINCT CONCAT_WS('_', definition_id, DATE_FORMAT(attribute_date, {$format})) SEPARATOR '|') AS attribute_dtvalues");
+            $builder->select('GROUP_CONCAT(DISTINCT CONCAT_WS(\'_\', definition_id, attribute_decimal) SEPARATOR \'|\') AS attribute_dvalues');
+            $builder->join('attribute_links', 'attribute_links.item_id = items.item_id AND attribute_links.receiving_id = receivings_items_temp.receiving_id AND definition_id IN (' . implode(',', array_map('intval', $definition_ids)) . ')', 'left');
+            $builder->join('attribute_values', 'attribute_values.attribute_id = attribute_links.attribute_id', 'left');
         }
-
-        switch ($inputs['receiving_type']) {
-            case 'receiving':
-                $builder->where('quantity_purchased >', 0);
-                break;
-
-            case 'returns':
-                $builder->where('quantity_purchased <', 0);
-                break;
-
-            case 'requisitions':
-                $builder->where('quantity_purchased', 0);
-                break;
+        $builder->where('receivings_items_temp.receiving_id', $receiving_id);
+        $builder->groupBy(['receivings_items_temp.receiving_id', 'receivings_items_temp.item_id']);
+        $builder->groupBy('CASE WHEN pack_unit IS NOT NULL OR price_includes_vat = 1 THEN line ELSE 0 END', false);
+        $query = $builder->get();
+        if (! $query) {
+            throw new DatabaseException('Detailed receiving lines could not be read.');
         }
-
-        $summary = $builder->get()->getRowArray();
-
-        $lbp_builder = $this->db->table('receivings_items_temp');
-        $lbp_builder->select('receiving_id, MAX(lbp_total) AS lbp_total, SUM(quantity_purchased) AS items_purchased, COUNT(*) AS report_line_count');
-
-        if ($inputs['location_id'] != 'all') {
-            $lbp_builder->where('item_location', $inputs['location_id']);
-        }
-
-        switch ($inputs['receiving_type']) {
-            case 'receiving':
-                $lbp_builder->where('quantity_purchased >', 0);
-                break;
-
-            case 'returns':
-                $lbp_builder->where('quantity_purchased <', 0);
-                break;
-
-            case 'requisitions':
-                $lbp_builder->where('quantity_purchased', 0);
-                break;
-        }
-
-        $receiving_lbp_rows = $this->clearIncompleteLbpTotals($lbp_builder->groupBy('receiving_id')->get()->getResultArray());
-        $lbp_total          = 0;
-        $missing_count      = 0;
-
-        foreach ($receiving_lbp_rows as $receiving_lbp_row) {
-            if ($receiving_lbp_row['lbp_total'] === null) {
-                $missing_count++;
-            } else {
-                $lbp_total += (int) $receiving_lbp_row['lbp_total'];
+        $details = $query->getResultArray();
+        foreach ($details as &$detail) {
+            if (! empty($detail['pack_unit'])) {
+                $detail['name'] .= ' (' . lang('Receivings.unit_' . $detail['pack_unit']) . ')';
             }
         }
+        unset($detail);
 
-        $summary['lbp_total'] = complete_lbp_total([
-            'lbp_total'     => $lbp_total,
-            'missing_count' => $missing_count,
-        ]);
-
-        return $summary;
+        return $details;
     }
 
     /**
-     * Hides saved pound totals when report filters leave out any receiving line.
+     * Hides saved pound totals when report line filters leave out any line of a receiving.
      */
     private function clearIncompleteLbpTotals(array $rows): array
     {
         if ($rows === []) {
             return $rows;
         }
-
-        $receiving_ids = array_column($rows, 'receiving_id');
-        $line_counts   = $this->db->table('receivings_items_temp')
+        $receivingIds = array_column($rows, 'receiving_id');
+        $lineCounts   = $this->db->table('receivings_items_temp')
             ->select('receiving_id, COUNT(*) AS total_line_count')
-            ->whereIn('receiving_id', $receiving_ids)
+            ->whereIn('receiving_id', $receivingIds)
             ->groupBy('receiving_id')
             ->get()
             ->getResultArray();
-        $totals_by_receiving = [];
-
-        foreach ($line_counts as $line_count) {
-            $totals_by_receiving[$line_count['receiving_id']] = (int) $line_count['total_line_count'];
+        $totalsByReceiving = [];
+        foreach ($lineCounts as $lineCount) {
+            $totalsByReceiving[$lineCount['receiving_id']] = (int) $lineCount['total_line_count'];
         }
-
         foreach ($rows as $key => $row) {
-            if ((int) $row['report_line_count'] < ($totals_by_receiving[$row['receiving_id']] ?? 0)) {
+            if ((int) $row['report_line_count'] < ($totalsByReceiving[$row['receiving_id']] ?? 0)) {
                 $rows[$key]['lbp_total'] = null;
             }
-
             unset($rows[$key]['report_line_count']);
         }
 
         return $rows;
+    }
+
+    /**
+     * Builds the configured date or date-time receiving condition, including a report id ceiling.
+     */
+    private function periodCondition(array $inputs): string
+    {
+        $config = config(OSPOS::class)->settings;
+        $where  = empty($config['date_or_time_format'])
+            ? 'DATE(receivings.receiving_time) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date'])
+            : 'receivings.receiving_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date']));
+        if (isset($inputs['last_receiving_id'])) {
+            $where .= ' AND receivings.receiving_id <= ' . (int) $inputs['last_receiving_id'];
+        }
+
+        return $where;
     }
 }

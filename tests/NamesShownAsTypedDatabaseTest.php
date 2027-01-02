@@ -288,16 +288,21 @@ final class NamesShownAsTypedDatabaseTest extends CIUnitTestCase
     public function testReportControllersShowEmployeeNamesAsTyped(): void
     {
         $reports = [
-            ['summary_employees', self::REPORT_DATE, self::REPORT_DATE, 'complete'],
-            ['specific_customers', self::REPORT_DATE, self::REPORT_DATE, (string) $this->customerId, 'complete', 'all'],
-            ['specific_discounts', self::REPORT_DATE, self::REPORT_DATE, '0', 'complete', (string) PERCENT],
-            ['detailed_receivings', self::REPORT_DATE, self::REPORT_DATE, 'receiving'],
+            ['specific_customers', [self::REPORT_DATE, self::REPORT_DATE, (string) $this->customerId, 'complete', 'all'], 'employee_name', "O'Neil ليلى"],
+            ['specific_employees', [self::REPORT_DATE, self::REPORT_DATE, (string) $this->employeeId, 'complete'], 'customer_name', 'Name test Customer'],
+            ['specific_discounts', [self::REPORT_DATE, self::REPORT_DATE, '0', 'complete', (string) PERCENT], 'employee_name', "O'Neil ليلى"],
+            ['detailed_receivings', [self::REPORT_DATE, self::REPORT_DATE, 'receiving'], 'employee_name', "O'Neil ليلى"],
         ];
 
-        foreach ($reports as $report) {
-            $rows = $this->reportRows($this->openReport(...$report));
+        $summaryRows = $this->reportRows($this->openReport('summary_employees', self::REPORT_DATE, self::REPORT_DATE, 'complete'));
+        $this->assertNotEmpty($summaryRows);
+        $this->assertSame("O'Neil ليلى", $summaryRows[0]['employee_name']);
+
+        foreach ($reports as [$report, $arguments, $field, $expected]) {
+            $ids  = $this->pagedReportPart($report, $arguments, ['part' => 'ids'])['ids'];
+            $rows = $this->pagedReportPart($report, $arguments, ['part' => 'rows', 'ids' => implode('-', $ids)])['rows'];
             $this->assertNotEmpty($rows);
-            $this->assertSame("O'Neil ليلى", $rows[0]['employee_name']);
+            $this->assertSame($expected, $rows[0][$field]);
         }
     }
 
@@ -473,7 +478,26 @@ final class NamesShownAsTypedDatabaseTest extends CIUnitTestCase
     }
 
     /**
-     * Extracts the JSON summary rows embedded by the report table view.
+     * Requests one paged report part from the report's own address.
+     */
+    private function pagedReportPart(string $report, array $arguments, array $query): array
+    {
+        $address = [$report, ...$arguments];
+        $request = new IncomingRequest(new App(), new SiteURI(new App(), 'reports/' . implode('/', $address)), null, new UserAgent());
+        $request->setGlobal('get', $query);
+        Services::injectMock('request', $request);
+        $controller = new ReportsController();
+        $controller->initController($request, service('response'), service('logger'));
+
+        try {
+            return json_decode((string) $controller->{$report}(...$arguments)->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        } finally {
+            (new Sales_snapshot())->drop();
+        }
+    }
+
+    /**
+     * Extracts summary rows embedded by non-paged tabular report views.
      */
     private function reportRows(string $output): array
     {

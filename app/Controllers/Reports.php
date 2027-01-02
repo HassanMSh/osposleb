@@ -9,6 +9,8 @@ use App\Models\Reports\Detailed_receivings;
 use App\Models\Reports\Detailed_sales;
 use App\Models\Reports\Inventory_low;
 use App\Models\Reports\Inventory_summary;
+use App\Models\Reports\Paged_report;
+use App\Models\Reports\Paged_sales_report;
 use App\Models\Reports\Sales_snapshot;
 use App\Models\Reports\Specific_customer;
 use App\Models\Reports\Specific_discount;
@@ -106,12 +108,13 @@ class Reports extends Secure_Controller
             || str_starts_with($method_name, 'specific_')
             || $method_name === 'detailed_sales';
 
-        if ($method_name === 'detailed_sales' && $report_part !== null && session_status() === PHP_SESSION_ACTIVE) {
+        $paged_methods = ['detailed_sales', 'specific_customers', 'specific_employees', 'specific_discounts', 'specific_suppliers', 'detailed_receivings'];
+        if (in_array($method_name, $paged_methods, true) && $report_part !== null && session_status() === PHP_SESSION_ACTIVE) {
             session_write_close();
         }
 
         // The Detailed Sales page itself shows no sales yet, and its rows and lines are read for chosen sales only.
-        $reads_chosen_sales = $method_name === 'detailed_sales' && ! in_array($report_part, ['ids', 'values', 'search', 'totals'], true);
+        $reads_chosen_sales = in_array($method_name, $paged_methods, true);
 
         if ($has_permission && $reads_sales_period && ! $reads_chosen_sales && ! str_contains($method_name, 'expenses') && $request->getUri()->getTotalSegments() >= 4) {
             model(Sales_snapshot::class)->take(
@@ -1191,94 +1194,22 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed customer report with employee names shown as typed. Used in app/Config/Routes.php
+     * Returns the paged customer report or the requested JSON part, with employee names shown as typed. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
-    public function specific_customers(string $start_date, string $end_date, string $customer_id, string $sale_type, string $payment_type): void
+    public function specific_customers(string $start_date, string $end_date, string $customer_id, string $sale_type, string $payment_type): ResponseInterface
     {
         $this->clearCache();
-
         $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'customer_id' => $customer_id, 'sale_type' => $sale_type, 'payment_type' => $payment_type];
-
-        $specific_customer = model(Specific_customer::class);
-
-        $specific_customer->create($inputs);
-
-        $headers     = $specific_customer->getDataColumns();
-        $report_data = $specific_customer->getData($inputs);
-
-        $summary_data         = [];
-        $details_data         = [];
-        $details_data_rewards = [];
-
-        foreach ($report_data['summary'] as $key => $row) {
-            $summary_data[] = [
-                'id'            => $row['sale_id'],
-                'type_code'     => $row['type_code'],
-                'sale_time'     => to_datetime(strtotime($row['sale_time'])),
-                'quantity'      => to_quantity_decimals($row['items_purchased']),
-                'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                'subtotal'      => to_currency($row['subtotal']),
-                'tax'           => to_currency_tax($row['tax']),
-                'total'         => to_currency($row['total']),
-                'cost'          => to_currency($row['cost']),
-                'profit'        => to_currency($row['profit']),
-                'payment_type'  => $row['payment_type'],
-                'comment'       => $row['comment'],
-                'edit'          => anchor(
-                    'sales/edit/' . $row['sale_id'],
-                    '<span class="glyphicon glyphicon-edit"></span>',
-                    [
-                        'class' => 'modal-dlg print_hide',
-                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
-                        'data-btn-submit' => lang('Common.submit'),
-                        'title'           => lang('Sales.update'),
-                    ],
-                ),
-            ];
-
-            foreach ($report_data['details'][$key] as $drow) {    // TODO: Duplicated Code
-                $details_data[$row['sale_id']][] = [
-                    $drow['name'],
-                    $drow['category'],
-                    $drow['item_number'],
-                    $drow['description'],
-                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
-                    to_currency($drow['subtotal']),
-                    to_currency_tax($drow['tax']),
-                    to_currency($drow['total']),
-                    to_currency($drow['cost']),
-                    to_currency($drow['profit']),
-                    ($drow['discount_type'] == PERCENT) ? $drow['discount'] . '%' : to_currency($drow['discount']),
-                ];
-            }
-
-            if (isset($report_data['rewards'][$key])) {
-                foreach ($report_data['rewards'][$key] as $drow) {
-                    $details_data_rewards[$row['sale_id']][] = [$drow['used'], $drow['earned']];
-                }
-            }
+        $report = model(Specific_customer::class);
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart($report, $inputs, fn (array $row, bool $withEdit = true): array => $this->formatSaleSummaryRow($row, ['id', 'type_code', 'sale_time', 'quantity', 'employee_name', 'subtotal', 'tax', 'total', 'cost', 'profit', 'payment_type', 'comment', 'edit'], $withEdit), fn (array $lines, array $rewards): array => $this->formatSaleLines($lines, $rewards));
         }
 
-        $customer_info = $this->customer->get_info($customer_id);
-        $customer_name = ! empty($customer_info->company_name)    // TODO: This variable is not used anywhere in the code. Should it be or can it be deleted?
-            ? "[ {$customer_info->company_name} ]"
-            : $customer_info->company_name;
+        $customer = $this->customer->get_info($customer_id);
 
-        // TODO: Duplicated Code
-        $data = [
-            'title'                => $customer_info->first_name . ' ' . $customer_info->last_name . ' ' . lang('Reports.report'),
-            'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
-            'headers'              => $headers,
-            'editable'             => 'sales',
-            'summary_data'         => $summary_data,
-            'details_data'         => $details_data,
-            'details_data_rewards' => $details_data_rewards,
-            'overall_summary_data' => $specific_customer->getSummaryData($inputs),
-        ];
-
-        echo view('reports/tabular_details', $data);
+        return $this->pagedReportPage($report, $inputs, $customer->first_name . ' ' . $customer->last_name . ' ' . lang('Reports.report'), $this->_get_subtitle_report($inputs), true, true, (bool) $this->config['customer_reward_enable']);
     }
 
     /**
@@ -1305,91 +1236,23 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed employee report with the employee name shown as typed in the title. Used in app/Config/Routes.php
+     * Returns the paged employee report or the requested JSON part, with the employee name shown as typed in the title. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
-    public function specific_employees(string $start_date, string $end_date, string $employee_id, string $sale_type): void
+    public function specific_employees(string $start_date, string $end_date, string $employee_id, string $sale_type): ResponseInterface
     {
         $this->clearCache();
-
         $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'employee_id' => $employee_id, 'sale_type' => $sale_type];
-
-        $specific_employee = model(Specific_employee::class);
-
-        $specific_employee->create($inputs);
-
-        $headers     = $specific_employee->getDataColumns();
-        $report_data = $specific_employee->getData($inputs);
-
-        $summary_data         = [];
-        $details_data         = [];
-        $details_data_rewards = [];
-
-        foreach ($report_data['summary'] as $key => $row) {
-            $summary_data[] = [
-                'id'            => $row['sale_id'],
-                'type_code'     => $row['type_code'],
-                'sale_time'     => to_datetime(strtotime($row['sale_time'])),
-                'quantity'      => to_quantity_decimals($row['items_purchased']),
-                'customer_name' => $row['customer_name'],
-                'subtotal'      => to_currency($row['subtotal']),
-                'tax'           => to_currency_tax($row['tax']),
-                'total'         => to_currency($row['total']),
-                'cost'          => to_currency($row['cost']),
-                'profit'        => to_currency($row['profit']),
-                'payment_type'  => $row['payment_type'],
-                'comment'       => $row['comment'],
-                'edit'          => anchor(
-                    'sales/edit/' . $row['sale_id'],
-                    '<span class="glyphicon glyphicon-edit"></span>',
-                    [
-                        'class' => 'modal-dlg print_hide',
-                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
-                        'data-btn-submit' => lang('Common.submit'),
-                        'title'           => lang('Sales.update'),
-                    ],
-                ),
-            ];
-
-            // TODO: Duplicated Code
-            foreach ($report_data['details'][$key] as $drow) {
-                $details_data[$row['sale_id']][] = [
-                    $drow['name'],
-                    $drow['category'],
-                    $drow['item_number'],
-                    $drow['description'],
-                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
-                    to_currency($drow['subtotal']),
-                    to_currency_tax($drow['tax']),
-                    to_currency($drow['total']),
-                    to_currency($drow['cost']),
-                    to_currency($drow['profit']),
-                    ($drow['discount_type'] == PERCENT) ? $drow['discount'] . '%' : to_currency($drow['discount']),
-                ];
-            }
-
-            if (isset($report_data['rewards'][$key])) {
-                foreach ($report_data['rewards'][$key] as $drow) {
-                    $details_data_rewards[$row['sale_id']][] = [$drow['used'], $drow['earned']];
-                }
-            }
+        $report = model(Specific_employee::class);
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart($report, $inputs, fn (array $row, bool $withEdit = true): array => $this->formatSaleSummaryRow($row, ['id', 'type_code', 'sale_time', 'quantity', 'customer_name', 'subtotal', 'tax', 'total', 'cost', 'profit', 'payment_type', 'comment', 'edit'], $withEdit), fn (array $lines, array $rewards): array => $this->formatSaleLines($lines, $rewards));
         }
 
-        $employee_info = $this->employee->get_info($employee_id);
-        // TODO: Duplicated Code
-        $data = [
-            'title'                => html_entity_decode((string) $employee_info->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $employee_info->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . lang('Reports.report'),
-            'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
-            'headers'              => $headers,
-            'editable'             => 'sales',
-            'summary_data'         => $summary_data,
-            'details_data'         => $details_data,
-            'details_data_rewards' => $details_data_rewards,
-            'overall_summary_data' => $specific_employee->getSummaryData($inputs),
-        ];
+        $employee = $this->employee->get_info($employee_id);
+        $title    = html_entity_decode((string) $employee->first_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . html_entity_decode((string) $employee->last_name, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' ' . lang('Reports.report');
 
-        echo view('reports/tabular_details', $data);
+        return $this->pagedReportPage($report, $inputs, $title, $this->_get_subtitle_report($inputs), true, true, (bool) $this->config['customer_reward_enable']);
     }
 
     /**
@@ -1417,101 +1280,24 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed discount report. Used in app/Config/Routes.php
+     * Returns the paged discount report or the requested JSON part. Used in app/Config/Routes.php
      *
      * @noinspection PhpUnused
      */
-    public function specific_discounts(string $start_date, string $end_date, string $discount, string $sale_type, string $discount_type): void
+    public function specific_discounts(string $start_date, string $end_date, string $discount, string $sale_type, string $discount_type): ResponseInterface
     {
         $this->clearCache();
-
-        $inputs = [
-            'start_date'    => $start_date,
-            'end_date'      => $end_date,
-            'discount'      => $discount,
-            'sale_type'     => $sale_type,
-            'discount_type' => $discount_type,
-        ];
-
-        $specific_discount = model(Specific_discount::class);
-
-        $specific_discount->create($inputs);
-
-        $headers     = $specific_discount->getDataColumns();
-        $report_data = $specific_discount->getData($inputs);
-
-        $summary_data         = [];
-        $details_data         = [];
-        $details_data_rewards = [];
-
-        foreach ($report_data['summary'] as $key => $row) {    // TODO: Duplicated Code
-            $summary_data[] = [
-                'id'            => $row['sale_id'],
-                'type_code'     => $row['type_code'],
-                'sale_time'     => to_datetime(strtotime($row['sale_time'])),
-                'quantity'      => to_quantity_decimals($row['items_purchased']),
-                'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                'customer_name' => $row['customer_name'],
-                'subtotal'      => to_currency($row['subtotal']),
-                'tax'           => to_currency_tax($row['tax']),
-                'total'         => to_currency($row['total']),
-                'cost'          => to_currency($row['cost']),
-                'profit'        => to_currency($row['profit']),
-                'payment_type'  => $row['payment_type'],
-                'comment'       => $row['comment'],
-                'edit'          => anchor(
-                    'sales/edit/' . $row['sale_id'],
-                    '<span class="glyphicon glyphicon-edit"></span>',
-                    [
-                        'class' => 'modal-dlg print_hide',
-                        ...($row['sale_status'] == CANCELED ? [] : ['data-btn-delete' => lang('Common.delete')]),
-                        'data-btn-submit' => lang('Common.submit'),
-                        'title'           => lang('Sales.update'),
-                    ],
-                ),
-            ];
-
-            // TODO: Duplicated Code
-            foreach ($report_data['details'][$key] as $drow) {
-                $details_data[$row['sale_id']][] = [
-                    $drow['name'],
-                    $drow['category'],
-                    $drow['item_number'],
-                    $drow['description'],
-                    $drow['display_quantity'] ?? to_quantity_decimals($drow['quantity_purchased']),
-                    to_currency($drow['subtotal']),
-                    to_currency_tax($drow['tax']),
-                    to_currency($drow['total']),
-                    to_currency($drow['cost']),
-                    to_currency($drow['profit']),
-                    ($drow['discount_type'] == PERCENT)
-                        ? $drow['discount'] . '%'
-                        : to_currency($drow['discount']),
-                ];
-            }
-
-            if (isset($report_data['rewards'][$key])) {
-                foreach ($report_data['rewards'][$key] as $drow) {
-                    $details_data_rewards[$row['sale_id']][] = [$drow['used'], $drow['earned']];
-                }
-            }
+        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'discount' => $discount, 'sale_type' => $sale_type, 'discount_type' => $discount_type];
+        $report = model(Specific_discount::class);
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart($report, $inputs, fn (array $row, bool $withEdit = true): array => $this->formatSaleSummaryRow($row, ['id', 'type_code', 'sale_time', 'quantity', 'employee_name', 'customer_name', 'subtotal', 'tax', 'total', 'cost', 'profit', 'payment_type', 'comment', 'edit'], $withEdit), fn (array $lines, array $rewards): array => $this->formatSaleLines($lines, $rewards));
         }
 
-        $data = [
-            'title'                => $discount . '% ' . lang('Reports.discount') . ' ' . lang('Reports.report'),
-            'subtitle'             => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
-            'headers'              => $headers,
-            'summary_data'         => $summary_data,
-            'details_data'         => $details_data,
-            'details_data_rewards' => $details_data_rewards,
-            'overall_summary_data' => $specific_discount->getSummaryData($inputs),
-        ];
-
-        echo view('reports/tabular_details', $data);
+        return $this->pagedReportPage($report, $inputs, $discount . '% ' . lang('Reports.discount') . ' ' . lang('Reports.report'), $this->_get_subtitle_report($inputs), true, true, (bool) $this->config['customer_reward_enable']);
     }
 
     /**
-     * Gets the detailed sales data row for given sale_id. Used in app/Views/reports/tabular_details.php
+     * Returns one Detailed Sales row for the legacy report lookup address.
      *
      * @noinspection PhpUnused
      */
@@ -1574,41 +1360,20 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Detailed suppliers report.
+     * Returns the paged merchant report or the requested JSON part.
      */
-    public function specific_suppliers(string $start_date, string $end_date, string $supplier_id, string $sale_type): void
+    public function specific_suppliers(string $start_date, string $end_date, string $supplier_id, string $sale_type): ResponseInterface
     {
+        $this->clearCache();
         $inputs = [
             'start_date'  => $start_date,
             'end_date'    => $end_date,
             'supplier_id' => $supplier_id,
             'sale_type'   => $sale_type,
         ];
-
-        $specific_supplier = model(Specific_supplier::class);
-
-        $specific_supplier->create($inputs);
-
-        $report_data = $specific_supplier->getData($inputs);
-
-        $tabular_data = [];
-
-        foreach ($report_data as $row) {
-            $tabular_data[] = [
-                'id'          => $row['sale_id'],
-                'type_code'   => $row['type_code'],
-                'sale_time'   => to_datetime(strtotime($row['sale_time'])),
-                'name'        => $row['name'],
-                'category'    => $row['category'],
-                'item_number' => $row['item_number'],
-                'quantity'    => to_quantity_decimals($row['items_purchased']),
-                'subtotal'    => to_currency($row['subtotal']),
-                'tax'         => to_currency_tax($row['tax']),
-                'total'       => to_currency($row['total']),
-                'cost'        => to_currency($row['cost']),
-                'profit'      => to_currency($row['profit']),
-                'discount'    => ($row['discount_type'] == PERCENT) ? $row['discount'] . '%' : to_currency($row['discount']),
-            ];
+        $report = model(Specific_supplier::class);
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart($report, $inputs, fn (array $row, bool $withEdit = false): array => $this->formatMerchantSummaryRow($row));
         }
 
         if ($supplier_id === 'none') {
@@ -1617,15 +1382,7 @@ class Reports extends Secure_Controller
             $supplier_info  = $this->supplier->get_info(ctype_digit($supplier_id) ? (int) $supplier_id : null);
             $supplier_title = html_entity_decode($supplier_info->company_name . ' (' . $supplier_info->first_name . ' ' . $supplier_info->last_name . ')', ENT_QUOTES | ENT_HTML5);
         }
-        $data = [
-            'title'        => $supplier_title . ' ' . lang('Reports.report'),
-            'subtitle'     => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
-            'headers'      => $specific_supplier->getDataColumns(),
-            'data'         => $tabular_data,
-            'summary_data' => $specific_supplier->getSummaryData($inputs),
-        ];
-
-        echo view('reports/tabular', $data);
+        return $this->pagedReportPage($report, $inputs, $supplier_title . ' ' . lang('Reports.report'), $this->_get_subtitle_report($inputs), false, false, false, null, null, null, null, null, null, 'key');
     }
 
     public function get_sale_type_options(): array
@@ -1645,170 +1402,279 @@ class Reports extends Secure_Controller
         return $sale_type_options;
     }
 
+    /**
+     * Returns the Detailed Sales page or one of its JSON parts.
+     */
     public function detailed_sales(string $start_date, string $end_date, string $sale_type, string $location_id = 'all'): ResponseInterface
     {
         $this->clearCache();
 
-        if ($this->request->getGet('part') !== null) {
-            return $this->detailedSalesPart($start_date, $end_date, $sale_type, $location_id);
-        }
-
         $definition_names   = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_SALES);
         $columns            = $this->detailed_sales->getDataColumns();
         $columns['details'] = array_merge($columns['details'], $definition_names);
+        $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'sale_type' => $sale_type, 'location_id' => $location_id];
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart(
+                $this->detailed_sales,
+                $inputs,
+                fn (array $row, bool $withEdit = true): array => $this->formatSaleSummaryRow($row, ['id', 'type_code', 'sale_time', 'quantity', 'employee_name', 'customer_name', 'subtotal', 'tax', 'total', 'lbp_total', 'cost', 'profit', 'payment_type', 'comment', 'edit'], $withEdit),
+                fn (array $lines, array $rewards): array => $this->formatSaleLines($lines, $rewards, $definition_names, true),
+                lang('Reports.detailed_sales_load_failed'),
+            );
+        }
 
-        $data = [
-            'title'                  => lang('Reports.detailed_sales_report'),
-            'subtitle'               => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date]),
-            'headers'                => $columns,
-            'editable'               => 'sales',
-            'customer_reward_enable' => $this->config['customer_reward_enable'],
-        ];
-
-        return $this->response->setBody(view('reports/detailed_sales', $data));
+        return $this->pagedReportPage(
+            $this->detailed_sales,
+            $inputs,
+            lang('Reports.detailed_sales_report'),
+            $this->_get_subtitle_report($inputs),
+            true,
+            true,
+            (bool) $this->config['customer_reward_enable'],
+            $columns,
+            'sales',
+            lang('Reports.detailed_sales_loading'),
+            lang('Reports.detailed_sales_load_failed'),
+            lang('Reports.detailed_sales_lines_loading'),
+            lang('Reports.detailed_sales_export_note'),
+        );
     }
 
     /**
-     * Serves one no-store Detailed Sales JSON part on the report's existing address.
+     * Serves one paged report JSON part from the existing report address.
      */
-    private function detailedSalesPart(string $start_date, string $end_date, string $sale_type, string $location_id): ResponseInterface
+    private function reportPart(Paged_report $report, array $inputs, callable $rowFormatter, ?callable $lineFormatter = null, ?string $failedText = null): ResponseInterface
     {
         if (strtoupper($this->request->getMethod()) !== 'GET') {
-            return $this->detailedSalesJson(['error' => 'Method not allowed.'], 405);
+            return $this->pagedReportJson(['error' => 'Method not allowed.'], 405);
         }
 
         $part = $this->request->getGet('part');
         if (! is_string($part) || ! in_array($part, ['ids', 'rows', 'values', 'search', 'totals', 'lines'], true)) {
-            return $this->detailedSalesJson(['error' => 'Invalid report part.'], 400);
+            return $this->pagedReportJson(['error' => 'Invalid report part.'], 400);
+        }
+        if ($part === 'lines' && $lineFormatter === null) {
+            return $this->pagedReportJson(['error' => 'This report has no item details.'], 400);
         }
 
         $last = null;
         if (in_array($part, ['ids', 'values', 'search', 'totals'], true) && $this->request->getGet('last') !== null) {
             $last = $this->parseWholeNumber($this->request->getGet('last'));
             if ($last === null) {
-                return $this->detailedSalesJson(['error' => 'Invalid last sale id.'], 400);
+                return $this->pagedReportJson(['error' => 'Invalid last row id.'], 400);
             }
+            $inputs[$report instanceof Detailed_receivings ? 'last_receiving_id' : 'last_sale_id'] = $last;
         }
 
         try {
             if ($part === 'rows') {
-                $requested_ids = $this->request->getGet('ids');
-                $sale_ids      = is_string($requested_ids) ? Detailed_sales::validateSaleIds($requested_ids) : null;
-                if ($sale_ids === null) {
-                    return $this->detailedSalesJson(['error' => 'Invalid sale ids.'], 400);
+                $requested = $this->request->getGet('ids');
+                $keys      = is_string($requested) ? $report->validateKeys($requested) : null;
+                if ($keys === null) {
+                    return $this->pagedReportJson(['error' => 'Invalid row ids.'], 400);
                 }
-                if ($sale_ids === []) {
-                    return $this->detailedSalesJson(['rows' => []]);
-                }
-
-                model(Sales_snapshot::class)->takeSales($sale_ids);
-                $inputs = ['sale_ids' => $sale_ids, 'sale_type' => 'all', 'location_id' => $location_id];
-                $this->detailed_sales->create($inputs);
-                $rows_by_id = [];
-
-                foreach ($this->detailed_sales->getSummaryRows($inputs) as $row) {
-                    $rows_by_id[(int) $row['sale_id']] = $this->formatDetailedSalesSummaryRow($row);
+                if ($keys === []) {
+                    return $this->pagedReportJson(['rows' => [], 'changed' => false]);
                 }
 
-                $rows = [];
+                if ($report instanceof Detailed_receivings) {
+                    $rowInputs = [
+                        'receiving_ids'  => array_map('intval', $keys),
+                        'receiving_type' => $inputs['receiving_type'],
+                        'location_id'    => $inputs['location_id'],
+                        'supplier_id'    => 'all',
+                        'definition_ids' => [],
+                    ];
+                } else {
+                    $saleIds  = array_map(static fn (int|string $key): int => (int) explode('_', (string) $key, 2)[0], $keys);
+                    $rowInputs = array_merge($inputs, ['sale_ids' => $saleIds, 'sale_type' => 'all', 'include_sale_filters' => false]);
+                    model(Sales_snapshot::class)->takeSales($saleIds);
+                }
+                $report->create($rowInputs);
+                $rowsByKey = [];
+                foreach ($report->eachSummaryRow($rowInputs) as $row) {
+                    $rowsByKey[(string) $report->rowKey($row)] = $rowFormatter($row, true);
+                }
 
-                foreach ($sale_ids as $sale_id) {
-                    if (! isset($rows_by_id[$sale_id])) {
-                        throw new DatabaseException('A requested sale is no longer available.');
+                $rows    = [];
+                $changed = false;
+                foreach ($keys as $key) {
+                    $key = (string) $key;
+                    if (! isset($rowsByKey[$key])) {
+                        $changed = true;
+                        continue;
                     }
-                    $rows[] = $rows_by_id[$sale_id];
+                    $rows[] = $rowsByKey[$key];
                 }
 
-                return $this->detailedSalesJson(['rows' => $rows]);
+                return $this->pagedReportJson(['rows' => $rows, 'changed' => $changed]);
             }
 
             if ($part === 'lines') {
-                $sale_id = $this->parseWholeNumber($this->request->getGet('sale_id'));
-                if ($sale_id === null || $sale_id < 1) {
-                    return $this->detailedSalesJson(['error' => 'Invalid sale id.'], 400);
+                $requestedKey = $this->request->getGet('row_id');
+                if (! is_string($requestedKey)) {
+                    $requestedKey = $this->request->getGet('sale_id');
+                }
+                $keys = is_string($requestedKey) ? $report->validateKeys($requestedKey) : null;
+                if ($keys === null || count($keys) !== 1) {
+                    return $this->pagedReportJson(['error' => 'Invalid row id.'], 400);
+                }
+                $rowId = (int) explode('_', (string) $keys[0], 2)[0];
+
+                if ($report instanceof Detailed_receivings) {
+                    $lineInputs = ['receiving_ids' => [$rowId], 'receiving_type' => 'all', 'location_id' => 'all', 'supplier_id' => 'all', 'definition_ids' => []];
+                    $report->create($lineInputs);
+                    $exists = $report->getSummaryRows($lineInputs) !== [];
+                    if (! $exists) {
+                        return $this->pagedReportJson(['details' => [], 'rewards' => [], 'changed' => true]);
+                    }
+                    $definitions = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_RECEIVINGS);
+                    $lines       = $report->getReceivingLines($rowId, array_keys($definitions));
+                    $formatted   = $lineFormatter($lines, []);
+                } else {
+                    model(Sales_snapshot::class)->takeSales([$rowId]);
+                    $lineInputs = array_merge($inputs, ['sale_ids' => [$rowId], 'sale_type' => 'all', 'location_id' => 'all', 'include_sale_filters' => false]);
+                    $report->create($lineInputs);
+                    if ($report->getSummaryRows($lineInputs) === []) {
+                        return $this->pagedReportJson(['details' => [], 'rewards' => [], 'changed' => true]);
+                    }
+                    if ($report instanceof Detailed_sales) {
+                        $definitions = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_SALES);
+                        $lines       = $report->getSaleLines($rowId, array_keys($definitions));
+                        $formatted   = $lineFormatter($lines, $report->getSaleRewards($rowId));
+                    } else {
+                        $lines     = $report instanceof Paged_sales_report ? $report->getUngroupedSaleLines($rowId) : [];
+                        $formatted = $lineFormatter($lines, $report instanceof Paged_sales_report ? $report->getSaleRewards($rowId) : []);
+                    }
                 }
 
-                model(Sales_snapshot::class)->takeSales([$sale_id]);
-                $definitions = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_SALES);
-                $inputs      = ['sale_ids' => [$sale_id], 'sale_type' => 'all', 'location_id' => 'all'];
-                $this->detailed_sales->create($inputs);
-                $lines = $this->formatDetailedSalesLines(
-                    $this->detailed_sales->getSaleLines($sale_id, array_keys($definitions)),
-                    $this->detailed_sales->getSaleRewards($sale_id),
-                    $definitions,
-                );
-
-                return $this->detailedSalesJson(['details' => esc($lines['details']), 'rewards' => esc($lines['rewards'])]);
-            }
-
-            $inputs = $this->detailedSalesInputs($start_date, $end_date, $sale_type, $location_id);
-            if ($last !== null) {
-                $inputs['last_sale_id'] = $last;
+                return $this->pagedReportJson([
+                    'details' => esc($formatted['details'] ?? []),
+                    'rewards' => esc($formatted['rewards'] ?? []),
+                ]);
             }
 
             if ($part === 'ids') {
-                return $this->detailedSalesJson(['ids' => $this->detailed_sales->getSaleIds($inputs)]);
+                return $this->pagedReportJson(['ids' => $report->getKeys($inputs)]);
             }
+
             $field = null;
             if ($part === 'values') {
                 $field = $this->request->getGet('field');
-                if (! is_string($field) || ! $this->detailed_sales->isSortableSummaryField($field)) {
-                    return $this->detailedSalesJson(['error' => 'Invalid sort field.'], 400);
+                if (! is_string($field) || ! $report->isSortableSummaryField($field)) {
+                    return $this->pagedReportJson(['error' => 'Invalid sort field.'], 400);
                 }
             }
-            $this->detailed_sales->create($inputs);
+
+            if ($report instanceof Paged_sales_report) {
+                model(Sales_snapshot::class)->take(
+                    (string) $inputs['start_date'],
+                    (string) $inputs['end_date'],
+                    null,
+                    $report->getSnapshotCondition($inputs),
+                );
+            }
+            $report->create($inputs);
 
             if ($part === 'totals') {
-                return $this->detailedSalesJson(['html' => $this->formatDetailedSalesTotals($this->detailed_sales->getSummaryData($inputs))] + $this->detailed_sales->getSaleCheck($inputs));
+                return $this->pagedReportJson(['html' => $this->formatReportTotals($report->getSummaryData($inputs))] + $report->getRowCheck($inputs));
             }
 
             $search = $this->request->getGet('search');
             $search = is_string($search) ? $search : '';
             $ids    = [];
             $values = [];
-
-            // One row at a time, because a year of sales does not fit in memory at once.
-            foreach ($this->detailed_sales->eachSummaryRow($inputs) as $summary_row) {
-                $row = $this->formatDetailedSalesSummaryRow($summary_row, false);
-
+            foreach ($report->eachSummaryRow($inputs) as $summaryRow) {
+                $row = $rowFormatter($summaryRow, false);
+                $key = (string) $report->rowKey($summaryRow);
                 if ($part === 'values') {
-                    $values[$row['id']] = $row[$field];
-                } elseif ($this->detailed_sales->matchesSearch($row, $search)) {
-                    $ids[] = $row['id'];
+                    $values[$key] = $row[$field];
+                } elseif ($report->matchesSearch($row, $search)) {
+                    $ids[] = $report->rowKey($summaryRow);
                 }
             }
 
-            return $this->detailedSalesJson($part === 'values' ? ['values' => (object) $values] : ['ids' => $ids]);
+            return $this->pagedReportJson($part === 'values' ? ['values' => (object) $values] : ['ids' => $ids]);
         } catch (Throwable $exception) {
-            log_message('error', 'Detailed Sales part failed: ' . $exception->getMessage());
+            log_message('error', 'Paged report part failed: ' . $exception->getMessage());
 
-            return $this->detailedSalesJson(['error' => lang('Reports.detailed_sales_load_failed')], 500);
+            return $this->pagedReportJson(['error' => $failedText ?? lang('Reports.detailed_sales_load_failed')], 500);
         }
     }
 
     /**
-     * Formats one sale as the report shows it. The edit button is only needed for a page, and making it is slow.
+     * Renders a paged detailed report with its own columns, loading texts, and row key field.
+     */
+    private function pagedReportPage(
+        Paged_report $report,
+        array $inputs,
+        string $title,
+        string $subtitle,
+        bool $detailView,
+        bool $hasEdit,
+        bool $showRewards,
+        ?array $headers = null,
+        ?string $editable = 'sales',
+        ?string $loadingText = null,
+        ?string $failedText = null,
+        ?string $linesLoadingText = null,
+        ?string $exportNote = null,
+        string $rowKeyField = 'id',
+    ): ResponseInterface {
+        $headers ??= $report->getDataColumns();
+        if (! isset($headers['summary'])) {
+            $headers = ['summary' => $headers, 'details' => []];
+        }
+        $isReceiving = $report instanceof Detailed_receivings;
+        $data = [
+            'title'                  => $title,
+            'subtitle'               => $subtitle,
+            'headers'                => $headers,
+            'detailView'             => $detailView,
+            'hasEdit'                => $hasEdit,
+            'showRewards'            => $showRewards,
+            'editable'               => $editable,
+            'rowKeyField'            => $rowKeyField,
+            'loadingText'            => $loadingText ?? ($isReceiving ? lang('Reports.detailed_receivings_loading') : lang('Reports.detailed_sales_loading')),
+            'failedText'             => $failedText ?? ($isReceiving ? lang('Reports.detailed_receivings_load_failed') : lang('Reports.detailed_sales_load_failed')),
+            'linesLoadingText'       => $linesLoadingText ?? ($isReceiving ? lang('Reports.detailed_receivings_lines_loading') : lang('Reports.detailed_sales_lines_loading')),
+            'exportNote'             => $exportNote ?? lang('Reports.report_export_note'),
+            'exportingText'          => lang('Reports.detailed_sales_exporting'),
+            'exportCountText'        => lang('Reports.detailed_sales_export_count'),
+            'totalsLoadingText'      => lang('Reports.detailed_sales_totals_loading'),
+            'retryText'              => lang('Receivings.try_again'),
+            'customerRewardEnable'   => (bool) $this->config['customer_reward_enable'],
+        ];
+
+        return $this->response->setBody(view('reports/paged_details', $data));
+    }
+
+    /**
+     * Formats shared sales summary values, preserving the requested report's exact visible columns.
      *
      * @return array<string, int|string>
      */
-    private function formatDetailedSalesSummaryRow(array $row, bool $with_edit = true): array
+    private function formatSaleSummaryRow(array $row, array $fields, bool $withEdit = true): array
     {
-        return [
+        $values = [
             'id'            => (int) $row['sale_id'],
             'type_code'     => $row['type_code'],
             'sale_time'     => to_datetime(strtotime($row['sale_time'])),
             'quantity'      => to_quantity_decimals($row['items_purchased']),
-            'employee_name' => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-            'customer_name' => $row['customer_name'],
+            'employee_name' => html_entity_decode((string) ($row['employee_name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'customer_name' => $row['customer_name'] ?? '',
             'subtotal'      => to_currency($row['subtotal']),
             'tax'           => to_currency_tax($row['tax']),
             'total'         => to_currency($row['total']),
-            'lbp_total'     => $row['lbp_total'] === null ? '' : format_lbp($row['lbp_total']),
+            'lbp_total'     => ($row['lbp_total'] ?? null) === null ? '' : format_lbp($row['lbp_total']),
             'cost'          => to_currency($row['cost']),
             'profit'        => to_currency($row['profit']),
-            'payment_type'  => $row['payment_type'],
-            'comment'       => $row['comment'],
-            'edit'          => ! $with_edit ? '' : anchor(
+            'payment_type'  => $row['payment_type'] ?? '',
+            'comment'       => $row['comment'] ?? '',
+            'edit'          => '',
+        ];
+        if ($withEdit && in_array('edit', $fields, true)) {
+            $values['edit'] = anchor(
                 'sales/edit/' . $row['sale_id'],
                 '<span class="glyphicon glyphicon-edit"></span>',
                 [
@@ -1817,26 +1683,93 @@ class Reports extends Secure_Controller
                     'data-btn-submit' => lang('Common.submit'),
                     'title'           => lang('Sales.update'),
                 ],
-            ),
+            );
+        }
+
+        $formatted = [];
+        foreach ($fields as $field) {
+            $formatted[$field] = $values[$field];
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * Formats one merchant sale-item summary row and gives it an opaque pair key.
+     *
+     * @return array<string, int|string>
+     */
+    private function formatMerchantSummaryRow(array $row): array
+    {
+        return [
+            'key'         => (int) $row['sale_id'] . '_' . (int) $row['item_id'],
+            'id'          => (int) $row['sale_id'],
+            'type_code'   => $row['type_code'],
+            'sale_time'   => to_datetime(strtotime($row['sale_time'])),
+            'name'        => $row['name'],
+            'category'    => $row['category'],
+            'item_number' => $row['item_number'],
+            'quantity'    => to_quantity_decimals($row['items_purchased']),
+            'subtotal'    => to_currency($row['subtotal']),
+            'tax'         => to_currency_tax($row['tax']),
+            'total'       => to_currency($row['total']),
+            'cost'        => to_currency($row['cost']),
+            'profit'      => to_currency($row['profit']),
+            'discount'    => ($row['discount_type'] == PERCENT) ? $row['discount'] . '%' : to_currency($row['discount']),
         ];
     }
 
     /**
-     * Formats a sale's detail and reward rows exactly as the nested tables displayed them before paging.
+     * Formats one receiving summary row, including its saved pound total and optional receipt link.
+     *
+     * @return array<string, int|string>
+     */
+    private function formatReceivingSummaryRow(array $row, bool $canViewReceipt): array
+    {
+        $formatted = [
+            'id'             => (string) $row['receiving_id'],
+            'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
+            'quantity'       => to_quantity_decimals($row['items_purchased']),
+            'employee_name'  => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            'supplier_name'  => html_entity_decode((string) ($row['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
+            'currency'       => $row['currency'] ?? '',
+            'total'          => to_currency($row['total']),
+            'vat'            => to_currency($row['vat'] ?? '0'),
+            'lbp_total'      => $row['lbp_total'] === null ? '' : format_lbp($row['lbp_total']),
+            'payment_type'   => $row['payment_type'],
+            'reference'      => $row['reference'],
+            'comment'        => $row['comment'],
+        ];
+        if ($canViewReceipt) {
+            $formatted['receipt'] = $this->receivingReceiptButton((string) $row['receiving_id']);
+        }
+        $formatted['edit'] = anchor(
+            'receivings/edit/' . $row['receiving_id'],
+            '<span class="glyphicon glyphicon-edit"></span>',
+            [
+                'class'           => 'modal-dlg print_hide',
+                'data-btn-delete' => lang('Common.delete'),
+                'data-btn-submit' => lang('Common.submit'),
+                'title'           => lang('Receivings.update'),
+            ],
+        );
+
+        return $formatted;
+    }
+
+    /**
+     * Formats sale detail rows and reward rows for an expandable report row.
      *
      * @return array{details: list<array<int, mixed>>, rewards: list<array<int, mixed>>}
      */
-    private function formatDetailedSalesLines(array $lines, array $rewards, array $definition_names): array
+    private function formatSaleLines(array $lines, array $rewards, array $definitionNames = [], bool $showLocations = false): array
     {
-        $details        = [];
-        $show_locations = $this->stock_location->multiple_locations();
-
+        $details = [];
         foreach ($lines as $row) {
             $quantity = $row['display_quantity'] ?? to_quantity_decimals($row['quantity_purchased']);
-            if ($show_locations) {
+            if ($showLocations && $this->stock_location->multiple_locations()) {
                 $quantity .= ' [' . $this->stock_location->get_location_name($row['item_location']) . ']';
             }
-
             $details[] = array_merge([
                 $row['name'],
                 $row['category'],
@@ -1849,7 +1782,7 @@ class Reports extends Secure_Controller
                 to_currency($row['cost']),
                 to_currency($row['profit']),
                 ($row['discount_type'] == PERCENT) ? $row['discount'] . '%' : to_currency($row['discount']),
-            ], expand_attribute_values($definition_names, $row));
+            ], $definitionNames === [] ? [] : expand_attribute_values($definitionNames, $row));
         }
 
         return [
@@ -1859,12 +1792,41 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Builds the same summary HTML that Detailed Sales used under its report table.
+     * Formats one receiving's grouped item lines with pack, location, free quantity, and attributes.
+     *
+     * @return array{details: list<array<int, mixed>>, rewards: list<array<int, mixed>>}
      */
-    private function formatDetailedSalesTotals(array $summary): string
+    private function formatReceivingLines(array $lines, array $definitionNames): array
+    {
+        $details = [];
+        foreach ($lines as $row) {
+            $quantity = $row['receiving_quantity'] > 1
+                ? to_quantity_decimals($row['quantity_purchased']) . ' x ' . to_quantity_decimals($row['receiving_quantity'])
+                : to_quantity_decimals($row['quantity_purchased']);
+            if ($this->stock_location->multiple_locations()) {
+                $quantity .= ' [' . $this->stock_location->get_location_name($row['item_location']) . ']';
+            }
+            $details[] = array_merge([
+                $row['item_number'],
+                $row['name'],
+                $row['category'],
+                $quantity,
+                to_quantity_decimals((string) abs((float) ($row['free_quantity'] ?? 0))),
+                to_currency($row['total']),
+                to_currency($row['vat_amount'] ?? '0'),
+                ($row['discount_type'] == PERCENT) ? $row['discount'] . '%' : to_currency($row['discount']),
+            ], expand_attribute_values($definitionNames, $row));
+        }
+
+        return ['details' => $details, 'rewards' => []];
+    }
+
+    /**
+     * Builds the same totals HTML and display order used by the paged report footers.
+     */
+    private function formatReportTotals(array $summary): string
     {
         $html = '';
-
         foreach ($summary as $name => $value) {
             if ($name == 'lbp_total') {
                 $html .= '<div class="summary_row">' . lang("Reports.{$name}") . ': <span dir="ltr">' . ($value === null ? '' : esc(format_lbp($value))) . '</span></div>';
@@ -1877,24 +1839,13 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Builds the report inputs shared by the selected Detailed Sales part.
-     *
-     * @return array{start_date: string, end_date: string, sale_type: string, location_id: string}
-     */
-    private function detailedSalesInputs(string $start_date, string $end_date, string $sale_type, string $location_id): array
-    {
-        return ['start_date' => $start_date, 'end_date' => $end_date, 'sale_type' => $sale_type, 'location_id' => $location_id];
-    }
-
-    /**
-     * Returns a parsed nonnegative whole number, or null when the query value is invalid or too large.
+     * Parses a nonnegative whole-number query value, rejecting values outside the platform integer range.
      */
     private function parseWholeNumber(mixed $value): ?int
     {
-        if (! is_string($value) || preg_match('/^\d+$/D', $value) !== 1) {
+        if (! is_string($value) || preg_match('/^\\d+$/D', $value) !== 1) {
             return null;
         }
-
         $trimmed = ltrim($value, '0');
         $trimmed = $trimmed === '' ? '0' : $trimmed;
         $max     = (string) PHP_INT_MAX;
@@ -1908,15 +1859,13 @@ class Reports extends Secure_Controller
     /**
      * Returns a JSON response with no browser or intermediary cache.
      */
-    private function detailedSalesJson(array $data, int $status = 200): ResponseInterface
+    private function pagedReportJson(array $data, int $status = 200): ResponseInterface
     {
         return $this->response->setStatusCode($status)->setHeader('Cache-Control', 'no-store')->setJSON($data);
     }
 
     /**
-     * Returns a detailed receiving row, including its saved pound total and receipt link, for the report table.
-     *
-     * @noinspection PhpUnused
+     * Returns one receiving's current summary row for the legacy lookup address.
      */
     public function getGet_detailed_receivings_row(string $receiving_id): void
     {
@@ -1968,109 +1917,56 @@ class Reports extends Secure_Controller
     }
 
     /**
-     * Shows receiving totals in dollars and, for new rows, saved Lebanese pounds, with employee names as typed and receipt links when permitted.
+     * Returns the paged receiving report or the requested JSON part, with receipt links when permitted.
      */
-    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): void
+    public function detailed_receivings(string $start_date, string $end_date, string $receiving_type, string $location_id = 'all', string $supplier_id = 'all'): ResponseInterface
     {
         $this->clearCache();
 
         $supplier_id      = preg_match('/^[0-9]+$/D', $supplier_id) && (int) $supplier_id > 0 ? (string) (int) $supplier_id : 'all';
         $definition_names = $this->attribute->get_definitions_by_flags(Attribute::SHOW_IN_RECEIVINGS);
-
         $inputs = ['start_date' => $start_date, 'end_date' => $end_date, 'receiving_type' => $receiving_type, 'location_id' => $location_id, 'supplier_id' => $supplier_id, 'definition_ids' => array_keys($definition_names)];
-
-        $this->detailed_receivings->create($inputs);
+        if ($this->request->getGet('order') === 'newest') {
+            $inputs['order'] = 'newest';
+        }
 
         $columns            = $this->detailed_receivings->getDataColumns();
         $columns['details'] = array_merge($columns['details'], $definition_names);
-
         $can_view_receipt = $this->employee->has_module_grant('receivings', (int) session('person_id'));
         if ($can_view_receipt) {
             // Next to the number, because a wide table hides its last columns on a small screen.
             array_splice($columns['summary'], 1, 0, [['receipt' => '', 'sortable' => false, 'escape' => false, 'forceHide' => true]]);
         }
-
-        $headers     = $columns;
-        $report_data = $this->detailed_receivings->getData($inputs);
-
-        $summary_data = [];
-        $details_data = [];
-
-        $show_locations = $this->stock_location->multiple_locations();
-
-        // The Merchants page button asks for the newest receiving first; the report keeps its own order otherwise.
-        if (service('request')->getGet('order') === 'newest') {
-            uasort($report_data['summary'], static fn (array $a, array $b): int => [$b['receiving_time'], $b['receiving_id']] <=> [$a['receiving_time'], $a['receiving_id']]);
-        }
-
-        foreach ($report_data['summary'] as $key => $row) {
-            $summary_row = [
-                'id'             => $row['receiving_id'],
-                'receiving_time' => to_datetime(strtotime($row['receiving_time'])),
-                'quantity'       => to_quantity_decimals($row['items_purchased']),
-                'employee_name'  => html_entity_decode((string) $row['employee_name'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                'supplier_name'  => html_entity_decode((string) ($row['supplier_name'] ?? ''), ENT_QUOTES | ENT_HTML5),
-                'currency'       => $row['currency'] ?? '',
-                'total'          => to_currency($row['total']),
-                'vat'            => to_currency($row['vat'] ?? '0'),
-                'lbp_total'      => $row['lbp_total'] === null ? '' : format_lbp($row['lbp_total']),
-                'profit'         => to_currency($row['profit']),
-                'payment_type'   => $row['payment_type'],
-                'reference'      => $row['reference'],
-                'comment'        => $row['comment'],
-            ];
-
-            if ($can_view_receipt) {
-                $summary_row['receipt'] = $this->receivingReceiptButton($row['receiving_id']);
-            }
-
-            $summary_row['edit'] = anchor(
-                'receivings/edit/' . $row['receiving_id'],
-                '<span class="glyphicon glyphicon-edit"></span>',
-                [
-                    'class'           => 'modal-dlg print_hide',
-                    'data-btn-delete' => lang('Common.delete'),
-                    'data-btn-submit' => lang('Common.submit'),
-                    'title'           => lang('Receivings.update'),
-                ],
+        if ($this->request->getGet('part') !== null) {
+            return $this->reportPart(
+                $this->detailed_receivings,
+                $inputs,
+                fn (array $row): array => $this->formatReceivingSummaryRow($row, $can_view_receipt),
+                fn (array $lines, array $rewards): array => $this->formatReceivingLines($lines, $definition_names),
+                lang('Reports.detailed_receivings_load_failed'),
             );
-            $summary_data[] = $summary_row;
-
-            foreach ($report_data['details'][$key] as $drow) {
-                $quantity_purchased = $drow['receiving_quantity'] > 1 ? to_quantity_decimals($drow['quantity_purchased']) . ' x ' . to_quantity_decimals($drow['receiving_quantity']) : to_quantity_decimals($drow['quantity_purchased']);
-                if ($show_locations) {
-                    $quantity_purchased .= ' [' . $this->stock_location->get_location_name($drow['item_location']) . ']';
-                }
-
-                $attribute_values = expand_attribute_values($definition_names, $drow);
-
-                $details_data[$row['receiving_id']][] = array_merge([
-                    $drow['item_number'],
-                    $drow['name'],
-                    $drow['category'],
-                    $quantity_purchased,
-                    to_quantity_decimals((string) abs((float) ($drow['free_quantity'] ?? 0))),
-                    to_currency($drow['total']),
-                    to_currency($drow['vat_amount'] ?? '0'),
-                    ($drow['discount_type'] == PERCENT) ? $drow['discount'] . '%' : to_currency($drow['discount']),
-                ], $attribute_values);
-            }
         }
 
-        $data = [
-            'title'    => lang('Reports.detailed_receivings_report'),
-            'subtitle' => $this->_get_subtitle_report(['start_date' => $start_date, 'end_date' => $end_date])
-                . ($supplier_id === 'all'
-                    ? ''
-                    : ' · ' . lang('Reports.supplier') . ': ' . html_entity_decode((string) ($this->supplier->get_info((int) $supplier_id)->company_name ?? ''), ENT_QUOTES | ENT_HTML5)),
-            'headers'              => $headers,
-            'editable'             => 'receivings',
-            'summary_data'         => $summary_data,
-            'details_data'         => $details_data,
-            'overall_summary_data' => $this->detailed_receivings->getSummaryData($inputs),
-        ];
+        $subtitle = $this->_get_subtitle_report($inputs)
+            . ($supplier_id === 'all'
+                ? ''
+                : ' · ' . lang('Reports.supplier') . ': ' . html_entity_decode((string) ($this->supplier->get_info((int) $supplier_id)->company_name ?? ''), ENT_QUOTES | ENT_HTML5));
 
-        echo view('reports/tabular_details', $data);
+        return $this->pagedReportPage(
+            $this->detailed_receivings,
+            $inputs,
+            lang('Reports.detailed_receivings_report'),
+            $subtitle,
+            true,
+            true,
+            false,
+            $columns,
+            'receivings',
+            lang('Reports.detailed_receivings_loading'),
+            lang('Reports.detailed_receivings_load_failed'),
+            lang('Reports.detailed_receivings_lines_loading'),
+            lang('Reports.report_export_note'),
+        );
     }
 
     /**

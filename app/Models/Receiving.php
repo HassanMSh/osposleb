@@ -730,10 +730,22 @@ class Receiving extends Model
         $config    = config(OSPOS::class)->settings;
         $db_prefix = $this->db->getPrefix();
 
-        if (empty($inputs['receiving_id'])) {
+        if (array_key_exists('receiving_ids', $inputs)) {
+            $receiving_ids = array_values(array_unique(array_map('intval', $inputs['receiving_ids'])));
+            $where         = $receiving_ids === []
+                ? '1 = 0'
+                : 'receivings_items.receiving_id IN (' . implode(',', $receiving_ids) . ')';
+            if (isset($inputs['last_receiving_id'])) {
+                $where .= ' AND receivings_items.receiving_id <= ' . (int) $inputs['last_receiving_id'];
+            }
+            $this->db->query('DROP TEMPORARY TABLE IF EXISTS ' . $this->db->prefixTable('receivings_items_temp'));
+        } elseif (empty($inputs['receiving_id'])) {
             $where = empty($config['date_or_time_format'])
                 ? 'DATE(`receiving_time`) BETWEEN ' . $this->db->escape($inputs['start_date']) . ' AND ' . $this->db->escape($inputs['end_date'])
                 : 'receiving_time BETWEEN ' . $this->db->escape(rawurldecode($inputs['start_date'])) . ' AND ' . $this->db->escape(rawurldecode($inputs['end_date']));
+            if (isset($inputs['last_receiving_id'])) {
+                $where .= ' AND receivings_items.receiving_id <= ' . (int) $inputs['last_receiving_id'];
+            }
         } else {
             $where = 'receivings_items.receiving_id = ' . $this->db->escape($inputs['receiving_id']);
         }

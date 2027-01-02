@@ -12,9 +12,9 @@ use Config\OSPOS;
 class Sales_snapshot extends Model
 {
     /**
-     * Copies sales that match the report's configured date filter into a connection-local shadow table.
+     * Copies sales matching the date, optional employee, and optional report condition into the connection-local shadow table.
      */
-    public function take(string $start_date, string $end_date, ?int $employee_id = null): void
+    public function take(string $start_date, string $end_date, ?int $employee_id = null, ?string $extra_condition = null): void
     {
         $config = config(OSPOS::class)->settings;
         $where  = empty($config['date_or_time_format'])
@@ -23,6 +23,10 @@ class Sales_snapshot extends Model
 
         if ($employee_id !== null) {
             $where .= ' AND employee_id = ' . (int) $employee_id;
+        }
+
+        if ($extra_condition !== null && $extra_condition !== '') {
+            $where .= ' AND (' . $extra_condition . ')';
         }
 
         $this->create($where);

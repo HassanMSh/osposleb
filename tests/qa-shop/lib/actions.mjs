@@ -47,6 +47,38 @@ const pick = (page, sel, value) => page.locator(sel).first().selectOption(value,
 function cartRow(page, name, nth = 0) { return page.locator("#cart_contents > tr:not(:has(.cart-description-cell))").filter({ hasText: name }).nth(nth); }
 async function typeInto(input, value) { await input.fill(String(value)); await input.press("Tab"); }
 function recvRow(page, name, nth = 0) { return page.locator("#cart_contents tr.receiving-line").filter({ has: page.locator(".receiving-item-name", { hasText: name }) }).nth(nth); }
+
+/** Reads ids, bounded row batches, and totals from a paged report's JSON parts. */
+async function readPagedReportParts(page) {
+    return page.evaluate(async () => {
+        async function part(values) {
+            const url = new URL(window.location.href);
+            for (const [key, value] of Object.entries(values)) url.searchParams.set(key, String(value));
+            const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+            if (!response.ok) throw new Error(`Report part returned ${response.status}`);
+            return response.json();
+        }
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const ids = (await part({ part: "ids" })).ids;
+            const rows = [];
+            let changed = false;
+            for (let offset = 0; offset < ids.length; offset += 500) {
+                const result = await part({ part: "rows", ids: ids.slice(offset, offset + 500).join("-") });
+                if (result.changed) { changed = true; break; }
+                rows.push(...result.rows);
+            }
+            if (changed) continue;
+            const number = (key) => Number(String(key).split("_", 1)[0]);
+            const last = ids.reduce((maximum, id) => Math.max(maximum, number(id)), 0);
+            const totals = await part({ part: "totals", last });
+            if (totals.count !== ids.length || totals.id_sum !== ids.reduce((sum, id) => sum + number(id), 0)) continue;
+            const summary = document.createElement("div");
+            summary.innerHTML = totals.html;
+            return { rows, summary: [...summary.querySelectorAll(".summary_row")].map((row) => row.innerText) };
+        }
+        throw new Error("Paged report changed repeatedly while reading its parts");
+    });
+}
 /** The open dialog on top. */
 function dialog(page) { return page.locator(".modal.in, .modal.show").last(); }
 
@@ -212,10 +244,13 @@ export const ACTIONS = {
 
     // ---- expenses, reports, employees ----
     async expense(c, values) { await go(c, "expenses"); await c.page.locator("button[data-href*='expenses/view'], button.modal-dlg").first().click(); await dialog(c.page).locator("form").waitFor(); await settle(c.page, 400); for (const [n, v] of Object.entries(values)) { const l = dialog(c.page).locator(`[name="${n}"]:not([type=hidden])`).first(); if ((await l.evaluate((e) => e.tagName)) === "SELECT") await l.selectOption(String(v), { force: true }); else await typeInto(l, v); } await dialog(c.page).locator("#submit").click(); await settle(c.page, 700); },
+    /** Opens a report and caches rows and totals from its paged JSON parts. */
     async report(c, slug, type = "") {
+        c.reportParts = null;
         await go(c, `reports/${slug}`); if (type && (await c.page.locator("#input_type").count())) await pick(c.page, "#input_type", type);
         if (await c.page.locator("#generate_report").count()) { await Promise.all([c.page.waitForURL((u) => u.pathname.split("/").length > 4, { timeout: 15000 }).catch(() => {}), c.page.click("#generate_report")]); }
         await settle(c.page, 500);
+        if (await c.page.locator(".reports-paged-details").count()) c.reportParts = await readPagedReportParts(c.page);
     },
     async showSales(c) { await go(c, "sales/manage"); await settle(c.page, 600); },
     async employeeOpen(c, id) { await go(c, "employees"); await c.page.locator(`a[href*='employees/view/${id}']`).first().click(); await dialog(c.page).locator("form").waitFor(); await settle(c.page, 400); },
@@ -310,10 +345,14 @@ export const READERS = {
     async itemByName(c, name, field) { const r = c.shop.one(`SELECT ${field} FROM ospos_items WHERE name='${esc(name)}' ORDER BY item_id DESC LIMIT 1`); return r === null ? "(no item)" : r; },
 
     // ---- reports ----
-    async summary(c, label) { const rows = (await c.page.locator("#report_summary .summary_row, #chart_report_summary .summary_row").allInnerTexts()).map(plain); const r = rows.find((x) => x.startsWith(label + ":")); return r ? amount(r.slice(label.length + 1)) : `(no line ${label}; the page has: ${rows.join(" | ")})`; },
-    async summaryText(c) { return plain((await c.page.locator("#report_summary, #chart_report_summary").allInnerTexts()).join(" ")); },
-    async table(c) { return text(c.page, "#table_holder"); },
-    async row(c, name) { const l = c.page.locator("#table tbody tr, .fixed-table-body tbody tr").filter({ hasText: name }).first(); return (await first(l)) ? plain(await l.innerText()) : "(no row)"; },
+    /** Returns one report footer amount, using fetched paged totals when available. */
+    async summary(c, label) { const rows = (c.reportParts?.summary ?? await c.page.locator("#report_summary .summary_row, #chart_report_summary .summary_row").allInnerTexts()).map(plain); const r = rows.find((x) => x.startsWith(label + ":")); return r ? amount(r.slice(label.length + 1)) : `(no line ${label}; the page has: ${rows.join(" | ")})`; },
+    /** Returns the report's summary text from fetched parts or the existing page. */
+    async summaryText(c) { return plain(c.reportParts ? c.reportParts.summary.join(" ") : (await c.page.locator("#report_summary, #chart_report_summary").allInnerTexts()).join(" ")); },
+    /** Returns all visible report row values from fetched parts or the existing page. */
+    async table(c) { return c.reportParts ? plain(c.reportParts.rows.map((row) => Object.entries(row).filter(([key]) => !["edit", "key"].includes(key)).map(([, value]) => value).join(" ")).join(" ")) : text(c.page, "#table_holder"); },
+    /** Returns the first report row containing the requested name. */
+    async row(c, name) { if (c.reportParts) { const row = c.reportParts.rows.find((item) => Object.entries(item).some(([key, value]) => !["edit", "key"].includes(key) && plain(value).includes(name))); return row ? plain(Object.entries(row).filter(([key]) => !["edit", "key"].includes(key)).map(([, value]) => value).join(" ")) : "(no row)"; } const l = c.page.locator("#table tbody tr, .fixed-table-body tbody tr").filter({ hasText: name }).first(); return (await first(l)) ? plain(await l.innerText()) : "(no row)"; },
     async figure(c, id) { return amount(await text(c.page, `#sales-period-${id}`)); },
     async overview(c, id) { return amount(await text(c.page, `#reports-overview-${id}`)); },
 };

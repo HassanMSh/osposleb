@@ -145,12 +145,24 @@ export function reports() {
     c("O-009", "Deleting a finished sale is recorded, and stock, sales and drawer follow", [387, 392], "#387, #392", [["as", "cashier1"], ["sell", I.rice.code], ["as", "admin"], ["showSales"], ["send", "POST", "sales/delete/1", {}], db("Status of the sale after deleting (2 = cancelled)", "SELECT sale_status FROM ospos_sales WHERE sale_id=1", 2), is("stock", [103], 100), has("audit", [], "delete"), ["showSales"], is("figure", ["sold"], "0.00"), is("figure", ["drawer-total"], "0.00")], { priority: 1 });
 }
 
+/** Checks that report part requests keep the same report grant as their page. */
 export function access() {
     const R = "docs/till-permissions.md; #387, #388, #394, #489";
     const setup = [["as", "cashier2"], ["sell", I.rice.code]];
     const no = (m, u, form = {}) => [["send", m, u, form], is("access", [], "refused", `${m} ${u}`)]; const yes = (u) => [["send", "GET", u], is("access", [], "allowed", `GET ${u}`)];
     const a = (id, user, title, steps, more = {}) => check(id, "Permissions", title, [387, 388, 394, 489], more.source ?? R, [...setup, ["as", user], ["open", "home"], ...steps], { priority: 1, ...more });
-    a("A-001", "limited", "A till-only cashier cannot open other pages by address", ["items", "items/view/101", "receivings", "expenses", "employees", "suppliers", "customers", "config", "reports", "reports/summary_sales", "reports/overview/totals", "sales/manage", "sales/receipt/1", "sales/edit/1", "audit_logs", "receivings/item_search"].filter((x) => x !== "receivings/item_search").flatMap((u) => no("GET", u)));
+    const pagedReportPaths = [
+        ["reports/detailed_sales/2037-01-01/2037-01-01/all/all", "1"],
+        ["reports/specific_customers/2037-01-01/2037-01-01/1/all/all", "1"],
+        ["reports/specific_employees/2037-01-01/2037-01-01/1/all", "1"],
+        ["reports/specific_discounts/2037-01-01/2037-01-01/0/all/0", "1"],
+        ["reports/specific_suppliers/2037-01-01/2037-01-01/none/all", "1_1"],
+        ["reports/detailed_receivings/2037-01-01/2037-01-01/all/all/all", "1"],
+    ];
+    const pagedReportParts = pagedReportPaths.flatMap(([path, row]) => [
+        `part=ids`, `part=rows&ids=${row}`, `part=values&field=id`, `part=search&search=x`, `part=totals`, `part=lines&row_id=${row}`,
+    ].map((query) => `reports/${path.replace(/^reports\//, "")}?${query}`));
+    a("A-001", "limited", "A till-only cashier cannot open other pages or report parts by address", ["items", "items/view/101", "receivings", "expenses", "employees", "suppliers", "customers", "config", "reports", "reports/summary_sales", "reports/overview/totals", ...pagedReportParts, "sales/manage", "sales/receipt/1", "sales/edit/1", "audit_logs", "receivings/item_search"].filter((x) => x !== "receivings/item_search").flatMap((u) => no("GET", u)));
     a("A-002", "limited", "A till-only cashier cannot delete or change a finished sale", [...no("POST", "sales/delete/1"), ["send", "POST", "sales/save/1", { comment: "changed", date: "01/01/2026 10:00:00", employee_id: "14" }], db("The sale did not change", "SELECT sale_status,employee_id,comment FROM ospos_sales WHERE sale_id=1", "0 13 "), is("stock", [103], 99)]);
     a("A-003", "limited", "A till-only cashier cannot give a discount or change a price, even without the buttons", [["till"], ["scan", I.whisky.code], is("count", ["#sale_discount_input"], 0, "Whole-sale discount boxes"), ...[["sales/editItem/1", { price: "9000", quantity: "1", discount: "0", discount_type: "0", location: "1", item_id: "106" }], ["sales/editItem/1", { price: "4500000", quantity: "1", discount: "50", discount_type: "0", location: "1", item_id: "106" }], ["sales/setSaleDiscount", { sale_discount: "50", sale_discount_type: "0" }]].flatMap(([u, f]) => [["send", "POST", u, f], ["till"], is("dueLL", [], 4500000)])]);
     const temp = ["sql", "a temporary item", "INSERT INTO ospos_items(item_id,name,category,item_number,description,cost_price,unit_price,reorder_level,receiving_quantity,allow_alt_description,is_serialized,deleted,stock_type,item_type,taxable,tax_exemption_reason,qty_per_pack,hsn_code) VALUES (150,'Temp item','x','5280000000150','',1,2,0,1,0,0,0,1,3,1,'',1,'')"];

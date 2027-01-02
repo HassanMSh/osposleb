@@ -2,166 +2,127 @@
 
 namespace App\Models\Reports;
 
-use App\Models\Sale;
 use CodeIgniter\Database\BaseBuilder;
 
 /**
- * @property Sale sale
+ * Provides the paged merchant report with one row for each sale and item pair.
  */
-class Specific_supplier extends Report
+class Specific_supplier extends Paged_sales_report
 {
-    public function create(array $inputs): void
-    {
-        // Create our temp tables to work with the data in our report
-        $sale = model(Sale::class);
-        $sale->create_temp_table($inputs);
-    }
-
     /**
-     * @return list<array>
+     * Returns the flat merchant report columns.
+     *
+     * @return list<array<string, mixed>>
      */
     public function getDataColumns(): array
     {
         return [
-            ['id' => lang('Reports.sale_id')],
-            ['type_code'   => lang('Reports.code_type')],
-            ['sale_time'   => lang('Reports.date'), 'sortable' => false],
-            ['name'        => lang('Reports.name')],
-            ['category'    => lang('Reports.category')],
-            ['item_number' => lang('Reports.item_number')],
-            ['quantity'    => lang('Reports.quantity')],
-            ['subtotal'    => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
-            ['tax'         => lang('Reports.tax'), 'sorter' => 'number_sorter'],
-            ['total'       => lang('Reports.total'), 'sorter' => 'number_sorter'],
-            ['cost'        => lang('Reports.cost'), 'sorter' => 'number_sorter'],
-            ['profit'      => lang('Reports.profit'), 'sorter' => 'number_sorter'],
-            ['discount'    => lang('Reports.discount')],
+            ['id' => lang('Reports.sale_id')], ['type_code' => lang('Reports.code_type')],
+            ['sale_time' => lang('Reports.date'), 'sortable' => false], ['name' => lang('Reports.name')],
+            ['category' => lang('Reports.category')], ['item_number' => lang('Reports.item_number')],
+            ['quantity' => lang('Reports.quantity')], ['subtotal' => lang('Reports.subtotal'), 'sorter' => 'number_sorter'],
+            ['tax' => lang('Reports.tax'), 'sorter' => 'number_sorter'], ['total' => lang('Reports.total'), 'sorter' => 'number_sorter'],
+            ['cost' => lang('Reports.cost'), 'sorter' => 'number_sorter'], ['profit' => lang('Reports.profit'), 'sorter' => 'number_sorter'],
+            ['discount' => lang('Reports.discount')],
         ];
     }
 
-    public function getData(array $inputs): array
+    /**
+     * Returns the item and discount fields used by one merchant row.
+     */
+    protected function summarySelectFields(): string
     {
-        $builder = $this->db->table('sales_items_temp');
-        $builder->select('
-            sale_id,
-            MAX(CASE
-            WHEN sale_type = ' . SALE_TYPE_POS . ' && sale_status = ' . COMPLETED . ' THEN \'' . lang('Reports.code_pos') . '\'
-            WHEN sale_type = ' . SALE_TYPE_INVOICE . ' && sale_status = ' . COMPLETED . ' THEN \'' . lang('Reports.code_invoice') . '\'
-            WHEN sale_type = ' . SALE_TYPE_WORK_ORDER . ' && sale_status = ' . SUSPENDED . ' THEN \'' . lang('Reports.code_work_order') . '\'
-            WHEN sale_type = ' . SALE_TYPE_QUOTE . ' && sale_status = ' . SUSPENDED . ' THEN \'' . lang('Reports.code_quote') . '\'
-            WHEN sale_type = ' . SALE_TYPE_RETURN . ' && sale_status = ' . COMPLETED . ' THEN \'' . lang('Reports.code_return') . '\'
-            WHEN sale_status = ' . CANCELED . ' THEN \'' . lang('Reports.code_canceled') . '\'
-            ELSE \'\'
-            END) AS type_code,
-            MAX(sale_status) as sale_status,
-            MAX(sale_time) AS sale_time,
-            MAX(name) AS name,
-            MAX(category) AS category,
-            MAX(item_number) AS item_number,
-            SUM(quantity_purchased) AS items_purchased,
-            SUM(subtotal) AS subtotal,
-            SUM(tax) AS tax,
-            SUM(total) AS total,
-            SUM(cost) AS cost,
-            SUM(profit) AS profit,
-            MAX(discount_type) AS discount_type,
-            MAX(discount) AS discount');
-
-        $this->whereSupplierId($builder, $inputs['supplier_id']);
-
-        switch ($inputs['sale_type']) {
-            case 'complete':
-                $builder->where('sale_status', COMPLETED);
-                $builder->groupStart();
-                $builder->where('sale_type', SALE_TYPE_POS);
-                $builder->orWhere('sale_type', SALE_TYPE_INVOICE);
-                $builder->orWhere('sale_type', SALE_TYPE_RETURN);
-                $builder->groupEnd();
-                break;
-
-            case 'sales':
-                $builder->where('sale_status', COMPLETED);
-                $builder->groupStart();
-                $builder->where('sale_type', SALE_TYPE_POS);
-                $builder->orWhere('sale_type', SALE_TYPE_INVOICE);
-                $builder->groupEnd();
-                break;
-
-            case 'quotes':
-                $builder->where('sale_status', SUSPENDED);
-                $builder->where('sale_type', SALE_TYPE_QUOTE);
-                break;
-
-            case 'work_orders':
-                $builder->where('sale_status', SUSPENDED);
-                $builder->where('sale_type', SALE_TYPE_WORK_ORDER);
-                break;
-
-            case 'canceled':
-                $builder->where('sale_status', CANCELED);
-                break;
-
-            case 'returns':
-                $builder->where('sale_status', COMPLETED);
-                $builder->where('sale_type', SALE_TYPE_RETURN);
-                break;
-        }
-
-        $builder->groupBy(['item_id', 'sale_id']);
-        $builder->orderBy('MAX(sale_time)');
-
-        return $builder->get()->getResultArray();
-    }
-
-    public function getSummaryData(array $inputs): array
-    {
-        $builder = $this->db->table('sales_items_temp');
-        $builder->select('SUM(subtotal) AS subtotal, SUM(tax) AS tax, SUM(total) AS total, SUM(cost) AS cost, SUM(profit) AS profit');
-        $this->whereSupplierId($builder, $inputs['supplier_id']);
-
-        switch ($inputs['sale_type']) {
-            case 'complete':
-                $builder->where('sale_status', COMPLETED);
-                $builder->groupStart();
-                $builder->where('sale_type', SALE_TYPE_POS);
-                $builder->orWhere('sale_type', SALE_TYPE_INVOICE);
-                $builder->orWhere('sale_type', SALE_TYPE_RETURN);
-                $builder->groupEnd();
-                break;
-
-            case 'sales':
-                $builder->where('sale_status', COMPLETED);
-                $builder->groupStart();
-                $builder->where('sale_type', SALE_TYPE_POS);
-                $builder->orWhere('sale_type', SALE_TYPE_INVOICE);
-                $builder->groupEnd();
-                break;
-
-            case 'quotes':
-                $builder->where('sale_status', SUSPENDED);
-                $builder->where('sale_type', SALE_TYPE_QUOTE);
-                break;
-
-            case 'work_orders':
-                $builder->where('sale_status', SUSPENDED);
-                $builder->where('sale_type', SALE_TYPE_WORK_ORDER);
-                break;
-
-            case 'canceled':
-                $builder->where('sale_status', CANCELED);
-                break;
-
-            case 'returns':
-                $builder->where('sale_status', COMPLETED);
-                $builder->where('sale_type', SALE_TYPE_RETURN);
-                break;
-        }
-
-        return $builder->get()->getRowArray();
+        return 'item_id,
+            MAX(name) AS name, MAX(category) AS category, MAX(item_number) AS item_number,
+            SUM(subtotal) AS subtotal, SUM(tax) AS tax, SUM(total) AS total,
+            SUM(cost) AS cost, SUM(profit) AS profit,
+            MAX(discount_type) AS discount_type, MAX(discount) AS discount';
     }
 
     /**
-     * Applies the selected merchant filter, including items without a merchant.
+     * Groups merchant report rows by item and sale.
+     *
+     * @return list<string>
+     */
+    protected function summaryGroupBy(): array
+    {
+        return ['item_id', 'sale_id'];
+    }
+
+    /**
+     * Applies the supplier line filter and selected sale type to rows and totals.
+     */
+    protected function applyWorkingFilters(array $inputs, BaseBuilder $builder): void
+    {
+        $this->whereSupplierId($builder, $inputs['supplier_id']);
+        $this->applyTypeFilter($inputs, $builder);
+    }
+
+    /**
+     * Marks merchant rows as composite sale and item keys.
+     */
+    protected function usesCompositeKeys(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Returns the opaque sale and item key for a merchant row.
+     */
+    public function rowKey(array $row): int|string
+    {
+        return (int) $row['sale_id'] . '_' . (int) $row['item_id'];
+    }
+
+    /**
+     * Returns supplier-filtered merchant rows as the legacy flat getData result.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function getData(array $inputs): array
+    {
+        $rows = $this->getSummaryRows($inputs);
+        foreach ($rows as &$row) {
+            unset($row['item_id']);
+        }
+        unset($row);
+
+        return $rows;
+    }
+
+    /**
+     * Adds the merchant filter to the light line query, including items without a supplier.
+     */
+    protected function lightLineCondition(array $inputs, string $lineAlias, string $itemAlias): string
+    {
+        return $this->supplierCondition($inputs['supplier_id'], $itemAlias . '.supplier_id');
+    }
+
+    /**
+     * Applies the merchant filter to joined sale-item rows in the key query.
+     */
+    protected function merchantLightLineCondition(array $inputs): string
+    {
+        return $this->supplierCondition($inputs['supplier_id'], 'report_catalog_items.supplier_id');
+    }
+
+    /**
+     * Narrows the sales snapshot to sales having one item for this merchant.
+     */
+    public function getSnapshotCondition(array $inputs): ?string
+    {
+        $salesTable = $this->db->prefixTable('sales');
+        $itemsTable = $this->db->prefixTable('sales_items');
+        $catalog    = $this->db->prefixTable('items');
+
+        return 'EXISTS (SELECT 1 FROM ' . $itemsTable . ' AS snapshot_items'
+            . ' INNER JOIN ' . $catalog . ' AS snapshot_catalog ON snapshot_catalog.item_id = snapshot_items.item_id'
+            . ' WHERE snapshot_items.sale_id = ' . $salesTable . '.sale_id'
+            . $this->supplierCondition($inputs['supplier_id'], 'snapshot_catalog.supplier_id') . ')';
+    }
+
+    /**
+     * Applies the selected merchant id, including the explicit no-merchant choice.
      */
     private function whereSupplierId(BaseBuilder $builder, int|string $supplier_id): void
     {
@@ -170,7 +131,16 @@ class Specific_supplier extends Report
 
             return;
         }
-
         $builder->where('supplier_id', $supplier_id);
+    }
+
+    /**
+     * Builds the supplier SQL condition for a real or missing supplier id.
+     */
+    private function supplierCondition(int|string $supplier_id, string $column): string
+    {
+        return $supplier_id === 'none'
+            ? ' AND ' . $column . ' IS NULL'
+            : ' AND ' . $column . ' = ' . $this->db->escape($supplier_id);
     }
 }

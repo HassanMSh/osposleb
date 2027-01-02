@@ -9,29 +9,29 @@
 
 #report_summary .summary_row {}
 
-.reports-detailed-sales[data-sales-loaded="false"] tbody,
-.reports-detailed-sales[data-sales-loaded="false"] .fixed-table-pagination {
+.reports-paged-details[data-report-loaded="false"] tbody,
+.reports-paged-details[data-report-loaded="false"] .fixed-table-pagination {
     visibility: hidden;
 }
 
-.reports-detailed-sales .fixed-table-loading {
+.reports-paged-details .fixed-table-loading {
     display: none !important;
 }
 
-.reports-detailed-sales .fixed-table-container {
+.reports-paged-details .fixed-table-container {
     position: relative;
     min-height: 120px;
 }
 
-.reports-detailed-sales .report-loading-busy {
+.reports-paged-details .report-loading-busy {
     min-height: 220px;
 }
 
-.reports-detailed-sales .report-loading-busy tbody {
+.reports-paged-details .report-loading-busy tbody {
     opacity: .35;
 }
 
-.reports-detailed-sales .report-loading-failed tbody {
+.reports-paged-details .report-loading-failed tbody {
     visibility: hidden;
 }
 

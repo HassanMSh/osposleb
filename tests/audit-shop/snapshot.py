@@ -12,6 +12,32 @@ def clean(h):
     h = re.sub(r"<script.*?</script>|<[^>]+>", "\n", h, flags=re.S)
     return re.sub(r"\s*\n\s*", "\n", h).strip() + "\n#DATA\n" + "\n".join(rows).replace("},{", "},\n{") + "\n#FIELDS\n" + "\n".join(typed)
 
+def paged_parts(s, path):
+    """Reads the paged report's ids, row batches, and totals through its JSON parts."""
+    for _ in range(4):
+        ids = s.json_get(path + "?part=ids")["ids"]
+        rows = []
+        changed = False
+        for offset in range(0, len(ids), 500):
+            group = ids[offset:offset + 500]
+            result = s.json_get(path + "?part=rows&ids=" + "-".join(map(str, group)))
+            if result.get("changed"):
+                changed = True
+                break
+            rows.extend(result["rows"])
+        if changed:
+            continue
+        last_id = max((int(str(key).split("_", 1)[0]) for key in ids), default=0)
+        totals = s.json_get(path + "?part=totals&last=" + str(last_id))
+        id_sum = sum(int(str(key).split("_", 1)[0]) for key in ids)
+        if totals.get("count") == len(ids) and totals.get("id_sum") == id_sum:
+            return [
+                "#REPORT IDS\n" + json.dumps(ids, ensure_ascii=False),
+                "#REPORT ROWS\n" + json.dumps(rows, ensure_ascii=False, indent=2),
+                "#REPORT TOTALS\n" + totals.get("html", ""),
+            ]
+    raise RuntimeError(f"Paged report changed repeatedly while reading {path}")
+
 def take(name, day):
     """Reads the tables, every report, every delivery receipt and form, in Arabic and in English."""
     s = Shop("main"); s.set_clock(at(f"{date.fromisoformat(day) + timedelta(days=1)} 07:00:00")); out = {}
@@ -29,6 +55,8 @@ def take(name, day):
         for p in paths:
             if user == "owner" and p == "/config": continue
             ajax = p.startswith(("/items/", "/sales/period", "/receivings/edit", "/reports/get_")); st, w, h = S.raw("GET", p, ajax=ajax); out[f"{user} {p}"] = [f"HTTP {st} {w}"] + clean(h).split("\n")
+            if st == 200 and p.startswith(("/reports/detailed_sales/", "/reports/detailed_receivings/")):
+                out[f"{user} {p}"].extend(paged_parts(S, p))
     json.dump(out, open(f"{HERE}/results/snap-{name}.json", "w", encoding="utf8"), ensure_ascii=False)
     print(name, "tables", sum(k.startswith("table") for k in out), "rows", sum(len(v) for k, v in out.items() if k.startswith("table")), "pages", sum(not k.startswith("table") for k in out), "not answered with 200:", [k for k, v in out.items() if v and v[0].startswith("HTTP") and not v[0].startswith("HTTP 200")][:10], "deliveries", len(n))
 

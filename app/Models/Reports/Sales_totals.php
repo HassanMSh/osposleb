@@ -93,7 +93,7 @@ class Sales_totals extends Model
     /**
      * Builds each sale's tax-on-top amount, using saved sale tax where it exists and allocating only mixed tax groups.
      */
-    private function sqlSalesTaxTotals(string $where, int $decimals): string
+    public function sqlSalesTaxTotals(string $where, int $decimals): string
     {
         $salesTable      = $this->db->prefixTable('sales');
         $salesItemsTable = $this->db->prefixTable('sales_items');

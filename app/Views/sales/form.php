@@ -207,11 +207,6 @@ echo form_hidden('number_of_payments', (string) $i);
                     success: function(response) {
                         dialog_support.hide();
                         table_support.handle_submit("<?= esc($controller_name) ?>", response);
-
-                        const params = $.param(table_support.query_params());
-                        $.get("<?= $controller_name; ?>/search?" + params, function(response) {
-                            $("#payment_summary").html(response.payment_summary);
-                        }, 'json');
                     },
                     dataType: 'json'
                 });
